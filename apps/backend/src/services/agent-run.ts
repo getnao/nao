@@ -1,12 +1,13 @@
 import type { LlmSelectedModel, UserRole } from '@nao/shared/types';
 
-import { adminAgent } from '../agents/profiles/admin';
+import { adminAgent, canUseAdminAgent } from '../agents/profiles/admin';
 import { analyticsAgent } from '../agents/profiles/analytics';
 import { automationEditorAgent } from '../agents/profiles/automation-editor';
 import { contextEditorAgent } from '../agents/profiles/context-editor';
 import type { AgentProfile } from '../agents/profiles/types';
 import type { DBProject } from '../db/abstractSchema';
 import { noProjectMessage } from '../env';
+import * as automationQueries from '../queries/automation.queries';
 import * as chatQueries from '../queries/chat.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as userQueries from '../queries/user.queries';
@@ -110,7 +111,19 @@ async function resolveMemberAgentProfile(
 	{ userId, body, projectId }: Omit<AuthorizedAgentRunRequest, 'currentProject'>,
 	userRole: UserRole,
 ): Promise<AgentProfile> {
+	const automationRunAdminMode = body.chatId
+		? await automationQueries.getAutomationRunAdminModeByChatId(body.chatId)
+		: null;
+	if (automationRunAdminMode !== null) {
+		if (automationRunAdminMode && !canUseAdminAgent(userRole)) {
+			throw new HandlerError('FORBIDDEN', 'Only admins and context admins can continue this automation run.');
+		}
+		return automationRunAdminMode ? adminAgent : analyticsAgent;
+	}
 	if (body.automationDraft) {
+		if (body.automationDraft.adminMode && !canUseAdminAgent(userRole)) {
+			throw new HandlerError('FORBIDDEN', 'Only admins and context admins can use admin mode.');
+		}
 		const automation = await resolveEditedAutomation({ userId, projectId, chatId: body.chatId });
 		return automationEditorAgent({
 			draft: body.automationDraft,
@@ -127,8 +140,7 @@ async function resolveMemberAgentProfile(
 		]);
 		return contextEditorAgent({ editor, shown });
 	}
-	const canUseAdminAgent = userRole === 'admin' || userRole === 'context_admin';
-	return body.adminMode && canUseAdminAgent ? adminAgent : analyticsAgent;
+	return body.adminMode && canUseAdminAgent(userRole) ? adminAgent : analyticsAgent;
 }
 
 async function getContextEditor(userId: string): Promise<{ id: string; name: string; email: string }> {

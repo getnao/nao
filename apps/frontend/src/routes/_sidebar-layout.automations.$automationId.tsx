@@ -48,6 +48,7 @@ function AutomationDetailPage() {
 	const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 	const [isShareOpen, setIsShareOpen] = useState(false);
 	const [isChatOpen, setIsChatOpen] = useAutomationChatPanelOpen();
+	const [adminModeOverride, setAdminModeOverride] = useState<boolean>();
 	const formHandleRef = useRef<AutomationFormHandle>(null);
 	const detail = useQuery(
 		trpc.automation.get.queryOptions(
@@ -105,6 +106,7 @@ function AutomationDetailPage() {
 
 	const automation = detail.data?.automation;
 	const runs = detail.data?.runs ?? [];
+	const editorAdminMode = adminModeOverride ?? automation?.adminMode ?? false;
 	const isOwner = automation?.accessRole === 'owner';
 	const canEdit = isOwner || automation?.accessRole === 'editor';
 	const canShare = canEdit || isAdmin;
@@ -122,6 +124,7 @@ function AutomationDetailPage() {
 						key={automationId}
 						automationId={automationId}
 						formHandleRef={formHandleRef}
+						adminMode={editorAdminMode}
 						isOpen={isChatOpen}
 						onOpenChange={setIsChatOpen}
 					/>
@@ -238,6 +241,7 @@ function AutomationDetailPage() {
 						prompt: automation.prompt,
 						cron: automation.cron,
 						scheduleDescription: automation.scheduleDescription ?? undefined,
+						adminMode: automation.adminMode,
 						modelProvider: automation.modelProvider ?? undefined,
 						modelId: automation.modelId ?? undefined,
 						llmConfigId: automation.llmConfigId ?? undefined,
@@ -272,6 +276,7 @@ function AutomationDetailPage() {
 					autoSaveControls
 					saveShortcut={canEdit}
 					readOnly={!canEdit}
+					onAdminModeChange={setAdminModeOverride}
 					onDirtyChange={setHasUnsavedChanges}
 					onSubmit={handleUpdate}
 				/>

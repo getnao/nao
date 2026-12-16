@@ -143,6 +143,7 @@ const writeAutomationSchema = z.object({
 	cron: z.string().trim().default(''),
 	scheduleDescription: z.string().trim().max(255).optional(),
 	timezone: z.string().trim().max(100).optional(),
+	adminMode: z.boolean().default(false),
 	modelProvider: llmProviderSchema.optional(),
 	modelId: z.string().trim().min(1).optional(),
 	llmConfigId: z.string().trim().min(1).optional(),

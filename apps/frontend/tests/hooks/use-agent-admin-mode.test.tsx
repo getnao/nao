@@ -25,6 +25,12 @@ const mocks = vi.hoisted(() => {
 		},
 	};
 	return {
+		chat: undefined as
+			| {
+					messages: unknown[];
+					automationRun?: { adminMode: boolean };
+			  }
+			| undefined,
 		contextChatId: undefined as string | undefined,
 		trpc: new Proxy({}, trpcHandler),
 		navigate: vi.fn(),
@@ -37,7 +43,7 @@ vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate, us
 vi.mock('@/main', () => ({ trpc: mocks.trpc }));
 vi.mock('@/lib/auth-client', () => ({ useSession: () => ({ data: { user: { id: 'user-1' } } }) }));
 vi.mock('@/queries/use-chat-query', () => ({
-	useChatQuery: () => ({ data: undefined, isLoading: false }),
+	useChatQuery: () => ({ data: mocks.chat, isLoading: false }),
 	useSetChat: () => mocks.setChat,
 }));
 
@@ -74,6 +80,7 @@ afterEach(() => {
 	cleanup();
 	sentBodies.length = 0;
 	keepStreamOpen = false;
+	mocks.chat = undefined;
 	mocks.contextChatId = undefined;
 	agentService.disposeAgent(NEW_CHAT_ID);
 });
@@ -106,6 +113,25 @@ describe('useAgent admin mode', () => {
 		const { result } = renderAgent();
 
 		expect(result.current.isRunning).toBe(true);
+		await waitFor(() => expect(result.current.adminMode).toBe(true));
+	});
+
+	it('restores the mode snapshotted by an automation run', async () => {
+		mocks.contextChatId = 'automation-run-chat';
+		mocks.chat = { messages: [], automationRun: { adminMode: true } };
+		const { result } = renderAgent();
+
+		act(() => {
+			result.current.setMessages([
+				{
+					id: 'automation-prompt',
+					role: 'user',
+					parts: [{ type: 'text', text: 'Run the report' }],
+					source: 'automation',
+				},
+			]);
+		});
+
 		await waitFor(() => expect(result.current.adminMode).toBe(true));
 	});
 });

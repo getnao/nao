@@ -17,7 +17,6 @@ import type { QueuedMessage } from '@/types/chat-message-queue';
 import type { FileUIPart, InferUIMessageChunk } from 'ai';
 import type { MentionOption, SelectedMention } from 'prompt-mentions';
 
-import type { Chat } from '@/queries/use-chat-query';
 import { getProjectRequestHeaders } from '@/lib/active-project';
 import {
 	checkIsAgentRunning,
@@ -140,7 +139,7 @@ export const useAgent = ({
 		setPreviousContextChatId(contextChatId);
 		setChatId(contextChatId);
 	}
-	const chat = useChatQuery({ chatId, select: selectChatMessages });
+	const chat = useChatQuery({ chatId });
 	const { data: session } = useSession();
 
 	// A null pick means "nao default": no model is sent and the server resolves the admin default.
@@ -390,7 +389,7 @@ export const useAgent = ({
 	const isCatchingUp = useResumeRunningAnswer({
 		agent: agentInstance,
 		chatId,
-		loadedMessages: chat.data,
+		loadedMessages: chat.data?.messages,
 		status,
 		refetchSavedMessages,
 	});
@@ -444,9 +443,13 @@ export const useAgent = ({
 		}
 		syncedAdminChatRef.current = chatId;
 		const conversationIsAdmin =
-			settledUserMessages.at(0)?.source === 'admin' || settledUserMessages.at(-1)?.source === 'admin';
+			settledUserMessages.at(0)?.source === 'admin' ||
+			settledUserMessages.at(-1)?.source === 'admin' ||
+			(settledUserMessages.length === 1 &&
+				settledUserMessages[0].source === 'automation' &&
+				chat.data?.automationRun?.adminMode === true);
 		setAdminMode(conversationIsAdmin);
-	}, [chatId, chat.isLoading, messages, isRunning, setAdminMode]);
+	}, [chatId, chat.data?.automationRun?.adminMode, chat.isLoading, messages, isRunning, setAdminMode]);
 
 	const stopCurrentGeneration = useCallback(async () => {
 		if (!chatId) {
@@ -942,7 +945,3 @@ export const useDisposeInactiveAgents = () => {
 		}
 	}, [chatId, prevChatIdRef]);
 };
-
-function selectChatMessages(chat: Chat): UIMessage[] {
-	return chat.messages;
-}

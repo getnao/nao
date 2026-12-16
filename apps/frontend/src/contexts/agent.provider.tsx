@@ -77,10 +77,12 @@ export interface Props {
 	disableNavigation?: boolean;
 	mode?: AgentMode;
 	getRequestBody?: AgentRequestBodyGetter;
+	adminMode?: boolean;
 }
 
-export const AgentProvider = ({ children, disableNavigation, mode = 'default', getRequestBody }: Props) => {
+export const AgentProvider = ({ children, disableNavigation, mode = 'default', getRequestBody, adminMode }: Props) => {
 	const agent = useAgent({ disableNavigation, mode, getRequestBody });
+	const { setAdminMode } = agent;
 	const [messagesStore] = useState(() => createAgentMessagesStore(agent.messages));
 	const actions = useMemo<AgentActions>(
 		() => ({
@@ -140,6 +142,12 @@ export const AgentProvider = ({ children, disableNavigation, mode = 'default', g
 			agent.adminMode,
 		],
 	);
+
+	useLayoutEffect(() => {
+		if (adminMode !== undefined) {
+			setAdminMode(adminMode);
+		}
+	}, [adminMode, setAdminMode]);
 
 	useLayoutEffect(() => {
 		messagesStore.setMessages(agent.messages);

@@ -2,9 +2,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	assertProjectCloudBillingAccess: vi.fn(),
+	getAutomationRunAdminModeByChatId: vi.fn(),
+	getChatProjectId: vi.fn(),
 	getUserRoleInProject: vi.fn(),
+	isOnboardingChat: vi.fn(),
 }));
 
+vi.mock('../../src/queries/automation.queries', () => ({
+	getAutomationRunAdminModeByChatId: mocks.getAutomationRunAdminModeByChatId,
+}));
+vi.mock('../../src/queries/chat.queries', () => ({
+	getChatProjectId: mocks.getChatProjectId,
+	isOnboardingChat: mocks.isOnboardingChat,
+}));
 vi.mock('../../src/queries/project.queries', () => ({
 	getUserRoleInProject: mocks.getUserRoleInProject,
 }));
@@ -14,6 +24,8 @@ vi.mock('../../src/services/cloud-billing-access.service', () => ({
 
 import { adminAgent } from '../../src/agents/profiles/admin';
 import { analyticsAgent } from '../../src/agents/profiles/analytics';
+import { automationAgent } from '../../src/agents/profiles/automation';
+import { automationEditorAgent } from '../../src/agents/profiles/automation-editor';
 import { contextEditorAgent } from '../../src/agents/profiles/context-editor';
 import { exampleAgent } from '../../src/agents/profiles/example';
 import { messagingAgent } from '../../src/agents/profiles/messaging';
@@ -28,7 +40,10 @@ import type { AgentRequest } from '../../src/types/chat';
 describe('agent profiles', () => {
 	beforeEach(() => {
 		mocks.assertProjectCloudBillingAccess.mockReset().mockResolvedValue(undefined);
+		mocks.getAutomationRunAdminModeByChatId.mockReset().mockResolvedValue(null);
+		mocks.getChatProjectId.mockReset().mockResolvedValue('project-1');
 		mocks.getUserRoleInProject.mockReset();
+		mocks.isOnboardingChat.mockReset().mockResolvedValue(false);
 	});
 
 	it.each([
@@ -50,6 +65,128 @@ describe('agent profiles', () => {
 			expect(run.profile).toBe(profile);
 		},
 	);
+
+	it.each([
+		{ runAdminMode: true, requestedAdminMode: false, role: 'admin', profile: adminAgent },
+		{ runAdminMode: false, requestedAdminMode: true, role: 'admin', profile: analyticsAgent },
+	] as const)(
+		'keeps an automation run on its snapshotted agent profile',
+		async ({ runAdminMode, requestedAdminMode, role, profile }) => {
+			mocks.getAutomationRunAdminModeByChatId.mockResolvedValue(runAdminMode);
+			mocks.getUserRoleInProject.mockResolvedValue(role);
+
+			const run = await authorizeAgentRun({
+				userId: 'user-1',
+				currentProject: { id: 'project-1' } as never,
+				body: {
+					chatId: 'automation-run-chat',
+					message: { text: 'Tell me more' },
+					mode: 'default',
+					adminMode: requestedAdminMode,
+				} as AgentRequest,
+			});
+
+			expect(run.profile).toBe(profile);
+		},
+	);
+
+	it('rejects an admin-mode run follow-up when the user can no longer use admin mode', async () => {
+		mocks.getAutomationRunAdminModeByChatId.mockResolvedValue(true);
+		mocks.getUserRoleInProject.mockResolvedValue('user');
+
+		await expect(
+			authorizeAgentRun({
+				userId: 'user-1',
+				currentProject: { id: 'project-1' } as never,
+				body: {
+					chatId: 'automation-run-chat',
+					message: { text: 'Tell me more' },
+					mode: 'default',
+				} as AgentRequest,
+			}),
+		).rejects.toMatchObject({ code: 403 });
+	});
+
+	it('runs admin-mode automations against the app database with their delivery tools', async () => {
+		const deliveryTool = { execute: vi.fn() };
+		const profile = automationAgent(
+			{ adminMode: true, mcpEnabled: false, mcpServers: null },
+			{ send_automation_email: deliveryTool },
+		);
+		const tools = await profile.tools({ agentSettings: null } as AgentToolsContext);
+
+		expect(profile).toMatchObject({
+			source: 'automation',
+			queriesAppDatabase: true,
+			supportsCustomCharts: false,
+			maxSteps: 20,
+			usageCategory: 'automation',
+		});
+		expect(profile.systemPrompt).toBe(adminAgent.systemPrompt);
+		expect(tools).toHaveProperty('execute_sql');
+		expect(tools).toHaveProperty('display_chart');
+		expect(tools).toHaveProperty('send_automation_email', deliveryTool);
+		expect(tools).not.toHaveProperty('read');
+		expect(tools).not.toHaveProperty('suggest_follow_ups');
+	});
+
+	it('keeps regular automations on the analytics profile', () => {
+		const profile = automationAgent(
+			{ adminMode: false, mcpEnabled: false, mcpServers: null },
+			{ send_automation_email: {} },
+		);
+
+		expect(profile).toMatchObject({
+			source: 'automation',
+			mcpServers: null,
+			supportsCustomCharts: false,
+			maxSteps: 20,
+			usageCategory: 'automation',
+		});
+		expect(profile.queriesAppDatabase).toBeUndefined();
+		expect(profile.systemPrompt).toBeUndefined();
+	});
+
+	it('keeps automation editing tools when the draft uses admin mode', async () => {
+		const profile = automationEditorAgent({
+			draft: {
+				title: 'Usage report',
+				prompt: 'Summarize usage.',
+				cron: '0 9 * * 1',
+				adminMode: true,
+				webhookEnabled: false,
+				eventTriggers: {},
+				mcpEnabled: false,
+				integrations: {},
+			},
+			automation: null,
+			canUseChatFeedback: true,
+			userRole: 'admin',
+		});
+		const tools = await profile.tools({ agentSettings: null } as AgentToolsContext);
+
+		expect(profile).toMatchObject({ source: 'automationEditor', queriesAppDatabase: true });
+		expect(profile.systemPrompt).toBe(adminAgent.systemPrompt);
+		expect(tools).toHaveProperty('execute_sql');
+		expect(tools).toHaveProperty('update_automation');
+		expect(tools).not.toHaveProperty('read');
+	});
+
+	it('rejects admin-mode automation editing for regular users', async () => {
+		mocks.getUserRoleInProject.mockResolvedValue('user');
+
+		await expect(
+			authorizeAgentRun({
+				userId: 'user-1',
+				currentProject: { id: 'project-1' } as never,
+				body: {
+					message: { text: 'Help me edit this automation' },
+					mode: 'default',
+					automationDraft: { adminMode: true },
+				} as AgentRequest,
+			}),
+		).rejects.toMatchObject({ code: 403 });
+	});
 
 	it('keeps the example agent to the Jaffle Shop data on top of the analytics agent', () => {
 		expect(exampleAgent.tools).toBe(analyticsAgent.tools);

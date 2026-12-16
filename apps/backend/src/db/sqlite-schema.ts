@@ -1286,6 +1286,7 @@ export const automation = sqliteTable(
 		prompt: text('prompt').notNull(),
 		scheduleDescription: text('schedule_description'),
 		timezone: text('timezone'),
+		adminMode: integer('admin_mode', { mode: 'boolean' }).default(false).notNull(),
 		modelProvider: text('model_provider').$type<LlmProvider>(),
 		modelId: text('model_id'),
 		llmConfigId: text('llm_config_id'),
@@ -1349,6 +1350,7 @@ export const automationRun = sqliteTable(
 		completedAt: integer('completed_at', { mode: 'timestamp_ms' }),
 		errorMessage: text('error_message'),
 		llmConfigId: text('llm_config_id'),
+		adminMode: integer('admin_mode', { mode: 'boolean' }).default(false).notNull(),
 		readAt: integer('read_at', { mode: 'timestamp_ms' }),
 		integrationResults: text('integration_results', { mode: 'json' })
 			.$type<AutomationIntegrationResult[]>()

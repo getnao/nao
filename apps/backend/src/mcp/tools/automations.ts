@@ -41,6 +41,7 @@ const NEW_AUTOMATION: AutomationSettings = {
 	integrations: {},
 	webhookEnabled: false,
 	eventTriggers: {},
+	adminMode: false,
 };
 
 const AUTOMATION_ID = z.string().describe('Automation UUID, the `automation_id` that `list_automations` returns.');

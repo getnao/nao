@@ -59,7 +59,7 @@ export interface UIChat {
 	forkMetadata?: ForkMetadata;
 	automationRun?: Pick<
 		DBAutomationRun,
-		'id' | 'automationId' | 'status' | 'startedAt' | 'completedAt' | 'errorMessage'
+		'id' | 'automationId' | 'status' | 'startedAt' | 'completedAt' | 'errorMessage' | 'adminMode'
 	>;
 }
 

@@ -1,8 +1,8 @@
 import { useCallback, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { RefObject } from 'react';
-import type { AutomationFormHandle } from '@/components/automations-form';
 
+import type { AutomationFormHandle } from '@/components/automations-form';
 import type { EditorChatCopy, EditorChatSession } from '@/components/editor-chat-panel';
 import type { HandledDraftUpdates } from '@/hooks/use-automation-draft-updates';
 import { EditorChatPanel, toPromptSuggestions, useEditorChatSession } from '@/components/editor-chat-panel';
@@ -55,6 +55,7 @@ export function useAutomationChatPanelOpen() {
 export function AutomationChatPanel({
 	automationId,
 	formHandleRef,
+	adminMode,
 	isOpen,
 	onOpenChange,
 	onChatStarted,
@@ -62,6 +63,7 @@ export function AutomationChatPanel({
 	/** Absent while the automation is being created. */
 	automationId?: string;
 	formHandleRef: RefObject<AutomationFormHandle | null>;
+	adminMode: boolean;
 	isOpen: boolean;
 	onOpenChange: (isOpen: boolean) => void;
 	onChatStarted?: (chatId: string) => void;
@@ -87,6 +89,7 @@ export function AutomationChatPanel({
 			isOpen={isOpen}
 			onOpenChange={onOpenChange}
 			getRequestBody={getRequestBody}
+			adminMode={adminMode}
 			sessionEffects={(current: EditorChatSession) => (
 				<FormUpdater
 					isResumed={current.isResumed}

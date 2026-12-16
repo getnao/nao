@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 
 import type { AutomationFormHandle, AutomationFormValue } from '@/components/automations-form';
 import {
@@ -43,6 +43,7 @@ function NewAutomationEditor() {
 	const formHandleRef = useRef<AutomationFormHandle>(null);
 	const editorChatIdRef = useRef<string | undefined>(undefined);
 	const [isChatOpen, setIsChatOpen] = useAutomationChatPanelOpen();
+	const [adminMode, setAdminMode] = useState(false);
 
 	async function handleCreate(value: AutomationFormValue) {
 		const created = await createAutomation.mutateAsync({ ...value, editorChatId: editorChatIdRef.current });
@@ -55,6 +56,7 @@ function NewAutomationEditor() {
 			chatPanel={
 				<AutomationChatPanel
 					formHandleRef={formHandleRef}
+					adminMode={adminMode}
 					isOpen={isChatOpen}
 					onOpenChange={setIsChatOpen}
 					onChatStarted={(chatId) => {
@@ -72,6 +74,7 @@ function NewAutomationEditor() {
 				handleRef={formHandleRef}
 				submitLabel='Create automation'
 				isPending={createAutomation.isPending}
+				onAdminModeChange={setAdminMode}
 				onSubmit={handleCreate}
 			/>
 		</AutomationEditorLayout>

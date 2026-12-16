@@ -253,6 +253,7 @@ export const updateAutomation = async (
 			| 'prompt'
 			| 'scheduleDescription'
 			| 'timezone'
+			| 'adminMode'
 			| 'modelProvider'
 			| 'modelId'
 			| 'llmConfigId'
@@ -396,7 +397,7 @@ export const getAutomationRunByChatId = async (
 	chatId: string,
 ): Promise<Pick<
 	DBAutomationRun,
-	'id' | 'automationId' | 'status' | 'startedAt' | 'completedAt' | 'errorMessage'
+	'id' | 'automationId' | 'status' | 'startedAt' | 'completedAt' | 'errorMessage' | 'adminMode'
 > | null> => {
 	await failStaleAutomationRuns();
 	const [run] = await db
@@ -407,12 +408,23 @@ export const getAutomationRunByChatId = async (
 			startedAt: s.automationRun.startedAt,
 			completedAt: s.automationRun.completedAt,
 			errorMessage: s.automationRun.errorMessage,
+			adminMode: s.automationRun.adminMode,
 		})
 		.from(s.automationRun)
 		.where(eq(s.automationRun.chatId, chatId))
 		.limit(1)
 		.execute();
 	return run ?? null;
+};
+
+export const getAutomationRunAdminModeByChatId = async (chatId: string): Promise<boolean | null> => {
+	const [run] = await db
+		.select({ adminMode: s.automationRun.adminMode })
+		.from(s.automationRun)
+		.where(eq(s.automationRun.chatId, chatId))
+		.limit(1)
+		.execute();
+	return run?.adminMode ?? null;
 };
 
 /** Read-only, unlike `getAutomationRunByChatId`, so access checks never write. */

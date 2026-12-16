@@ -1,0 +1,1 @@
+ALTER TABLE `automation` ADD `admin_mode` integer DEFAULT false NOT NULL;
