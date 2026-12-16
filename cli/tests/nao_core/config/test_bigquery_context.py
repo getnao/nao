@@ -1102,3 +1102,24 @@ class TestExecuteSql:
         job_config = mock_conn.raw_sql.call_args.kwargs["query_job_config"]
         default_dataset = str(job_config.default_dataset) if job_config else None
         assert default_dataset == expected_default_dataset
+
+    def test_storage_read_failure_falls_back_on_a_fresh_iterator(self, caplog):
+        config = BigQueryConfig(name="test", project_id="my-project")
+        used_cursor = MagicMock()
+        used_cursor.to_dataframe.side_effect = [
+            PermissionError("bigquery.readsessions.create denied"),
+            ValueError("Iterator has already started"),
+        ]
+        fresh_cursor = MagicMock()
+        expected = pd.DataFrame({"id": [1]})
+        fresh_cursor.to_dataframe.return_value = expected
+        mock_conn = MagicMock()
+        mock_conn.raw_sql.side_effect = [used_cursor, fresh_cursor]
+
+        with patch("nao_core.config.databases.bigquery._HAS_BQSTORAGE", True), caplog.at_level("WARNING"):
+            result = config.execute_sql("SELECT 1", conn=mock_conn)
+
+        assert result is expected
+        assert mock_conn.raw_sql.call_count == 2
+        fresh_cursor.to_dataframe.assert_called_once_with(create_bqstorage_client=False)
+        assert "bigquery.readsessions.create denied" in caplog.text

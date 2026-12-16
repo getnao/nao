@@ -566,13 +566,15 @@ class BigQueryConfig(DatabaseConfig):
         try:
             if self.max_query_size and self.max_query_size > 0:
                 self._check_max_query_size(sql, conn)
-            cursor = conn.raw_sql(sql, query_job_config=self._default_dataset_job_config())  # type: ignore[union-attr]
+            job_config = self._default_dataset_job_config()
             if _HAS_BQSTORAGE:
+                rows = conn.raw_sql(sql, query_job_config=job_config)  # type: ignore[union-attr]
                 try:
-                    return cursor.to_dataframe(create_bqstorage_client=True)
+                    return rows.to_dataframe(create_bqstorage_client=True)
                 except Exception as error:
-                    logger.debug("BigQuery Storage Read API unavailable, falling back to REST pagination: %s", error)
-            return cursor.to_dataframe(create_bqstorage_client=False)
+                    logger.warning("BigQuery Storage Read API unavailable, falling back to REST pagination: %s", error)
+            rows = conn.raw_sql(sql, query_job_config=job_config)  # type: ignore[union-attr]
+            return rows.to_dataframe(create_bqstorage_client=False)
         finally:
             if owns_connection:
                 conn.disconnect()
