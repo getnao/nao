@@ -36,7 +36,7 @@ export async function buildStoryDownloadFile(
 	theme: StoryThemePair | null | undefined,
 	storyId: string | null,
 ): Promise<{ buffer: Buffer; filename: string; mimeType: string }> {
-	const images = storyId && format !== 'markdown' ? await readClassicStoryImagesForExport(storyId, code) : {};
+	const images = storyId ? await readClassicStoryImagesForExport(storyId, code) : {};
 	const story = { title, code, images };
 	const buffer = await generateStoryBuffer(format, story, queryData, dateFormat, theme);
 	return {
