@@ -70,8 +70,8 @@ describe('TestDataDiffView', () => {
 		const cell = screen.getByText('0.36').closest('td');
 		expect(cell?.textContent).toBe('0.36main 0.0036');
 		expect(cell?.firstElementChild?.getAttribute('title')).toContain('rounded to 2 decimals');
-		expect(screen.getByText(/^Numbers compared/).textContent).toBe(
-			'Numbers compared rounded to 2 decimals (at least 2 significant digits), with rtol 0.001 and atol 0. Set in test.comparison',
+		expect(screen.getByText(/^Floats rounded/).textContent).toBe(
+			'Floats rounded to 2 decimals (at least 2 significant digits), then numbers compared with rtol 0.001 and atol 0. Set in test.comparison',
 		);
 		expect(screen.getByRole('link', { name: 'Set in test.comparison' }).getAttribute('href')).toContain(
 			'#comparison-tolerances',
@@ -81,7 +81,7 @@ describe('TestDataDiffView', () => {
 	it('leaves the comparison settings out when no number differs', () => {
 		render(<TestDataDiffView diff={{ ...DIFF, extraColumns: [], rows: [DIFF.rows[1]] }} sides={SIDES} />);
 
-		expect(screen.queryByText(/^Numbers compared/)).toBeNull();
+		expect(screen.queryByText(/^Floats rounded/)).toBeNull();
 	});
 
 	it('numbers every row, like a spreadsheet', () => {
