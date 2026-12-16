@@ -168,24 +168,32 @@ export function isStoryImageTemplateBlocked(template: string, readableSources: s
 	);
 }
 
-/** Reads the images batch by batch, keeps what loaded and stops once the export budget is spent. */
+/**
+ * Reads the images batch by batch and keeps what loaded. An image that does not fit the export budget is left out
+ * while the smaller ones of its batch still go in, and no further batch is read.
+ */
 export async function readEmbeddableStoryImages(
 	sources: string[],
 	readBatch: (batch: string[]) => Promise<Record<string, StoryImageResult>>,
 ): Promise<Record<string, string>> {
 	const images: Record<string, string> = {};
-	let totalBytes = 0;
+	let remainingBytes = MAX_STORY_EXPORT_IMAGE_BYTES;
 	for (const batch of chunkStoryImageSources(sources)) {
 		const results = await readBatch(batch).catch(() => ({}));
+		let isBudgetSpent = false;
 		for (const [src, result] of Object.entries(results)) {
 			if (!('dataUri' in result)) {
 				continue;
 			}
-			totalBytes += result.dataUri.length;
-			if (totalBytes > MAX_STORY_EXPORT_IMAGE_BYTES) {
-				return images;
+			if (result.dataUri.length > remainingBytes) {
+				isBudgetSpent = true;
+				continue;
 			}
+			remainingBytes -= result.dataUri.length;
 			images[src] = result.dataUri;
+		}
+		if (isBudgetSpent) {
+			return images;
 		}
 	}
 	return images;
