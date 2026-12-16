@@ -50,6 +50,7 @@ import {
 	appendClassicStoryImage,
 	appendCustomStoryBlock,
 	appendCustomStoryImage,
+	assertChatImageCanJoinStory,
 	editCustomStoryBlock,
 	previewCustomStoryFiles,
 	restoreCustomStoryVersion,
@@ -886,9 +887,8 @@ export const storyRoutes = {
 				throw new TRPCError({ code: 'FORBIDDEN', message: 'You can only add images to stories you can edit.' });
 			}
 			const { story } = editable;
-			const storyChatId = await ensureStoryChat(story, scope);
-			await assertNoOneElseEditing(storyChatId, story.slug, ctx.user.id);
-			if (agentService.get(storyChatId)) {
+			await assertNoOneElseEditingStory(story.id, ctx.user.id);
+			if (story.chatId && agentService.get(story.chatId)) {
 				throw new TRPCError({
 					code: 'CONFLICT',
 					message: 'The agent is working on this story. Add to the story once it is done.',
@@ -896,6 +896,8 @@ export const storyRoutes = {
 			}
 			const appendImage = story.format === 'custom' ? appendCustomStoryImage : appendClassicStoryImage;
 			try {
+				await assertChatImageCanJoinStory(story, { sourceChatId: input.chatId, imageId: input.imageId });
+				const storyChatId = await ensureStoryChat(story, scope);
 				const { version } = await appendImage({
 					chatId: storyChatId,
 					storySlug: story.slug,
@@ -1561,10 +1563,14 @@ function manualHolder(userId: string, sessionId: string | null = null): StoryEdi
 async function assertNoOneElseEditing(chatId: string, storySlug: string, userId: string): Promise<void> {
 	const story = await storyQueries.getStoryByChatAndSlug(chatId, storySlug);
 	if (story) {
-		await withStoryLockErrors(async () => {
-			await assertStoryEditable(story.id, manualHolder(userId));
-		});
+		await assertNoOneElseEditingStory(story.id, userId);
 	}
+}
+
+async function assertNoOneElseEditingStory(storyId: string, userId: string): Promise<void> {
+	await withStoryLockErrors(async () => {
+		await assertStoryEditable(storyId, manualHolder(userId));
+	});
 }
 
 async function withStoryLockErrors<T>(run: () => Promise<T>): Promise<T> {
