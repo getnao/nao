@@ -568,10 +568,12 @@ class BigQueryConfig(DatabaseConfig):
                 self._check_max_query_size(sql, conn)
             job_config = self._default_dataset_job_config()
             if _HAS_BQSTORAGE:
+                from google.api_core.exceptions import Forbidden
+
                 rows = conn.raw_sql(sql, query_job_config=job_config)  # type: ignore[union-attr]
                 try:
                     return rows.to_dataframe(create_bqstorage_client=True)
-                except Exception as error:
+                except Forbidden as error:
                     logger.warning("BigQuery Storage Read API unavailable, falling back to REST pagination: %s", error)
             rows = conn.raw_sql(sql, query_job_config=job_config)  # type: ignore[union-attr]
             return rows.to_dataframe(create_bqstorage_client=False)

@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
+from google.api_core.exceptions import PermissionDenied
 
 from nao_core.config.databases.bigquery import (
     BigQueryConfig,
@@ -1107,7 +1108,7 @@ class TestExecuteSql:
         config = BigQueryConfig(name="test", project_id="my-project")
         used_cursor = MagicMock()
         used_cursor.to_dataframe.side_effect = [
-            PermissionError("bigquery.readsessions.create denied"),
+            PermissionDenied("BigQuery Storage API has not been used in project my-project or it is disabled"),
             ValueError("Iterator has already started"),
         ]
         fresh_cursor = MagicMock()
@@ -1122,4 +1123,17 @@ class TestExecuteSql:
         assert result is expected
         assert mock_conn.raw_sql.call_count == 2
         fresh_cursor.to_dataframe.assert_called_once_with(create_bqstorage_client=False)
-        assert "bigquery.readsessions.create denied" in caplog.text
+        assert "BigQuery Storage API has not been used" in caplog.text
+
+    def test_non_storage_error_is_raised_without_rerunning_the_query(self):
+        config = BigQueryConfig(name="test", project_id="my-project")
+        mock_conn = MagicMock()
+        mock_conn.raw_sql.return_value.to_dataframe.side_effect = ValueError("cannot convert column")
+
+        with (
+            patch("nao_core.config.databases.bigquery._HAS_BQSTORAGE", True),
+            pytest.raises(ValueError, match="cannot convert column"),
+        ):
+            config.execute_sql("SELECT 1", conn=mock_conn)
+
+        mock_conn.raw_sql.assert_called_once()
