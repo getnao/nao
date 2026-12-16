@@ -467,6 +467,16 @@ def _get_bq_clustering_only_columns(conn: BaseBackend, project_id: str, schema: 
     return [row[0] for row in conn.raw_sql(query)]  # type: ignore[union-attr]
 
 
+def _reread_query_results(conn: BaseBackend, rows: Any) -> Any:
+    """Fetch the finished job's results again without rerunning the query.
+
+    A failed Storage Read attempt leaves the original iterator started. Storage Read is only
+    attempted on multi-page results, which always come from a job with an ID.
+    """
+    job = conn.client.get_job(rows.job_id, project=rows.project, location=rows.location)  # type: ignore[attr-defined]
+    return job.result()
+
+
 class BigQueryConfig(DatabaseConfig):
     """BigQuery-specific configuration."""
 
@@ -566,16 +576,15 @@ class BigQueryConfig(DatabaseConfig):
         try:
             if self.max_query_size and self.max_query_size > 0:
                 self._check_max_query_size(sql, conn)
-            job_config = self._default_dataset_job_config()
+            rows = conn.raw_sql(sql, query_job_config=self._default_dataset_job_config())  # type: ignore[union-attr]
             if _HAS_BQSTORAGE:
                 from google.api_core.exceptions import Forbidden
 
-                rows = conn.raw_sql(sql, query_job_config=job_config)  # type: ignore[union-attr]
                 try:
                     return rows.to_dataframe(create_bqstorage_client=True)
                 except Forbidden as error:
                     logger.warning("BigQuery Storage Read API unavailable, falling back to REST pagination: %s", error)
-            rows = conn.raw_sql(sql, query_job_config=job_config)  # type: ignore[union-attr]
+                    rows = _reread_query_results(conn, rows)
             return rows.to_dataframe(create_bqstorage_client=False)
         finally:
             if owns_connection:

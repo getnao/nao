@@ -1104,28 +1104,30 @@ class TestExecuteSql:
         default_dataset = str(job_config.default_dataset) if job_config else None
         assert default_dataset == expected_default_dataset
 
-    def test_storage_read_failure_falls_back_on_a_fresh_iterator(self, caplog):
+    def test_storage_read_refusal_rereads_the_job_results_without_rerunning_the_query(self, caplog):
         config = BigQueryConfig(name="test", project_id="my-project")
-        used_cursor = MagicMock()
-        used_cursor.to_dataframe.side_effect = [
+        started_rows = MagicMock(job_id="job-1", project="my-project", location="EU")
+        started_rows.to_dataframe.side_effect = [
             PermissionDenied("BigQuery Storage API has not been used in project my-project or it is disabled"),
             ValueError("Iterator has already started"),
         ]
-        fresh_cursor = MagicMock()
+        fresh_rows = MagicMock()
         expected = pd.DataFrame({"id": [1]})
-        fresh_cursor.to_dataframe.return_value = expected
+        fresh_rows.to_dataframe.return_value = expected
         mock_conn = MagicMock()
-        mock_conn.raw_sql.side_effect = [used_cursor, fresh_cursor]
+        mock_conn.raw_sql.return_value = started_rows
+        mock_conn.client.get_job.return_value.result.return_value = fresh_rows
 
         with patch("nao_core.config.databases.bigquery._HAS_BQSTORAGE", True), caplog.at_level("WARNING"):
-            result = config.execute_sql("SELECT 1", conn=mock_conn)
+            result = config.execute_sql("INSERT INTO t VALUES (1); SELECT * FROM t", conn=mock_conn)
 
         assert result is expected
-        assert mock_conn.raw_sql.call_count == 2
-        fresh_cursor.to_dataframe.assert_called_once_with(create_bqstorage_client=False)
+        mock_conn.raw_sql.assert_called_once()
+        mock_conn.client.get_job.assert_called_once_with("job-1", project="my-project", location="EU")
+        fresh_rows.to_dataframe.assert_called_once_with(create_bqstorage_client=False)
         assert "BigQuery Storage API has not been used" in caplog.text
 
-    def test_non_storage_error_is_raised_without_rerunning_the_query(self):
+    def test_non_storage_error_is_raised_without_reading_the_results_again(self):
         config = BigQueryConfig(name="test", project_id="my-project")
         mock_conn = MagicMock()
         mock_conn.raw_sql.return_value.to_dataframe.side_effect = ValueError("cannot convert column")
@@ -1137,3 +1139,4 @@ class TestExecuteSql:
             config.execute_sql("SELECT 1", conn=mock_conn)
 
         mock_conn.raw_sql.assert_called_once()
+        mock_conn.client.get_job.assert_not_called()
