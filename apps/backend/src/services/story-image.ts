@@ -23,7 +23,8 @@ import {
 import * as imageQueries from '../queries/image.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyImageQueries from '../queries/story-image.queries';
-import { buildImageDataUrl } from '../utils/image';
+import { buildImageDataUrl, parseImageDataUrl } from '../utils/image';
+import { loadImage } from '../utils/sharp';
 import { chunk } from '../utils/utils';
 import { getReadableSources, READABLE_SOURCES_SETTINGS, readSource, type SourceFile } from './source-reader';
 
@@ -32,6 +33,10 @@ const MAX_STORY_IMAGE_CHARS_PER_REQUEST = 20 * 1024 * 1024;
 const REQUEST_BUDGET_MESSAGE = 'Too many large images were asked for at once.';
 const NOT_READABLE_MESSAGE = `nao cannot read this image source. Ask an admin to add it in ${READABLE_SOURCES_SETTINGS}.`;
 const NOT_IN_STORY_MESSAGE = 'This attached image is not part of this story.';
+const LARGE_IMAGE_BYTES = 512 * 1024;
+const MAX_IMAGE_SIDE = 2000;
+const JPEG_QUALITY = 85;
+const SHRINKABLE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/avif']);
 
 /** nao reads each image with its own credentials and hands it back as a `data:` URL, as the frame reaches no host. */
 export async function readStoryImages(
@@ -170,9 +175,37 @@ async function readStoryImageBatch(
 	return results;
 }
 
-function readStoryImage(storyId: string, src: string, readableSources: string[]): Promise<StoryImageResult> {
+async function readStoryImage(storyId: string, src: string, readableSources: string[]): Promise<StoryImageResult> {
 	const attachmentId = storyAttachmentId(src);
-	return attachmentId ? readStoryAttachment(storyId, attachmentId) : readSourceImage(src, readableSources);
+	const result = attachmentId
+		? await readStoryAttachment(storyId, attachmentId)
+		: await readSourceImage(src, readableSources);
+	return 'dataUri' in result ? { dataUri: await shrinkLargeImage(result.dataUri) } : result;
+}
+
+/**
+ * Photos are often far larger than a story shows them, so large ones are resized and re-encoded: a story full of
+ * them still fits a download or an email. Animations and vector images are kept as they are.
+ */
+async function shrinkLargeImage(dataUri: string): Promise<string> {
+	const image = parseImageDataUrl(dataUri);
+	if (!image || image.data.length <= LARGE_IMAGE_BYTES || !SHRINKABLE_MEDIA_TYPES.has(image.mediaType)) {
+		return dataUri;
+	}
+	try {
+		const source = await loadImage(image.data);
+		const { isOpaque } = await source.clone().stats();
+		const resized = source
+			.rotate()
+			.resize({ width: MAX_IMAGE_SIDE, height: MAX_IMAGE_SIDE, fit: 'inside', withoutEnlargement: true });
+		const mediaType = isOpaque ? 'image/jpeg' : 'image/png';
+		const shrunk = await (
+			isOpaque ? resized.jpeg({ quality: JPEG_QUALITY, mozjpeg: true }) : resized.png()
+		).toBuffer();
+		return shrunk.length < image.data.length ? buildImageDataUrl(mediaType, shrunk.toString('base64')) : dataUri;
+	} catch {
+		return dataUri;
+	}
 }
 
 async function readStoryAttachment(storyId: string, imageId: string): Promise<StoryImageResult> {
