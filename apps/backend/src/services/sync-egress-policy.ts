@@ -350,6 +350,13 @@ function addIntegrationHosts(hosts: Set<string>, config: ConfigRecord, envVars: 
 	if (isRecord(config.confluence)) {
 		addConfiguredHost(hosts, config.confluence.base_url, envVars, 'confluence.base_url');
 	}
+	if (config.powerbi !== undefined && !isRecord(config.powerbi)) {
+		throw new Error('Cannot determine sync network access because powerbi is not an object.');
+	}
+	if (isRecord(config.powerbi)) {
+		hosts.add('login.microsoftonline.com');
+		hosts.add('api.fabric.microsoft.com');
+	}
 }
 
 function addLlmHosts(hosts: Set<string>, llmValue: unknown, envVars: Record<string, string>): void {
