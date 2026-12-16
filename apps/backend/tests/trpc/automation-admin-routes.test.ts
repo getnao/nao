@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	assertOrganizationCloudBillingAccess: vi.fn(),
+	automationHasAdminModeHistory: vi.fn(),
 	cancelAutomationRun: vi.fn(),
 	failStaleAutomationRuns: vi.fn(),
 	deleteProjectAutomation: vi.fn(),
@@ -23,11 +24,15 @@ const mocks = vi.hoisted(() => ({
 	transferProjectAutomationsOfUser: vi.fn(),
 	updateAutomation: vi.fn(),
 	upsertRecurringJob: vi.fn(),
+	userHasAdminModeAutomationHistory: vi.fn(),
 	roles: {} as Record<string, 'admin' | 'user' | 'viewer' | null>,
 }));
 
 vi.mock('../../src/env', () => ({ env: { BETA_AUTOMATIONS_ENABLED: true } }));
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
+vi.mock('../../src/agents/profiles/admin', () => ({
+	canUseAdminAgent: (role: string | null) => role === 'admin' || role === 'context_admin',
+}));
 vi.mock('../../src/db/db', () => ({ db: {} }));
 vi.mock('../../src/services/seat-notification.service', () => ({ notifyScheduledWorkPaused: vi.fn() }));
 vi.mock('../../src/handlers/automation.handler', () => ({
@@ -36,6 +41,7 @@ vi.mock('../../src/handlers/automation.handler', () => ({
 }));
 vi.mock('../../src/queries/automation.queries', () => ({
 	automationJobUniqueKey: (id: string) => `automation:${id}`,
+	automationHasAdminModeHistory: mocks.automationHasAdminModeHistory,
 	cancelAutomationRun: mocks.cancelAutomationRun,
 	failStaleAutomationRuns: mocks.failStaleAutomationRuns,
 	deleteProjectAutomation: mocks.deleteProjectAutomation,
@@ -50,6 +56,7 @@ vi.mock('../../src/queries/automation.queries', () => ({
 	transferAutomationOwnership: mocks.transferAutomationOwnership,
 	transferProjectAutomationsOfUser: mocks.transferProjectAutomationsOfUser,
 	updateAutomation: mocks.updateAutomation,
+	userHasAdminModeAutomationHistory: mocks.userHasAdminModeAutomationHistory,
 }));
 vi.mock('../../src/queries/chat.queries', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/queries/chat.queries')>()),
@@ -104,7 +111,9 @@ const unscheduledAutomation = {
 describe('automation admin routes', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mocks.roles = { 'admin-id': 'admin', 'owner-id': 'user', 'viewer-id': 'viewer' };
+		mocks.roles = { 'admin-id': 'admin', 'owner-id': 'user', 'regular-id': 'user', 'viewer-id': 'viewer' };
+		mocks.automationHasAdminModeHistory.mockResolvedValue(false);
+		mocks.userHasAdminModeAutomationHistory.mockResolvedValue(false);
 		mocks.listUsersWithProjectAccess.mockResolvedValue([{ id: 'admin-id' }, { id: 'owner-id' }]);
 		mocks.hasTableAccessOf.mockResolvedValue(true);
 		mocks.upsertRecurringJob.mockResolvedValue({ id: 'job-id' });
@@ -267,6 +276,53 @@ describe('automation admin routes', () => {
 		).resolves.toEqual({ success: true });
 
 		expect(mocks.transferAutomationOwnership).toHaveBeenCalledWith('scheduled-id', 'admin-id');
+	});
+
+	it('refuses to transfer an automation with admin-mode history to a regular user', async () => {
+		mocks.getProjectAutomation.mockResolvedValue(scheduledAutomation);
+		mocks.automationHasAdminModeHistory.mockResolvedValue(true);
+
+		await expect(
+			createCaller('admin-id').automation.transferOwnership({ id: 'scheduled-id', newOwnerId: 'regular-id' }),
+		).rejects.toMatchObject({
+			code: 'BAD_REQUEST',
+			message: 'Admin-mode automations must be owned by an admin or context admin.',
+		});
+
+		expect(mocks.transferAutomationOwnership).not.toHaveBeenCalled();
+	});
+
+	it("refuses to transfer a user's automations with admin-mode history to a regular user", async () => {
+		mocks.userHasAdminModeAutomationHistory.mockResolvedValue(true);
+
+		await expect(
+			createCaller('admin-id').automation.transferAllFromUser({
+				fromUserId: 'owner-id',
+				recipientId: 'regular-id',
+			}),
+		).rejects.toMatchObject({
+			code: 'BAD_REQUEST',
+			message: 'Admin-mode automations must be owned by an admin or context admin.',
+		});
+
+		expect(mocks.transferProjectAutomationsOfUser).not.toHaveBeenCalled();
+	});
+
+	it('allows admin-mode automation history to be transferred to an admin', async () => {
+		mocks.getProjectAutomation.mockResolvedValue(scheduledAutomation);
+		mocks.automationHasAdminModeHistory.mockResolvedValue(true);
+		mocks.userHasAdminModeAutomationHistory.mockResolvedValue(true);
+		mocks.transferProjectAutomationsOfUser.mockResolvedValue(2);
+
+		await expect(
+			createCaller('admin-id').automation.transferOwnership({ id: 'scheduled-id', newOwnerId: 'admin-id' }),
+		).resolves.toEqual({ success: true });
+		await expect(
+			createCaller('admin-id').automation.transferAllFromUser({
+				fromUserId: 'owner-id',
+				recipientId: 'admin-id',
+			}),
+		).resolves.toEqual({ transferredCount: 2 });
 	});
 
 	it('refuses to transfer ownership to viewers or users outside the project', async () => {

@@ -5,10 +5,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import {
+	automationHasAdminModeHistory,
 	getAutomationById,
 	listProjectAutomations,
 	markAutomationRunRead,
 	transferProjectAutomationsOfUser,
+	userHasAdminModeAutomationHistory,
 } from '../../src/queries/automation.queries';
 
 vi.mock('../../src/db/db', async () => {
@@ -21,6 +23,48 @@ const OTHER_PROJECT_ID = 'automation-transfer-other-project';
 const LEAVER_ID = 'automation-transfer-leaver';
 const RECIPIENT_ID = 'automation-transfer-recipient';
 const COLLEAGUE_ID = 'automation-transfer-colleague';
+
+describe('admin-mode automation history', () => {
+	const projectId = 'automation-admin-history-project';
+	const ownerId = 'automation-admin-history-owner';
+	const regularOwnerId = 'automation-regular-history-owner';
+
+	beforeAll(async () => {
+		await db.insert(s.user).values([
+			{ id: ownerId, name: 'Admin history owner', email: 'admin-history@example.com' },
+			{ id: regularOwnerId, name: 'Regular history owner', email: 'regular-history@example.com' },
+		]);
+		await db
+			.insert(s.project)
+			.values({ id: projectId, name: 'Project', type: 'local', path: '/tmp/automation-admin-history' });
+		await db.insert(s.automation).values([
+			{ id: 'currently-admin', projectId, userId: ownerId, title: 'Current', prompt: 'Run', adminMode: true },
+			{ id: 'historically-admin', projectId, userId: ownerId, title: 'Historical', prompt: 'Run' },
+			{ id: 'always-regular', projectId, userId: regularOwnerId, title: 'Regular', prompt: 'Run' },
+		]);
+		await db
+			.insert(s.automationRun)
+			.values({ id: 'historically-admin-run', automationId: 'historically-admin', adminMode: true });
+	});
+
+	afterAll(async () => {
+		await db.delete(s.project).execute();
+		await db.delete(s.user).execute();
+	});
+
+	it.each([
+		{ automationId: 'currently-admin', expected: true },
+		{ automationId: 'historically-admin', expected: true },
+		{ automationId: 'always-regular', expected: false },
+	])('reports admin-mode history for $automationId', async ({ automationId, expected }) => {
+		await expect(automationHasAdminModeHistory(automationId)).resolves.toBe(expected);
+	});
+
+	it('reports whether any automation owned by a user has admin-mode history', async () => {
+		await expect(userHasAdminModeAutomationHistory(projectId, ownerId)).resolves.toBe(true);
+		await expect(userHasAdminModeAutomationHistory(projectId, regularOwnerId)).resolves.toBe(false);
+	});
+});
 
 describe('transferProjectAutomationsOfUser', () => {
 	beforeAll(async () => {

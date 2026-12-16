@@ -10,6 +10,7 @@ import {
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
+import { canUseAdminAgent } from '../agents/profiles/admin';
 import { startAutomationRun } from '../handlers/automation.handler';
 import type {
 	AutomationWithAccess,
@@ -352,7 +353,8 @@ export const automationRoutes = {
 			if (automation.userId === input.newOwnerId) {
 				return { success: true as const };
 			}
-			await assertCanOwnAutomation(ctx.project.id, input.newOwnerId, automation.userId);
+			const requiresAdminAccess = await automationQueries.automationHasAdminModeHistory(automation.id);
+			await assertCanOwnAutomation(ctx.project.id, input.newOwnerId, automation.userId, requiresAdminAccess);
 			await automationQueries.transferAutomationOwnership(automation.id, input.newOwnerId);
 			return { success: true as const };
 		}),
@@ -368,7 +370,11 @@ export const automationRoutes = {
 			if (input.fromUserId === input.recipientId) {
 				return { transferredCount: 0 };
 			}
-			await assertCanOwnAutomation(ctx.project.id, input.recipientId, input.fromUserId);
+			const requiresAdminAccess = await automationQueries.userHasAdminModeAutomationHistory(
+				ctx.project.id,
+				input.fromUserId,
+			);
+			await assertCanOwnAutomation(ctx.project.id, input.recipientId, input.fromUserId, requiresAdminAccess);
 			const transferredCount = await automationQueries.transferProjectAutomationsOfUser(
 				ctx.project.id,
 				input.fromUserId,
@@ -447,13 +453,24 @@ async function getProjectAutomationOrThrow(projectId: string, id: string): Promi
 	return automation;
 }
 
-async function assertCanOwnAutomation(projectId: string, userId: string, previousOwnerId: string): Promise<void> {
+async function assertCanOwnAutomation(
+	projectId: string,
+	userId: string,
+	previousOwnerId: string,
+	requiresAdminAccess: boolean,
+): Promise<void> {
 	const role = await projectQueries.getUserRoleInProject(projectId, userId);
 	if (!role) {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: 'The new owner must have access to this project.' });
 	}
 	if (role === 'viewer') {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: 'Viewers cannot own automations.' });
+	}
+	if (requiresAdminAccess && !canUseAdminAgent(role)) {
+		throw new TRPCError({
+			code: 'BAD_REQUEST',
+			message: 'Admin-mode automations must be owned by an admin or context admin.',
+		});
 	}
 	if (!(await hasTableAccessOf(projectId, previousOwnerId, userId))) {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: MISSING_TABLE_ACCESS_MESSAGE });
