@@ -24,6 +24,6 @@ describe('parseFrontMatter', () => {
 	});
 
 	it('rejects a header that is not valid YAML', () => {
-		expect(() => parseFrontMatter('---\nname: broken\ndescription: NOTE: unquoted colon\n---\n')).toThrow();
+		expect(() => parseFrontMatter('---\nname: broken\ndescription: NOTE: unquoted colon\n---\n')).toThrow('line 3');
 	});
 });
