@@ -239,7 +239,7 @@ describe('generateStoryHtml markdown images', () => {
 	const PNG_DATA_URI = 'data:image/png;base64,iVBORw0KGgo=';
 	const IMAGE_STORY = {
 		title: 'Story',
-		code: '![Revenue](gs://bucket/revenue.png)\n\n![Hidden](gs://bucket/hidden.png)\n\n![Logo](https://example.com/logo.png)',
+		code: '![Revenue](gs://bucket/revenue.png)\n\n![Hidden](gs://bucket/hidden.png)\n\n![Logo](https://example.com/logo.png)\n\n![Revenue again](gs://bucket/revenue.png)',
 		images: { 'gs://bucket/revenue.png': PNG_DATA_URI },
 	};
 
@@ -251,10 +251,10 @@ describe('generateStoryHtml markdown images', () => {
 		expect(html).not.toContain('example.com/logo.png');
 	});
 
-	it('attaches the images nao read to an emailed story', async () => {
+	it('attaches each image nao read once to an emailed story, however often it shows', async () => {
 		const { html, images } = await generateStoryEmailHtml(IMAGE_STORY, null);
 
-		expect(html).toContain('src="cid:story-img-0"');
+		expect(html.match(/src="cid:story-img-0"/g)).toHaveLength(2);
 		expect(images).toEqual([expect.objectContaining({ cid: 'story-img-0', contentType: 'image/png' })]);
 		expect(html).not.toContain('gs://bucket');
 	});

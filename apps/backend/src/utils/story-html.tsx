@@ -87,6 +87,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { generateChartImage, renderChartToSvg } from '../components/generate-chart';
 import type { EmailAttachment } from '../types/email';
 import { svgToPng } from './generate-chart';
+import { parseImageDataUrl } from './image';
 import { getCachedBoundary, setCachedBoundary } from './map-boundary-cache';
 import { loadBoundarySet } from './map-boundary-resolve';
 import { parseAndValidateGeoJson, safeFetch } from './safe-fetch';
@@ -114,8 +115,6 @@ import {
 } from './story-export-palette';
 
 const WORLD_BACKDROP_KEY = 'world_countries';
-const DATA_URI_PATTERN = /^data:([^;,]+);base64,(.*)$/s;
-
 const MAX_TABLE_ROWS = 10;
 
 const DOC_MAX_WIDTH = 900;
@@ -157,6 +156,7 @@ const StaticMapsContext = createContext<boolean>(false);
 
 interface EmailImageSink {
 	images: EmailAttachment[];
+	cidsBySource: Map<string, string>;
 	add(image: Buffer, contentType?: string): string;
 }
 
@@ -164,6 +164,7 @@ function createEmailImageSink(): EmailImageSink {
 	const images: EmailAttachment[] = [];
 	return {
 		images,
+		cidsBySource: new Map(),
 		add(image: Buffer, contentType = 'image/png'): string {
 			const cid = `story-img-${images.length}`;
 			const extension = contentType.replace(/^image\/|\+xml$/g, '');
@@ -564,7 +565,10 @@ function safeMarkdownRenderer(resolveImageSource: (src: string) => string | null
 	return renderer;
 }
 
-/** The images nao reads for the viewer are embedded as it read them, and left out when it could not, never shown broken. */
+/**
+ * The images nao reads for the viewer are embedded as it read them, and left out when it could not, never shown broken.
+ * An email attaches each image once, however often the story shows it.
+ */
 function exportImageSource(
 	src: string,
 	images: Record<string, string>,
@@ -574,11 +578,20 @@ function exportImageSource(
 	if (!dataUri) {
 		return isHostReadStoryImage(src) ? null : src;
 	}
-	const embedded = DATA_URI_PATTERN.exec(dataUri);
-	if (!emailSink || !embedded) {
+	if (!emailSink) {
 		return dataUri;
 	}
-	return `cid:${emailSink.add(Buffer.from(embedded[2], 'base64'), embedded[1])}`;
+	const attachedCid = emailSink.cidsBySource.get(src);
+	if (attachedCid) {
+		return `cid:${attachedCid}`;
+	}
+	const image = parseImageDataUrl(dataUri);
+	if (!image) {
+		return dataUri;
+	}
+	const cid = emailSink.add(image.data, image.mediaType);
+	emailSink.cidsBySource.set(src, cid);
+	return `cid:${cid}`;
 }
 
 function markdownEmailStyles(palette: StoryExportPalette): Record<string, string> {
