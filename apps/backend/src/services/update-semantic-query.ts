@@ -14,6 +14,7 @@ import {
 	describeSemanticLayer,
 	SemanticQueryCompileError,
 } from './semantic-layer.service';
+import { assertCanEditAdminModeQuery } from './update-sql';
 
 type StoredSemanticQueryOptions = {
 	queryId: string;
@@ -82,6 +83,7 @@ async function resolveStoredSemanticQuery(opts: StoredSemanticQueryOptions) {
 	if (existing.toolName !== EXECUTE_SEMANTIC_QUERY_TOOL_NAME) {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: `Query ${opts.queryId} is not a semantic query.` });
 	}
+	await assertCanEditAdminModeQuery(existing, opts.userId);
 
 	const context = await buildToolContext({
 		projectId: existing.projectId,

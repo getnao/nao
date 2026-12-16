@@ -104,6 +104,7 @@ export type MessageSource = (typeof MESSAGE_SOURCES)[number];
 export type UIMessage = UIGenericMessage<unknown, MessageCustomDataParts, UITools> & {
 	feedback?: MessageFeedback;
 	source?: MessageSource;
+	adminMode?: boolean;
 	isForked?: boolean;
 	citations?: CitationData[];
 	stopReason?: StopReason;

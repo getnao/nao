@@ -404,6 +404,7 @@ const aggregateChatMessagParts = (result: MessageRow[]): UIMessage[] => {
 					parts: [uiPart],
 					feedback: row.message_feedback ?? undefined,
 					source: row.chat_message.source ?? undefined,
+					adminMode: row.chat_message.adminMode,
 					isForked: row.chat_message.isForked ?? undefined,
 					citations: row.chat_message.citations ?? undefined,
 					stopReason: row.chat_message.stopReason ?? undefined,
@@ -750,6 +751,7 @@ export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UI
 			id: crypto.randomUUID(),
 			chatId: savedChat.id,
 			role: message.role,
+			adminMode: message.adminMode,
 			isForked: true,
 			citations: message.citations ?? null,
 			createdAt: new Date(baseTime + 2 * i),
@@ -807,7 +809,6 @@ type UpsertedMessage = Omit<UIMessage, 'id'> & {
 	llmProvider?: LlmProvider;
 	llmModelId?: string;
 	llmConfigId?: string;
-	adminMode?: boolean;
 	versionGroupId?: string;
 };
 

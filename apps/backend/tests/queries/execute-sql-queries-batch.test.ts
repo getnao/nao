@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
+import { createForkedChat, getChatMessages } from '../../src/queries/chat.queries';
 import {
 	getExecuteSqlPartByQueryIdInChat,
 	getLatestExecuteSqlByQueryId,
@@ -74,6 +75,26 @@ describe('getLatestSqlQueriesByChats', () => {
 		await expect(getExecuteSqlPartByQueryIdInChat(chatId, queryId)).resolves.toMatchObject({ adminMode: true });
 		await expect(getLatestSqlQueriesByIds(chatId, new Set([queryId]))).resolves.toMatchObject({
 			[queryId]: { adminMode: true },
+		});
+	});
+
+	it('preserves the stored admin mode when forking query history', async () => {
+		const messages = await getChatMessages('batch-chat-a');
+		const fork = await createForkedChat(
+			{
+				id: 'batch-chat-admin-fork',
+				userId: 'batch-user',
+				projectId: 'batch-project',
+				title: 'Admin query fork',
+			},
+			messages,
+		);
+
+		expect(messages[0]?.adminMode).toBe(true);
+		await expect(
+			getLatestSqlQueriesByIds(fork.id, new Set(['query_admin_automation_editor'])),
+		).resolves.toMatchObject({
+			query_admin_automation_editor: { adminMode: true },
 		});
 	});
 });

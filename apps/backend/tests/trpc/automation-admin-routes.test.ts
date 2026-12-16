@@ -159,6 +159,7 @@ describe('automation admin routes', () => {
 	it('allows context admin editors to resume and run admin-mode automations', async () => {
 		mocks.getAutomation.mockResolvedValue({
 			...scheduledAutomation,
+			userId: 'admin-id',
 			adminMode: true,
 			enabled: false,
 			eventTriggers: {},
