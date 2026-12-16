@@ -12,7 +12,15 @@ type ColumnKind = 'integer' | 'float' | 'other';
 
 interface NormalizedTable {
 	kinds: ColumnKind[];
+	/** Floats rounded, as the verdict compares them. */
 	rows: Cell[][];
+	/** The same rows before rounding, as the diff shows them. */
+	unroundedRows: Cell[][];
+}
+
+interface DiffSideRow {
+	compared: Cell[];
+	shown: Cell[];
 }
 
 interface TestDataComparisonInput {
@@ -96,7 +104,8 @@ export function compareTestData(
 
 /**
  * Pairs the expected and actual rows cell by cell, normalized and sorted like `compareTestData` does, so
- * what the diff shows is what the verdict compared. When the row counts differ, which fails the verdict
+ * the diff lines up what the verdict compared. Cells show their values before floats are rounded, and
+ * their status says how the rounded values compared. When the row counts differ, which fails the verdict
  * before any value is compared, identical rows are lined up instead so the missing and extra ones stand out.
  * Returns null when there is no answer data to show.
  */
@@ -119,19 +128,21 @@ export function buildTestDataDiff(
 	const displayOrder = columns.map((column) => sortedColumns.indexOf(column));
 	const { actualTable, expectedTable } = normalizeTables(actual, expected, sortedColumns, tolerances.decimals);
 	const toDisplayOrder = <T>(values: T[]) => displayOrder.map((index) => values[index]);
+	const actualRows = toDiffSideRows(actualTable);
+	const expectedRows = toDiffSideRows(expectedTable);
 	const pairs =
-		actualTable.rows.length === expectedTable.rows.length
-			? actualTable.rows.map((row, index) => ({ actualRow: row, expectedRow: expectedTable.rows[index] }))
-			: mergeSortedRows(actualTable.rows, expectedTable.rows);
+		actualRows.length === expectedRows.length
+			? actualRows.map((row, index) => ({ actualRow: row, expectedRow: expectedRows[index] }))
+			: mergeSortedRows(actualRows, expectedRows);
 	const rows = pairs.map(({ actualRow, expectedRow }) => {
 		return {
-			expected: expectedRow ? toDisplayOrder(expectedRow) : null,
-			actual: actualRow ? toDisplayOrder(actualRow) : null,
+			expected: expectedRow ? toDisplayOrder(expectedRow.shown) : null,
+			actual: actualRow ? toDisplayOrder(actualRow.shown) : null,
 			statuses:
 				actualRow && expectedRow
 					? toDisplayOrder(
 							sortedColumns.map((_, index) =>
-								cellStatus(actualRow[index], expectedRow[index], {
+								cellStatus(actualRow.compared[index], expectedRow.compared[index], {
 									isNumeric:
 										actualTable.kinds[index] !== 'other' && expectedTable.kinds[index] !== 'other',
 									tolerances,
@@ -152,6 +163,7 @@ export function buildTestDataDiff(
 		actualRowCount,
 		rows,
 		isTruncated: actualRowCount > actual.length || expectedRowCount > expected.length,
+		tolerances,
 	};
 }
 
@@ -178,8 +190,11 @@ export function orderRecordsForComparison(
  * Lines up two sorted tables of different lengths so a missing or extra row does not shift the rows after it:
  * identical rows pair up, the others stand alone on their side.
  */
-function mergeSortedRows(actual: Cell[][], expected: Cell[][]): { actualRow?: Cell[]; expectedRow?: Cell[] }[] {
-	const pairs: { actualRow?: Cell[]; expectedRow?: Cell[] }[] = [];
+function mergeSortedRows(
+	actual: DiffSideRow[],
+	expected: DiffSideRow[],
+): { actualRow?: DiffSideRow; expectedRow?: DiffSideRow }[] {
+	const pairs: { actualRow?: DiffSideRow; expectedRow?: DiffSideRow }[] = [];
 	let actualIndex = 0;
 	let expectedIndex = 0;
 	while (actualIndex < actual.length || expectedIndex < expected.length) {
@@ -188,7 +203,7 @@ function mergeSortedRows(actual: Cell[][], expected: Cell[][]): { actualRow?: Ce
 				? 1
 				: expectedIndex >= expected.length
 					? -1
-					: compareRows(actual[actualIndex], expected[expectedIndex]);
+					: compareRows(actual[actualIndex].compared, expected[expectedIndex].compared);
 		if (order === 0) {
 			pairs.push({ actualRow: actual[actualIndex++], expectedRow: expected[expectedIndex++] });
 		} else if (order < 0) {
@@ -198,6 +213,10 @@ function mergeSortedRows(actual: Cell[][], expected: Cell[][]): { actualRow?: Ce
 		}
 	}
 	return pairs;
+}
+
+function toDiffSideRows({ rows, unroundedRows }: NormalizedTable): DiffSideRow[] {
+	return rows.map((compared, index) => ({ compared, shown: unroundedRows[index] }));
 }
 
 function cellStatus(
@@ -272,23 +291,31 @@ function normalizeTables(
 ): { actualTable: NormalizedTable; expectedTable: NormalizedTable } {
 	const actualTable = normalizeRows(actual, columns, decimals);
 	const expectedTable = normalizeRows(expected, columns, decimals);
-	columns.forEach((_, index) => alignMonthColumn(actualTable.rows, expectedTable.rows, index));
+	columns.forEach((_, index) => {
+		alignMonthColumn(actualTable.rows, expectedTable.rows, index);
+		alignMonthColumn(actualTable.unroundedRows, expectedTable.unroundedRows, index);
+	});
 	return { actualTable: sortTable(actualTable), expectedTable: sortTable(expectedTable) };
 }
 
-function sortTable({ kinds, rows }: NormalizedTable): NormalizedTable {
-	return { kinds, rows: [...rows].sort(compareRows) };
+function sortTable({ kinds, rows, unroundedRows }: NormalizedTable): NormalizedTable {
+	const order = rows.map((_, index) => index).sort((left, right) => compareRows(rows[left], rows[right]));
+	return {
+		kinds,
+		rows: order.map((index) => rows[index]),
+		unroundedRows: order.map((index) => unroundedRows[index]),
+	};
 }
 
 function normalizeRows(records: Record<string, unknown>[], columns: string[], decimals: number): NormalizedTable {
-	const rawRows = records.map((record) => columns.map((column) => normalizeValue(record[column])));
-	const kinds = columns.map((_, index) => inferColumnKind(rawRows.map((row) => row[index])));
-	const roundedRows = rawRows.map((row) =>
+	const unroundedRows = records.map((record) => columns.map((column) => normalizeValue(record[column])));
+	const kinds = columns.map((_, index) => inferColumnKind(unroundedRows.map((row) => row[index])));
+	const roundedRows = unroundedRows.map((row) =>
 		row.map((cell, index) =>
 			kinds[index] === 'float' && typeof cell === 'number' ? roundForComparison(cell, decimals) : cell,
 		),
 	);
-	return { kinds, rows: roundedRows };
+	return { kinds, rows: roundedRows, unroundedRows };
 }
 
 function normalizeValue(value: unknown): Cell {

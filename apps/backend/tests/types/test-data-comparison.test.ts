@@ -288,8 +288,9 @@ describe('buildTestDataDiff', () => {
 			isTruncated: false,
 			rows: [
 				{ expected: [210, 'feb'], actual: [200, 'feb'], statuses: ['differ', 'match'] },
-				{ expected: [100, 'jan'], actual: [100, 'jan'], statuses: ['match', 'match'] },
+				{ expected: [100, 'jan'], actual: [100.004, 'jan'], statuses: ['match', 'match'] },
 			],
+			tolerances: DEFAULT_TEST_COMPARISON_TOLERANCES,
 		});
 	});
 

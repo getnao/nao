@@ -1,6 +1,6 @@
-import { pluralize } from '@nao/shared';
+import { formatCount, pluralize } from '@nao/shared';
 import { flexRender, getCoreRowModel, getSortedRowModel, useReactTable } from '@tanstack/react-table';
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ExternalLink } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { ColumnDef, Header, Row, SortingState } from '@tanstack/react-table';
 
@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 type Cell = NonNullable<TestDataDiffRow['expected']>[number];
 type CellStatus = NonNullable<TestDataDiffRow['statuses']>[number];
 type RowKind = 'match' | 'differ' | 'missing' | 'extra';
+type Tolerances = TestDataDiff['tolerances'];
 
 /** Short names of the two sides of the diff: removed rows only exist on the first, added ones on the second. */
 interface DiffSides {
@@ -35,6 +36,7 @@ const CELL_PADDING = 22;
 /** Horizontal padding of a header, with room for its sort icon. */
 const HEADER_PADDING = 36;
 const MISSING_COLUMN_PREFIX = '− ';
+const COMPARISON_SETTINGS_URL = 'https://docs.getnao.io/nao-agent/context-engineering/evaluation#comparison-tolerances';
 
 /**
  * The rows of two sides cell by cell in a spreadsheet that fills its pane, whose columns sort and resize, under a line
@@ -43,19 +45,38 @@ const MISSING_COLUMN_PREFIX = '− ';
 export function TestDataDiffView({ diff, sides }: { diff: TestDataDiff; sides: DiffSides }) {
 	const rows = useMemo(() => diff.rows.map((row) => ({ kind: rowKind(row), row })), [diff.rows]);
 	const notes = listDiffNotes(diff, sides);
+	const showsNumberComparison = hasUnequalNumbers(diff);
 
 	return (
 		<div className='flex min-h-0 min-w-0 flex-1 flex-col text-xs'>
 			<DiffSummary diff={diff} rows={rows} sides={sides} />
 			<DiffGrid diff={diff} rows={rows} sides={sides} />
-			{notes.length > 0 && (
+			{(notes.length > 0 || showsNumberComparison) && (
 				<div className='flex shrink-0 flex-wrap gap-x-3 border-t bg-muted/40 px-3 py-1 text-muted-foreground'>
 					{notes.map((note) => (
 						<span key={note}>{note}</span>
 					))}
+					{showsNumberComparison && <NumberComparisonNote tolerances={diff.tolerances} />}
 				</div>
 			)}
 		</div>
+	);
+}
+
+function NumberComparisonNote({ tolerances }: { tolerances: Tolerances }) {
+	return (
+		<span>
+			{describeNumberComparison(tolerances)}.{' '}
+			<a
+				href={COMPARISON_SETTINGS_URL}
+				target='_blank'
+				rel='noopener noreferrer'
+				className='inline-flex items-center gap-1 underline hover:text-foreground'
+			>
+				Set in test.comparison
+				<ExternalLink className='size-3' />
+			</a>
+		</span>
 	);
 }
 
@@ -232,7 +253,13 @@ function buildColumns(diff: TestDataDiff, sides: DiffSides): ColumnDef<GridRow>[
 			accessorFn: (gridRow) => valueOf(gridRow.row),
 			sortingFn: (left, right) => compareCells(valueOf(left.original.row), valueOf(right.original.row)),
 			cell: ({ row }) => (
-				<DiffCell row={row.original.row} index={index} isMissingColumn={isMissingColumn} sides={sides} />
+				<DiffCell
+					row={row.original.row}
+					index={index}
+					isMissingColumn={isMissingColumn}
+					sides={sides}
+					tolerances={diff.tolerances}
+				/>
 			),
 		};
 	});
@@ -296,28 +323,39 @@ function DiffCell({
 	index,
 	isMissingColumn,
 	sides,
+	tolerances,
 }: {
 	row: TestDataDiffRow;
 	index: number;
 	isMissingColumn: boolean;
 	sides: DiffSides;
+	tolerances: Tolerances;
 }) {
 	const actual = row.actual?.[index] ?? null;
 	const expected = row.expected?.[index] ?? null;
 	const status: CellStatus | null = row.statuses?.[index] ?? null;
 	const shown = shownValue(row, index, isMissingColumn);
 	const alignment = typeof shown === 'number' ? 'text-right' : undefined;
+	const numberComparison = areNumbers(actual, expected) ? describeNumberComparison(tolerances) : null;
 	if (isMissingColumn && row.expected) {
 		return <CellValue value={expected} className={cn('block text-muted-foreground', alignment)} />;
 	}
 	if (status === 'differ') {
-		return <ChangedCell expected={expected} actual={actual} sides={sides} className={alignment} />;
+		return (
+			<ChangedCell
+				expected={expected}
+				actual={actual}
+				sides={sides}
+				numberComparison={numberComparison}
+				className={alignment}
+			/>
+		);
 	}
 	if (status === 'close') {
 		return (
 			<span
 				className={cn('-mx-2 block bg-amber-500/10 px-2 leading-[26px]', alignment)}
-				title='Close enough to pass'
+				title={`Close enough to pass. ${numberComparison}.`}
 			>
 				<CellValue value={actual} />
 				<sup className='ml-1 text-[10px] text-amber-700 dark:text-amber-400'>
@@ -333,17 +371,20 @@ function ChangedCell({
 	expected,
 	actual,
 	sides,
+	numberComparison,
 	className,
 }: {
 	expected: Cell;
 	actual: Cell;
 	sides: DiffSides;
+	numberComparison: string | null;
 	className?: string;
 }) {
+	const values = `${sides.added}: ${formatCell(actual)}, ${sides.removed}: ${formatCell(expected)}`;
 	return (
 		<span
 			className={cn('-mx-2 block bg-destructive/[0.08] px-2 leading-[26px]', className)}
-			title={`${sides.added}: ${formatCell(actual)}, ${sides.removed}: ${formatCell(expected)}`}
+			title={numberComparison ? `${values}. ${numberComparison}.` : values}
 		>
 			<CellValue value={actual} className='font-medium text-destructive' />
 			<span className='ml-2 font-sans text-muted-foreground'>
@@ -442,4 +483,23 @@ function listDiffNotes(diff: TestDataDiff, sides: DiffSides): string[] {
 		);
 	}
 	return notes;
+}
+
+function hasUnequalNumbers(diff: TestDataDiff): boolean {
+	return diff.rows.some((row) =>
+		row.statuses?.some(
+			(status, index) =>
+				status !== 'match' && areNumbers(row.actual?.[index] ?? null, row.expected?.[index] ?? null),
+		),
+	);
+}
+
+function areNumbers(actual: Cell, expected: Cell): boolean {
+	return typeof actual === 'number' && typeof expected === 'number';
+}
+
+/** The cells show the values before rounding, which alone do not tell why two close numbers differ. */
+function describeNumberComparison({ decimals, rtol, atol }: Tolerances): string {
+	const significantDigits = decimals > 0 ? ` (at least ${formatCount(decimals, 'significant digit')})` : '';
+	return `Numbers compared rounded to ${formatCount(decimals, 'decimal')}${significantDigits}, with rtol ${rtol} and atol ${atol}`;
 }

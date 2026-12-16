@@ -393,5 +393,6 @@ function totalDiff(expected: number, actual: number): TestDataDiff {
 		actualRowCount: 1,
 		isTruncated: false,
 		rows: [{ expected: [expected], actual: [actual], statuses: [actual === expected ? 'match' : 'differ'] }],
+		tolerances: { decimals: 2, rtol: 1e-5, atol: 1e-8 },
 	};
 }
