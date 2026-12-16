@@ -14,6 +14,14 @@ export interface WrappedSearch {
 	slide?: string;
 }
 
+/** `member` lets an org admin watch a member's Analysed from the settings, `slide` opens it on a slide id such as `chart`. */
+export function parseWrappedSearch(search: Record<string, unknown>): WrappedSearch {
+	return {
+		...(typeof search.member === 'string' && { member: search.member }),
+		...(typeof search.slide === 'string' && { slide: search.slide }),
+	};
+}
+
 /** The deck is a standalone page (public/wrapped-deck) that asks for its data once loaded. */
 const DECK_URL = '/wrapped-deck/index.html';
 
