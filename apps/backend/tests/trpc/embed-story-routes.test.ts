@@ -74,6 +74,7 @@ describe('public embedded Story routes', () => {
 			{ query_orders: { columns: ['id'], data: [{ id: 1 }] } },
 			null,
 			null,
+			'story-1',
 		);
 	});
 

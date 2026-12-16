@@ -32,9 +32,9 @@ export async function buildStoryDownloadFile(
 	title: string,
 	code: string,
 	queryData: QueryDataMap | null,
-	dateFormat?: DateFormatSettings | null,
-	theme?: StoryThemePair | null,
-	storyId?: string,
+	dateFormat: DateFormatSettings | null | undefined,
+	theme: StoryThemePair | null | undefined,
+	storyId: string | null,
 ): Promise<{ buffer: Buffer; filename: string; mimeType: string }> {
 	const images = storyId && format !== 'markdown' ? await readClassicStoryImagesForExport(storyId, code) : {};
 	const story = { title, code, images };
@@ -51,9 +51,9 @@ export async function buildDownloadResponse(
 	title: string,
 	code: string,
 	queryData: QueryDataMap | null,
-	dateFormat?: DateFormatSettings | null,
-	theme?: StoryThemePair | null,
-	storyId?: string,
+	dateFormat: DateFormatSettings | null | undefined,
+	theme: StoryThemePair | null | undefined,
+	storyId: string | null,
 ): Promise<{ data: string; filename: string; mimeType: string }> {
 	const { buffer, filename, mimeType } = await buildStoryDownloadFile(
 		format,
