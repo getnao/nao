@@ -45,7 +45,6 @@ import { ErrorMessage } from '@/components/ui/error-message';
 import { Input } from '@/components/ui/input';
 import { LlmProviderIcon } from '@/components/ui/llm-provider-icon';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import { convertCronToUtc } from '@/lib/automation-schedule';
 import { describeNaoEventTrigger, getEnabledNaoEvents, NAO_EVENT_LABELS } from '@/lib/automation-triggers';
@@ -188,6 +187,10 @@ const MODE_MENTION_TRIGGER = '#';
 const DEFAULT_SCHEDULE_CRON = '0 9 * * 1';
 const DEFAULT_SCHEDULE_DESCRIPTION = 'Every Monday at 9am';
 const CUSTOM_SCHEDULE_DESCRIPTION = 'Custom schedule';
+const AUTOMATION_DATA_SOURCES = [
+	{ value: 'project', label: 'Project data' },
+	{ value: 'nao', label: 'nao data (Admin)' },
+] as const;
 
 const defaultValue: AutomationFormValue = {
 	title: '',
@@ -283,6 +286,14 @@ export function AutomationForm({
 						disabled={form.controlsDisabled}
 					/>
 
+					{form.canUseAdminMode && !readOnly && (
+						<AutomationDataSourceSection
+							adminMode={form.value.adminMode}
+							disabled={form.controlsDisabled}
+							onChange={form.handleAdminModeChange}
+						/>
+					)}
+
 					<AgentInstructionsSection
 						promptRef={form.promptRef}
 						promptValue={form.value.prompt}
@@ -296,9 +307,6 @@ export function AutomationForm({
 						availableModels={form.availableModels}
 						onModelChange={form.handleModelChange}
 						modelDisabled={form.controlsDisabled}
-						adminMode={form.value.adminMode}
-						canUseAdminMode={form.canUseAdminMode}
-						onAdminModeChange={form.handleAdminModeChange}
 						email={form.userEmail}
 						onInsertPromptTrigger={form.handleInsertPromptTrigger}
 						readOnly={readOnly}
@@ -1037,6 +1045,51 @@ function AddTriggerMenu({
 	);
 }
 
+function AutomationDataSourceSection({
+	adminMode,
+	disabled,
+	onChange,
+}: {
+	adminMode: boolean;
+	disabled: boolean;
+	onChange: (adminMode: boolean) => void;
+}) {
+	return (
+		<section className='flex flex-wrap items-center justify-between gap-3'>
+			<div className='grid gap-0.5'>
+				<h2 className='text-sm font-medium'>Data source</h2>
+				<p className='text-xs text-muted-foreground'>Choose which database to use for the automation.</p>
+			</div>
+			<div role='group' aria-label='Automation data source' className='flex gap-1'>
+				{AUTOMATION_DATA_SOURCES.map((source) => {
+					const isSelected = adminMode === (source.value === 'nao');
+					return (
+						<Button
+							key={source.value}
+							type='button'
+							variant={isSelected ? 'ghost' : 'ghost-muted'}
+							size='sm'
+							disabled={disabled}
+							onClick={() => {
+								onChange(source.value === 'nao');
+							}}
+							aria-pressed={isSelected}
+							className={cn(
+								'rounded-full px-2.5',
+								isSelected
+									? 'bg-accent text-foreground'
+									: 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+							)}
+						>
+							{source.label}
+						</Button>
+					);
+				})}
+			</div>
+		</section>
+	);
+}
+
 function AgentInstructionsSection({
 	promptRef,
 	promptValue,
@@ -1050,9 +1103,6 @@ function AgentInstructionsSection({
 	availableModels,
 	onModelChange,
 	modelDisabled,
-	adminMode,
-	canUseAdminMode,
-	onAdminModeChange,
 	email,
 	onInsertPromptTrigger,
 	readOnly,
@@ -1069,9 +1119,6 @@ function AgentInstructionsSection({
 	availableModels: AvailableModel[] | undefined;
 	onModelChange: (modelValue: string) => void;
 	modelDisabled: boolean;
-	adminMode: boolean;
-	canUseAdminMode: boolean;
-	onAdminModeChange: (adminMode: boolean) => void;
 	email?: string;
 	onInsertPromptTrigger: (trigger: string) => void;
 	readOnly: boolean;
@@ -1086,24 +1133,7 @@ function AgentInstructionsSection({
 	}
 	return (
 		<section className='grid gap-2'>
-			<div className='flex items-center justify-between gap-3'>
-				<label className='text-sm font-medium'>Agent instructions</label>
-				{canUseAdminMode && (
-					<div className='flex items-center gap-2'>
-						<SimpleTooltip content='Query nao’s internal application data instead of connected warehouse data.'>
-							<label htmlFor='automation-admin-mode' className='text-xs text-muted-foreground'>
-								Use admin mode
-							</label>
-						</SimpleTooltip>
-						<Switch
-							id='automation-admin-mode'
-							checked={adminMode}
-							onCheckedChange={onAdminModeChange}
-							disabled={modelDisabled}
-						/>
-					</div>
-				)}
-			</div>
+			<label className='text-sm font-medium'>Agent instructions</label>
 			<AutomationPromptInput
 				promptRef={promptRef}
 				value={promptValue}
