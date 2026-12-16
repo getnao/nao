@@ -299,12 +299,12 @@ export function requestChartPlugin(chartType: string): Promise<string> {
 	return awaitReply(pendingChartPlugins, (requestId) => ({ type: 'nao-story:chart-plugin', requestId, chartType }));
 }
 
-export function requestChartSettingsSave({ block, settings }: StoryChartSettingsSave): Promise<void> {
+export async function requestChartSettingsSave({ block, settings }: StoryChartSettingsSave): Promise<void> {
 	return awaitReply(pendingChartSettingsSaves, (requestId) => ({
 		type: 'nao-story:save-chart-settings',
 		requestId,
 		block: toJsonSafe(block),
-		settings: toJsonSafe(settings),
+		settings: toJsonSafe(settings ?? null),
 	}));
 }
 

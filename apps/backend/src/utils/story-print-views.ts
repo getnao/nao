@@ -38,10 +38,10 @@ async function expandViewsInPage({
 		return 'single';
 	}
 	const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+	const chartsDeadline = Date.now() + chartsTimeoutMs;
 	const wait = async () => {
 		await sleep(settleMs);
-		const deadline = Date.now() + chartsTimeoutMs;
-		while (document.documentElement.hasAttribute(pendingChartsAttribute) && Date.now() < deadline) {
+		while (document.documentElement.hasAttribute(pendingChartsAttribute) && Date.now() < chartsDeadline) {
 			await sleep(100);
 		}
 	};

@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type {
@@ -136,22 +136,48 @@ function useTableFormatEdit(target: StoryTableFormatEditTarget | null) {
 	};
 }
 
-/** Writes a chart plugin's settings into the `settings` prop of its block, as a new version of the story. */
+/**
+ * Writes a chart plugin's settings into the `settings` prop of its block, as a new version of the story.
+ * Saves run one after the other on the version the previous one published, since the target only
+ * catches up once the story refetches.
+ */
 export function useSaveChartSettings(target: StoryEditTargetBase | null) {
 	const { mutateAsync } = useSaveBlockEditMutation({ waitForRefresh: false });
-	return useCallback(
+	const publishedVersion = useRef<{ storyKey: string; version: number } | null>(null);
+	const pendingSave = useRef<Promise<unknown>>(Promise.resolve());
+
+	const save = useCallback(
 		async ({ block, settings }: StoryChartSettingsSave) => {
 			if (!target) {
 				throw new Error('This story has no version to change yet.');
 			}
-			const change =
-				settings === null || settings === undefined
-					? { set: {}, unset: ['settings'] }
-					: { set: { settings }, unset: [] };
-			await mutateAsync({ ...target, block, change });
+			const storyKey = `${target.chatId}/${target.storySlug}`;
+			const published = publishedVersion.current?.storyKey === storyKey ? publishedVersion.current.version : 0;
+			const { version } = await mutateAsync({
+				...target,
+				versionNumber: Math.max(target.versionNumber, published),
+				block,
+				change: settingsChange(settings),
+			});
+			publishedVersion.current = { storyKey, version };
 		},
 		[mutateAsync, target],
 	);
+
+	return useCallback(
+		(request: StoryChartSettingsSave) => {
+			const next = pendingSave.current.then(() => save(request));
+			pendingSave.current = next.catch(() => undefined);
+			return next;
+		},
+		[save],
+	);
+}
+
+function settingsChange(settings: unknown) {
+	return settings === null || settings === undefined
+		? { set: {}, unset: ['settings'] }
+		: { set: { settings }, unset: [] };
 }
 
 /**

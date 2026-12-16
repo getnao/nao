@@ -42,12 +42,18 @@ export function render(element, context) {
 	const palette = context.settings?.palette ?? 'default';
 	draw(element, context.data, palette);
 	if (context.saveSettings) {
-		showPaletteMenu(element, palette, (next) => context.saveSettings({ palette: next }));
+		showPaletteMenu(element, palette, async (next) => {
+			try {
+				await context.saveSettings({ palette: next });
+			} catch (error) {
+				showSaveError(element, error);
+			}
+		});
 	}
 }
 ```
 
-In the story, the settings sit next to the chart's other props, as a JSON value: `<Chart type="waterfall" queryId="..." settings={{ palette: 'warm' }} />`. Saving with `null` removes the prop. Show editing controls only when `saveSettings` is defined, and keep `print` output free of controls and transient messages.
+In the story, the settings sit next to the chart's other props, as a JSON value: `<Chart type="waterfall" queryId="..." settings={{ palette: 'warm' }} />`. Saving with `null` or `undefined` removes the prop. Show editing controls only when `saveSettings` is defined, and keep `print` output free of controls and transient messages.
 
 Use plain JavaScript without JSX. Do not import bare package names; use the libraries from `context.libs`. A React chart must return a cleanup function that unmounts its root.
 
@@ -64,8 +70,8 @@ The description tells the agent when to select the chart. Without metadata, nao 
 
 ## Constraints
 
-- Custom charts render only in authenticated, interactive web chats.
-- Custom stories render custom charts, including their PDF exports and deliveries. PNG exports, automations, MCP embeds, and messaging channels use built-in charts.
+- Custom charts render only in authenticated, interactive web chats and in custom stories, including their PDF exports and deliveries.
+- Classic stories, PNG exports, automations, MCP embeds, and messaging channels use built-in charts.
 - Keep modules self-contained and treat them as trusted project code.
 - Return cleanup for event listeners, timers, React roots, and other resources.
 - Editing the module reloads active custom charts within a few seconds.

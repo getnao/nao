@@ -39,7 +39,7 @@ describe('useSaveChartSettings', () => {
 		const queryClient = createTestQueryClient();
 		const refresh = deferred<void>();
 		const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockReturnValue(refresh.promise);
-		mocks.editCustomStoryBlock.mockResolvedValue({ versionNumber: 4 });
+		mocks.editCustomStoryBlock.mockResolvedValue({ version: 4 });
 		const { result } = renderHook(() => useSaveChartSettings(TARGET), { wrapper: providerOf(queryClient) });
 
 		await result.current({ block: BLOCK, settings: { palette: 'warm' } });
@@ -53,6 +53,20 @@ describe('useSaveChartSettings', () => {
 			queryKey: ['getCustomVersion', { chatId: 'chat-1', storySlug: 'revenue' }],
 		});
 		refresh.resolve();
+	});
+
+	it('saves in a row on the version the previous save published', async () => {
+		const queryClient = createTestQueryClient();
+		vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined);
+		mocks.editCustomStoryBlock.mockResolvedValueOnce({ version: 4 }).mockResolvedValueOnce({ version: 5 });
+		const { result } = renderHook(() => useSaveChartSettings(TARGET), { wrapper: providerOf(queryClient) });
+
+		await Promise.all([
+			result.current({ block: BLOCK, settings: { palette: 'warm' } }),
+			result.current({ block: BLOCK, settings: { palette: 'cold' } }),
+		]);
+
+		expect(mocks.editCustomStoryBlock.mock.calls.map(([input]) => input.versionNumber)).toEqual([3, 4]);
 	});
 });
 
