@@ -12,6 +12,7 @@ import * as projectQueries from '../queries/project.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
 import type { StoryEditHolder } from '../queries/story-edit-lock.queries';
+import * as storyFileQueries from '../queries/story-file.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as storyReferenceQueries from '../queries/story-reference.queries';
 import * as storyViewerDataCacheQueries from '../queries/story-viewer-data-cache.queries';
@@ -339,12 +340,17 @@ export const storyRoutes = {
 		assertInMcpAppProject(ctx, projectId, 'Story');
 		await assertCanOpenStory(story.id, projectId, ctx.user.id);
 		const isOwner = ownerId === ctx.user.id;
+		const appKind =
+			story.format === 'custom' && latestVersion
+				? await storyFileQueries.getVersionAppKind(latestVersion.id)
+				: null;
 		return {
 			storyId: story.id,
 			chatId: story.chatId,
 			slug: story.slug,
 			title: story.title,
 			format: story.format,
+			appKind,
 			summary: extractStorySummary(latestVersion?.code ?? ''),
 			isOwner,
 			canEdit: isOwner || shareRole === 'editor',

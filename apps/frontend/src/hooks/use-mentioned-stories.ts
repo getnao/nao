@@ -31,7 +31,7 @@ export function useMentionedStories(chatId: string | undefined, references: Ment
 	});
 }
 
-/** The stories the conversation made or mentions that the user can add to. */
+/** The stories the conversation made or mentions that the user can add to. An HTML story takes no added blocks. */
 export function useEditableChatStories(enabled: boolean): ResolvedStory[] {
 	const storyIds = useAgentMessagesSelector(enabled ? findChatStoryIds : selectNoStoryIds, areStoryIdsEqual);
 	return useQueries({
@@ -73,5 +73,7 @@ function selectNoStoryIds(): string[] {
 }
 
 function keepEditableStories(results: { data?: ResolvedStory }[]): ResolvedStory[] {
-	return results.flatMap(({ data }) => (data && data.canEdit && !data.isArchived ? [data] : []));
+	return results.flatMap(({ data }) =>
+		data && data.canEdit && !data.isArchived && data.appKind !== 'html' ? [data] : [],
+	);
 }
