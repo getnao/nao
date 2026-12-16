@@ -29,7 +29,7 @@ The context contains:
 - `libs`: the installed `React`, `ReactDOM`, and `Recharts` modules
 - `settings`: the `settings` prop of the chart's block in a custom story, or `undefined`
 - `mode`: `view`, `edit` while someone who can change the story has it open, or `print` in PDF exports and deliveries
-- `saveSettings(settings)`: only in `edit` mode; writes `settings` into the block's `settings` prop as a new story version, and resolves once it is published
+- `saveSettings(settings)`: only in `edit` mode; writes `settings` into the block's `settings` prop as a new story version, and resolves once it is published. It rejects once the story has read rows with the viewer's own access (story SQL, filtered reruns), since every reader gets the saved settings
 
 `render` may return a promise: PDF exports and deliveries wait for it, up to 15 seconds, before printing.
 

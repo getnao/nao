@@ -90,10 +90,13 @@ export interface StoryStateControls {
 
 /**
  * Story SQL and filtered reruns read rows with the viewer's own access, which other viewers may not have: once a
- * story has read some, it can no longer write the state every viewer reads.
+ * story has read some, it can no longer write the state or the chart settings every viewer reads.
  */
 const SHARED_STATE_AFTER_VIEWER_ROWS_MESSAGE =
 	'This story read data with your own access, so it cannot change the state other viewers see until it is reloaded.';
+
+const CHART_SETTINGS_AFTER_VIEWER_ROWS_MESSAGE =
+	'This story read data with your own access, so it cannot save chart settings other viewers see until it is reloaded.';
 
 const CHART_SETTINGS_READONLY_MESSAGE = 'This story cannot be changed from here.';
 
@@ -272,6 +275,14 @@ export function CustomStoryFrame({
 		async (requestId: string, request: StoryChartSettingsSave) => {
 			if (!editable || !onSaveChartSettings) {
 				reply({ type: 'nao-story:chart-settings-error', requestId, message: CHART_SETTINGS_READONLY_MESSAGE });
+				return;
+			}
+			if (hasReadViewerRowsRef.current) {
+				reply({
+					type: 'nao-story:chart-settings-error',
+					requestId,
+					message: CHART_SETTINGS_AFTER_VIEWER_ROWS_MESSAGE,
+				});
 				return;
 			}
 			try {
