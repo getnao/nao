@@ -189,7 +189,7 @@ const DEFAULT_SCHEDULE_DESCRIPTION = 'Every Monday at 9am';
 const CUSTOM_SCHEDULE_DESCRIPTION = 'Custom schedule';
 const AUTOMATION_DATA_SOURCES = [
 	{ value: 'project', label: 'Project data' },
-	{ value: 'nao', label: 'nao data (Admin)' },
+	{ value: 'nao', label: 'Admin data' },
 ] as const;
 
 const defaultValue: AutomationFormValue = {
@@ -1054,37 +1054,45 @@ function AutomationDataSourceSection({
 	disabled: boolean;
 	onChange: (adminMode: boolean) => void;
 }) {
+	const selectedSource = adminMode ? AUTOMATION_DATA_SOURCES[1] : AUTOMATION_DATA_SOURCES[0];
+
 	return (
-		<section className='flex flex-wrap items-center justify-between gap-3'>
-			<div className='grid gap-0.5'>
-				<h2 className='text-sm font-medium'>Data source</h2>
-				<p className='text-xs text-muted-foreground'>Choose which database to use for the automation.</p>
-			</div>
-			<div role='group' aria-label='Automation data source' className='flex gap-1'>
-				{AUTOMATION_DATA_SOURCES.map((source) => {
-					const isSelected = adminMode === (source.value === 'nao');
-					return (
-						<Button
-							key={source.value}
+		<section className='grid gap-1.5'>
+			<label className='text-sm font-medium'>Data source</label>
+			<div className='grid gap-1 rounded-xl border bg-background/60 p-1'>
+				<div className='flex items-center gap-2 rounded-lg px-2 py-1.5'>
+					<span className='text-sm font-medium'>{selectedSource.label}</span>
+				</div>
+				<DropdownMenu>
+					<DropdownMenuTrigger asChild>
+						<button
 							type='button'
-							variant={isSelected ? 'ghost' : 'ghost-muted'}
-							size='sm'
 							disabled={disabled}
-							onClick={() => {
-								onChange(source.value === 'nao');
-							}}
-							aria-pressed={isSelected}
-							className={cn(
-								'rounded-full px-2.5',
-								isSelected
-									? 'bg-accent text-foreground'
-									: 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
-							)}
+							className='inline-flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground disabled:opacity-50'
 						>
-							{source.label}
-						</Button>
-					);
-				})}
+							<span>Change Data Source</span>
+						</button>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent align='start' className='w-auto min-w-44'>
+						{AUTOMATION_DATA_SOURCES.map((source) => {
+							const isSelected = source.value === selectedSource.value;
+							return (
+								<DropdownMenuItem
+									key={source.value}
+									onSelect={() => {
+										onChange(source.value === 'nao');
+									}}
+									disabled={isSelected}
+								>
+									<span>{source.label}</span>
+									{isSelected && (
+										<span className='ml-auto text-xs text-muted-foreground'>Selected</span>
+									)}
+								</DropdownMenuItem>
+							);
+						})}
+					</DropdownMenuContent>
+				</DropdownMenu>
 			</div>
 		</section>
 	);
