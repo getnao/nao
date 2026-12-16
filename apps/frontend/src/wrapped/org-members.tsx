@@ -40,11 +40,11 @@ export function OrgWrappedMembers() {
 
 	return (
 		<SettingsCard
-			title="Members' Wrapped"
+			title="Members' Analysed"
 			description={
 				frozenAt && windowEnd
 					? `${members.length} ${members.length === 1 ? 'member' : 'members'} · January to ${lastCountedMonth(windowEnd)}. Finalized on ${formatDate(frozenAt)}. New members and later activity aren’t included.`
-					: 'Generate recaps for all active members now, or wait until the first member opens Wrapped.'
+					: 'Generate recaps for all active members now, or wait until the first member opens Analysed.'
 			}
 			action={
 				frozenAt ? (
@@ -106,7 +106,7 @@ export function OrgWrappedMembers() {
 									</TableCell>
 									<TableCell>
 										<Link
-											to='/wrapped'
+											to='/analysed'
 											search={{ member: member.userId, slide: 'chart' }}
 											className='font-medium text-primary hover:underline'
 										>
@@ -117,9 +117,9 @@ export function OrgWrappedMembers() {
 									<TableCell className='text-right'>
 										<Button variant='outline' size='pill' asChild>
 											<Link
-												to='/wrapped'
+												to='/analysed'
 												search={{ member: member.userId }}
-												aria-label={`View ${member.name}’s Wrapped`}
+												aria-label={`View ${member.name}’s Analysed`}
 											>
 												<Play className='size-3 fill-current' />
 												View
@@ -135,8 +135,8 @@ export function OrgWrappedMembers() {
 			<ConfirmationDialog
 				open={isConfirmOpen}
 				onOpenChange={setIsConfirmOpen}
-				title='Reset and recompute Wrapped?'
-				description='Every member’s Wrapped is computed again from today’s data, new members included. Their numbers, chart and awards can change, and closing cards are written again on their next open.'
+				title='Reset and recompute Analysed?'
+				description='Every member’s Analysed is computed again from today’s data, new members included. Their numbers, chart and awards can change, and closing cards are written again on their next open.'
 				confirmLabel={regenerate.isPending ? 'Recomputing...' : 'Reset and recompute'}
 				onConfirm={() => regenerate.mutate({ timeZone })}
 				isPending={regenerate.isPending}
