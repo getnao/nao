@@ -69,6 +69,7 @@ import { getMapStyle, isMapStyleDark, MAP_STYLE_LIGHT, resolveStyleUrl, useMapSt
 import { getActiveProjectId } from '@/lib/active-project';
 import { resolveCssVariableColor } from '@/lib/css-color';
 import { maplibregl } from '@/lib/maplibre';
+import { getMcpAppAuthorizationHeader } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 const POINTS_SOURCE_ID = 'query-points';
@@ -779,12 +780,17 @@ function useBoundaries(url: string | undefined): FeatureCollection | null {
 function loadBoundaries(url: string): Promise<FeatureCollection | null> {
 	let promise = boundaryCache.get(url);
 	if (!promise) {
-		promise = fetch(url)
+		promise = fetch(url, { headers: boundaryRequestHeaders(url) })
 			.then((response) => (response.ok ? (response.json() as Promise<FeatureCollection>) : null))
 			.catch(() => null);
 		boundaryCache.set(url, promise);
 	}
 	return promise;
+}
+
+/** Only nao's own boundary routes get the app session: a built-in set comes from another site. */
+function boundaryRequestHeaders(url: string): Record<string, string> {
+	return url.startsWith('/api/') ? getMcpAppAuthorizationHeader() : {};
 }
 
 function buildRegionFeatures(

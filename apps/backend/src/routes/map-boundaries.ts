@@ -1,7 +1,7 @@
 import { z } from 'zod/v4';
 
 import type { App } from '../app';
-import { authMiddleware } from '../middleware/auth';
+import { sessionOrMcpAppAuthMiddleware } from '../middleware/auth';
 import * as projectQueries from '../queries/project.queries';
 import { HandlerError } from '../utils/error';
 import { getCachedBoundary, setCachedBoundary } from '../utils/map-boundary-cache';
@@ -21,10 +21,13 @@ const proxyQuerySchema = z.object({
 export const mapBoundariesRoutes = async (app: App) => {
 	app.get(
 		'/:projectId/:key',
-		{ preHandler: authMiddleware, schema: { params: paramsSchema } },
+		{ preHandler: sessionOrMcpAppAuthMiddleware, schema: { params: paramsSchema } },
 		async (request, reply) => {
 			const { projectId, key } = request.params;
 
+			if (request.mcpAppProjectId && projectId !== request.mcpAppProjectId) {
+				throw new HandlerError('NOT_FOUND', `Boundary set "${key}" was not found or could not be loaded.`);
+			}
 			const userRole = await projectQueries.getUserRoleInProject(projectId, request.user.id);
 			if (!userRole) {
 				throw new HandlerError('FORBIDDEN', 'You do not have access to this project.');
@@ -45,7 +48,7 @@ export const mapBoundariesRoutes = async (app: App) => {
 
 	app.get<{ Querystring: { url: string } }>(
 		'/proxy',
-		{ preHandler: authMiddleware, schema: { querystring: proxyQuerySchema } },
+		{ preHandler: sessionOrMcpAppAuthMiddleware, schema: { querystring: proxyQuerySchema } },
 		async (request, reply) => {
 			const { url } = request.query;
 			consumeRateLimit('outbound-fetch', request.user.id, request.user.id);
