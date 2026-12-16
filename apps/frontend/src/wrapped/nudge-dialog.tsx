@@ -75,7 +75,7 @@ function WrappedNudgeDialog({ open, onClose }: { open: boolean; onClose: () => v
 				<div className='relative flex flex-col items-center px-7 pb-5 text-center'>
 					<DialogHeader className='w-full items-center gap-3 text-center sm:text-center'>
 						<DialogTitle className='text-[clamp(1.75rem,8vw,2.75rem)] leading-tight font-bold tracking-tight'>
-							Wrapped <em className='text-[color:var(--wrapped-accent)]'>{WRAPPED_YEAR}</em>
+							Analysed <em className='text-[color:var(--wrapped-accent)]'>{WRAPPED_YEAR}</em>
 						</DialogTitle>
 						<DialogDescription className='max-w-72 text-base leading-snug text-balance wrap-anywhere text-white/80'>
 							{messages > 0 && (
@@ -91,12 +91,12 @@ function WrappedNudgeDialog({ open, onClose }: { open: boolean; onClose: () => v
 						</DialogDescription>
 					</DialogHeader>
 					<Link
-						to='/wrapped'
+						to='/analysed'
 						onClick={onClose}
 						className='mt-7 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-white font-medium text-[color:var(--wrapped-surface)] transition-colors hover:bg-[var(--wrapped-accent)]'
 					>
 						<Play className='size-4 fill-current' />
-						Open my Wrapped
+						Open my Analysed
 					</Link>
 					<button
 						type='button'

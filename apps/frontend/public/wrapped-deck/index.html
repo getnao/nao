@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>nao Wrapped 2026</title>
+<title>nao Analysed 2026</title>
 <link rel="preload" href="../fonts/Borna/Borna-Bold.otf" as="font" type="font/otf" crossorigin>
 <link rel="stylesheet" href="./deck.css">
 <script src="./assets/vendor/gsap.min.js"></script>
 </head>
 <body>
 <div class="stage">
-  <div class="phone" id="phone" role="region" aria-label="Wrapped" aria-roledescription="carousel">
+  <div class="phone" id="phone" role="region" aria-label="Analysed" aria-roledescription="carousel">
 
     <div class="chrome">
       <div class="bars" id="bars"></div>
@@ -45,7 +45,7 @@
           <button class="hbtn pz" type="button" data-action="pause" aria-label="Pause" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path class="bars" d="M8 5.5v13M16 5.5v13"/><path class="play" d="M8 5.5l11 6.5-11 6.5z"/></svg>
           </button>
-          <button class="hbtn close" type="button" data-action="close" aria-label="Close Wrapped" hidden>
+          <button class="hbtn close" type="button" data-action="close" aria-label="Close Analysed" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>
           </button>
         </div>
@@ -121,8 +121,8 @@ const owner = RAW_DECK.firstName && RAW_DECK.firstName !== "You" ? `${RAW_DECK.f
 const MARK = document.querySelector(".head .logo .mark").outerHTML;
 applyBrand(BRAND);
 if (BRAND.logoUrl) document.querySelector(".head .logo").replaceWith(Object.assign(new Image(), { className: "logo brand-logo", src: BRAND.logoUrl, alt: APP_RAW }));
-document.querySelector(".head .year").textContent = `Wrapped ${YEAR}`;
-document.title = `${APP_RAW} Wrapped ${YEAR}`;
+document.querySelector(".head .year").textContent = `Analysed ${YEAR}`;
+document.title = `${APP_RAW} Analysed ${YEAR}`;
 
 /* inside nao the app posts { deck, brand }; opened on its own: the sample deck, ?brand=6fcc60 to preview a color */
 function loadDeck() {
@@ -513,7 +513,7 @@ const SLIDES = [
     <div class="content">
       <h1 class="cover-title">
         <span class="cover-owner">${escapeDeep(owner)}</span>
-        Wrapped <em>${YEAR}</em>
+        Analysed <em>${YEAR}</em>
       </h1>
       <button class="start" data-action="next">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M4 3.5Q4 1 6.5 2.5l10 6q2.5 1.5 0 3l-10 6Q4 19 4 16.5z"/></svg>
@@ -627,7 +627,7 @@ const SLIDES = [
     </div>`; } },
 
   { id: "summary", label: "Recap", hold: true, html: () => `${bg("cover")}<div class="sum-wash" style="background: linear-gradient(160deg, ${WASH_STOPS.map(([at, alpha]) => `rgba(${ACCENT},${alpha}) ${at * 100}%`).join(", ")})"></div><div class="content">
-      <canvas class="sum-canvas" width="${LAND ? 1920 : 1080}" height="${LAND ? 1080 : 1920}" role="img" aria-label="${DATA.firstName}’s Wrapped recap"></canvas>
+      <canvas class="sum-canvas" width="${LAND ? 1920 : 1080}" height="${LAND ? 1080 : 1920}" role="img" aria-label="${DATA.firstName}’s Analysed recap"></canvas>
       <div class="sum-tools">
         <span class="sum-st" aria-live="polite">Finishing up…</span>
         <button data-action="replay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v6h6m-6 0a9 9 0 1 1 2 7"/></svg>Replay</button>
@@ -1112,7 +1112,7 @@ function paintChrome(g, W, H, logo, P) {
   }
   g.textAlign = "right";
   font(g, "500 40px Borna, Arial", "#fff");
-  const title = `${owner} Wrapped ${YEAR}`;
+  const title = `${owner} Analysed ${YEAR}`;
   const metrics = g.measureText(title);
   const baseline = centerY + (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2;
   g.fillText(title, W - P, baseline, W - 2 * P - logoWidth - 32);
@@ -1205,7 +1205,7 @@ async function downloadCard() {
   const blob = await recapBlob();
   if (!blob) { toast("Could not export image"); return; }
   const url = URL.createObjectURL(blob);
-  Object.assign(document.createElement("a"), { href: url, download: `${APP_RAW}-wrapped-${YEAR}-${String(RAW_DECK.firstName).toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png` }).click();
+  Object.assign(document.createElement("a"), { href: url, download: `${APP_RAW}-analysed-${YEAR}-${String(RAW_DECK.firstName).toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 async function copyCard() {

@@ -19,6 +19,7 @@ import { Route as EmailVerifiedRouteImport } from './routes/email-verified'
 import { Route as DiscordLinkRouteImport } from './routes/discord-link'
 import { Route as ConsentRouteImport } from './routes/consent'
 import { Route as CliLoginRouteImport } from './routes/cli-login'
+import { Route as AnalysedRouteImport } from './routes/analysed'
 import { Route as SidebarLayoutRouteImport } from './routes/_sidebar-layout'
 import { Route as SidebarLayoutSqlEditorRouteImport } from './routes/_sidebar-layout.sql-editor'
 import { Route as SidebarLayoutSettingsRouteImport } from './routes/_sidebar-layout.settings'
@@ -76,9 +77,9 @@ import { Route as SidebarLayoutSettingsProjectDiscordRouteImport } from './route
 import { Route as SidebarLayoutSettingsProjectBudgetsRouteImport } from './routes/_sidebar-layout.settings.project.budgets'
 import { Route as SidebarLayoutSettingsProjectAutomationsRouteImport } from './routes/_sidebar-layout.settings.project.automations'
 import { Route as SidebarLayoutSettingsProjectAgentRouteImport } from './routes/_sidebar-layout.settings.project.agent'
-import { Route as SidebarLayoutSettingsOrganizationWrappedRouteImport } from './routes/_sidebar-layout.settings.organization.wrapped'
 import { Route as SidebarLayoutSettingsOrganizationMembersRouteImport } from './routes/_sidebar-layout.settings.organization.members'
 import { Route as SidebarLayoutSettingsOrganizationBillingRouteImport } from './routes/_sidebar-layout.settings.organization.billing'
+import { Route as SidebarLayoutSettingsOrganizationAnalysedRouteImport } from './routes/_sidebar-layout.settings.organization.analysed'
 import { Route as SidebarLayoutSettingsMonitoringStoriesRouteImport } from './routes/_sidebar-layout.settings.monitoring.stories'
 import { Route as SidebarLayoutSettingsMonitoringAutomationsRouteImport } from './routes/_sidebar-layout.settings.monitoring.automations'
 import { Route as SidebarLayoutSettingsProjectUserGroupsIndexRouteImport } from './routes/_sidebar-layout.settings.project.user-groups.index'
@@ -140,6 +141,11 @@ const ConsentRoute = ConsentRouteImport.update({
 const CliLoginRoute = CliLoginRouteImport.update({
   id: '/cli-login',
   path: '/cli-login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AnalysedRoute = AnalysedRouteImport.update({
+  id: '/analysed',
+  path: '/analysed',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SidebarLayoutRoute = SidebarLayoutRouteImport.update({
@@ -471,12 +477,6 @@ const SidebarLayoutSettingsProjectAgentRoute =
     path: '/agent',
     getParentRoute: () => SidebarLayoutSettingsProjectRoute,
   } as any)
-const SidebarLayoutSettingsOrganizationWrappedRoute =
-  SidebarLayoutSettingsOrganizationWrappedRouteImport.update({
-    id: '/wrapped',
-    path: '/wrapped',
-    getParentRoute: () => SidebarLayoutSettingsOrganizationRoute,
-  } as any)
 const SidebarLayoutSettingsOrganizationMembersRoute =
   SidebarLayoutSettingsOrganizationMembersRouteImport.update({
     id: '/members',
@@ -487,6 +487,12 @@ const SidebarLayoutSettingsOrganizationBillingRoute =
   SidebarLayoutSettingsOrganizationBillingRouteImport.update({
     id: '/billing',
     path: '/billing',
+    getParentRoute: () => SidebarLayoutSettingsOrganizationRoute,
+  } as any)
+const SidebarLayoutSettingsOrganizationAnalysedRoute =
+  SidebarLayoutSettingsOrganizationAnalysedRouteImport.update({
+    id: '/analysed',
+    path: '/analysed',
     getParentRoute: () => SidebarLayoutSettingsOrganizationRoute,
   } as any)
 const SidebarLayoutSettingsMonitoringStoriesRoute =
@@ -564,6 +570,7 @@ const SidebarLayoutSettingsUsageReplayChatIdSubagentToolCallIdRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof SidebarLayoutChatLayoutIndexRoute
+  '/analysed': typeof AnalysedRoute
   '/cli-login': typeof CliLoginRoute
   '/consent': typeof ConsentRoute
   '/discord-link': typeof DiscordLinkRoute
@@ -609,9 +616,9 @@ export interface FileRoutesByFullPath {
   '/stories/': typeof SidebarLayoutStoriesIndexRoute
   '/settings/monitoring/automations': typeof SidebarLayoutSettingsMonitoringAutomationsRoute
   '/settings/monitoring/stories': typeof SidebarLayoutSettingsMonitoringStoriesRoute
+  '/settings/organization/analysed': typeof SidebarLayoutSettingsOrganizationAnalysedRoute
   '/settings/organization/billing': typeof SidebarLayoutSettingsOrganizationBillingRoute
   '/settings/organization/members': typeof SidebarLayoutSettingsOrganizationMembersRoute
-  '/settings/organization/wrapped': typeof SidebarLayoutSettingsOrganizationWrappedRoute
   '/settings/project/agent': typeof SidebarLayoutSettingsProjectAgentRoute
   '/settings/project/automations': typeof SidebarLayoutSettingsProjectAutomationsRoute
   '/settings/project/budgets': typeof SidebarLayoutSettingsProjectBudgetsRoute
@@ -646,6 +653,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof SidebarLayoutChatLayoutIndexRoute
+  '/analysed': typeof AnalysedRoute
   '/cli-login': typeof CliLoginRoute
   '/consent': typeof ConsentRoute
   '/discord-link': typeof DiscordLinkRoute
@@ -687,9 +695,9 @@ export interface FileRoutesByTo {
   '/stories': typeof SidebarLayoutStoriesIndexRoute
   '/settings/monitoring/automations': typeof SidebarLayoutSettingsMonitoringAutomationsRoute
   '/settings/monitoring/stories': typeof SidebarLayoutSettingsMonitoringStoriesRoute
+  '/settings/organization/analysed': typeof SidebarLayoutSettingsOrganizationAnalysedRoute
   '/settings/organization/billing': typeof SidebarLayoutSettingsOrganizationBillingRoute
   '/settings/organization/members': typeof SidebarLayoutSettingsOrganizationMembersRoute
-  '/settings/organization/wrapped': typeof SidebarLayoutSettingsOrganizationWrappedRoute
   '/settings/project/agent': typeof SidebarLayoutSettingsProjectAgentRoute
   '/settings/project/automations': typeof SidebarLayoutSettingsProjectAutomationsRoute
   '/settings/project/budgets': typeof SidebarLayoutSettingsProjectBudgetsRoute
@@ -723,6 +731,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_sidebar-layout': typeof SidebarLayoutRouteWithChildren
+  '/analysed': typeof AnalysedRoute
   '/cli-login': typeof CliLoginRoute
   '/consent': typeof ConsentRoute
   '/discord-link': typeof DiscordLinkRoute
@@ -770,9 +779,9 @@ export interface FileRoutesById {
   '/_sidebar-layout/stories/': typeof SidebarLayoutStoriesIndexRoute
   '/_sidebar-layout/settings/monitoring/automations': typeof SidebarLayoutSettingsMonitoringAutomationsRoute
   '/_sidebar-layout/settings/monitoring/stories': typeof SidebarLayoutSettingsMonitoringStoriesRoute
+  '/_sidebar-layout/settings/organization/analysed': typeof SidebarLayoutSettingsOrganizationAnalysedRoute
   '/_sidebar-layout/settings/organization/billing': typeof SidebarLayoutSettingsOrganizationBillingRoute
   '/_sidebar-layout/settings/organization/members': typeof SidebarLayoutSettingsOrganizationMembersRoute
-  '/_sidebar-layout/settings/organization/wrapped': typeof SidebarLayoutSettingsOrganizationWrappedRoute
   '/_sidebar-layout/settings/project/agent': typeof SidebarLayoutSettingsProjectAgentRoute
   '/_sidebar-layout/settings/project/automations': typeof SidebarLayoutSettingsProjectAutomationsRoute
   '/_sidebar-layout/settings/project/budgets': typeof SidebarLayoutSettingsProjectBudgetsRoute
@@ -809,6 +818,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/analysed'
     | '/cli-login'
     | '/consent'
     | '/discord-link'
@@ -854,9 +864,9 @@ export interface FileRouteTypes {
     | '/stories/'
     | '/settings/monitoring/automations'
     | '/settings/monitoring/stories'
+    | '/settings/organization/analysed'
     | '/settings/organization/billing'
     | '/settings/organization/members'
-    | '/settings/organization/wrapped'
     | '/settings/project/agent'
     | '/settings/project/automations'
     | '/settings/project/budgets'
@@ -891,6 +901,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/analysed'
     | '/cli-login'
     | '/consent'
     | '/discord-link'
@@ -932,9 +943,9 @@ export interface FileRouteTypes {
     | '/stories'
     | '/settings/monitoring/automations'
     | '/settings/monitoring/stories'
+    | '/settings/organization/analysed'
     | '/settings/organization/billing'
     | '/settings/organization/members'
-    | '/settings/organization/wrapped'
     | '/settings/project/agent'
     | '/settings/project/automations'
     | '/settings/project/budgets'
@@ -967,6 +978,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/_sidebar-layout'
+    | '/analysed'
     | '/cli-login'
     | '/consent'
     | '/discord-link'
@@ -1014,9 +1026,9 @@ export interface FileRouteTypes {
     | '/_sidebar-layout/stories/'
     | '/_sidebar-layout/settings/monitoring/automations'
     | '/_sidebar-layout/settings/monitoring/stories'
+    | '/_sidebar-layout/settings/organization/analysed'
     | '/_sidebar-layout/settings/organization/billing'
     | '/_sidebar-layout/settings/organization/members'
-    | '/_sidebar-layout/settings/organization/wrapped'
     | '/_sidebar-layout/settings/project/agent'
     | '/_sidebar-layout/settings/project/automations'
     | '/_sidebar-layout/settings/project/budgets'
@@ -1052,6 +1064,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   SidebarLayoutRoute: typeof SidebarLayoutRouteWithChildren
+  AnalysedRoute: typeof AnalysedRoute
   CliLoginRoute: typeof CliLoginRoute
   ConsentRoute: typeof ConsentRoute
   DiscordLinkRoute: typeof DiscordLinkRoute
@@ -1134,6 +1147,13 @@ declare module '@tanstack/react-router' {
       path: '/cli-login'
       fullPath: '/cli-login'
       preLoaderRoute: typeof CliLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/analysed': {
+      id: '/analysed'
+      path: '/analysed'
+      fullPath: '/analysed'
+      preLoaderRoute: typeof AnalysedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_sidebar-layout': {
@@ -1535,13 +1555,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SidebarLayoutSettingsProjectAgentRouteImport
       parentRoute: typeof SidebarLayoutSettingsProjectRoute
     }
-    '/_sidebar-layout/settings/organization/wrapped': {
-      id: '/_sidebar-layout/settings/organization/wrapped'
-      path: '/wrapped'
-      fullPath: '/settings/organization/wrapped'
-      preLoaderRoute: typeof SidebarLayoutSettingsOrganizationWrappedRouteImport
-      parentRoute: typeof SidebarLayoutSettingsOrganizationRoute
-    }
     '/_sidebar-layout/settings/organization/members': {
       id: '/_sidebar-layout/settings/organization/members'
       path: '/members'
@@ -1554,6 +1567,13 @@ declare module '@tanstack/react-router' {
       path: '/billing'
       fullPath: '/settings/organization/billing'
       preLoaderRoute: typeof SidebarLayoutSettingsOrganizationBillingRouteImport
+      parentRoute: typeof SidebarLayoutSettingsOrganizationRoute
+    }
+    '/_sidebar-layout/settings/organization/analysed': {
+      id: '/_sidebar-layout/settings/organization/analysed'
+      path: '/analysed'
+      fullPath: '/settings/organization/analysed'
+      preLoaderRoute: typeof SidebarLayoutSettingsOrganizationAnalysedRouteImport
       parentRoute: typeof SidebarLayoutSettingsOrganizationRoute
     }
     '/_sidebar-layout/settings/monitoring/stories': {
@@ -1684,20 +1704,20 @@ const SidebarLayoutSettingsMonitoringRouteWithChildren =
   )
 
 interface SidebarLayoutSettingsOrganizationRouteChildren {
+  SidebarLayoutSettingsOrganizationAnalysedRoute: typeof SidebarLayoutSettingsOrganizationAnalysedRoute
   SidebarLayoutSettingsOrganizationBillingRoute: typeof SidebarLayoutSettingsOrganizationBillingRoute
   SidebarLayoutSettingsOrganizationMembersRoute: typeof SidebarLayoutSettingsOrganizationMembersRoute
-  SidebarLayoutSettingsOrganizationWrappedRoute: typeof SidebarLayoutSettingsOrganizationWrappedRoute
   SidebarLayoutSettingsOrganizationIndexRoute: typeof SidebarLayoutSettingsOrganizationIndexRoute
 }
 
 const SidebarLayoutSettingsOrganizationRouteChildren: SidebarLayoutSettingsOrganizationRouteChildren =
   {
+    SidebarLayoutSettingsOrganizationAnalysedRoute:
+      SidebarLayoutSettingsOrganizationAnalysedRoute,
     SidebarLayoutSettingsOrganizationBillingRoute:
       SidebarLayoutSettingsOrganizationBillingRoute,
     SidebarLayoutSettingsOrganizationMembersRoute:
       SidebarLayoutSettingsOrganizationMembersRoute,
-    SidebarLayoutSettingsOrganizationWrappedRoute:
-      SidebarLayoutSettingsOrganizationWrappedRoute,
     SidebarLayoutSettingsOrganizationIndexRoute:
       SidebarLayoutSettingsOrganizationIndexRoute,
   }
@@ -1941,6 +1961,7 @@ const EmbedRouteWithChildren = EmbedRoute._addFileChildren(EmbedRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   SidebarLayoutRoute: SidebarLayoutRouteWithChildren,
+  AnalysedRoute: AnalysedRoute,
   CliLoginRoute: CliLoginRoute,
   ConsentRoute: ConsentRoute,
   DiscordLinkRoute: DiscordLinkRoute,

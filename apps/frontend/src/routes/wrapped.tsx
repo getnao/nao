@@ -1,18 +1,8 @@
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, redirect } from '@tanstack/react-router';
 
-import type { WrappedSearch } from '@/wrapped/deck-page';
-import { WrappedDeckPage } from '@/wrapped/deck-page';
-
+/** Keeps the links shared before Wrapped was renamed Analysed working. */
 export const Route = createFileRoute('/wrapped')({
-	/** `member` lets an org admin watch a member's Wrapped from the settings, `slide` opens it on a slide id such as `chart`. */
-	validateSearch: (search: Record<string, unknown>): WrappedSearch => ({
-		...(typeof search.member === 'string' && { member: search.member }),
-		...(typeof search.slide === 'string' && { slide: search.slide }),
-	}),
-	component: WrappedRoute,
+	beforeLoad: () => {
+		throw redirect({ to: '/analysed', replace: true });
+	},
 });
-
-function WrappedRoute() {
-	const search = Route.useSearch();
-	return <WrappedDeckPage {...search} />;
-}
