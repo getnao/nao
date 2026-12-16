@@ -138,12 +138,12 @@ function useTableFormatEdit(target: StoryTableFormatEditTarget | null) {
 
 /**
  * Writes a chart plugin's settings into the `settings` prop of its block, as a new version of the story.
- * Saves run one after the other on the version the previous one published, since the target only
- * catches up once the story refetches.
+ * Until the story refetches, the frame still sends the version and block props it loaded with: saves run
+ * one after the other on the version the previous one published, and on the block as it left it.
  */
 export function useSaveChartSettings(target: StoryEditTargetBase | null) {
 	const { mutateAsync } = useSaveBlockEditMutation({ waitForRefresh: false });
-	const publishedVersion = useRef<{ storyKey: string; version: number } | null>(null);
+	const unseenSaves = useRef<UnseenSettingsSaves | null>(null);
 	const pendingSave = useRef<Promise<unknown>>(Promise.resolve());
 
 	const save = useCallback(
@@ -152,14 +152,19 @@ export function useSaveChartSettings(target: StoryEditTargetBase | null) {
 				throw new Error('This story has no version to change yet.');
 			}
 			const storyKey = `${target.chatId}/${target.storySlug}`;
-			const published = publishedVersion.current?.storyKey === storyKey ? publishedVersion.current.version : 0;
+			const unseen = unseenSaves.current;
+			const ahead = unseen?.storyKey === storyKey && unseen.version > target.versionNumber ? unseen : null;
+			const loadedBlockKey = JSON.stringify(block);
+			const currentBlock = ahead?.blocks.get(loadedBlockKey) ?? block;
 			const { version } = await mutateAsync({
 				...target,
-				versionNumber: Math.max(target.versionNumber, published),
-				block,
+				versionNumber: ahead?.version ?? target.versionNumber,
+				block: currentBlock,
 				change: settingsChange(settings),
 			});
-			publishedVersion.current = { storyKey, version };
+			const blocks = new Map(ahead?.blocks);
+			blocks.set(loadedBlockKey, withSettings(currentBlock, settings));
+			unseenSaves.current = { storyKey, version, blocks };
 		},
 		[mutateAsync, target],
 	);
@@ -174,10 +179,25 @@ export function useSaveChartSettings(target: StoryEditTargetBase | null) {
 	);
 }
 
+interface UnseenSettingsSaves {
+	storyKey: string;
+	version: number;
+	blocks: Map<string, ChartBlock>;
+}
+
+type ChartBlock = StoryChartSettingsSave['block'];
+
 function settingsChange(settings: unknown) {
-	return settings === null || settings === undefined
-		? { set: {}, unset: ['settings'] }
-		: { set: { settings }, unset: [] };
+	return isCleared(settings) ? { set: {}, unset: ['settings'] } : { set: { settings }, unset: [] };
+}
+
+function withSettings(block: ChartBlock, settings: unknown): ChartBlock {
+	const { settings: _previous, ...props } = block.props;
+	return { ...block, props: isCleared(settings) ? props : { ...props, settings } };
+}
+
+function isCleared(settings: unknown): boolean {
+	return settings === null || settings === undefined;
 }
 
 /**

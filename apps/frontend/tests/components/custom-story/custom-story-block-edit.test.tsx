@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { isDeepStrictEqual } from 'node:util';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -25,6 +26,12 @@ vi.mock('@/main', () => ({
 }));
 vi.mock('@/components/tool-calls/display-chart-edit-dialog', () => ({ ChartConfigEditDialog: () => null }));
 vi.mock('@/components/tool-calls/display-table-edit-dialog', () => ({ TableFormatEditDialog: () => null }));
+
+interface EditInput {
+	versionNumber: number;
+	block: typeof BLOCK;
+	change: { set: Record<string, unknown>; unset: string[] };
+}
 
 const TARGET = { chatId: 'chat-1', storySlug: 'revenue', versionNumber: 3 };
 const BLOCK = { component: 'Chart' as const, props: { queryId: 'q1', type: 'waterfall' } };
@@ -55,18 +62,28 @@ describe('useSaveChartSettings', () => {
 		refresh.resolve();
 	});
 
-	it('saves in a row on the version the previous save published', async () => {
+	it('saves in a row on the version and block props the previous save left', async () => {
 		const queryClient = createTestQueryClient();
 		vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined);
-		mocks.editCustomStoryBlock.mockResolvedValueOnce({ version: 4 }).mockResolvedValueOnce({ version: 5 });
+		const story = { version: 3, props: { ...BLOCK.props } as Record<string, unknown> };
+		mocks.editCustomStoryBlock.mockImplementation(async ({ versionNumber, block, change }: EditInput) => {
+			if (versionNumber !== story.version || !isDeepStrictEqual(block.props, story.props)) {
+				throw new Error('Could not locate the item in the current story version.');
+			}
+			const { settings: _previous, ...props } = story.props;
+			story.props = change.unset.includes('settings') ? props : { ...props, ...change.set };
+			story.version += 1;
+			return { version: story.version };
+		});
 		const { result } = renderHook(() => useSaveChartSettings(TARGET), { wrapper: providerOf(queryClient) });
 
 		await Promise.all([
 			result.current({ block: BLOCK, settings: { palette: 'warm' } }),
 			result.current({ block: BLOCK, settings: { palette: 'cold' } }),
 		]);
+		await result.current({ block: BLOCK, settings: null });
 
-		expect(mocks.editCustomStoryBlock.mock.calls.map(([input]) => input.versionNumber)).toEqual([3, 4]);
+		expect(story).toEqual({ version: 6, props: BLOCK.props });
 	});
 });
 
