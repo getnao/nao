@@ -7,7 +7,7 @@ import {
 import { storyAttachmentSource } from '@nao/shared/story-image';
 import { appendBlockToStoryCode } from '@nao/shared/story-tabs';
 
-import type { DBStoryVersion } from '../db/abstractSchema';
+import type { DBStory, DBStoryVersion } from '../db/abstractSchema';
 import { runStepsInTransaction, type Steps } from '../db/query-steps';
 import * as imageQueries from '../queries/image.queries';
 import * as storyQueries from '../queries/story.queries';
@@ -145,6 +145,17 @@ export async function appendCustomStoryImage(input: StoryImageAppendInput): Prom
 		props: { src: storyAttachmentSource(imageId), alt: ATTACHED_IMAGE_ALT },
 	};
 	return appendBlock({ ...input, versionNumber: latest.version, block }, [imageId]);
+}
+
+/** Checked before a standalone story gets its chat, so a refused image leaves the story as it was. */
+export async function assertChatImageCanJoinStory(
+	story: Pick<DBStory, 'archivedAt'>,
+	input: Pick<StoryImageAppendInput, 'sourceChatId' | 'imageId'>,
+): Promise<void> {
+	if (story.archivedAt) {
+		throw new StoryBlockEditError(ARCHIVED_MESSAGE);
+	}
+	await findSourceChatImage(input);
 }
 
 /** The image goes at the end of the story, in its last tab when it has tabs, as the markdown a classic story reads. */
@@ -307,7 +318,10 @@ async function appendBlock(
 }
 
 /** Only an image of the chat it is added from can join the story, so nobody shows an image from a conversation they cannot read. */
-async function findSourceChatImage({ sourceChatId, imageId }: StoryImageAppendInput): Promise<string> {
+async function findSourceChatImage({
+	sourceChatId,
+	imageId,
+}: Pick<StoryImageAppendInput, 'sourceChatId' | 'imageId'>): Promise<string> {
 	const [chatImageId] = await imageQueries.listChatImageIds(sourceChatId, [imageId]);
 	if (!chatImageId) {
 		throw new StoryBlockEditError(IMAGE_NOT_IN_CHAT_MESSAGE);
