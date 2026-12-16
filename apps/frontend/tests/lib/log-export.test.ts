@@ -5,24 +5,27 @@ import { buildLogsFilename, formatLogsAsText } from '@/lib/log-export';
 const exportedAt = new Date('2026-12-16T15:30:45.123Z');
 
 describe('formatLogsAsText', () => {
-	it('writes the applied filters and one line per entry, with its context indented below', () => {
+	it('writes the applied filters and one entry per timestamped line, with its context and extra lines indented below', () => {
 		const text = formatLogsAsText(
-			[
-				{
-					level: 'info',
-					source: 'http',
-					message: 'GET /api/health 200',
-					context: {},
-					createdAt: '2026-12-16T15:00:00.000Z',
-				},
-				{
-					level: 'error',
-					source: 'agent',
-					message: 'Agent run failed',
-					context: { chatId: 'chat-1' },
-					createdAt: new Date('2026-12-16T15:01:02.500Z'),
-				},
-			],
+			{
+				logs: [
+					{
+						level: 'info',
+						source: 'http',
+						message: 'GET /api/health 200',
+						context: {},
+						createdAt: '2026-12-16T15:00:00.000Z',
+					},
+					{
+						level: 'error',
+						source: 'agent',
+						message: 'Agent run failed\nat runAgent (agent.ts:12)',
+						context: { chatId: 'chat-1' },
+						createdAt: new Date('2026-12-16T15:01:02.500Z'),
+					},
+				],
+				isTruncated: false,
+			},
 			{ source: 'http', from: new Date('2026-12-16T14:30:00.000Z'), to: exportedAt },
 			exportedAt,
 		);
@@ -37,6 +40,7 @@ describe('formatLogsAsText', () => {
 				'',
 				'2026-12-16T15:00:00.000Z [INFO] [http] GET /api/health 200',
 				'2026-12-16T15:01:02.500Z [ERROR] [agent] Agent run failed',
+				'    at runAgent (agent.ts:12)',
 				'    {',
 				'      "chatId": "chat-1"',
 				'    }',
@@ -46,7 +50,20 @@ describe('formatLogsAsText', () => {
 	});
 
 	it('describes an unbounded range', () => {
-		expect(formatLogsAsText([], { level: 'warn' }, exportedAt)).toContain('Range: beginning to now\nLevel: warn');
+		expect(formatLogsAsText({ logs: [], isTruncated: false }, { level: 'warn' }, exportedAt)).toContain(
+			'Range: beginning to now\nLevel: warn',
+		);
+	});
+
+	it('warns when older entries were left out of the export', () => {
+		const logs = [
+			{ level: 'info' as const, source: 'system' as const, message: 'oldest kept', createdAt: exportedAt },
+		];
+
+		expect(formatLogsAsText({ logs, isTruncated: true }, {}, exportedAt)).toContain(
+			'Entries: 1\nTruncated: only the newest 1 entries are included, older ones before 2026-12-16T15:30:45.123Z were omitted.',
+		);
+		expect(formatLogsAsText({ logs, isTruncated: false }, {}, exportedAt)).not.toContain('Truncated');
 	});
 });
 

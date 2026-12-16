@@ -244,10 +244,10 @@ function LogsPage() {
 				from: filterParams.from,
 				to: filterParams.to ?? exportedAt,
 			};
-			const entries = (await trpcClient.log.exportLogs.query(filters)) as LogEntry[];
+			const logExport = await trpcClient.log.exportLogs.query(filters);
 			downloadTextFile(
 				buildLogsFilename(exportedAt),
-				formatLogsAsText(entries, filters, exportedAt),
+				formatLogsAsText(logExport, filters, exportedAt),
 				'text/plain;charset=utf-8',
 			);
 		} catch {
