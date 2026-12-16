@@ -1,9 +1,9 @@
 import { debounce } from '@nao/shared';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, watch } from 'fs';
-import matter from 'gray-matter';
 import { isAbsolute, join, relative } from 'path';
 
 import * as projectQueries from '../queries/project.queries';
+import { parseFrontMatter } from '../utils/front-matter';
 import { logger } from '../utils/logger';
 import { truncateMiddle } from '../utils/utils';
 
@@ -100,7 +100,7 @@ class SkillService {
 		if (!rawContent) {
 			return null;
 		}
-		return matter(rawContent).content.trim() || null;
+		return parseFrontMatter(rawContent).body.trim() || null;
 	}
 
 	/**
@@ -213,11 +213,11 @@ class SkillService {
 		}
 
 		try {
-			const { data } = matter(readFileSync(realFilePath, 'utf8'));
+			const { data } = parseFrontMatter(readFileSync(realFilePath, 'utf8'));
 			return {
 				skill: {
 					name: String(data.name || file.replace('.md', '')).trim(),
-					description: data.description || '',
+					description: String(data.description || ''),
 					location,
 				},
 			};
