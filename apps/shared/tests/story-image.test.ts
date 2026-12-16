@@ -155,19 +155,22 @@ describe('isStoryImageTemplateBlocked', () => {
 });
 
 describe('readEmbeddableStoryImages', () => {
-	it('drops failures and stops reading once the export budget is spent', async () => {
+	it('drops failures, keeps the smaller images past one that does not fit, and stops reading after', async () => {
 		const large = `data:image/png;base64,${'a'.repeat(MAX_STORY_EXPORT_IMAGE_BYTES / 2 + 1)}`;
+		const small = 'data:image/png;base64,a';
 		const sources = Array.from({ length: 25 }, (_, index) => `gs://b/${index}.png`);
 		const readBatch = vi.fn(async (batch: string[]) =>
 			Object.fromEntries(
-				batch.map((src): [string, StoryImageResult] => [
-					src,
-					src === 'gs://b/1.png' ? { error: 'Not found' } : { dataUri: large },
-				]),
+				batch.map((src): [string, StoryImageResult] => {
+					if (src === 'gs://b/1.png') {
+						return [src, { error: 'Not found' }];
+					}
+					return [src, { dataUri: src === 'gs://b/9.png' ? small : large }];
+				}),
 			),
 		);
 		const images = await readEmbeddableStoryImages(sources, readBatch);
-		expect(Object.keys(images)).toEqual(['gs://b/0.png']);
+		expect(Object.keys(images)).toEqual(['gs://b/0.png', 'gs://b/9.png']);
 		expect(readBatch).toHaveBeenCalledTimes(1);
 	});
 
