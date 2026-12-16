@@ -4,6 +4,12 @@ import type { ValueFormat } from './tools/display-chart';
 
 export const CHART_NUMBER_LOCALE = 'en-US';
 
+const SMALL_NUMBER_FORMAT = new Intl.NumberFormat(CHART_NUMBER_LOCALE, { maximumSignificantDigits: 3 });
+const VERY_SMALL_NUMBER_FORMAT = new Intl.NumberFormat(CHART_NUMBER_LOCALE, {
+	notation: 'scientific',
+	maximumSignificantDigits: 3,
+});
+
 const COMPACT_UNITS = [
 	{ value: 1_000_000_000_000, suffix: 'T' },
 	{ value: 1_000_000_000, suffix: 'B' },
@@ -15,6 +21,14 @@ export function formatCompactNumber(value: number): string {
 	const abs = Math.abs(value);
 	if (abs >= 10_000) {
 		return formatCompactUnit(value, 1);
+	}
+	return formatDefaultChartNumber(value);
+}
+
+function formatDefaultChartNumber(value: number): string {
+	const abs = Math.abs(value);
+	if (abs > 0 && abs < 0.01) {
+		return (abs < 0.000001 ? VERY_SMALL_NUMBER_FORMAT : SMALL_NUMBER_FORMAT).format(value);
 	}
 	return value.toLocaleString(CHART_NUMBER_LOCALE);
 }
@@ -38,7 +52,7 @@ export function formatCompactUnit(value: number, fractionDigits: number): string
 
 export function formatChartValue(value: number, valueFormat?: ValueFormat, opts?: { compact?: boolean }): string {
 	const formatted = formatWithD3(value, valueFormat);
-	const body = formatted ?? (opts?.compact ? formatCompactNumber(value) : value.toLocaleString(CHART_NUMBER_LOCALE));
+	const body = formatted ?? (opts?.compact ? formatCompactNumber(value) : formatDefaultChartNumber(value));
 	return attachValueAffixes(body, valueFormat);
 }
 
