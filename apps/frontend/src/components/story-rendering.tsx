@@ -1,7 +1,7 @@
 import { findMarkdownImageSources, isHostReadStoryImage } from '@nao/shared/story-image';
 import { getGridClass, getGridTemplateColumns } from '@nao/shared/story-segments';
 import { useQuery } from '@tanstack/react-query';
-import { createContext, Fragment, memo, useContext } from 'react';
+import { createContext, Fragment, memo, useContext, useMemo } from 'react';
 import { defaultRehypePlugins, defaultUrlTransform, Streamdown } from 'streamdown';
 import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock, Segment } from '@nao/shared/story-segments';
 import type { StreamdownProps, UrlTransform } from 'streamdown';
@@ -18,7 +18,7 @@ type RehypePlugin = NonNullable<StreamdownProps['rehypePlugins']>[number];
 const HOST_READ_IMAGE_PROTOCOLS = ['gs', 's3', 'attachment'];
 const STORY_IMAGE_STALE_TIME_MS = 5 * 60 * 1000;
 
-const StoryIdContext = createContext<string | null>(null);
+const StoryImagesContext = createContext<StoryImagesSource>({ storyId: null, isSharedStory: false });
 
 const markdownComponents = {
 	table: ({ node, className }: any) => (
@@ -35,9 +35,16 @@ const storyImageMarkdown = {
 	urlTransform: keepHostReadImageSources,
 };
 
+/** A story opened through its share reads its images through the share, which a viewer outside the project holds. */
+interface StoryImagesSource {
+	storyId: string | null;
+	isSharedStory: boolean;
+}
+
 interface SegmentRendererProps {
 	segments: Segment[];
 	storyId?: string | null;
+	isSharedStory?: boolean;
 	versionKey?: string | number;
 	isStreaming?: boolean;
 	renderChart: (chart: ParsedChartBlock, key: number) => React.ReactNode;
@@ -48,6 +55,7 @@ interface SegmentRendererProps {
 export const SegmentList = memo(function SegmentList({
 	segments,
 	storyId = null,
+	isSharedStory = false,
 	versionKey,
 	isStreaming = false,
 	renderChart,
@@ -55,9 +63,10 @@ export const SegmentList = memo(function SegmentList({
 	renderMap,
 }: SegmentRendererProps) {
 	const blockOccurrences = new Map<string, number>();
+	const images = useMemo(() => ({ storyId, isSharedStory }), [storyId, isSharedStory]);
 
 	return (
-		<StoryIdContext.Provider value={storyId}>
+		<StoryImagesContext.Provider value={images}>
 			{segments.map((segment, i) => {
 				const key = getSegmentKey(segment, i, blockOccurrences, versionKey);
 				switch (segment.type) {
@@ -91,7 +100,7 @@ export const SegmentList = memo(function SegmentList({
 						);
 				}
 			})}
-		</StoryIdContext.Provider>
+		</StoryImagesContext.Provider>
 	);
 });
 
@@ -117,11 +126,12 @@ const MarkdownSegment = memo(function MarkdownSegment({
 });
 
 function StoryMarkdownImage({ src, alt }: React.ComponentProps<'img'>) {
-	const storyId = useContext(StoryIdContext);
+	const images = useContext(StoryImagesContext);
+	const { storyId } = images;
 	const source = typeof src === 'string' ? src : '';
 	const isHostRead = isHostReadStoryImage(source);
 	const { data, isError } = useQuery({
-		...trpc.story.getStoryImages.queryOptions({ storyId: storyId ?? '', sources: [source] }),
+		...storyImageOptions(images, source),
 		enabled: storyId !== null && isHostRead,
 		staleTime: STORY_IMAGE_STALE_TIME_MS,
 	});
@@ -150,6 +160,13 @@ function StoryMarkdownImage({ src, alt }: React.ComponentProps<'img'>) {
 			className='block h-48 w-full max-w-md animate-pulse rounded-lg bg-muted'
 		/>
 	);
+}
+
+function storyImageOptions({ storyId, isSharedStory }: StoryImagesSource, source: string) {
+	const input = { storyId: storyId ?? '', sources: [source] };
+	return isSharedStory
+		? trpc.storyShare.getCustomStoryImages.queryOptions(input)
+		: trpc.story.getStoryImages.queryOptions(input);
 }
 
 function allowHostReadImages(plugins: Record<string, RehypePlugin>): RehypePlugin[] {
