@@ -847,6 +847,8 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 			if (!safeUrl) return;
 			openLinkViaHost(safeUrl);
 		}
+		// A preview runs its story author's code in an opaque origin, so only the signed-in nao page may speak as the user.
+		if (event.origin !== NAO_APP_ORIGIN) return;
 		if (msg.type === 'nao-ask-host' && typeof msg.text === 'string' && msg.text.length <= MAX_ASK_LENGTH) {
 			askHost(msg.text);
 		}
