@@ -10,13 +10,12 @@ interface StoryBlockEditProvidersProps extends StoryBlockEditParams {
 
 /** Lets the charts, tables and maps of a saved markdown story be edited in place, each edit saved as a new version. */
 export function StoryBlockEditProviders({ enabled, children, ...story }: StoryBlockEditProvidersProps) {
-	if (!enabled) {
-		return children;
-	}
 	return (
-		<StoryChartEditProvider {...story}>
-			<StoryTableEditProvider {...story}>
-				<StoryMapEditProvider {...story}>{children}</StoryMapEditProvider>
+		<StoryChartEditProvider enabled={enabled} {...story}>
+			<StoryTableEditProvider enabled={enabled} {...story}>
+				<StoryMapEditProvider enabled={enabled} {...story}>
+					{children}
+				</StoryMapEditProvider>
 			</StoryTableEditProvider>
 		</StoryChartEditProvider>
 	);
