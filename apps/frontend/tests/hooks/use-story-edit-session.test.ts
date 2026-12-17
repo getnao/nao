@@ -5,7 +5,11 @@ import { TRPCClientError } from '@trpc/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from '../helpers/deferred';
 import type { TrpcRouter } from '@nao/backend/trpc';
-import { isStoryContentQueryKey, useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
+import {
+	isStoryContentQueryKey,
+	useCloseViewsWhenUneditable,
+	useStoryEditSession,
+} from '@/hooks/use-story-edit-session';
 import { setMcpAppSession } from '@/lib/mcp-app-session';
 
 type EditState = {
@@ -238,7 +242,7 @@ describe('a story shown in a conversation', () => {
 		const close = vi.fn();
 		const { result } = renderHook(() => {
 			const presence = useStoryEditSession({ target: TARGET, isEditing: true });
-			useCloseWhenUneditable(presence.canEdit, close);
+			useCloseViewsWhenUneditable(presence.canEdit, close);
 			return presence;
 		});
 

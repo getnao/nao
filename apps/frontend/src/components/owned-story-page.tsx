@@ -22,7 +22,7 @@ import { StoryPageBody } from '@/components/story-page-body';
 import { StoryAskBar } from '@/components/story-ask-bar';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
 import { StoryPageHeader } from '@/components/story-page-header';
-import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
+import { useCloseViewsWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { SelectionProvider } from '@/contexts/text-selection';
 import { StoryBlockEditProviders } from '@/contexts/story-block-edit-providers';
 import { requestAskAboutCode, requestAskAboutElement, requestAskAboutSelection } from '@/stores/ask-bar';
@@ -128,7 +128,7 @@ export function OwnedStoryPage({
 		isEditing,
 		conversationChatId: questionChatId,
 	});
-	useCloseWhenUneditable(presence.canEdit || editor.isCodeDirty, () => {
+	useCloseViewsWhenUneditable(presence.canEdit || editor.isCodeDirty, () => {
 		if (editor.viewMode !== 'preview') {
 			editor.setViewMode('preview');
 		}
