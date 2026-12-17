@@ -1,6 +1,8 @@
 import { CITATION_MENTION_TRIGGER } from '@nao/shared';
 import type { CitationData } from '@nao/shared/types';
 
+import type { LiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
+
 const MAX_CITATIONS_IN_REQUEST = 10;
 const MAX_QUOTE_LENGTH = 500;
 const MAX_REQUEST_LENGTH = 4000;
@@ -35,6 +37,24 @@ export function askHostAboutStory(storyId: string, { text, citations }: { text: 
 	const cited = citations.slice(0, MAX_CITATIONS_IN_REQUEST).map(describeCitation);
 	const message = cited.length > 0 ? [request, CITED_PARTS_HEADER, ...cited].join('\n') : request;
 	askHost(message.slice(0, MAX_HOST_MESSAGE_LENGTH));
+}
+
+/** Folder names are written by others, so the folder goes by its id, its quoted path only helping to read it. */
+export function askHostToMoveStory(storyId: string, folder: { id: string; path: string } | null) {
+	const destination = folder ? `the folder ${JSON.stringify(folder.path)} (folder id ${folder.id})` : 'Home';
+	askHost(`Move the nao story ${storyId} to ${destination}.`);
+}
+
+export function askHostToSetLive(storyId: string, settings: LiveSettings) {
+	if (!settings.isLive) {
+		askHost(`Turn live off for the nao story ${storyId}.`);
+		return;
+	}
+	const schedule = settings.cacheSchedule
+		? `refresh it on the schedule "${settings.cacheSchedule}"`
+		: 'refresh it only by hand';
+	const text = settings.isLiveTextDynamic ? 'rewrite its text with the refreshed numbers' : 'keep its text as it is';
+	askHost(`Make the nao story ${storyId} live: ${schedule}, and ${text}.`);
 }
 
 /** Saves a file through the host, since the sandboxed frame of a conversation cannot download by itself. */

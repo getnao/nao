@@ -32,6 +32,7 @@ import {
 } from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
 import { HostStoryMenuItems } from '@/components/mcp-app/host-story-menu-items';
+import { FolderPickerDialog } from '@/components/stories-folder-picker-dialog';
 import { StoryChatButton } from '@/components/story-chat-button';
 import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
@@ -244,7 +245,7 @@ function StoryPageHeaderContent({
 								{download && <StoryDownloadMenu {...download} />}
 								{managedStoryId && <StoryCertifyMenuItem storyId={managedStoryId} />}
 								{managedStoryId && <StoryFavoriteMenuItem storyId={managedStoryId} />}
-								{movableStory && (
+								{(movableStory || hostActionsStoryId) && (
 									<StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />
 								)}
 								{onOpenAnalytics && (
@@ -280,6 +281,14 @@ function StoryPageHeaderContent({
 			{movableStory && isFolderPickerOpen && (
 				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
 			)}
+			{hostActionsStoryId && isFolderPickerOpen && (
+				<FolderPickerDialog
+					open
+					onOpenChange={setIsFolderPickerOpen}
+					target={{ type: 'story', storyId: hostActionsStoryId }}
+					isOwner
+				/>
+			)}
 		</div>
 	);
 }
@@ -296,7 +305,7 @@ function withoutChanges(props: StoryPageHeaderProps, canAskHost: boolean): Story
 		storyChat: undefined,
 		canDuplicate: false,
 		canRename: false,
-		live: undefined,
+		live: canAskHost && props.live ? { ...props.live, onRefresh: undefined } : undefined,
 		onShare: undefined,
 		onOpenAnalytics: undefined,
 		elementSelection,
