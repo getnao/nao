@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type {
@@ -34,8 +34,10 @@ export interface StoryEditTargetBase {
 	versionNumber: number;
 }
 
-interface StoryEditDialogTarget extends StoryEditTargetBase {
+interface StoryEditDialogTarget extends Omit<StoryEditTargetBase, 'chatId'> {
 	storyId: string | null;
+	/** Null for a story outside any chat, saved by its id. */
+	chatId: string | null;
 }
 
 export interface StoryBlockEditTarget extends StoryEditDialogTarget {
@@ -44,6 +46,85 @@ export interface StoryBlockEditTarget extends StoryEditDialogTarget {
 
 export interface StoryTableFormatEditTarget extends StoryEditDialogTarget {
 	request: StoryTableFormatEditRequest;
+}
+
+export interface CustomStoryBlockEdits {
+	editTarget: StoryBlockEditTarget | null;
+	tableFormatTarget: StoryTableFormatEditTarget | null;
+	isEditing: boolean;
+	editBlock: (payload: StoryBlockEditPayload) => void;
+	editTableFormat: (request: StoryTableFormatEditRequest) => void;
+	closeBlockEdit: () => void;
+	closeTableFormat: () => void;
+	closeAll: () => void;
+}
+
+/** The chart or table of a custom story being edited, opened from its frame on the given version. */
+export function useCustomStoryBlockEdits({
+	storyId,
+	chatId,
+	storySlug,
+	versionNumber,
+}: Omit<StoryEditDialogTarget, 'versionNumber'> & { versionNumber: number | undefined }): CustomStoryBlockEdits {
+	const [editTarget, setEditTarget] = useState<StoryBlockEditTarget | null>(null);
+	const [tableFormatTarget, setTableFormatTarget] = useState<StoryTableFormatEditTarget | null>(null);
+	const editBlock = useCallback(
+		(payload: StoryBlockEditPayload) => {
+			if (versionNumber !== undefined) {
+				setEditTarget({ storyId, chatId, storySlug, versionNumber, payload });
+			}
+		},
+		[storyId, chatId, storySlug, versionNumber],
+	);
+	const editTableFormat = useCallback(
+		(request: StoryTableFormatEditRequest) => {
+			if (versionNumber !== undefined) {
+				setTableFormatTarget({ storyId, chatId, storySlug, versionNumber, request });
+			}
+		},
+		[storyId, chatId, storySlug, versionNumber],
+	);
+	const closeBlockEdit = useCallback(() => setEditTarget(null), []);
+	const closeTableFormat = useCallback(() => setTableFormatTarget(null), []);
+	const closeAll = useCallback(() => {
+		setEditTarget(null);
+		setTableFormatTarget(null);
+	}, []);
+	return {
+		editTarget,
+		tableFormatTarget,
+		isEditing: editTarget !== null || tableFormatTarget !== null,
+		editBlock,
+		editTableFormat,
+		closeBlockEdit,
+		closeTableFormat,
+		closeAll,
+	};
+}
+
+/** The chart and table format dialogs of a custom story, open only while its blocks can be edited. */
+export function CustomStoryBlockEditDialogs({
+	edits,
+	canEditBlocks,
+	theme,
+}: {
+	edits: CustomStoryBlockEdits;
+	canEditBlocks: boolean;
+	theme: StoryTheme;
+}) {
+	return (
+		<>
+			<CustomStoryBlockEditDialog
+				target={canEditBlocks ? edits.editTarget : null}
+				theme={theme}
+				onClose={edits.closeBlockEdit}
+			/>
+			<CustomStoryTableFormatDialog
+				target={canEditBlocks ? edits.tableFormatTarget : null}
+				onClose={edits.closeTableFormat}
+			/>
+		</>
+	);
 }
 
 interface CustomStoryBlockEditDialogProps {
@@ -214,15 +295,39 @@ function isCleared(settings: unknown): boolean {
 /** Saves a block edit as a new version, or in a conversation asks it to, since the view there cannot save. */
 function useSaveBlockEdit() {
 	const mutation = useSaveBlockEditMutation();
+	const standaloneMutation = useSaveStandaloneBlockEditMutation();
 	const save = async (target: StoryEditDialogTarget, block: StoryKitBlockRef, change: StoryKitBlockChange) => {
 		if (target.storyId && getMcpAppHost()?.canAsk) {
 			askHostToEditStoryKitBlock(target.storyId, block, change);
 			return;
 		}
-		const { chatId, storySlug, versionNumber } = target;
-		await mutation.mutateAsync({ chatId, storySlug, versionNumber, block, change });
+		const { chatId, storyId, storySlug, versionNumber } = target;
+		if (chatId) {
+			await mutation.mutateAsync({ chatId, storySlug, versionNumber, block, change });
+		} else if (storyId) {
+			await standaloneMutation.mutateAsync({ storyId, versionNumber, block, change });
+		}
 	};
-	return { save, isPending: mutation.isPending };
+	return { save, isPending: mutation.isPending || standaloneMutation.isPending };
+}
+
+function useSaveStandaloneBlockEditMutation() {
+	const queryClient = useQueryClient();
+	return useMutation(
+		trpc.standaloneCustomStory.editBlock.mutationOptions({
+			onSuccess: async (_result, { storyId }) => {
+				await Promise.all([
+					queryClient.invalidateQueries({
+						queryKey: trpc.standaloneCustomStory.listVersions.queryKey({ storyId }),
+					}),
+					queryClient.invalidateQueries({
+						queryKey: trpc.standaloneCustomStory.getVersion.queryKey({ storyId }),
+					}),
+					queryClient.invalidateQueries({ queryKey: trpc.story.listStandalone.queryKey() }),
+				]);
+			},
+		}),
+	);
 }
 
 /**
