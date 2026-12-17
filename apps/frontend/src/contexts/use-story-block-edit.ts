@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { replaceUniqueStoryBlockTag } from './story-chart-edit-utils';
-import { askHostToReplaceStoryBlock } from '@/lib/mcp-app-host';
+import { askHostToReplaceStoryBlock, storyIdToAskHost } from '@/lib/mcp-app-host';
 import { getMcpAppHost } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
@@ -120,9 +120,9 @@ export function useStoryBlockEdit({
 
 	const replaceBlock = useCallback(
 		(rawTag: string, nextTag: string) => {
-			if (storyId && getMcpAppHost()?.canAsk) {
+			if (getMcpAppHost()?.canAsk) {
 				return new Promise<void>((resolve) => {
-					askHostToReplaceStoryBlock(storyId, rawTag, nextTag);
+					askHostToReplaceStoryBlock(storyIdToAskHost(storyId), rawTag, nextTag);
 					resolve();
 				});
 			}

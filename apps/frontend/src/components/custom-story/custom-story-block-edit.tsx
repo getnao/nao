@@ -20,7 +20,7 @@ import {
 	toDialogConfig,
 	toHexColors,
 } from '@/lib/story-kit-block-edit';
-import { askHostToEditStoryKitBlock, HOST_EDIT_DESCRIPTION } from '@/lib/mcp-app-host';
+import { askHostToEditStoryKitBlock, HOST_EDIT_DESCRIPTION, storyIdToAskHost } from '@/lib/mcp-app-host';
 import { getMcpAppHost, useMcpAppHost } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
@@ -297,8 +297,8 @@ function useSaveBlockEdit() {
 	const mutation = useSaveBlockEditMutation();
 	const standaloneMutation = useSaveStandaloneBlockEditMutation();
 	const save = async (target: StoryEditDialogTarget, block: StoryKitBlockRef, change: StoryKitBlockChange) => {
-		if (target.storyId && getMcpAppHost()?.canAsk) {
-			askHostToEditStoryKitBlock(target.storyId, block, change);
+		if (getMcpAppHost()?.canAsk) {
+			askHostToEditStoryKitBlock(storyIdToAskHost(target.storyId), block, change);
 			return;
 		}
 		const { chatId, storyId, storySlug, versionNumber } = target;
