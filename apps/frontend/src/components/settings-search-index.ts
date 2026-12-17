@@ -1102,7 +1102,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		section: 'nao MCP',
 		title: 'Context-layer mode',
 		description:
-			'Exposes ls_nao_context, grep_nao_context, read_nao_context, list_nao_skills, get_nao_skill, execute_sql, execute_semantic_query, create_story, update_story, validate_story — the client MCP drives the workflow step by step.',
+			'Exposes ls_nao_context, grep_nao_context, read_nao_context, list_nao_skills, get_nao_skill, execute_sql, execute_semantic_query, call_nao_mcp_tool, connect_nao_mcp_server, create_story, update_story, validate_story — the client MCP drives the workflow step by step.',
 		keywords: [
 			'ls_nao_context',
 			'grep_nao_context',
@@ -1113,6 +1113,10 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'skills',
 			'execute_sql',
 			'execute_semantic_query',
+			'call_nao_mcp_tool',
+			'connect_nao_mcp_server',
+			'mcp servers',
+			'proxy',
 			'create_story',
 			'update_story',
 			'validate_story',
