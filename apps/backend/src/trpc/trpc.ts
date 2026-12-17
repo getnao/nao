@@ -38,25 +38,31 @@ export const createContext = async (opts: CreateFastifyContextOptions) => {
 	};
 };
 
+/** `viewsInMcpApp`: a mutation the MCP app session may run, because displaying a story needs it. */
+type TrpcMeta = { viewsInMcpApp?: boolean };
+
 /**
  * Initialization of tRPC backend
  * Should be done only once per backend!
  */
-const t = initTRPC.context<Context>().create({
-	transformer: superjson,
-	errorFormatter({ shape, error }) {
-		const cause = error.cause as (Error & Record<string, unknown>) | undefined;
-		const conflictingProjectName =
-			typeof cause?.conflictingProjectName === 'string' ? cause.conflictingProjectName : undefined;
-		return {
-			...shape,
-			data: {
-				...shape.data,
-				...(conflictingProjectName ? { conflictingProjectName } : {}),
-			},
-		};
-	},
-});
+const t = initTRPC
+	.context<Context>()
+	.meta<TrpcMeta>()
+	.create({
+		transformer: superjson,
+		errorFormatter({ shape, error }) {
+			const cause = error.cause as (Error & Record<string, unknown>) | undefined;
+			const conflictingProjectName =
+				typeof cause?.conflictingProjectName === 'string' ? cause.conflictingProjectName : undefined;
+			return {
+				...shape,
+				data: {
+					...shape.data,
+					...(conflictingProjectName ? { conflictingProjectName } : {}),
+				},
+			};
+		},
+	});
 
 export const router = t.router;
 
@@ -177,17 +183,22 @@ export async function resolveOrganizationMembership(
 	return membership;
 }
 
+const MCP_APP_READ_ONLY_MESSAGE = 'nao opened from a conversation can only show this story. Open nao to change it.';
+
 /**
- * Accepts the MCP app session too. A procedure built on it must call `assertInMcpAppProject` with the project of
+ * Accepts the MCP app session too, for reads and for the mutations marked `viewsInMcpApp`. A procedure built on it must call `assertInMcpAppProject` with the project of
  * what it returns, since the app session reaches only the project it was opened for.
  */
-export const projectMemberProcedure = publicProcedure.use(async ({ ctx, next }) => {
+export const projectMemberProcedure = publicProcedure.use(async ({ ctx, type, meta, next }) => {
 	const user = ctx.session?.user ?? ctx.mcpAppSession?.user;
 	if (!user) {
 		throw new TRPCError({ code: 'UNAUTHORIZED' });
 	}
 	if (ctx.session?.twoFactorSetupRequired ?? ctx.mcpAppSession?.twoFactorSetupRequired) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'Set up two-factor authentication to continue.' });
+	}
+	if (ctx.mcpAppSession && type === 'mutation' && !meta?.viewsInMcpApp) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: MCP_APP_READ_ONLY_MESSAGE });
 	}
 
 	return next({ ctx: { user } });

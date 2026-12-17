@@ -94,6 +94,8 @@ describe('procedures reached with an MCP app session', () => {
 			assertInMcpAppProject(ctx, storyProjectId, 'Story');
 			return 'story';
 		}),
+		renameStory: projectMemberProcedure.mutation(() => 'renamed'),
+		runStoryQuery: projectMemberProcedure.meta({ viewsInMcpApp: true }).mutation(() => 'rows'),
 	});
 	const caller = appRouter.createCaller({
 		session: null,
@@ -119,6 +121,14 @@ describe('procedures reached with an MCP app session', () => {
 
 	it('answers not found for a resource of another project', async () => {
 		await expect(caller.storyOfProject('other-project')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+	});
+
+	it('refuses a mutation, so the view in the conversation cannot change anything', async () => {
+		await expect(caller.renameStory()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+	});
+
+	it('runs a mutation that displaying a story needs', async () => {
+		expect(await caller.runStoryQuery()).toBe('rows');
 	});
 
 	it.each(['protected', 'session'] as const)(

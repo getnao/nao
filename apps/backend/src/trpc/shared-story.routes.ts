@@ -360,6 +360,7 @@ export const sharedStoryRoutes = {
 		}),
 
 	downloadCustom: shareAccessProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ storyId: z.string(), format: z.enum(DOWNLOAD_FORMATS), html: storySnapshotHtml }))
 		.mutation(async ({ input, ctx }) => {
 			const shared = ctx.resource;
