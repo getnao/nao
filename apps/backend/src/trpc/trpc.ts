@@ -38,8 +38,11 @@ export const createContext = async (opts: CreateFastifyContextOptions) => {
 	};
 };
 
-/** `viewsInMcpApp`: a mutation the MCP app session may run, because displaying a story needs it. */
-type TrpcMeta = { viewsInMcpApp?: boolean };
+/**
+ * What the MCP app session may call, because displaying a story needs it: `readsInMcpApp` opens the queries of a
+ * procedure or builder, `viewsInMcpApp` a mutation. Everything else refuses the session.
+ */
+type TrpcMeta = { readsInMcpApp?: boolean; viewsInMcpApp?: boolean };
 
 /**
  * Initialization of tRPC backend
@@ -186,8 +189,9 @@ export async function resolveOrganizationMembership(
 const MCP_APP_READ_ONLY_MESSAGE = 'nao opened from a conversation can only show this story. Open nao to change it.';
 
 /**
- * Accepts the MCP app session too, for reads and for the mutations marked `viewsInMcpApp`. A procedure built on it must call `assertInMcpAppProject` with the project of
- * what it returns, since the app session reaches only the project it was opened for.
+ * Accepts the MCP app session too, for the procedures marked `readsInMcpApp` or `viewsInMcpApp`. A procedure built on it
+ * must call `assertInMcpAppProject` with the project of what it returns, since the app session reaches only the project
+ * it was opened for.
  */
 export const projectMemberProcedure = publicProcedure.use(async ({ ctx, type, meta, next }) => {
 	const user = ctx.session?.user ?? ctx.mcpAppSession?.user;
@@ -197,12 +201,16 @@ export const projectMemberProcedure = publicProcedure.use(async ({ ctx, type, me
 	if (ctx.session?.twoFactorSetupRequired ?? ctx.mcpAppSession?.twoFactorSetupRequired) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'Set up two-factor authentication to continue.' });
 	}
-	if (ctx.mcpAppSession && type === 'mutation' && !meta?.viewsInMcpApp) {
+	if (ctx.mcpAppSession && !isOpenToMcpApp(type, meta)) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: MCP_APP_READ_ONLY_MESSAGE });
 	}
 
 	return next({ ctx: { user } });
 });
+
+function isOpenToMcpApp(type: string, meta: TrpcMeta | undefined): boolean {
+	return type === 'mutation' ? meta?.viewsInMcpApp === true : meta?.readsInMcpApp === true;
+}
 
 /** Answers "not found" for anything outside the MCP app session's project, so its ids do not leak either. */
 export function assertInMcpAppProject(ctx: Pick<Context, 'mcpAppSession'>, projectId: string | null, label: string) {
@@ -236,6 +244,10 @@ export const projectProtectedProcedure = projectMemberProcedure.use(async ({ ctx
 
 	return next({ ctx: { project, userRole } });
 });
+
+/** Builders whose queries the MCP app session may run, because displaying a story needs them. */
+export const storyViewMemberProcedure = projectMemberProcedure.meta({ readsInMcpApp: true });
+export const storyViewProjectProcedure = projectProtectedProcedure.meta({ readsInMcpApp: true });
 
 const selectedProjectBillingMiddleware = cloudBillingMiddleware<{
 	project: { id: string; orgId: string | null };

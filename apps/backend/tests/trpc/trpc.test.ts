@@ -20,6 +20,8 @@ import {
 	publicProcedure,
 	router,
 	sessionProcedure,
+	storyViewMemberProcedure,
+	storyViewProjectProcedure,
 } from '../../src/trpc/trpc';
 import { HandlerError } from '../../src/utils/error';
 import { createTestCaller } from '../helpers/trpc-caller';
@@ -90,14 +92,16 @@ describe('procedures reached with an MCP app session', () => {
 	const appRouter = router({
 		protected: protectedProcedure.query(() => 'account data'),
 		session: sessionProcedure.query(() => 'two-factor status'),
-		project: projectProtectedProcedure.query(({ ctx }) => ctx.project.id),
-		storyOfProject: projectMemberProcedure.input(z.string()).query(({ ctx, input: storyProjectId }) => {
+		project: storyViewProjectProcedure.query(({ ctx }) => ctx.project.id),
+		projectSecrets: projectProtectedProcedure.query(() => 'env vars'),
+		storyOfProject: storyViewMemberProcedure.input(z.string()).query(({ ctx, input: storyProjectId }) => {
 			assertInMcpAppProject(ctx, storyProjectId, 'Story');
 			return 'story';
 		}),
-		renameStory: projectMemberProcedure.mutation(() => 'renamed'),
+		renameStory: storyViewMemberProcedure.mutation(() => 'renamed'),
 		runStoryQuery: projectMemberProcedure.meta({ viewsInMcpApp: true }).mutation(() => 'rows'),
 		ownStory: memberOwnedResourceProcedure(async (storyId) => (storyId === 'mine' ? 'user-1' : 'user-2'), 'story')
+			.meta({ readsInMcpApp: true })
 			.input(z.object({ storyId: z.string() }))
 			.query(() => 'story'),
 	});
@@ -125,6 +129,12 @@ describe('procedures reached with an MCP app session', () => {
 
 	it('answers not found for a resource of another project', async () => {
 		await expect(caller.storyOfProject('other-project')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+	});
+
+	it('refuses a read of its project that displaying a story does not need', async () => {
+		getProjectByUserId.mockResolvedValue({ id: 'app-project' });
+
+		await expect(caller.projectSecrets()).rejects.toMatchObject({ code: 'FORBIDDEN' });
 	});
 
 	it('refuses a mutation, so the view in the conversation cannot change anything', async () => {

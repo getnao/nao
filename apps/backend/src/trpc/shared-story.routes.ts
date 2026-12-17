@@ -98,6 +98,7 @@ import {
 	projectProtectedProcedure,
 	protectedProcedure,
 	resourceProjectProcedure,
+	storyViewProjectProcedure,
 } from './trpc';
 
 const shareGrantInput = z.object({ id: z.string(), role: z.enum(SHARE_ROLES) });
@@ -113,7 +114,7 @@ const shareAccessProcedure = resourceProjectProcedure(
 	sharedStoryQueries.getSharedStoryByStoryId,
 	'Shared story',
 	canUserAccessShare,
-);
+).meta({ readsInMcpApp: true });
 const cloudBillingShareAccessProcedure = shareAccessProcedure.use(
 	cloudBillingMiddleware<{ resource: { projectId: string } }>(({ resource }) => ({
 		projectId: resource.projectId,
@@ -268,6 +269,7 @@ export const sharedStoryRoutes = {
 		.query(({ ctx }) => listCustomStoryModels(ctx.resource.projectId, ctx.user.id)),
 
 	runCustomStoryModel: cloudBillingShareAccessProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ storyId: z.string(), request: storyModelRequest }))
 		.mutation(async ({ input, ctx }) => {
 			const shared = ctx.resource;
@@ -287,6 +289,7 @@ export const sharedStoryRoutes = {
 		}),
 
 	runCustomStorySql: cloudBillingShareAccessProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ storyId: z.string(), request: storySqlRequest }))
 		.mutation(async ({ input, ctx }) => {
 			const shared = ctx.resource;
@@ -344,6 +347,7 @@ export const sharedStoryRoutes = {
 	}),
 
 	setCustomStoryState: shareAccessProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ storyId: z.string(), change: storyStateChange }))
 		.mutation(async ({ input, ctx }) => {
 			const shared = ctx.resource;
@@ -529,7 +533,7 @@ export const sharedStoryRoutes = {
 		});
 	}),
 
-	getSharedStoryInfo: projectProtectedProcedure.input(storyToShareInput).query(async ({ input, ctx }) => {
+	getSharedStoryInfo: storyViewProjectProcedure.input(storyToShareInput).query(async ({ input, ctx }) => {
 		const notShared = {
 			isShared: false as const,
 			storyId: null,
