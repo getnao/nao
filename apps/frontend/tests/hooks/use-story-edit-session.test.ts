@@ -245,6 +245,22 @@ describe('a story shown in a conversation', () => {
 		expect(result.current.canEdit).toBe(false);
 		expect(close).not.toHaveBeenCalled();
 	});
+
+	it.each([
+		[true, true],
+		[false, false],
+	])('opens the chart, table and map editors when the conversation can be asked (%s)', (canAsk, canEditBlocks) => {
+		mocks.editState = { latestVersion: 1, latestAuthorName: 'Ada', lock: null };
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer: { id: 'user-1', name: 'User', email: 'user@example.com' },
+			host: { canAsk, canDownload: false },
+		});
+
+		const { result } = renderHook(() => useStoryEditSession({ target: TARGET, isEditing: false }));
+
+		expect(result.current.canEditBlocks).toBe(canEditBlocks);
+	});
 });
 
 describe('isStoryContentQueryKey', () => {

@@ -87,8 +87,9 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 		isEditing: editTarget !== null || tableFormatTarget !== null || fileEdits.hasChanges,
 		conversationChatId: questionChatId,
 	});
-	const canEditBlocks = story.isViewingLatest && !story.isAgentRunning && !story.isArchived && presence.canEdit;
-	const canSaveFiles = canEditBlocks && customStoryCreationEnabled;
+	const canChangeVersion = story.isViewingLatest && !story.isAgentRunning && !story.isArchived;
+	const canEditBlocks = canChangeVersion && presence.canEditBlocks;
+	const canSaveFiles = canChangeVersion && presence.canEdit && customStoryCreationEnabled;
 	const exitGuard = useStoryExitGuard({
 		isDirty: fileEdits.hasChanges,
 		canSave: canSaveFiles && fileEdits.isSavable,
@@ -103,18 +104,18 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 	const handleEditBlock = useCallback(
 		(payload: StoryBlockEditPayload) => {
 			if (content) {
-				setEditTarget({ chatId, storySlug, versionNumber: content.version.number, payload });
+				setEditTarget({ storyId, chatId, storySlug, versionNumber: content.version.number, payload });
 			}
 		},
-		[chatId, content, storySlug],
+		[chatId, content, storyId, storySlug],
 	);
 	const handleEditTableFormat = useCallback(
 		(request: StoryTableFormatEditRequest) => {
 			if (content) {
-				setTableFormatTarget({ chatId, storySlug, versionNumber: content.version.number, request });
+				setTableFormatTarget({ storyId, chatId, storySlug, versionNumber: content.version.number, request });
 			}
 		},
-		[chatId, content, storySlug],
+		[chatId, content, storyId, storySlug],
 	);
 	const versionNumber = content?.version.number;
 	const chartSettingsTarget = useMemo(
@@ -223,7 +224,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 									versionNumber={content.version.number}
 									files={content.files}
 									edits={fileEdits}
-									editable={canEditBlocks && customStoryCreationEnabled}
+									editable={canSaveFiles}
 									onAskAboutCode={showAskBar ? handleAskAboutCode : undefined}
 								/>
 							</div>

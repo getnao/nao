@@ -229,9 +229,10 @@ export function OwnedStoryPage({
 										canEditCharts &&
 											editor.versionNav.isViewingLatest &&
 											!isChatRunning &&
-											presence.canEdit &&
+											presence.canEditBlocks &&
 											!editor.isCodeDirty,
 										{
+											storyId: storyId ?? undefined,
 											chatId,
 											storySlug,
 											storyTitle: story.title,
@@ -297,7 +298,14 @@ export function OwnedStoryPage({
 
 function renderWithChartEditProvider(
 	enabled: boolean,
-	params: { chatId: string; storySlug: string; storyTitle: string; storyCode: string; storyVersion?: number },
+	params: {
+		storyId?: string;
+		chatId: string;
+		storySlug: string;
+		storyTitle: string;
+		storyCode: string;
+		storyVersion?: number;
+	},
 	children: React.ReactNode,
 ) {
 	if (!enabled) {
@@ -306,6 +314,7 @@ function renderWithChartEditProvider(
 
 	return (
 		<StoryChartEditProvider
+			storyId={params.storyId}
 			chatId={params.chatId}
 			storySlug={params.storySlug}
 			storyTitle={params.storyTitle}
@@ -313,6 +322,7 @@ function renderWithChartEditProvider(
 			storyVersion={params.storyVersion}
 		>
 			<StoryTableEditProvider
+				storyId={params.storyId}
 				chatId={params.chatId}
 				storySlug={params.storySlug}
 				storyTitle={params.storyTitle}
@@ -320,6 +330,7 @@ function renderWithChartEditProvider(
 				storyVersion={params.storyVersion}
 			>
 				<StoryMapEditProvider
+					storyId={params.storyId}
 					chatId={params.chatId}
 					storySlug={params.storySlug}
 					storyTitle={params.storyTitle}

@@ -33,10 +33,6 @@ export function getMcpAppHost(): McpAppHostFeatures | null {
 	return currentSession?.host ?? null;
 }
 
-export function useEditOutsideConversation<T>(edit: T | null): T | null {
-	return useMcpAppViewer() ? null : edit;
-}
-
 /** Reads the one-time code from the fragment and drops it from the address, so it is never kept in history. */
 export function takeEntryFromLocation(): { code: string | null; host: McpAppHostFeatures } {
 	const fragment = new URLSearchParams(window.location.hash.slice(1));
