@@ -5,17 +5,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RowSecurityBypassStatus } from '@nao/shared/types';
 import { RowSecurityReviewBanner } from '@/components/row-security-review-banner';
 
+type ReviewOptions = { onSuccess: (data: unknown, variables: { isApproved: boolean }) => Promise<unknown> };
+
 const mocks = vi.hoisted(() => ({
 	isAdmin: true,
 	bypass: 'pending' as RowSecurityBypassStatus | null,
 	review: vi.fn(),
+	reviewOptions: null as ReviewOptions | null,
+	invalidateQueries: vi.fn(async () => undefined),
+	invalidateShareSettings: vi.fn(async () => undefined),
 }));
 
 vi.mock('@tanstack/react-query', () => ({
-	useMutation: () => ({ mutate: mocks.review, isPending: false, error: null }),
+	useQueryClient: () => ({ invalidateQueries: mocks.invalidateQueries }),
+	useMutation: (options: ReviewOptions) => {
+		mocks.reviewOptions = options;
+		return { mutate: mocks.review, isPending: false, error: null };
+	},
 }));
 vi.mock('@/main', () => ({
-	trpc: { storyShare: { reviewRowSecurityBypass: { mutationOptions: () => ({}) } } },
+	trpc: {
+		storyShare: {
+			pathKey: () => [['storyShare']],
+			reviewRowSecurityBypass: { mutationOptions: (options: ReviewOptions) => options },
+		},
+	},
 }));
 vi.mock('@/hooks/use-permissions', () => ({ usePermissions: () => ({ isAdmin: mocks.isAdmin }) }));
 vi.mock('@/hooks/use-share-target', () => ({
@@ -25,7 +39,7 @@ vi.mock('@/hooks/use-share-target', () => ({
 			owner: { id: 'owner', name: 'Ada', email: 'ada@example.com' },
 			rowSecurity: { bypass: mocks.bypass, canApprove: true },
 		},
-		commands: { invalidate: async () => undefined },
+		commands: { invalidate: mocks.invalidateShareSettings },
 	}),
 }));
 
@@ -34,6 +48,7 @@ describe('RowSecurityReviewBanner', () => {
 		vi.clearAllMocks();
 		mocks.isAdmin = true;
 		mocks.bypass = 'pending';
+		mocks.reviewOptions = null;
 	});
 
 	afterEach(cleanup);
@@ -47,6 +62,15 @@ describe('RowSecurityReviewBanner', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
 
 		expect(mocks.review).toHaveBeenCalledWith({ storyId: 'story-1', isApproved: true });
+	});
+
+	it("refreshes the displayed story once a decline stops lending the owner's rows", async () => {
+		renderBanner();
+
+		await mocks.reviewOptions?.onSuccess(undefined, { isApproved: false });
+
+		expect(mocks.invalidateShareSettings).toHaveBeenCalledWith(false);
+		expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: [['storyShare']] });
 	});
 
 	it.each([

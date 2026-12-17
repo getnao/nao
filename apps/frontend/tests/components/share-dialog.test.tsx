@@ -46,7 +46,7 @@ vi.mock('@tanstack/react-query', () => ({
 	useQuery: (options: { queryKey?: string[] }) => ({
 		data: { transferRecipients: [], folderTree: FOLDER_TREE }[options.queryKey?.[0] ?? ''] ?? false,
 	}),
-	useQueryClient: () => ({}),
+	useQueryClient: () => ({ invalidateQueries: async () => undefined }),
 	useMutation: (options?: {
 		mutationKey?: string[];
 		onSuccess?: (data: undefined, variables: { isApproved: boolean }) => unknown;
@@ -72,6 +72,7 @@ vi.mock('@/main', () => ({
 			transferOwnership: { mutationOptions: () => ({}) },
 		},
 		storyShare: {
+			pathKey: () => [['storyShare']],
 			reviewRowSecurityBypass: {
 				mutationOptions: (options: object) => ({ ...options, mutationKey: ['reviewRowSecurityBypass'] }),
 			},
