@@ -4,7 +4,8 @@ import type { UIMessage } from '@nao/backend/chat';
 
 import { AskBar } from '@/components/ask-bar';
 import { useAgentContext, useAgentMessagesGetter, useAgentMessagesSelector } from '@/contexts/agent.provider';
-import { useMcpAppViewer } from '@/lib/mcp-app-session';
+import { askHostAboutStory } from '@/lib/mcp-app-host';
+import { useMcpAppHost } from '@/lib/mcp-app-session';
 import { hasStoryEdit, isOutdatedByEdit, readStoryEdit } from '@/lib/story-edit-refresh';
 import { trpc } from '@/main';
 import {
@@ -24,12 +25,27 @@ type StoryAskBarProps = {
 	onChatChange?: (chatId: string | null) => void;
 };
 
-/** Hidden inside an MCP client's app view, where the client's own assistant asks and edits instead. */
+/** Inside an MCP client's app view, questions go to the client's own assistant, which edits with nao's tools. */
 export function StoryAskBar(props: StoryAskBarProps) {
-	if (useMcpAppViewer()) {
-		return null;
+	const host = useMcpAppHost();
+	if (!host) {
+		return <StoryAskBarContent {...props} />;
 	}
-	return <StoryAskBarContent {...props} />;
+	return host.canAsk ? <HostStoryAskBar {...props} /> : null;
+}
+
+function HostStoryAskBar({ storyId, canEdit, isInputHidden }: StoryAskBarProps) {
+	return (
+		<AskBar
+			placeholder={canEdit ? 'Ask a question, edit story' : 'Ask a question about the story'}
+			isInputHidden={isInputHidden}
+			isAsking={false}
+			hasAskFailed={false}
+			submitLabel='Ask in the conversation'
+			canAttachImages={false}
+			onSend={(message) => askHostAboutStory(storyId, message)}
+		/>
+	);
 }
 
 function StoryAskBarContent({ storyId, canEdit, isInputHidden = false, onChatChange }: StoryAskBarProps) {
