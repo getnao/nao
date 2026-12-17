@@ -1,19 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
-import type { StoryBlockEditPayload, StoryElementCitation, StoryTableFormatEditRequest } from '@nao/shared/story-app';
+import type { StoryElementCitation } from '@nao/shared/story-app';
 import type { DownloadFormat } from '@nao/shared/types';
 
-import type {
-	StoryBlockEditTarget,
-	StoryTableFormatEditTarget,
-} from '@/components/custom-story/custom-story-block-edit';
 import type { CustomStoryViewMode } from '@/components/custom-story/custom-story-view-mode';
 import type { CustomStoryDataSource, CustomStoryFileSource } from '@/components/custom-story/story-data-options';
 import type { StoryPageHeaderProps } from '@/components/story-page-header';
 import type { CodeSelection } from '@/stores/ask-bar';
 import {
-	CustomStoryBlockEditDialog,
-	CustomStoryTableFormatDialog,
+	CustomStoryBlockEditDialogs,
+	useCustomStoryBlockEdits,
 	useSaveChartSettings,
 } from '@/components/custom-story/custom-story-block-edit';
 import { ActionErrorBanner, CustomStoryBody, useActiveStoryTheme } from '@/components/custom-story/custom-story-body';
@@ -78,13 +74,17 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 	const [isSelectingElements, setIsSelectingElements] = useElementSelectionMode();
 	const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
 	const [isLiveSettingsOpen, setIsLiveSettingsOpen] = useState(false);
-	const [editTarget, setEditTarget] = useState<StoryBlockEditTarget | null>(null);
-	const [tableFormatTarget, setTableFormatTarget] = useState<StoryTableFormatEditTarget | null>(null);
+	const blockEdits = useCustomStoryBlockEdits({
+		storyId,
+		chatId,
+		storySlug,
+		versionNumber: content?.version.number,
+	});
 	const [questionChatId, setQuestionChatId] = useState<string | null>(null);
 	const fileEdits = useCustomStoryFileEdits(story.dataSource, content?.version.number ?? 0);
 	const presence = useStoryEditSession({
 		target: storyId ? { storyId, chatId, storySlug } : null,
-		isEditing: editTarget !== null || tableFormatTarget !== null || fileEdits.hasChanges,
+		isEditing: blockEdits.isEditing || fileEdits.hasChanges,
 		conversationChatId: questionChatId,
 	});
 	const canChangeVersion = story.isViewingLatest && !story.isAgentRunning && !story.isArchived;
@@ -96,27 +96,8 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 		save: fileEdits.save,
 		discard: fileEdits.discard,
 	});
-	useCloseWhenUneditable(canEditBlocks, () => {
-		setEditTarget(null);
-		setTableFormatTarget(null);
-	});
+	useCloseWhenUneditable(canEditBlocks, blockEdits.closeAll);
 
-	const handleEditBlock = useCallback(
-		(payload: StoryBlockEditPayload) => {
-			if (content) {
-				setEditTarget({ storyId, chatId, storySlug, versionNumber: content.version.number, payload });
-			}
-		},
-		[chatId, content, storyId, storySlug],
-	);
-	const handleEditTableFormat = useCallback(
-		(request: StoryTableFormatEditRequest) => {
-			if (content) {
-				setTableFormatTarget({ storyId, chatId, storySlug, versionNumber: content.version.number, request });
-			}
-		},
-		[chatId, content, storyId, storySlug],
-	);
 	const versionNumber = content?.version.number;
 	const chartSettingsTarget = useMemo(
 		() => (versionNumber ? { chatId, storySlug, versionNumber } : null),
@@ -205,8 +186,8 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 							error={story.error}
 							hasPublishedVersion={story.hasPublishedVersion}
 							editable={canEditBlocks && viewMode === 'app' && !fileEdits.hasChanges}
-							onEditBlock={handleEditBlock}
-							onEditTableFormat={handleEditTableFormat}
+							onEditBlock={blockEdits.editBlock}
+							onEditTableFormat={blockEdits.editTableFormat}
 							onSaveChartSettings={handleSaveChartSettings}
 							onAsk={showAskBar ? handleAsk : undefined}
 							isSelectingElements={isSelectingElements && viewMode === 'app'}
@@ -234,15 +215,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 				{showAskBar && storyId && <StoryAskBar storyId={storyId} canEdit onChatChange={setQuestionChatId} />}
 			</div>
 
-			<CustomStoryBlockEditDialog
-				target={canEditBlocks ? editTarget : null}
-				theme={theme}
-				onClose={() => setEditTarget(null)}
-			/>
-			<CustomStoryTableFormatDialog
-				target={canEditBlocks ? tableFormatTarget : null}
-				onClose={() => setTableFormatTarget(null)}
-			/>
+			<CustomStoryBlockEditDialogs edits={blockEdits} canEditBlocks={canEditBlocks} theme={theme} />
 			<StoryUnsavedChangesDialog {...exitGuard.dialogProps} />
 			{isOwner && (
 				<>
@@ -273,7 +246,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 	);
 }
 
-/** A custom story of the user outside any chat: it renders from the rows saved with it and is edited in a new chat. */
+/** A custom story of the user outside any chat: it renders from the rows saved with it, its blocks are edited in place and the rest in a new chat. */
 export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 	const versionNav = useStandaloneCustomStoryVersions(storyId);
 	const contentQuery = useQuery(
@@ -318,6 +291,16 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 
 	useTrackViewDuration({ assetType: 'story', storyId, versionNumber });
 	const isArchived = Boolean(story?.archivedAt);
+	const theme = useActiveStoryTheme(content?.theme);
+	const blockEdits = useCustomStoryBlockEdits({ storyId, chatId: null, storySlug, versionNumber });
+	const [questionChatId, setQuestionChatId] = useState<string | null>(null);
+	const presence = useStoryEditSession({
+		target: { storyId },
+		isEditing: blockEdits.isEditing,
+		conversationChatId: questionChatId,
+	});
+	const canEditBlocks = versionNav.isViewingLatest && !isArchived && presence.canEditBlocks;
+	useCloseWhenUneditable(canEditBlocks, blockEdits.closeAll);
 	const isAskInputHidden = viewMode !== 'app';
 	const canAsk = !isArchived && !isAskInputHidden;
 	useOnAskRequest(() => {
@@ -363,6 +346,8 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 				}}
 			/>
 
+			<StoryEditPresenceBanner presence={presence} />
+
 			<div className='relative flex min-h-0 flex-1 flex-col'>
 				<CustomStoryViewLayers
 					viewMode={viewMode}
@@ -374,6 +359,9 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 							isLoading={contentQuery.isLoading}
 							error={contentQuery.error}
 							hasPublishedVersion
+							editable={canEditBlocks && viewMode === 'app'}
+							onEditBlock={blockEdits.editBlock}
+							onEditTableFormat={blockEdits.editTableFormat}
 							onAsk={canAsk ? handleAsk : undefined}
 							isSelectingElements={canAsk && isSelectingElements}
 						/>
@@ -389,9 +377,17 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 						)
 					}
 				/>
-				{!isArchived && <StoryAskBar storyId={storyId} canEdit isInputHidden={isAskInputHidden} />}
+				{!isArchived && (
+					<StoryAskBar
+						storyId={storyId}
+						canEdit
+						isInputHidden={isAskInputHidden}
+						onChatChange={setQuestionChatId}
+					/>
+				)}
 			</div>
 
+			<CustomStoryBlockEditDialogs edits={blockEdits} canEditBlocks={canEditBlocks} theme={theme} />
 			<ShareDialog
 				open={sharing.isShareDialogOpen}
 				onOpenChange={sharing.setIsShareDialogOpen}
