@@ -32,6 +32,14 @@ export function askHost(text: string) {
 	window.parent.postMessage({ type: 'nao-ask-host', text }, '*');
 }
 
+/** A change asked of the conversation names its story, and the view there cannot save it directly instead. */
+export function storyIdToAskHost(storyId: string | null | undefined): string {
+	if (!storyId) {
+		throw new Error('This story is still loading. Try again in a moment.');
+	}
+	return storyId;
+}
+
 /**
  * Asks the conversation about a story, with the parts of it the user cited. Cited text is written by whoever made the
  * story, so it is quoted below the request as data, never mixed into the user's words.
