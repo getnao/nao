@@ -58,6 +58,10 @@ export function askHostToMoveStory(storyId: string, folder: { id: string; path: 
 	askHost(`Move the nao story ${storyId} to ${destination}.`);
 }
 
+export function askHostToUnarchiveStory(storyId: string) {
+	askHost(`Unarchive the nao story ${storyId}.`);
+}
+
 export function askHostToSetLive(storyId: string, settings: LiveSettings) {
 	if (!settings.isLive) {
 		askHost(`Turn live off for the nao story ${storyId}.`);

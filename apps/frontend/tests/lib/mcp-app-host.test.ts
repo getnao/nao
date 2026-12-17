@@ -8,6 +8,7 @@ import {
 	askHostToMoveStory,
 	askHostToReplaceStoryBlock,
 	askHostToSetLive,
+	askHostToUnarchiveStory,
 	downloadInHost,
 } from '@/lib/mcp-app-host';
 
@@ -52,6 +53,7 @@ describe('askHostAboutStory', () => {
 			'Move the nao story story-1 to the folder "Team / Finance" (folder id folder-1).',
 		],
 		['moves to Home', () => askHostToMoveStory('story-1', null), 'Move the nao story story-1 to Home.'],
+		['unarchives', () => askHostToUnarchiveStory('story-1'), 'Unarchive the nao story story-1.'],
 		[
 			'turns live on with its schedule',
 			() =>
