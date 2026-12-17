@@ -259,14 +259,18 @@ function isEditForbiddenError(error: unknown): boolean {
 }
 
 /** Closes whatever is being edited as soon as the story can no longer be edited here. */
-/** In a conversation the views stay open, read-only, since nothing there can be edited anyway. */
 export function useCloseWhenUneditable(canEdit: boolean, close: () => void): void {
-	const isInConversation = !!useMcpAppViewer();
 	const closeRef = useRef(close);
 	closeRef.current = close;
 	useEffect(() => {
-		if (!canEdit && !isInConversation) {
+		if (!canEdit) {
 			closeRef.current();
 		}
-	}, [canEdit, isInConversation]);
+	}, [canEdit]);
+}
+
+/** Like `useCloseWhenUneditable`, for the code and edit views of a story, which stay open read-only in a conversation. */
+export function useCloseViewsWhenUneditable(canEdit: boolean, close: () => void): void {
+	const isInConversation = !!useMcpAppViewer();
+	useCloseWhenUneditable(canEdit || isInConversation, close);
 }
