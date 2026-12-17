@@ -3,10 +3,10 @@ import { createFileRoute, Outlet, useBlocker, useLocation, useNavigate } from '@
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
+import type { McpAppHostFeatures } from '@/lib/mcp-app-session';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { openLinkInHost } from '@/lib/mcp-app-host';
-import type { McpAppHostFeatures } from '@/lib/mcp-app-session';
 import { setMcpAppSession, takeEntryFromLocation, useMcpAppViewer } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
@@ -22,8 +22,8 @@ function McpAppLayout() {
 	const host = useRef<McpAppHostFeatures>({ canAsk: false, canDownload: false });
 	const exchange = useMutation(
 		trpc.mcpApp.exchangeEntryCode.mutationOptions({
-			onSuccess: ({ token, expiresAt, user }) => {
-				setMcpAppSession({ token, viewer: user, host: host.current });
+			onSuccess: ({ token, expiresAt, user, projectId }) => {
+				setMcpAppSession({ token, viewer: user, projectId, host: host.current });
 				window.setTimeout(() => endSession(setHasExpired), new Date(expiresAt).getTime() - Date.now());
 			},
 		}),

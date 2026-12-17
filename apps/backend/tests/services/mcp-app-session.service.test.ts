@@ -39,6 +39,7 @@ describe('MCP app session', () => {
 
 		const resolved = await resolveMcpAppSession(`Bearer ${session?.token}`);
 
+		expect(session).toMatchObject({ projectId: PROJECT_ID });
 		expect(resolved).toMatchObject({ user: { id: USER_ID }, projectId: PROJECT_ID });
 	});
 

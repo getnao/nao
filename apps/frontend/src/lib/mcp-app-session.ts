@@ -4,7 +4,7 @@ export type McpAppViewer = { id: string; name: string; email: string };
 
 export type McpAppHostFeatures = { canAsk: boolean; canDownload: boolean };
 
-type McpAppSession = { token: string; viewer: McpAppViewer; host: McpAppHostFeatures };
+type McpAppSession = { token: string; viewer: McpAppViewer; projectId: string; host: McpAppHostFeatures };
 
 /** Held in memory only, so the token dies with the frame and never lands in storage another tab could read. */
 let currentSession: McpAppSession | null = null;
@@ -31,6 +31,11 @@ export function useMcpAppHost(): McpAppHostFeatures | null {
 
 export function getMcpAppHost(): McpAppHostFeatures | null {
 	return currentSession?.host ?? null;
+}
+
+/** The only project the app session reaches, whichever one the browser last picked in nao. */
+export function getMcpAppProjectId(): string | null {
+	return currentSession?.projectId ?? null;
 }
 
 /** Reads the one-time code from the fragment and drops it from the address, so it is never kept in history. */

@@ -2,7 +2,12 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { getMcpAppAuthorizationHeader, setMcpAppSession, takeEntryFromLocation } from '@/lib/mcp-app-session';
+import {
+	getMcpAppAuthorizationHeader,
+	getMcpAppProjectId,
+	setMcpAppSession,
+	takeEntryFromLocation,
+} from '@/lib/mcp-app-session';
 
 describe('MCP app session', () => {
 	afterEach(() => {
@@ -26,15 +31,18 @@ describe('MCP app session', () => {
 		expect(takeEntryFromLocation()).toEqual({ code: 'one-time', host: { canAsk: true, canDownload: true } });
 	});
 
-	it('sends the token only while a session is open', () => {
+	it('sends the token and names its project only while a session is open', () => {
 		setMcpAppSession({
 			token: 'naoapp_token',
 			viewer: { id: 'user-1', name: 'User', email: 'user@example.com' },
+			projectId: 'project-1',
 			host: { canAsk: false, canDownload: false },
 		});
 		expect(getMcpAppAuthorizationHeader()).toEqual({ authorization: 'Bearer naoapp_token' });
+		expect(getMcpAppProjectId()).toBe('project-1');
 
 		setMcpAppSession(null);
 		expect(getMcpAppAuthorizationHeader()).toEqual({});
+		expect(getMcpAppProjectId()).toBeNull();
 	});
 });

@@ -225,6 +225,7 @@ describe('a story shown in a conversation', () => {
 		setMcpAppSession({
 			token: 'naoapp_token',
 			viewer: { id: 'user-1', name: 'User', email: 'user@example.com' },
+			projectId: 'project-1',
 			host: { canAsk: false, canDownload: false },
 		});
 	});
@@ -254,6 +255,7 @@ describe('a story shown in a conversation', () => {
 		setMcpAppSession({
 			token: 'naoapp_token',
 			viewer: { id: 'user-1', name: 'User', email: 'user@example.com' },
+			projectId: 'project-1',
 			host: { canAsk, canDownload: false },
 		});
 

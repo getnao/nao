@@ -34,6 +34,7 @@ export type McpAppSessionGrant = {
 	token: string;
 	expiresAt: Date;
 	user: Pick<User, 'id' | 'name' | 'email'>;
+	projectId: string;
 };
 
 export async function exchangeMcpAppEntryCode(code: string): Promise<McpAppSessionGrant | null> {
@@ -45,7 +46,7 @@ export async function exchangeMcpAppEntryCode(code: string): Promise<McpAppSessi
 		return null;
 	}
 	const { id, name, email } = session.user;
-	return { token, expiresAt, user: { id, name, email } };
+	return { token, expiresAt, user: { id, name, email }, projectId: session.projectId };
 }
 
 /** The app session named by an `Authorization: Bearer naoapp_…` header, while its user may still use the project. */
