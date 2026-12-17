@@ -66,6 +66,12 @@ describe('checkCustomStoryRender', () => {
 				/^Slide 4 of the deck \("Growth"\) has content that does not fit such as "Top days": it reaches 240px/,
 			),
 		]);
+		expect(renderStoryScreenshot).toHaveBeenLastCalledWith(
+			expect.any(String),
+			expect.any(Object),
+			expect.any(Array),
+			{ inspectDeck: true },
+		);
 	});
 });
 
