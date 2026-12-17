@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ShieldAlert } from 'lucide-react';
 
 import type { ShareTarget } from '@/hooks/use-share-target';
@@ -45,9 +45,14 @@ export function RowSecurityReviewActions({
 	storyId: string;
 	onReviewed: (isApproved: boolean) => Promise<unknown>;
 }) {
+	const queryClient = useQueryClient();
 	const review = useMutation(
 		trpc.storyShare.reviewRowSecurityBypass.mutationOptions({
-			onSuccess: (_data, { isApproved }) => onReviewed(isApproved),
+			onSuccess: (_data, { isApproved }) =>
+				Promise.all([
+					onReviewed(isApproved),
+					queryClient.invalidateQueries({ queryKey: trpc.storyShare.pathKey() }),
+				]),
 		}),
 	);
 	return (
