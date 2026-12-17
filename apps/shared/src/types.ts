@@ -765,6 +765,7 @@ export type EmbedTokenPayload = {
 	type: McpEmbedKind;
 	resourceId: string;
 	projectId: string;
+	viewerId?: string;
 	exp: number;
 };
 

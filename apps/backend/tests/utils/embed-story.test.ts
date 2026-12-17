@@ -160,15 +160,48 @@ describe('embedded Story query data', () => {
 		);
 	});
 
-	it('requires project membership when row security is configured', async () => {
-		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] });
-
-		await expect(loadEmbedStoryContent('story-1', 'token', 'outside-user')).rejects.toMatchObject({
-			codeMessage: 'FORBIDDEN',
+	it('loads chat-backed data as the user the link was made for when row security is configured', async () => {
+		mocks.verifyEmbedToken.mockReturnValue({
+			type: 'story',
+			resourceId: 'story-1',
+			projectId: 'project-1',
+			viewerId: 'viewer-1',
 		});
+		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] });
+		mocks.getUserRoleInProject.mockResolvedValue('viewer');
+		mocks.getLatestVersionByStoryId.mockResolvedValue(storyVersion());
+		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
+		mocks.getStoryQueryData.mockResolvedValue({ queryData: null, cachedAt: null, code: ORDERS_TABLE_CODE });
 
-		expect(mocks.getLatestVersionByStoryId).not.toHaveBeenCalled();
+		await loadEmbedStoryContent('story-1', 'token');
+
+		expect(mocks.getUserRoleInProject).toHaveBeenCalledWith('project-1', 'viewer-1');
+		expect(mocks.getStoryQueryData).toHaveBeenCalledWith('chat-1', 'orders', ORDERS_TABLE_CODE, false, undefined, {
+			viewerUserId: 'viewer-1',
+		});
 	});
+
+	it.each([
+		{ source: 'signed-in viewer', tokenViewerId: undefined, sessionViewerId: 'outside-user' },
+		{ source: 'user the link was made for', tokenViewerId: 'outside-user', sessionViewerId: undefined },
+	])(
+		'requires project membership of the $source when row security is configured',
+		async ({ tokenViewerId, sessionViewerId }) => {
+			mocks.verifyEmbedToken.mockReturnValue({
+				type: 'story',
+				resourceId: 'story-1',
+				projectId: 'project-1',
+				viewerId: tokenViewerId,
+			});
+			mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] });
+
+			await expect(loadEmbedStoryContent('story-1', 'token', sessionViewerId)).rejects.toMatchObject({
+				codeMessage: 'FORBIDDEN',
+			});
+
+			expect(mocks.getLatestVersionByStoryId).not.toHaveBeenCalled();
+		},
+	);
 
 	it('requires sign-in for anonymous viewers when row security is configured', async () => {
 		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] });
