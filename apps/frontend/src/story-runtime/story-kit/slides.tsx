@@ -212,7 +212,14 @@ function PrintedSlides({ slides }: { slides: ReactNode[] }) {
 		document.documentElement.setAttribute(STORY_PRINT_SLIDES_ATTRIBUTE, '');
 		return () => document.documentElement.removeAttribute(STORY_PRINT_SLIDES_ATTRIBUTE);
 	}, []);
-	return createPortal(<div className='nao-slides nao-slides--print'>{slides}</div>, document.body);
+	return createPortal(
+		<div className='nao-slides nao-slides--print'>
+			{slides.map((slide, slideIndex) => (
+				<Fragment key={slideIndex}>{slide}</Fragment>
+			))}
+		</div>,
+		document.body,
+	);
 }
 
 /**
