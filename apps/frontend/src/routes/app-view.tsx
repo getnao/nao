@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query';
-import { createFileRoute, Outlet, useBlocker, useLocation, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Outlet, useBlocker, useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -58,6 +58,7 @@ function McpAppLayout() {
 /** Keeps the view on story pages: another story of the project opens here, the rest of nao in a new tab. */
 function McpAppFrame() {
 	const navigate = useNavigate();
+	const router = useRouter();
 	const [entryStoryId] = useState(() => storyIdOfPath(window.location.pathname));
 	const currentStoryId = useLocation({ select: (location) => storyIdOfPath(location.pathname) });
 
@@ -70,7 +71,8 @@ function McpAppFrame() {
 			if (storyId) {
 				window.setTimeout(() => navigate({ to: '/app-view/stories/$storyId', params: { storyId } }));
 			} else {
-				openLinkInHost(new URL(next.pathname, window.location.origin).href);
+				const search = router.options.stringifySearch(next.search);
+				openLinkInHost(new URL(`${next.pathname}${search}`, window.location.origin).href);
 			}
 			return true;
 		},
