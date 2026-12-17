@@ -4,6 +4,7 @@ import {
 	STORY_APP_ALLOWED_IMPORTS,
 	STORY_APP_MANIFEST_PATH,
 	STORY_HTML_API_GLOBAL,
+	STORY_SLIDE_SIZE,
 } from '@nao/shared/story-app';
 import type { ReactElement } from 'react';
 
@@ -69,9 +70,21 @@ export function storyKitGuideItems(): ReactElement[] {
 		</ListItem>,
 		<ListItem key='slides'>
 			For slides, a deck or a presentation, wrap the content in <Bold>{'<Slides>'}</Bold> with one{' '}
-			<Bold>{'<Slide>'}</Bold> per slide (16:9): it provides the navigation and prints one slide per PDF page.
-			Both take <Bold>eyebrow</Bold> and <Bold>title</Bold> props; a Slide is already padded, and the deck shows
-			the brand logo in its top bar.
+			<Bold>{'<Slide>'}</Bold> per slide (16:9): it provides the navigation and prints one slide per PDF page. The
+			deck counts its direct children, so a component that renders several slides shows as one: to keep slides in
+			their own files, write one component per slide and list them all inside Slides (
+			<Bold>{'<Slides><CoverSlide /><RecapSlide /></Slides>'}</Bold>). Both take <Bold>eyebrow</Bold> and{' '}
+			<Bold>title</Bold> props; a Slide is already padded, and the deck shows the brand logo in its top bar.
+		</ListItem>,
+		<ListItem key='slide-content'>
+			<Bold>
+				A slide is a fixed {STORY_SLIDE_SIZE.width}×{STORY_SLIDE_SIZE.height} frame that never scrolls
+			</Bold>
+			: whatever does not fit is cut off. Give each slide one message, its title and at most about three blocks (a
+			row of KpiCards and one chart, or one chart and a short takeaway), cap tables with <Bold>maxRows</Bold>,
+			keep text short and split the rest into more slides. A block shrinks to the room left on its slide, so
+			content it cannot shrink, like rows of your own table, spills over what follows. Publish and check report
+			slides whose content does not fit.
 		</ListItem>,
 		<ListItem key='canvas'>
 			Only when the user asks for a fixed size or fixed proportions (given dimensions, a poster, a wall display),

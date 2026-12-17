@@ -72,11 +72,11 @@ export async function waitForStoryReady(page: Page): Promise<boolean> {
 }
 
 /** A chart plugin still drawing after the timeout is captured as it stands. */
-export async function waitForChartsDrawn(page: Page): Promise<boolean> {
+export async function waitForChartsDrawn(page: Page, timeout = CHARTS_TIMEOUT_MS): Promise<boolean> {
 	return page
 		.waitForFunction(
 			(attribute: string) => !document.documentElement.hasAttribute(attribute),
-			{ timeout: CHARTS_TIMEOUT_MS },
+			{ timeout },
 			STORY_PENDING_CHARTS_ATTRIBUTE,
 		)
 		.then(

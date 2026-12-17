@@ -125,6 +125,55 @@ describe.skipIf(!isChromeAvailable)('rendering a story screenshot', () => {
 		expect(screenshot.blank).toBe(false);
 	});
 
+	it('pages through a deck and reports how each slide is built and what does not fit', async () => {
+		const frame = 'class="nao-slide" style="position: relative; width: 1280px; height: 720px; overflow: hidden"';
+		const screenshot = await renderStoryScreenshot(
+			readyPage(
+				`<div data-nao-slide-index="0" style="display: contents">
+					<div ${frame}><h2 class="nao-slide__title">Overview</h2>
+						<div style="height: 40px; overflow: hidden"><p style="margin: 0; line-height: 20px">Row 1</p>
+						<p style="margin: 0; line-height: 20px">Row 2</p><p style="margin: 0; line-height: 20px">Row 3</p></div>
+					</div>
+				</div>
+				<div data-nao-slide-index="1" style="display: none">
+					<div ${frame}>
+						<div style="width: 80px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis">A label shortened on purpose</div>
+						<canvas width="100" height="100" style="position: absolute; top: 700px; left: 0"></canvas>
+					</div>
+				</div>
+				<div data-nao-slide-index="2" style="display: none"><div ${frame}>A</div><div ${frame}>B</div></div>
+				<div data-nao-slide-index="3" style="display: none">Plain text</div>
+				<div data-nao-slide-index="4" style="display: none">
+					<div ${frame}><section class="nao-block" style="height: 50px"><canvas width="100" height="100" style="display: block"></canvas></section></div>
+				</div>`,
+				`const slots = document.querySelectorAll('[data-nao-slide-index]');
+				let current = 0;
+				window.addEventListener('keydown', (event) => {
+					if (event.key === 'ArrowRight' && current < slots.length - 1) {
+						slots[current].style.display = 'none';
+						slots[++current].style.display = 'contents';
+					}
+				});`,
+			),
+			VIEWPORT,
+			[],
+			{ inspectDeck: true },
+		);
+
+		expect(screenshot.deck).toEqual([
+			{ frames: [{ title: 'Overview', cutOffPx: expect.any(Number), cutOffText: 'Row 3' }] },
+			{ frames: [{ title: '', cutOffPx: 80, cutOffText: '' }] },
+			{
+				frames: [
+					{ title: '', cutOffPx: 0, cutOffText: '' },
+					{ title: '', cutOffPx: 0, cutOffText: '' },
+				],
+			},
+			{ frames: [] },
+			{ frames: [{ title: '', cutOffPx: 50, cutOffText: '' }] },
+		]);
+	});
+
 	it('is broken when the app never finishes mounting', { timeout: 60_000 }, async () => {
 		const screenshot = await renderStoryScreenshot('<html><body><p>loading</p></body></html>', VIEWPORT, []);
 
