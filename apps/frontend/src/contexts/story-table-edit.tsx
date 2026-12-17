@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo } from 'react';
 import { buildStoryTableBlock } from '@nao/shared';
 import { useStoryBlockEdit } from './use-story-block-edit';
+import type { StoryBlockEditParams } from './use-story-block-edit';
 import type { StoryTableBlockInput } from '@nao/shared';
 
 export interface StoryTableEditHandlers {
@@ -17,13 +18,7 @@ const StoryTableEditContext = createContext<StoryTableEditHandlers | null>(null)
 
 export const useStoryTableEdit = () => useContext(StoryTableEditContext);
 
-interface StoryTableEditProviderProps {
-	storyId?: string;
-	chatId: string;
-	storySlug: string;
-	storyTitle: string;
-	storyCode: string;
-	storyVersion?: number;
+interface StoryTableEditProviderProps extends StoryBlockEditParams {
 	enabled?: boolean;
 	children: React.ReactNode;
 }
@@ -32,24 +27,8 @@ interface StoryTableEditProviderProps {
  * Provides a `saveTable` handler that table embeds inside a story can call to
  * persist conditional-formatting edits back to the story via `story.createVersion`.
  */
-export function StoryTableEditProvider({
-	storyId,
-	chatId,
-	storySlug,
-	storyTitle,
-	storyCode,
-	storyVersion,
-	enabled = true,
-	children,
-}: StoryTableEditProviderProps) {
-	const { replaceBlock, isSaving } = useStoryBlockEdit({
-		storyId,
-		chatId,
-		storySlug,
-		storyTitle,
-		storyCode,
-		storyVersion,
-	});
+export function StoryTableEditProvider({ enabled = true, children, ...story }: StoryTableEditProviderProps) {
+	const { replaceBlock, isSaving } = useStoryBlockEdit(story);
 
 	const saveTable = useCallback(
 		(rawTag: string, config: StoryTableBlockInput) => replaceBlock(rawTag, buildStoryTableBlock(config)),

@@ -24,9 +24,7 @@ import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner
 import { StoryPageHeader } from '@/components/story-page-header';
 import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { SelectionProvider } from '@/contexts/text-selection';
-import { StoryChartEditProvider } from '@/contexts/story-chart-edit';
-import { StoryMapEditProvider } from '@/contexts/story-map-edit';
-import { StoryTableEditProvider } from '@/contexts/story-table-edit';
+import { StoryBlockEditProviders } from '@/contexts/story-block-edit-providers';
 import { requestAskAboutCode, requestAskAboutElement, requestAskAboutSelection } from '@/stores/ask-bar';
 import { useChatActivity } from '@/hooks/use-chat-activity';
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
@@ -225,20 +223,21 @@ export function OwnedStoryPage({
 									storySlug={storySlug}
 									onPick={askAboutElement}
 								>
-									{renderWithChartEditProvider(
-										canEditCharts &&
+									<StoryBlockEditProviders
+										enabled={
+											canEditCharts &&
 											editor.versionNav.isViewingLatest &&
 											!isChatRunning &&
 											presence.canEditBlocks &&
-											!editor.isCodeDirty,
-										{
-											storyId: storyId ?? undefined,
-											chatId,
-											storySlug,
-											storyTitle: story.title,
-											storyCode: editor.code,
-											storyVersion: editor.versionNav.storedVersionNumber || undefined,
-										},
+											!editor.isCodeDirty
+										}
+										storyId={storyId ?? undefined}
+										chatId={chatId}
+										storySlug={storySlug}
+										storyTitle={story.title}
+										storyCode={editor.code}
+										storyVersion={editor.versionNav.storedVersionNumber || undefined}
+									>
 										<PreviewContent
 											code={editor.codeDraft}
 											queryData={queryData}
@@ -251,8 +250,8 @@ export function OwnedStoryPage({
 											filtersEnabled={editor.versionNav.isViewingLatest && !editor.isCodeDirty}
 											isDataPending={isQueryDataPending}
 											isViewingLatest={editor.versionNav.isViewingLatest}
-										/>,
-									)}
+										/>
+									</StoryBlockEditProviders>
 								</StoryElementPicker>
 							</>
 						}
@@ -293,54 +292,6 @@ export function OwnedStoryPage({
 				</>
 			)}
 		</div>
-	);
-}
-
-function renderWithChartEditProvider(
-	enabled: boolean,
-	params: {
-		storyId?: string;
-		chatId: string;
-		storySlug: string;
-		storyTitle: string;
-		storyCode: string;
-		storyVersion?: number;
-	},
-	children: React.ReactNode,
-) {
-	if (!enabled) {
-		return children;
-	}
-
-	return (
-		<StoryChartEditProvider
-			storyId={params.storyId}
-			chatId={params.chatId}
-			storySlug={params.storySlug}
-			storyTitle={params.storyTitle}
-			storyCode={params.storyCode}
-			storyVersion={params.storyVersion}
-		>
-			<StoryTableEditProvider
-				storyId={params.storyId}
-				chatId={params.chatId}
-				storySlug={params.storySlug}
-				storyTitle={params.storyTitle}
-				storyCode={params.storyCode}
-				storyVersion={params.storyVersion}
-			>
-				<StoryMapEditProvider
-					storyId={params.storyId}
-					chatId={params.chatId}
-					storySlug={params.storySlug}
-					storyTitle={params.storyTitle}
-					storyCode={params.storyCode}
-					storyVersion={params.storyVersion}
-				>
-					{children}
-				</StoryMapEditProvider>
-			</StoryTableEditProvider>
-		</StoryChartEditProvider>
 	);
 }
 
