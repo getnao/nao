@@ -457,6 +457,11 @@ export class McpService {
 		return state ? this._configuredServerNames(state) : [];
 	}
 
+	/** Cloud only runs HTTP servers: a stdio server would spawn a command on the shared host. */
+	public isTransportAllowed(config: McpServerConfig): boolean {
+		return !isCloud || this._transportOf(config) === 'http';
+	}
+
 	public async getConfigError(projectId: string): Promise<string | null> {
 		return (await this._initializedState(projectId)).configError;
 	}
@@ -517,7 +522,7 @@ export class McpService {
 
 		return Promise.all(
 			grantedServers.map(async ([name, config]) => {
-				if (!this._isTransportAllowed(config)) {
+				if (!this.isTransportAllowed(config)) {
 					return this._blockedServerStatus(name, config, disabled);
 				}
 				const tools = (await this._serverToolSummaries(name, disabled, state)).filter((tool) =>
@@ -778,7 +783,7 @@ export class McpService {
 
 	private _configuredServerNames(state: ProjectMcpState): string[] {
 		return Object.entries(state.mcpServers)
-			.filter(([, config]) => this._isTransportAllowed(config))
+			.filter(([, config]) => this.isTransportAllowed(config))
 			.map(([name]) => name);
 	}
 
@@ -1619,12 +1624,8 @@ export class McpService {
 		return isHttp ? 'http' : 'stdio';
 	}
 
-	private _isTransportAllowed(config: McpServerConfig): boolean {
-		return !isCloud || this._transportOf(config) === 'http';
-	}
-
 	private _assertTransportAllowed(name: string, config: McpServerConfig): void {
-		if (!this._isTransportAllowed(config)) {
+		if (!this.isTransportAllowed(config)) {
 			throw new McpTransportNotAllowedError(name);
 		}
 	}
