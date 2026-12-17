@@ -20,6 +20,8 @@ export type AskRequest = {
 	chatId: string | null;
 	selection?: AskSelection;
 	message?: string;
+	/** Text written into the input for the user to finish, such as the start of a request. */
+	prefill?: string;
 	shouldHighlight?: boolean;
 };
 
@@ -36,6 +38,10 @@ export function requestAsk(request: Omit<AskRequest, 'id'> = { chatId: null }): 
 
 export function requestAskMessage(text: string): void {
 	requestAsk({ chatId: null, message: text });
+}
+
+export function requestAskWithText(text: string): void {
+	requestAsk({ chatId: null, prefill: text, shouldHighlight: true });
 }
 
 export function registerEditableAskBar(): () => void {

@@ -31,7 +31,7 @@ import {
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
-import { AskHostToEditButton } from '@/components/mcp-app/ask-host-to-edit-button';
+import { HostStoryMenuItems } from '@/components/mcp-app/host-story-menu-items';
 import { StoryChatButton } from '@/components/story-chat-button';
 import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
@@ -61,7 +61,7 @@ import { useTimeAgo } from '@/hooks/use-time-ago';
 import { useMcpAppHost } from '@/lib/mcp-app-session';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
-import { requestAsk } from '@/stores/ask-bar';
+import { requestAsk, requestAskWithText } from '@/stores/ask-bar';
 
 const AUTO_FIX_POLL_INTERVAL_MS = 5_000;
 const FAILED_STORY_POLL_INTERVAL_MS = 30_000;
@@ -140,12 +140,12 @@ export function StoryPageHeader(props: StoryPageHeaderProps) {
 	if (!host) {
 		return <StoryPageHeaderContent {...props} />;
 	}
-	const editableStoryId = props.storyChat?.canChat ? (props.storyId ?? props.storyChat.storyId) : null;
+	const ownedStoryId = props.storyChat?.isOwner ? (props.storyId ?? props.storyChat.storyId) : null;
 	return (
 		<StoryPageHeaderContent
-			{...withoutChanges(props)}
+			{...withoutChanges(props, host.canAsk)}
 			isViewOnly
-			askHostStoryId={host.canAsk ? editableStoryId : null}
+			hostActionsStoryId={host.canAsk ? ownedStoryId : null}
 		/>
 	);
 }
@@ -167,15 +167,20 @@ function StoryPageHeaderContent({
 	versionControls,
 	elementSelection,
 	isViewOnly = false,
-	askHostStoryId,
-}: StoryPageHeaderProps & { isViewOnly?: boolean; askHostStoryId?: string | null }) {
+	hostActionsStoryId,
+}: StoryPageHeaderProps & { isViewOnly?: boolean; hostActionsStoryId?: string | null }) {
+	const pendingHostRequest = useRef<string | null>(null);
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
 	const movableStory = useMovableStory(isViewOnly ? null : storyId);
 	const liveMenu = live?.isLive && live.isInActionsMenu ? live : undefined;
 	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
 	const managedStoryId = isViewOnly ? null : storyId;
 	const showActionsMenu =
-		(download && canDownloadStory(download)) || !!managedStoryId || !!onOpenAnalytics || !!liveMenu;
+		(download && canDownloadStory(download)) ||
+		!!managedStoryId ||
+		!!onOpenAnalytics ||
+		!!liveMenu ||
+		!!hostActionsStoryId;
 
 	return (
 		<div className='shrink-0'>
@@ -201,7 +206,6 @@ function StoryPageHeaderContent({
 					{viewModeControls && <ViewModeToggle controls={viewModeControls} />}
 
 					{storyChat && <StoryChatButton {...storyChat} />}
-					{askHostStoryId && <AskHostToEditButton storyId={askHostStoryId} />}
 
 					{live && !live.isInActionsMenu && <LiveStoryControls live={live} />}
 					{liveMenu?.cachedAt && <LiveStoryTimestamp cachedAt={liveMenu.cachedAt} />}
@@ -226,7 +230,17 @@ function StoryPageHeaderContent({
 									<Ellipsis className='size-3.5' strokeWidth={2.25} />
 								</Button>
 							</DropdownMenuTrigger>
-							<DropdownMenuContent align='end' className='w-auto min-w-20'>
+							<DropdownMenuContent
+								align='end'
+								className='w-auto min-w-20'
+								onCloseAutoFocus={(event) => {
+									if (pendingHostRequest.current !== null) {
+										event.preventDefault();
+										requestAskWithText(pendingHostRequest.current);
+										pendingHostRequest.current = null;
+									}
+								}}
+							>
 								{download && <StoryDownloadMenu {...download} />}
 								{managedStoryId && <StoryCertifyMenuItem storyId={managedStoryId} />}
 								{managedStoryId && <StoryFavoriteMenuItem storyId={managedStoryId} />}
@@ -241,6 +255,13 @@ function StoryPageHeaderContent({
 									<StoryDuplicateMenuItem storyId={storyId} versionNumber={viewedVersionNumber} />
 								)}
 								{managedStoryId && <StoryArchiveMenuItem storyId={managedStoryId} />}
+								{hostActionsStoryId && (
+									<HostStoryMenuItems
+										startRequest={(text) => {
+											pendingHostRequest.current = text;
+										}}
+									/>
+								)}
 							</DropdownMenuContent>
 						</DropdownMenu>
 					)}
@@ -263,9 +284,13 @@ function StoryPageHeaderContent({
 	);
 }
 
-/** In a conversation the page only shows the story: whatever would change it, share it or start a chat goes. */
-function withoutChanges(props: StoryPageHeaderProps): StoryPageHeaderProps {
+/**
+ * In a conversation the page only shows the story: whatever would change it, share it or start a chat goes. Picking
+ * blocks stays when the conversation takes questions, since they are asked there.
+ */
+function withoutChanges(props: StoryPageHeaderProps, canAskHost: boolean): StoryPageHeaderProps {
 	const { viewModeControls, versionControls } = props;
+	const elementSelection = canAskHost ? props.elementSelection : undefined;
 	return {
 		...props,
 		storyChat: undefined,
@@ -274,10 +299,14 @@ function withoutChanges(props: StoryPageHeaderProps): StoryPageHeaderProps {
 		live: undefined,
 		onShare: undefined,
 		onOpenAnalytics: undefined,
-		elementSelection: undefined,
+		elementSelection,
 		viewModeControls:
 			viewModeControls && isCustomStoryViewModeControls(viewModeControls)
-				? { ...viewModeControls, elementSelection: undefined, unsavedFiles: undefined }
+				? {
+						...viewModeControls,
+						elementSelection: canAskHost ? viewModeControls.elementSelection : undefined,
+						unsavedFiles: undefined,
+					}
 				: viewModeControls && { ...viewModeControls, canEdit: false, onSave: undefined },
 		versionControls: versionControls && { ...versionControls, onRestore: undefined },
 	};
