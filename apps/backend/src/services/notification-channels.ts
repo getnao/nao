@@ -1,4 +1,5 @@
 import type { NotificationCategory, NotificationChannel } from '@nao/shared/types';
+import { isProblemNotification } from '@nao/shared/types';
 
 import { env } from '../env';
 import * as notificationQueries from '../queries/notification.queries';
@@ -9,7 +10,11 @@ import { buildNotificationEmail } from '../utils/email-builders';
 import { logger } from '../utils/logger';
 import { getAppName } from './branding.service';
 import { emailService } from './email';
-import { buildUnsubscribeUrl, resolveUnsubscribeScope } from './notification-unsubscribe';
+import {
+	buildCategoryUnsubscribeScope,
+	buildUnsubscribeUrl,
+	resolveUnsubscribeScope,
+} from './notification-unsubscribe';
 import { slackService } from './slack';
 
 export interface DeliverableNotification {
@@ -45,6 +50,9 @@ const inAppChannel: NotificationChannelHandler = {
 	id: 'in_app',
 	isEnabled: () => true,
 	deliver: async (recipient, notification) => {
+		if (await isChannelMuted(recipient.id, 'in_app', notification)) {
+			return;
+		}
 		await notificationQueries.createNotification({
 			userId: recipient.id,
 			projectId: notification.projectId,
@@ -61,10 +69,10 @@ const emailChannel: NotificationChannelHandler = {
 	id: 'email',
 	isEnabled: () => emailService.isEnabled(),
 	deliver: async (recipient, notification, options) => {
-		const scope = resolveUnsubscribeScope('email', notification.category, notification.payload);
-		if (scope && (await notificationUnsubscribeQueries.isUnsubscribed(recipient.id, scope))) {
+		if (await isChannelMuted(recipient.id, 'email', notification)) {
 			return;
 		}
+		const scope = resolveUnsubscribeScope('email', notification.category, notification.payload);
 		const unsubscribeUrl = scope ? buildUnsubscribeUrl(recipient.id, scope) : undefined;
 		const sendOptions = { throwOnError: options?.propagateErrors };
 		if (notification.emailOverride) {
@@ -100,10 +108,10 @@ const slackChannel: NotificationChannelHandler = {
 		if (!notification.projectId) {
 			return;
 		}
-		const scope = resolveUnsubscribeScope('slack', notification.category, notification.payload);
-		if (scope && (await notificationUnsubscribeQueries.isUnsubscribed(recipient.id, scope))) {
+		if (await isChannelMuted(recipient.id, 'slack', notification)) {
 			return;
 		}
+		const scope = resolveUnsubscribeScope('slack', notification.category, notification.payload);
 		const url = toAbsoluteUrl(notification.linkUrl);
 		const includeTitle = !notification.body || !notification.body.includes(notification.title);
 		const lines: string[] = [];
@@ -153,6 +161,24 @@ const slackChannel: NotificationChannelHandler = {
 };
 
 export const notificationChannels: NotificationChannelHandler[] = [inAppChannel, emailChannel, slackChannel];
+
+async function isChannelMuted(
+	userId: string,
+	channel: NotificationChannel,
+	notification: DeliverableNotification,
+): Promise<boolean> {
+	if (channel === 'in_app' && (notification.category === 'request' || isProblemNotification(notification))) {
+		return false;
+	}
+	const categoryScope = buildCategoryUnsubscribeScope(channel, notification.category);
+	if (await notificationUnsubscribeQueries.isUnsubscribed(userId, categoryScope)) {
+		return true;
+	}
+	const scope = resolveUnsubscribeScope(channel, notification.category, notification.payload);
+	return Boolean(
+		scope && scope !== categoryScope && (await notificationUnsubscribeQueries.isUnsubscribed(userId, scope)),
+	);
+}
 
 function toAbsoluteUrl(linkUrl?: string): string | undefined {
 	if (!linkUrl) {

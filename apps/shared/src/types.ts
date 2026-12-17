@@ -73,6 +73,53 @@ export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<NotificationCategory, st
 	request: 'When someone asks you to approve sharing, or the decision on a request you sent.',
 };
 
+export const NOTIFICATION_SETTING_KINDS = [
+	{
+		id: 'requests',
+		label: 'Requests to review',
+		description: 'Approvals waiting for you, and the outcome of requests you sent.',
+		categories: ['request'],
+		inboxLocked: true,
+	},
+	{
+		id: 'problems',
+		label: 'Problems with my stories and automations',
+		description: 'Failed refreshes, deliveries, cost limits and other things you can fix.',
+		categories: ['story_health'],
+		inboxLocked: true,
+	},
+	{
+		id: 'shared',
+		label: 'Shared with me',
+		description: 'When someone shares a story or chat with you, or makes you the owner.',
+		categories: ['shared'],
+		inboxLocked: false,
+	},
+	{
+		id: 'refreshes',
+		label: 'Story refreshes and subscriptions',
+		description: 'Refresh results and being added to a scheduled delivery.',
+		categories: ['story_refresh', 'subscription'],
+		inboxLocked: false,
+	},
+	{
+		id: 'feedback',
+		label: 'Feedback',
+		description: 'When someone leaves feedback on a chat or a story.',
+		categories: ['feedback'],
+		inboxLocked: false,
+	},
+	{
+		id: 'budgets',
+		label: 'Budgets and scheduled tests',
+		description: 'Budget alerts, seat warnings and failed scheduled tests.',
+		categories: ['budget', 'test_run', 'seats'],
+		inboxLocked: false,
+	},
+] as const;
+
+export type NotificationSettingKindId = (typeof NOTIFICATION_SETTING_KINDS)[number]['id'];
+
 export const FEEDBACK_VOTES = ['up', 'down'] as const;
 export type FeedbackVote = (typeof FEEDBACK_VOTES)[number];
 
@@ -200,6 +247,19 @@ export type RowSecurityReviewNotificationPayload = {
 	decidedById?: string;
 	note?: string | null;
 };
+
+/** Problems with the user's own work, which always stay in the Inbox whatever the user mutes. */
+export function isProblemNotification(notification: { category: NotificationCategory; payload?: unknown }): boolean {
+	if (notification.category === 'story_health') {
+		return true;
+	}
+	return (
+		notification.category === 'story_refresh' &&
+		typeof notification.payload === 'object' &&
+		notification.payload !== null &&
+		(notification.payload as { status?: unknown }).status === 'failed'
+	);
+}
 
 export function isRowSecurityReviewPayload(payload: unknown): payload is RowSecurityReviewNotificationPayload {
 	return (
