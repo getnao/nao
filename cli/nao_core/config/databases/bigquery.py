@@ -467,16 +467,6 @@ def _get_bq_clustering_only_columns(conn: BaseBackend, project_id: str, schema: 
     return [row[0] for row in conn.raw_sql(query)]  # type: ignore[union-attr]
 
 
-def _reread_query_results(conn: BaseBackend, rows: Any) -> Any:
-    """Fetch the finished job's results again without rerunning the query.
-
-    A failed Storage Read attempt leaves the original iterator started. Storage Read is only
-    attempted on multi-page results, which always come from a job with an ID.
-    """
-    job = conn.client.get_job(rows.job_id, project=rows.project, location=rows.location)  # type: ignore[attr-defined]
-    return job.result()
-
-
 class BigQueryConfig(DatabaseConfig):
     """BigQuery-specific configuration."""
 
@@ -752,6 +742,16 @@ class BigQueryConfig(DatabaseConfig):
         finally:
             if conn is not None:
                 conn.disconnect()
+
+
+def _reread_query_results(conn: BaseBackend, rows: Any) -> Any:
+    """Fetch the finished job's results again without rerunning the query.
+
+    A failed Storage Read attempt leaves the original iterator started. Storage Read is only
+    attempted on multi-page results, which always come from a job with an ID.
+    """
+    job = conn.client.get_job(rows.job_id, project=rows.project, location=rows.location)  # type: ignore[attr-defined]
+    return job.result()
 
 
 def _fetch_schema_partition_metadata(
