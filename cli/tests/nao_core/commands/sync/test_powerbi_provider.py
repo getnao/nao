@@ -12,7 +12,14 @@ from nao_core.commands.sync.providers.powerbi.provider import PowerBISyncProvide
 from nao_core.config.powerbi import PowerBIConfig
 
 DEFINITION_URL = "/v1/workspaces/ws-1/semanticModels/sm-1/getDefinition"
-SALES_TMDL = "table Sales\n\tmeasure 'Total Revenue' = SUM(Sales[amount])\n"
+SALES_TMDL = (
+    "table Sales\n"
+    "\t/// Revenue before refunds.\n"
+    "\tmeasure 'Total Revenue' = SUM(Sales[amount])\n"
+    "\tcolumn amount\n"
+    "\t\tdataType: double\n"
+    '\tcolumn \'Size Band\' = IF(Sales[amount] >= 30, "Large", "Small")\n'
+)
 
 
 def powerbi_config() -> PowerBIConfig:
@@ -73,7 +80,13 @@ def test_sync_follows_the_export_operation_and_writes_the_tmdl_files(tmp_path: P
     assert sales_doc.startswith("---\ntype: generated\n")
     assert f"```tmdl\n{SALES_TMDL}```" in sales_doc
     assert not (tmp_path / "removed_model").exists()
-    assert "`sales/`" in (tmp_path / "README.md").read_text()
+    readme = (tmp_path / "README.md").read_text()
+    assert "`sales/`" in readme
+    assert (
+        "- `sales/tables/Sales.md`\n"
+        "  - measure `Total Revenue`: Revenue before refunds.\n"
+        "  - calculated column `Size Band`\n"
+    ) in readme
 
 
 @pytest.mark.parametrize(
@@ -83,6 +96,10 @@ def test_sync_follows_the_export_operation_and_writes_the_tmdl_files(tmp_path: P
         (
             httpx.Response(403, json={"errorCode": "InsufficientPrivileges", "message": "No access to the item"}),
             "InsufficientPrivileges - No access to the item",
+        ),
+        (
+            httpx.Response(403, json={"errorCode": "ItemHasProtectedLabel", "message": "Item has a protected label"}),
+            "encrypted sensitivity label",
         ),
     ],
 )

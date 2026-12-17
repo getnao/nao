@@ -273,7 +273,11 @@ export function SystemPrompt({
 				/>
 			)}
 			{semanticLayerMode && (
-				<SemanticLayerBlock mode={semanticLayerMode} canQuery={hasTool('execute_semantic_query')} />
+				<SemanticLayerBlock
+					mode={semanticLayerMode}
+					canQuery={hasTool('execute_semantic_query')}
+					hasPowerbiSemantics={contextPresence?.powerbiSemantics === true}
+				/>
 			)}
 			<Title level={2}>Chart{hasTool('display_map') ? ' & Map' : ''} Rules</Title>
 			<List>
@@ -938,7 +942,15 @@ function LocalDatabaseBlock({
 	);
 }
 
-function SemanticLayerBlock({ mode, canQuery }: { mode: SemanticLayerMode; canQuery: boolean }) {
+function SemanticLayerBlock({
+	mode,
+	canQuery,
+	hasPowerbiSemantics,
+}: {
+	mode: SemanticLayerMode;
+	canQuery: boolean;
+	hasPowerbiSemantics: boolean;
+}) {
 	return (
 		<Block>
 			<Title level={2}>Semantic layer</Title>
@@ -948,30 +960,43 @@ function SemanticLayerBlock({ mode, canQuery }: { mode: SemanticLayerMode; canQu
 				dimensions it can be grouped or filtered by; <Bold>semantics/dimensions.md</Bold> lists every dimension.
 				Discover them with grep, search, read and list like any other context.
 			</Span>
-			<List>
-				{canQuery ? (
-					<SemanticLayerQueryRules exclusive={mode === 'exclusive'} />
-				) : (
+			{canQuery ? (
+				<SemanticLayerQueryRules exclusive={mode === 'exclusive'} hasPowerbiSemantics={hasPowerbiSemantics} />
+			) : (
+				<List>
 					<ListItem>
 						The definitions are context only: querying the layer is not available here. When a question is
 						about a metric the layer defines, read its file and reproduce the definition faithfully in the
 						SQL you write with execute_sql, and say that you followed the semantic layer definition.
 					</ListItem>
-				)}
-			</List>
+				</List>
+			)}
 		</Block>
 	);
 }
 
-function SemanticLayerQueryRules({ exclusive }: { exclusive: boolean }) {
+function SemanticLayerQueryRules({
+	exclusive,
+	hasPowerbiSemantics,
+}: {
+	exclusive: boolean;
+	hasPowerbiSemantics: boolean;
+}) {
 	return (
-		<>
+		<List>
 			<ListItem>
 				For any question about a metric (revenue, orders, churn, conversion...), first look for a matching
-				metric in <Bold>semantics/</Bold>. When one exists, answer with <Bold>execute_semantic_query</Bold>{' '}
-				rather than recomputing the metric with hand-written SQL: the layer holds the official definition, and a
-				hand-written version silently drifts from it.
+				metric in <Bold>semantics/metrics/</Bold>. When one exists, answer with{' '}
+				<Bold>execute_semantic_query</Bold> rather than recomputing the metric with hand-written SQL: the layer
+				holds the official definition, and a hand-written version silently drifts from it.
 			</ListItem>
+			{hasPowerbiSemantics && !exclusive && (
+				<ListItem>
+					Also check the Power BI index in <Bold>semantics/powerbi/README.md</Bold>: a metric matches only
+					when its definition covers every qualifier in the question (net, active, completed...). Use the
+					Power BI definition when only it matches, and execute_semantic_query when both do.
+				</ListItem>
+			)}
 			{exclusive ? (
 				<ListItem>
 					Every warehouse question <Bold>must</Bold> go through execute_semantic_query: raw SQL against the
@@ -999,7 +1024,7 @@ function SemanticLayerQueryRules({ exclusive }: { exclusive: boolean }) {
 			<ListItem>
 				To change a semantic result, call execute_semantic_query again; its SQL is not editable.
 			</ListItem>
-		</>
+		</List>
 	);
 }
 

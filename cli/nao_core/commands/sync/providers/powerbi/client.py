@@ -19,6 +19,13 @@ TOKEN_URL = "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
 MAX_POLLS = 60
 DEFAULT_RETRY_AFTER_SECONDS = 5
 
+PROTECTED_LABEL_ERROR = "ItemHasProtectedLabel"
+PROTECTED_LABEL_MESSAGE = (
+    "The semantic model has an encrypted sensitivity label. Fabric only exports it for a service principal with "
+    "the label's OWNER, EXPORT, or EDIT and EDITRIGHTSDATA usage rights in Microsoft Purview: ask your security "
+    "admin to grant them, or apply a label without encryption."
+)
+
 
 class PowerBIError(Exception):
     """Raised when a semantic model cannot be read from Fabric."""
@@ -92,6 +99,8 @@ class PowerBIClient:
                 return result
             if status == "Failed":
                 error = state.json().get("error") or {}
+                if error.get("errorCode") == PROTECTED_LABEL_ERROR:
+                    raise PowerBIError(PROTECTED_LABEL_MESSAGE)
                 detail = error.get("message") or error.get("errorCode") or "unknown error"
                 raise PowerBIError(f"Fabric could not export the semantic model: {detail}")
             retry_after = state.headers.get("Retry-After")
@@ -100,21 +109,28 @@ class PowerBIClient:
 
 
 def _raise_for_error(response: httpx.Response) -> None:
-    if not response.is_success:
-        raise PowerBIError(f"Fabric API returned {response.status_code}: {_error_detail(response)}")
+    if response.is_success:
+        return
+    error_codes = (_json_body(response).get("errorCode"), response.headers.get("x-ms-public-api-error-code"))
+    if PROTECTED_LABEL_ERROR in error_codes:
+        raise PowerBIError(PROTECTED_LABEL_MESSAGE)
+    raise PowerBIError(f"Fabric API returned {response.status_code}: {_error_detail(response)}")
 
 
 def _error_detail(response: httpx.Response) -> str:
     """Fabric reports `errorCode`/`message`, Entra ID reports `error`/`error_description`."""
+    body = _json_body(response)
+    code = body.get("errorCode") or body.get("error")
+    message = body.get("message") or body.get("error_description")
+    return " - ".join(str(value) for value in (code, message) if value) or response.text or response.reason_phrase
+
+
+def _json_body(response: httpx.Response) -> dict:
     try:
         body = response.json()
     except ValueError:
-        return response.text or response.reason_phrase
-    if not isinstance(body, dict):
-        return response.text
-    code = body.get("errorCode") or body.get("error")
-    message = body.get("message") or body.get("error_description")
-    return " - ".join(str(value) for value in (code, message) if value) or response.text
+        return {}
+    return body if isinstance(body, dict) else {}
 
 
 def _seconds(retry_after: str | None) -> float:

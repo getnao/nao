@@ -1,5 +1,6 @@
 """Power BI sync provider: writes each semantic model's TMDL definition as agent context."""
 
+import re
 import shutil
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -18,6 +19,10 @@ README_FILENAME = "README.md"
 
 # Cultures hold translations and Q&A linguistic metadata: large, and no help to write SQL.
 SKIPPED_FOLDERS = {"cultures"}
+
+# A measure, or a column defined by a DAX expression: `measure 'Net Revenue' = ...`, `column Band = ...`.
+DAX_OBJECT = re.compile(r"(measure|column)\s+('(?:[^']|'')*'|[^\s=]+)\s*=")
+DAX_OBJECT_KINDS = {"measure": "measure", "column": "calculated column"}
 
 
 class PowerBISyncProvider(SyncProvider):
@@ -66,7 +71,8 @@ class PowerBISyncProvider(SyncProvider):
                 UI.print(f"  [green]✓ {escape(model.name)}[/green] [dim]— {file_count} definition files[/dim]")
 
         remove_unconfigured_models(output_path, {model.name for model in config.semantic_models})
-        (output_path / README_FILENAME).write_text(render_readme(config.semantic_models), encoding="utf-8")
+        readme = render_readme(config.semantic_models, render_dax_index(output_path, config.semantic_models))
+        (output_path / README_FILENAME).write_text(readme, encoding="utf-8")
 
         synced = len(config.semantic_models) - len(failed)
         return SyncResult(
@@ -120,7 +126,42 @@ def remove_unconfigured_models(output_path: Path, configured: set[str]) -> None:
             shutil.rmtree(folder)
 
 
-def render_readme(models: list[PowerBISemanticModel]) -> str:
+def render_dax_index(output_path: Path, models: list[PowerBISemanticModel]) -> str:
+    """Lists each table file's measures and calculated columns, read back from disk so a failed export keeps its entries."""
+    entries = []
+    for model in models:
+        for table_file in sorted((output_path / model.name / "tables").glob("*.md")):
+            objects = dax_objects(table_file.read_text(encoding="utf-8"))
+            if objects:
+                entries.append(f"- `{table_file.relative_to(output_path).as_posix()}`")
+                entries.extend(
+                    f"  - {kind} `{name}`{f': {description}' if description else ''}"
+                    for kind, name, description in objects
+                )
+    return "\n".join(entries) or "_No measures or calculated columns._"
+
+
+def dax_objects(tmdl: str) -> list[tuple[str, str, str]]:
+    """The measures and calculated columns of a TMDL table as (kind, name, description from its `///` lines)."""
+    objects = []
+    description: list[str] = []
+    for line in tmdl.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("///"):
+            description.append(stripped.removeprefix("///").strip())
+            continue
+        if match := DAX_OBJECT.match(stripped):
+            kind, name = match.groups()
+            objects.append((DAX_OBJECT_KINDS[kind], unquote_name(name), " ".join(description)))
+        description = []
+    return objects
+
+
+def unquote_name(name: str) -> str:
+    return name[1:-1].replace("''", "'") if name.startswith("'") else name
+
+
+def render_readme(models: list[PowerBISemanticModel], dax_index: str) -> str:
     model_list = "\n".join(f"- `{model.name}/`" for model in models)
     return with_generated_marker(
         "# Power BI semantic models\n"
@@ -138,6 +179,13 @@ def render_readme(models: list[PowerBISemanticModel]) -> str:
         "- `relationships.md` — how tables join, `fromColumn` to `toColumn`, many-to-one unless stated otherwise.\n"
         "- `expressions.md` — shared Power Query parameters and sources, e.g. the warehouse server and database.\n"
         "- `model.md`, `database.md` — model-wide settings.\n"
+        "\n"
+        "## Measures and calculated columns\n"
+        "\n"
+        "Every DAX measure and calculated column, by the file that defines it. Find the one the user names here, "
+        "then read its file for the full definition.\n"
+        "\n"
+        f"{dax_index}\n"
         "\n"
         "## How to use them\n"
         "\n"

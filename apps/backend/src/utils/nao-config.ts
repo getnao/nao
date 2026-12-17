@@ -91,6 +91,7 @@ export type ContextPresence = {
 	/** Project-relative path of the rules file, `RULES.md` unless nao_config.yaml sets `rules_file`. */
 	rulesFile?: string;
 	semantics: boolean;
+	powerbiSemantics?: boolean;
 	docs: boolean;
 	notionDocs: boolean;
 	databases: boolean;
@@ -475,6 +476,7 @@ export function extractContextPresence(projectFolder: string): ContextPresence {
 		rules: fs.existsSync(path.join(projectFolder, rulesFile)),
 		rulesFile,
 		semantics: hasDirectoryContent(path.join(projectFolder, 'semantics')),
+		powerbiSemantics: hasDirectoryContent(path.join(projectFolder, 'semantics', 'powerbi')),
 		docs: hasDirectoryContent(path.join(projectFolder, 'docs')),
 		notionDocs: hasDirectoryContent(path.join(projectFolder, 'docs', 'notion')),
 		databases: hasDirectoryContent(path.join(projectFolder, 'databases')),

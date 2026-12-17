@@ -39,6 +39,16 @@ export function NaoContextStructure({
 						<ListItem key='semantics'>
 							<Code>semantics/</Code> — metric and business definitions; read them before calculating or
 							interpreting a named metric.
+							{contextPresence?.powerbiSemantics && (
+								<>
+									{' '}
+									<Code>semantics/powerbi/</Code> holds Power BI semantic models: the DAX measures and
+									calculated columns behind Power BI reports. <Code>semantics/powerbi/README.md</Code>{' '}
+									lists every one of them by file: look up any metric or category the user names
+									there, then translate its definition to SQL and run it with execute_sql; they cannot
+									be queried with execute_semantic_query.
+								</>
+							)}
 						</ListItem>
 					),
 					isPresent('docs') && (
