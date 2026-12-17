@@ -2,6 +2,7 @@ import { STORY_OFFLINE_QUERY_MESSAGE } from '@nao/shared/story-app';
 import { describe, expect, it, vi } from 'vitest';
 
 import { checkClassicStoryData, checkCustomStoryRender } from '../../src/services/story-errors';
+import { renderStoryScreenshot } from '../../src/utils/story-screenshot';
 
 const STORY = { id: 'story-1', chatId: 'chat-1', slug: 'story', isLive: false, cacheSchedule: null };
 
@@ -19,7 +20,7 @@ vi.mock('../../src/services/live-story', () => ({
 	}),
 }));
 vi.mock('../../src/utils/story-screenshot', () => ({
-	renderStoryScreenshot: async () => ({
+	renderStoryScreenshot: vi.fn(async () => ({
 		ready: true,
 		blank: false,
 		runtimeErrors: [STORY_OFFLINE_QUERY_MESSAGE, "Cannot read properties of undefined (reading 'toFixed')"],
@@ -28,8 +29,9 @@ vi.mock('../../src/utils/story-screenshot', () => ({
 			'Query q1 is not part of this export. Retry',
 			`password="${'secret words '.repeat(20)}" ${'x'.repeat(300)}`,
 		],
+		deck: [],
 		image: Buffer.alloc(0),
-	}),
+	})),
 }));
 
 describe('checkCustomStoryRender', () => {
@@ -38,6 +40,31 @@ describe('checkCustomStoryRender', () => {
 			"Runtime error: Cannot read properties of undefined (reading 'toFixed')",
 			'Data block error: Query q1 is not part of this export. Retry',
 			`Data block error: ${`password="***" ${'x'.repeat(300)}`.slice(0, 200)}`,
+		]);
+	});
+
+	it('reports deck slides that are not one Slide or whose content does not fit', async () => {
+		const fits = { title: 'Cover', cutOffPx: 0, cutOffText: '' };
+		vi.mocked(renderStoryScreenshot).mockResolvedValueOnce({
+			ready: true,
+			blank: false,
+			runtimeErrors: [],
+			blockErrors: [],
+			deck: [
+				{ frames: [fits] },
+				{ frames: [] },
+				{ frames: [fits, fits] },
+				{ frames: [{ title: 'Growth', cutOffPx: 240, cutOffText: 'Top days' }] },
+			],
+			image: Buffer.alloc(0),
+		});
+
+		await expect(checkCustomStoryRender('story-1', {})).resolves.toEqual([
+			expect.stringMatching(/^Slide 2 of the deck is not a <Slide>/),
+			expect.stringMatching(/^Slide 3 of the deck holds 2 <Slide> elements/),
+			expect.stringMatching(
+				/^Slide 4 of the deck \("Growth"\) has content that does not fit such as "Top days": it reaches 240px/,
+			),
 		]);
 	});
 });
