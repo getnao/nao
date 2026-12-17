@@ -14,7 +14,12 @@ import * as storyQueries from '../queries/story.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
 import { logActivity } from './activity';
-import { askAdminsToReviewRowSecurity, notifyRowSecurityBypassDecided, notifySharedItem } from './notification.service';
+import {
+	askAdminsToReviewRowSecurity,
+	notifyRowSecurityBypassDecided,
+	notifySharedItem,
+	withdrawRowSecurityReviews,
+} from './notification.service';
 import { assertCanShareToProject, assertCanShareWith } from './project-sharing.service';
 import { assertShareableUserGroupIds } from './shareable-user-groups.service';
 import { unshareStory } from './shared-story.service';
@@ -158,6 +163,8 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 	}
 	if (actor.role === 'admin' && rowSecurityBypass !== previousRowSecurityBypass && rowSecurityBypass !== 'pending') {
 		tellOwnerOfRowSecurityDecision(story, actor, ownerId, rowSecurityBypass === 'approved');
+	} else if (previousRowSecurityBypass === 'pending' && rowSecurityBypass === null) {
+		await withdrawRowSecurityReviews(actor.projectId, [story.id]);
 	}
 
 	const currentRoles = await effectiveRoles(story.id, affectedUserIds);

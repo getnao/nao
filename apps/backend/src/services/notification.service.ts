@@ -285,6 +285,27 @@ export async function notifyRowSecurityBypassDecided(params: {
 	});
 }
 
+/**
+ * Once a story stops waiting for review without an admin's decision, its request leaves every inbox.
+ * A failed cleanup never undoes the change that withdrew the request.
+ */
+export async function withdrawRowSecurityReviews(projectId: string, storyIds: string[]): Promise<void> {
+	if (storyIds.length === 0) {
+		return;
+	}
+	try {
+		const reviews = await listRowSecurityReviews(projectId, storyIds);
+		await notificationQueries.deleteNotifications(
+			reviews.filter((review) => review.payload.status === 'pending').map((review) => review.id),
+		);
+	} catch (error) {
+		logger.error(`Failed to withdraw a row-level data rights request: ${String(error)}`, {
+			source: 'system',
+			projectId,
+		});
+	}
+}
+
 export async function notifyStoryRefreshFailed(params: {
 	projectId: string;
 	ownerId: string;
