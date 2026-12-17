@@ -93,11 +93,12 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		page: '/settings/account',
 		pageLabel: 'Account',
 		section: 'General Settings',
-		title: 'Chat overview',
+		title: 'Chat details',
 		description: 'What the panel beside a conversation shows.',
 		keywords: [
 			'library',
 			'overview',
+			'chat details',
 			'panel',
 			'stories',
 			'queries',

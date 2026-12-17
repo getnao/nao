@@ -28,6 +28,23 @@ function storyPart(id: string, title: string): UIMessagePart {
 	} as unknown as UIMessagePart;
 }
 
+function customStoryPart(id: string, storyId: string, input: Record<string, unknown> = {}): UIMessagePart {
+	return {
+		type: 'tool-story',
+		toolCallId: `call_story_${id}`,
+		state: 'output-available',
+		input: { action: 'create', title: id, format: 'custom', ...input },
+		output: { _version: '1', success: true, id, story_id: storyId, version: 0, code: '', title: id },
+	} as unknown as UIMessagePart;
+}
+
+function replacePart(path: string, oldString: string, newString: string): UIMessagePart {
+	return {
+		...writePart(path, 'tool-str_replace', `call_replace_${path}_${newString}`),
+		input: { file_path: path, old_string: oldString, new_string: newString },
+	} as UIMessagePart;
+}
+
 function filePart(path: string, filename: string, mediaType = 'text/csv'): UIMessagePart {
 	return { type: 'file', url: path, filename, mediaType } as UIMessagePart;
 }
@@ -94,7 +111,9 @@ describe('collectChatArtifacts', () => {
 		const artifacts = collectChatArtifacts(messages);
 
 		expect(artifacts.stories).toEqual([{ id: 'revenue', title: 'Revenue' }]);
-		expect(artifacts.files).toEqual([{ path: '/home/uploads/sales.csv', filename: 'sales.csv' }]);
+		expect(artifacts.files).toEqual([
+			{ path: '/home/uploads/sales.csv', filename: 'sales.csv', origin: 'uploaded' },
+		]);
 		expect(artifacts.queries.map((query) => [query.id, query.rowCount, query.toolCallId])).toEqual([
 			['query_a', 13, 'call_query_a_13'],
 			['query_b', 1, 'call_query_b_1'],
@@ -109,8 +128,8 @@ describe('collectChatArtifacts', () => {
 		];
 
 		expect(collectChatArtifacts(messages).files).toEqual([
-			{ path: '/home/notes.txt', filename: 'notes.txt' },
-			{ path: '/home/chart.png', filename: 'chart.png' },
+			{ path: '/home/notes.txt', filename: 'notes.txt', origin: 'created' },
+			{ path: '/home/chart.png', filename: 'chart.png', origin: 'created' },
 		]);
 	});
 
@@ -127,7 +146,53 @@ describe('collectChatArtifacts', () => {
 			),
 		];
 
-		expect(collectChatArtifacts(messages)).toEqual({ stories: [], mentionedStories: [], files: [], queries: [] });
+		expect(collectChatArtifacts(messages)).toEqual({
+			stories: [],
+			slideStoryIds: [],
+			mentionedStories: [],
+			files: [],
+			queries: [],
+		});
+	});
+
+	const createdDeck = customStoryPart('deck', 'deck-id', {
+		files: [
+			{ path: 'app.jsx', content: '<Slides></Slides>' },
+			{ path: 'app.css', content: '' },
+		],
+	});
+
+	it.each<[string, UIMessagePart[], string[]]>([
+		['created with a deck', [createdDeck], ['deck']],
+		[
+			'whose file was edited into a deck',
+			[customStoryPart('deck', 'deck-id'), replacePart('/stories/deck-id/app.jsx', '<main>', '<Slides>')],
+			['deck'],
+		],
+		['whose deck was overwritten by a page', [createdDeck, writePart('/stories/deck-id/app.jsx')], []],
+		[
+			'whose deck was edited into a page',
+			[createdDeck, replacePart('/stories/deck-id/app.jsx', '<Slides>', '<main>')],
+			[],
+		],
+		[
+			'whose deck file was deleted',
+			[createdDeck, customStoryPart('deck', 'deck-id', { action: 'delete_files', paths: ['app.jsx'] })],
+			[],
+		],
+		['whose unrelated file was edited', [createdDeck, replacePart('/stories/deck-id/app.css', 'a', 'b')], ['deck']],
+	])('tells a story %s apart as slides', (_label, parts, expected) => {
+		const artifacts = collectChatArtifacts([
+			message(
+				'a1',
+				'assistant',
+				storyPart('revenue', 'Revenue'),
+				writePart('/stories/revenue/app.jsx'),
+				...parts,
+			),
+		]);
+
+		expect(artifacts.slideStoryIds).toEqual(expected);
 	});
 
 	it('counts only the sections the panel shows', () => {
