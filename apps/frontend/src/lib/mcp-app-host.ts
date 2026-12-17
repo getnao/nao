@@ -14,3 +14,19 @@ export function openLinkInHost(url: string): boolean {
 export function askHost(text: string) {
 	window.parent.postMessage({ type: 'nao-ask-host', text }, '*');
 }
+
+/** Saves a file through the host, since the sandboxed frame of a conversation cannot download by itself. */
+export async function downloadInHost(filename: string, blob: Blob) {
+	const data = await blobToBase64(blob);
+	window.parent.postMessage({ type: 'nao-download-file', filename, mimeType: blob.type, data }, '*');
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+	const dataUrl = await new Promise<string>((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(String(reader.result));
+		reader.onerror = () => reject(reader.error);
+		reader.readAsDataURL(blob);
+	});
+	return dataUrl.slice(dataUrl.indexOf(',') + 1);
+}
