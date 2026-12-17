@@ -110,7 +110,7 @@ function findDeckErrors(deck: DeckSlide[]): string[] {
 
 function describeCutOffSlide(position: string, { title, cutOffPx, cutOffText }: SlideFrame): string {
 	const slide = title ? `${position} ("${title}")` : position;
-	const example = cutOffText ? ` such as "${cutOffText.slice(0, MAX_CUT_OFF_TEXT_LENGTH)}"` : '';
+	const example = cutOffText ? ` such as "${redactSecrets(cutOffText).slice(0, MAX_CUT_OFF_TEXT_LENGTH)}"` : '';
 	return `${slide} has content that does not fit${example}: it reaches ${cutOffPx}px past the slide or past its block's card, where it is cut off or spills over what follows. A slide is ${STORY_SLIDE_SIZE.width}×${STORY_SLIDE_SIZE.height} and never scrolls: put fewer blocks on it, cap its tables with maxRows, shorten its text or split it into more slides.`;
 }
 
