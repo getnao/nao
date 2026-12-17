@@ -192,7 +192,7 @@ export async function readEmbeddableStoryImages(
 			remainingBytes -= result.dataUri.length;
 			images[src] = result.dataUri;
 		}
-		if (isBudgetSpent) {
+		if (isBudgetSpent || remainingBytes === 0) {
 			return images;
 		}
 	}
