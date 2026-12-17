@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo } from 'react';
 import { buildStoryChartBlock } from '@nao/shared';
 import { useStoryBlockEdit } from './use-story-block-edit';
 import type { displayChart } from '@nao/shared/tools';
+import { useEditOutsideConversation } from '@/lib/mcp-app-session';
 
 type EditableChartInput = displayChart.ChartInput | displayChart.KpiCardInput;
 
@@ -26,7 +27,7 @@ const EDITOR_SAVE_DESCRIPTION =
 
 const StoryChartEditContext = createContext<StoryChartEditHandlers | null>(null);
 
-export const useStoryChartEdit = () => useContext(StoryChartEditContext);
+export const useStoryChartEdit = () => useEditOutsideConversation(useContext(StoryChartEditContext));
 
 interface EditorStoryChartEditProviderProps {
 	/**

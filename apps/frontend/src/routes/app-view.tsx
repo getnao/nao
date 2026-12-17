@@ -1,9 +1,13 @@
 import { useMutation } from '@tanstack/react-query';
-import { createFileRoute, Outlet } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { createFileRoute, Outlet, useBlocker, useLocation, useNavigate } from '@tanstack/react-router';
+import { ArrowLeft } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { setMcpAppSession, takeEntryCodeFromLocation, useMcpAppViewer } from '@/lib/mcp-app-session';
+import { openLinkInHost } from '@/lib/mcp-app-host';
+import type { McpAppHostFeatures } from '@/lib/mcp-app-session';
+import { setMcpAppSession, takeEntryFromLocation, useMcpAppViewer } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 export const Route = createFileRoute('/app-view')({
@@ -16,10 +20,11 @@ const EXPIRED_MESSAGE = 'This nao session has ended. Open nao again from the con
 function McpAppLayout() {
 	const viewer = useMcpAppViewer();
 	const [hasExpired, setHasExpired] = useState(false);
+	const host = useRef<McpAppHostFeatures>({ canAsk: false, canDownload: false });
 	const exchange = useMutation(
 		trpc.mcpApp.exchangeEntryCode.mutationOptions({
 			onSuccess: ({ token, expiresAt, user }) => {
-				setMcpAppSession({ token, viewer: user });
+				setMcpAppSession({ token, viewer: user, host: host.current });
 				window.setTimeout(() => endSession(setHasExpired), new Date(expiresAt).getTime() - Date.now());
 			},
 		}),
@@ -27,18 +32,15 @@ function McpAppLayout() {
 	const { mutate } = exchange;
 
 	useEffect(() => {
-		const code = takeEntryCodeFromLocation();
-		if (code) {
-			mutate({ code });
+		const entry = takeEntryFromLocation();
+		if (entry.code) {
+			host.current = entry.host;
+			mutate({ code: entry.code });
 		}
 	}, [mutate]);
 
 	if (viewer) {
-		return (
-			<div className='flex h-screen min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground antialiased'>
-				<Outlet />
-			</div>
-		);
+		return <McpAppFrame />;
 	}
 	if (exchange.isPending) {
 		return (
@@ -53,6 +55,56 @@ function McpAppLayout() {
 		</div>
 	);
 }
+
+/** Keeps the view on story pages: another story of the project opens here, the rest of nao in a new tab. */
+function McpAppFrame() {
+	const navigate = useNavigate();
+	const [entryStoryId] = useState(() => storyIdOfPath(window.location.pathname));
+	const currentStoryId = useLocation({ select: (location) => storyIdOfPath(location.pathname) });
+
+	useBlocker({
+		shouldBlockFn: ({ next }) => {
+			if (next.pathname.startsWith('/app-view/')) {
+				return false;
+			}
+			const storyId = storyIdOfPath(next.pathname);
+			if (storyId) {
+				window.setTimeout(() => navigate({ to: '/app-view/stories/$storyId', params: { storyId } }));
+			} else {
+				openLinkInHost(new URL(next.pathname, window.location.origin).href);
+			}
+			return true;
+		},
+		enableBeforeUnload: false,
+	});
+
+	return (
+		<div className='flex h-screen min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground antialiased'>
+			{entryStoryId && currentStoryId !== entryStoryId && (
+				<div className='border-b px-2 py-1'>
+					<Button
+						variant='ghost'
+						size='sm'
+						onClick={() =>
+							navigate({ to: '/app-view/stories/$storyId', params: { storyId: entryStoryId } })
+						}
+					>
+						<ArrowLeft />
+						Back to the story you opened
+					</Button>
+				</div>
+			)}
+			<Outlet />
+		</div>
+	);
+}
+
+function storyIdOfPath(pathname: string): string | null {
+	return STORY_PATH.exec(pathname)?.[1] ?? null;
+}
+
+const STORY_PATH =
+	/^(?:\/app-view)?\/stories\/(?:standalone\/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i;
 
 function endSession(setHasExpired: (hasExpired: boolean) => void) {
 	setMcpAppSession(null);

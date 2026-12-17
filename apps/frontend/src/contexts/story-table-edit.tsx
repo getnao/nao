@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo } from 'react';
 import { buildStoryTableBlock } from '@nao/shared';
 import { useStoryBlockEdit } from './use-story-block-edit';
 import type { StoryTableBlockInput } from '@nao/shared';
+import { useEditOutsideConversation } from '@/lib/mcp-app-session';
 
 export interface StoryTableEditHandlers {
 	/**
@@ -15,7 +16,7 @@ export interface StoryTableEditHandlers {
 
 const StoryTableEditContext = createContext<StoryTableEditHandlers | null>(null);
 
-export const useStoryTableEdit = () => useContext(StoryTableEditContext);
+export const useStoryTableEdit = () => useEditOutsideConversation(useContext(StoryTableEditContext));
 
 interface StoryTableEditProviderProps {
 	chatId: string;

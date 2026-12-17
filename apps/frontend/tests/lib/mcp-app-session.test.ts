@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { getMcpAppAuthorizationHeader, setMcpAppSession, takeEntryCodeFromLocation } from '@/lib/mcp-app-session';
+import { getMcpAppAuthorizationHeader, setMcpAppSession, takeEntryFromLocation } from '@/lib/mcp-app-session';
 
 describe('MCP app session', () => {
 	afterEach(() => {
@@ -13,15 +13,25 @@ describe('MCP app session', () => {
 	it('reads the entry code once and drops it from the address', () => {
 		window.history.replaceState(null, '', '/app-view/stories/story-1?story_filter_status=completed#code=one-time');
 
-		expect(takeEntryCodeFromLocation()).toBe('one-time');
+		expect(takeEntryFromLocation()).toEqual({ code: 'one-time', host: { canAsk: false, canDownload: false } });
 		expect(window.location.href).toBe(
 			'http://localhost:3000/app-view/stories/story-1?story_filter_status=completed',
 		);
-		expect(takeEntryCodeFromLocation()).toBeNull();
+		expect(takeEntryFromLocation().code).toBeNull();
+	});
+
+	it('learns from the fragment what the host lets the page do', () => {
+		window.history.replaceState(null, '', '/app-view/stories/story-1#code=one-time&ask=1&download=1');
+
+		expect(takeEntryFromLocation()).toEqual({ code: 'one-time', host: { canAsk: true, canDownload: true } });
 	});
 
 	it('sends the token only while a session is open', () => {
-		setMcpAppSession({ token: 'naoapp_token', viewer: { id: 'user-1', name: 'User', email: 'user@example.com' } });
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer: { id: 'user-1', name: 'User', email: 'user@example.com' },
+			host: { canAsk: false, canDownload: false },
+		});
 		expect(getMcpAppAuthorizationHeader()).toEqual({ authorization: 'Bearer naoapp_token' });
 
 		setMcpAppSession(null);

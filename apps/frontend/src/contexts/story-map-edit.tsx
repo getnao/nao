@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo } from 'react';
 import { buildStoryMapBlock } from '@nao/shared';
 import { useStoryBlockEdit } from './use-story-block-edit';
 import type { displayMap } from '@nao/shared/tools';
+import { useEditOutsideConversation } from '@/lib/mcp-app-session';
 
 export interface StoryMapEditHandlers {
 	/**
@@ -21,7 +22,7 @@ const EDITOR_SAVE_DESCRIPTION =
 
 const StoryMapEditContext = createContext<StoryMapEditHandlers | null>(null);
 
-export const useStoryMapEdit = () => useContext(StoryMapEditContext);
+export const useStoryMapEdit = () => useEditOutsideConversation(useContext(StoryMapEditContext));
 
 interface EditorStoryMapEditProviderProps {
 	/**
