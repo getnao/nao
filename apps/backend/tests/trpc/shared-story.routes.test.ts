@@ -214,13 +214,30 @@ describe('storyShare.getLiveQueryData', () => {
 		},
 	);
 
-	it('opens the story to an admin it was not shared with while a request awaits their review', async () => {
+	it('opens the story with the owner rows to an admin while a request awaits their review', async () => {
 		mocks.getSharedStoryByStoryId.mockResolvedValue({ ...SHARED_CUSTOMERS_STORY, rowSecurityBypass: 'pending' });
 		mocks.getUserRoleInProject.mockResolvedValue('admin');
 
 		await expect(
 			createCaller('admin-1').storyShare.getLiveQueryData({ storyId: 'story-1', queryId: 'q_customers' }),
 		).resolves.toEqual({ data: [{ n: 100 }], columns: ['n'] });
+		expect(mocks.executeLiveQuery).toHaveBeenCalledWith(
+			'chat-1',
+			'q_customers',
+			expect.objectContaining({ viewerUserId: 'admin-1', rowSecurityUserId: 'owner-1' }),
+		);
+	});
+
+	it('keeps a recipient on their own rows while a request awaits review', async () => {
+		mocks.getSharedStoryByStoryId.mockResolvedValue({ ...SHARED_CUSTOMERS_STORY, rowSecurityBypass: 'pending' });
+
+		await createCaller('recipient-1').storyShare.getLiveQueryData({ storyId: 'story-1', queryId: 'q_customers' });
+
+		expect(mocks.executeLiveQuery).toHaveBeenCalledWith(
+			'chat-1',
+			'q_customers',
+			expect.objectContaining({ viewerUserId: 'recipient-1', rowSecurityUserId: undefined }),
+		);
 	});
 
 	it('refuses a query of the chat that the shared story does not use', async () => {

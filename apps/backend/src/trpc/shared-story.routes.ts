@@ -52,7 +52,7 @@ import {
 import { listShareableGroups } from '../services/project-sharing.service';
 import { filterShareableUserGroupIds } from '../services/shareable-user-groups.service';
 import {
-	borrowsOwnerRows,
+	borrowsOwnerRowsOnStoryPage,
 	canOpenSharedStoryPage,
 	canUserAccessShare,
 	listSharedStoriesForViewer,
@@ -744,7 +744,7 @@ async function storyViewerOf(
 ): Promise<StoryViewerOptions> {
 	return {
 		viewerUserId: userId,
-		rowSecurityUserId: (await borrowsOwnerRows(share, userId)) ? share.ownerUserId : undefined,
+		rowSecurityUserId: (await borrowsOwnerRowsOnStoryPage(share, userId)) ? share.ownerUserId : undefined,
 	};
 }
 
