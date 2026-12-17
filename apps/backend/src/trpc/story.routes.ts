@@ -1171,17 +1171,21 @@ export const storyRoutes = {
 			await updateStoryDelivery(await requireStoryById(storyId), settings, ctx.user);
 		}),
 
-	refreshData: cloudBillingChatStoryProcedure.input(chatStoryInput).mutation(async ({ input, ctx }) => {
-		const story = await requireStoryByChatAndSlug(input.chatId, input.storySlug);
-		const result = await refreshStoryManually(story, {
-			actorUserId: ctx.user.id,
-			billingAccessVerifiedProjectId: ctx.projectId,
-		});
-		await storyViewerDataCacheQueries.deleteStoryViewerDataCache(story.id);
-		return result;
-	}),
+	refreshData: cloudBillingChatStoryProcedure
+		.meta({ viewsInMcpApp: true })
+		.input(chatStoryInput)
+		.mutation(async ({ input, ctx }) => {
+			const story = await requireStoryByChatAndSlug(input.chatId, input.storySlug);
+			const result = await refreshStoryManually(story, {
+				actorUserId: ctx.user.id,
+				billingAccessVerifiedProjectId: ctx.projectId,
+			});
+			await storyViewerDataCacheQueries.deleteStoryViewerDataCache(story.id);
+			return result;
+		}),
 
 	refreshStandaloneData: cloudBillingStoryOwnerProjectProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ storyId: z.string() }))
 		.mutation(async ({ input, ctx }) => {
 			const story = await requireStoryById(input.storyId);
