@@ -69,7 +69,7 @@ import { getMapStyle, isMapStyleDark, MAP_STYLE_LIGHT, resolveStyleUrl, useMapSt
 import { getActiveProjectId } from '@/lib/active-project';
 import { resolveCssVariableColor } from '@/lib/css-color';
 import { maplibregl } from '@/lib/maplibre';
-import { getMcpAppAuthorizationHeader } from '@/lib/mcp-app-session';
+import { getMcpAppAuthorizationHeader, getMcpAppProjectId } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 const POINTS_SOURCE_ID = 'query-points';
@@ -155,7 +155,7 @@ export default memo(function MapView({
 		const key = config.region_boundaries;
 		const custom = customBoundaries.find((s) => s.key === key);
 		if (custom) {
-			const projectId = boundaryProjectId ?? getActiveProjectId();
+			const projectId = boundaryProjectId ?? getMcpAppProjectId() ?? getActiveProjectId();
 			const url = projectId ? `/api/map-boundaries/${projectId}/${key}` : custom.url;
 			return { url, joinProps: [custom.joinProperty] };
 		}

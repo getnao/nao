@@ -324,7 +324,12 @@ describe('StoryPageHeader in a conversation', () => {
 	});
 
 	it('only shows the story, without the actions that change or share it', () => {
-		setMcpAppSession({ token: 'naoapp_token', viewer, host: { canAsk: false, canDownload: false } });
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer,
+			projectId: 'project-1',
+			host: { canAsk: false, canDownload: false },
+		});
 		renderPageHeader({ title: 'Revenue', storyId: 'story-1', onShare: vi.fn() });
 
 		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
@@ -333,7 +338,12 @@ describe('StoryPageHeader in a conversation', () => {
 	});
 
 	it('starts the request of a story action in the ask bar, for the conversation to run with nao tools', async () => {
-		setMcpAppSession({ token: 'naoapp_token', viewer, host: { canAsk: true, canDownload: false } });
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer,
+			projectId: 'project-1',
+			host: { canAsk: true, canDownload: false },
+		});
 		const askRequest = renderHook(() => useAskRequest());
 		renderPageHeader({ title: 'Revenue', storyId: 'story-1', storyChat });
 
