@@ -194,6 +194,10 @@ async function shrinkLargeImage(dataUri: string): Promise<string> {
 	}
 	try {
 		const source = await loadImage(image.data);
+		const { pages = 1 } = await source.metadata();
+		if (pages > 1) {
+			return dataUri;
+		}
 		const { isOpaque } = await source.clone().stats();
 		const resized = source
 			.rotate()
