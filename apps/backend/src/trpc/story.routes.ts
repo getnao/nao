@@ -676,6 +676,7 @@ export const storyRoutes = {
 		}),
 
 	runCustomStorySql: cloudBillingStoryEditorProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ chatId: z.string(), storySlug: z.string(), request: storySqlRequest }))
 		.mutation(async ({ input, ctx }) => {
 			try {
@@ -699,6 +700,7 @@ export const storyRoutes = {
 		.query(({ ctx }) => listCustomStoryModels(ctx.projectId, ctx.user.id)),
 
 	runCustomStoryModel: cloudBillingStoryEditorProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ chatId: z.string(), storySlug: z.string(), request: storyModelRequest }))
 		.mutation(async ({ input, ctx }) => {
 			try {
@@ -771,6 +773,7 @@ export const storyRoutes = {
 		}),
 
 	setCustomStoryState: storyEditorProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ chatId: z.string(), storySlug: z.string(), change: storyStateChange }))
 		.mutation(async ({ input, ctx }) => {
 			try {
@@ -781,6 +784,7 @@ export const storyRoutes = {
 		}),
 
 	downloadCustom: storyEditorProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(
 			z.object({
 				chatId: z.string(),
