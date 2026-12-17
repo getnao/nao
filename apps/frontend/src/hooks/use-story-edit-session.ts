@@ -4,6 +4,7 @@ import { TRPCClientError } from '@trpc/client';
 import { randomUUID } from '@nao/shared/utils';
 
 import { useSession } from '@/lib/auth-client';
+import { useMcpAppViewer } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 const EDIT_STATE_POLL_MS = 5_000;
@@ -58,7 +59,8 @@ export function useStoryEditSession({
 	});
 	const refetchEditState = editState.refetch;
 	const isLockAvailable = editState.data !== undefined && (editState.data.lock?.isMine ?? true);
-	const heldLock = useHeldEditLock(storyId, isEditing, isLockAvailable, () => {
+	const isInConversation = !!useMcpAppViewer();
+	const heldLock = useHeldEditLock(storyId, isEditing && !isInConversation, isLockAvailable, () => {
 		void refetchEditState();
 	});
 	const updatedByName = useReloadOnNewVersion(target, editState.data, isEditing);
@@ -69,7 +71,7 @@ export function useStoryEditSession({
 		otherEditorName: isLockedByOthers && !lock.isYou ? lock.holderName : null,
 		ownEdit: isLockedByOthers && lock.isYou ? describeOwnEdit(lock, conversationChatId) : null,
 		isLockedByOthers,
-		canEdit: !isLockedByOthers && !heldLock.isRefused && !heldLock.isForbidden,
+		canEdit: !isInConversation && !isLockedByOthers && !heldLock.isRefused && !heldLock.isForbidden,
 		updatedByName,
 	};
 }
@@ -252,12 +254,14 @@ function isEditForbiddenError(error: unknown): boolean {
 }
 
 /** Closes whatever is being edited as soon as the story can no longer be edited here. */
+/** In a conversation the views stay open, read-only, since nothing there can be edited anyway. */
 export function useCloseWhenUneditable(canEdit: boolean, close: () => void): void {
+	const isInConversation = !!useMcpAppViewer();
 	const closeRef = useRef(close);
 	closeRef.current = close;
 	useEffect(() => {
-		if (!canEdit) {
+		if (!canEdit && !isInConversation) {
 			closeRef.current();
 		}
-	}, [canEdit]);
+	}, [canEdit, isInConversation]);
 }

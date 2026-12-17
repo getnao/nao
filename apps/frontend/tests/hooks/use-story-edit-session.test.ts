@@ -5,7 +5,8 @@ import { TRPCClientError } from '@trpc/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from '../helpers/deferred';
 import type { TrpcRouter } from '@nao/backend/trpc';
-import { isStoryContentQueryKey, useStoryEditSession } from '@/hooks/use-story-edit-session';
+import { isStoryContentQueryKey, useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
+import { setMcpAppSession } from '@/lib/mcp-app-session';
 
 type EditState = {
 	latestVersion: number | null;
@@ -215,6 +216,34 @@ describe('useStoryEditSession', () => {
 			ownEdit,
 			canEdit: false,
 		});
+	});
+});
+
+describe('a story shown in a conversation', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer: { id: 'user-1', name: 'User', email: 'user@example.com' },
+			host: { canAsk: false, canDownload: false },
+		});
+	});
+
+	afterEach(() => {
+		setMcpAppSession(null);
+	});
+
+	it('opens the code and file views read-only, without asking for the edit lock', () => {
+		const close = vi.fn();
+		const { result } = renderHook(() => {
+			const presence = useStoryEditSession({ target: TARGET, isEditing: true });
+			useCloseWhenUneditable(presence.canEdit, close);
+			return presence;
+		});
+
+		expect(mocks.acquire).not.toHaveBeenCalled();
+		expect(result.current.canEdit).toBe(false);
+		expect(close).not.toHaveBeenCalled();
 	});
 });
 

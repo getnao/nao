@@ -31,6 +31,7 @@ import {
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
+import { AskHostToEditButton } from '@/components/mcp-app/ask-host-to-edit-button';
 import { StoryChatButton } from '@/components/story-chat-button';
 import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
@@ -57,6 +58,7 @@ import { SwitchIndicator } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useMovableStory } from '@/hooks/use-movable-story';
 import { useTimeAgo } from '@/hooks/use-time-ago';
+import { useMcpAppHost } from '@/lib/mcp-app-session';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 import { requestAsk } from '@/stores/ask-bar';
@@ -133,7 +135,22 @@ export interface StoryPageHeaderProps {
 	elementSelection?: CustomStoryElementSelection;
 }
 
-export function StoryPageHeader({
+export function StoryPageHeader(props: StoryPageHeaderProps) {
+	const host = useMcpAppHost();
+	if (!host) {
+		return <StoryPageHeaderContent {...props} />;
+	}
+	const editableStoryId = props.storyChat?.canChat ? (props.storyId ?? props.storyChat.storyId) : null;
+	return (
+		<StoryPageHeaderContent
+			{...withoutChanges(props)}
+			isViewOnly
+			askHostStoryId={host.canAsk ? editableStoryId : null}
+		/>
+	);
+}
+
+function StoryPageHeaderContent({
 	title,
 	authorName,
 	storyChat,
@@ -149,12 +166,16 @@ export function StoryPageHeader({
 	viewModeControls,
 	versionControls,
 	elementSelection,
-}: StoryPageHeaderProps) {
+	isViewOnly = false,
+	askHostStoryId,
+}: StoryPageHeaderProps & { isViewOnly?: boolean; askHostStoryId?: string | null }) {
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
-	const movableStory = useMovableStory(storyId);
+	const movableStory = useMovableStory(isViewOnly ? null : storyId);
 	const liveMenu = live?.isLive && live.isInActionsMenu ? live : undefined;
 	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
-	const showActionsMenu = (download && canDownloadStory(download)) || !!storyId || !!onOpenAnalytics || !!liveMenu;
+	const managedStoryId = isViewOnly ? null : storyId;
+	const showActionsMenu =
+		(download && canDownloadStory(download)) || !!managedStoryId || !!onOpenAnalytics || !!liveMenu;
 
 	return (
 		<div className='shrink-0'>
@@ -180,13 +201,14 @@ export function StoryPageHeader({
 					{viewModeControls && <ViewModeToggle controls={viewModeControls} />}
 
 					{storyChat && <StoryChatButton {...storyChat} />}
+					{askHostStoryId && <AskHostToEditButton storyId={askHostStoryId} />}
 
 					{live && !live.isInActionsMenu && <LiveStoryControls live={live} />}
 					{liveMenu?.cachedAt && <LiveStoryTimestamp cachedAt={liveMenu.cachedAt} />}
 
-					{storyId && <StoryFeedbackButtons storyId={storyId} />}
+					{managedStoryId && <StoryFeedbackButtons storyId={managedStoryId} />}
 
-					{storyId && <StoryFavoritedButton storyId={storyId} />}
+					{managedStoryId && <StoryFavoritedButton storyId={managedStoryId} />}
 
 					{onShare && <ShareButton isShared={isShared} onShare={onShare} />}
 
@@ -206,8 +228,8 @@ export function StoryPageHeader({
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align='end' className='w-auto min-w-20'>
 								{download && <StoryDownloadMenu {...download} />}
-								{storyId && <StoryCertifyMenuItem storyId={storyId} />}
-								{storyId && <StoryFavoriteMenuItem storyId={storyId} />}
+								{managedStoryId && <StoryCertifyMenuItem storyId={managedStoryId} />}
+								{managedStoryId && <StoryFavoriteMenuItem storyId={managedStoryId} />}
 								{movableStory && (
 									<StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />
 								)}
@@ -218,7 +240,7 @@ export function StoryPageHeader({
 								{canDuplicate && storyId && (
 									<StoryDuplicateMenuItem storyId={storyId} versionNumber={viewedVersionNumber} />
 								)}
-								{storyId && <StoryArchiveMenuItem storyId={storyId} />}
+								{managedStoryId && <StoryArchiveMenuItem storyId={managedStoryId} />}
 							</DropdownMenuContent>
 						</DropdownMenu>
 					)}
@@ -239,6 +261,26 @@ export function StoryPageHeader({
 			)}
 		</div>
 	);
+}
+
+/** In a conversation the page only shows the story: whatever would change it, share it or start a chat goes. */
+function withoutChanges(props: StoryPageHeaderProps): StoryPageHeaderProps {
+	const { viewModeControls, versionControls } = props;
+	return {
+		...props,
+		storyChat: undefined,
+		canDuplicate: false,
+		canRename: false,
+		live: undefined,
+		onShare: undefined,
+		onOpenAnalytics: undefined,
+		elementSelection: undefined,
+		viewModeControls:
+			viewModeControls && isCustomStoryViewModeControls(viewModeControls)
+				? { ...viewModeControls, elementSelection: undefined, unsavedFiles: undefined }
+				: viewModeControls && { ...viewModeControls, canEdit: false, onSave: undefined },
+		versionControls: versionControls && { ...versionControls, onRestore: undefined },
+	};
 }
 
 /**
