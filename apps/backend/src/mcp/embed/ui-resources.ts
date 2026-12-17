@@ -574,9 +574,16 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 	function askHost(text) {
 		var params = { role: 'user', content: [{ type: 'text', text: text }] };
 		var request = mcpApp ? mcpApp.sendMessage(params) : requestHost('ui/message', params);
-		request.catch(function (err) {
-			setStatus('Could not send the request to the conversation: ' + (err && err.message || err), true);
-		});
+		request.then(
+			function (result) {
+				if (result && result.isError) {
+					setStatus('The conversation did not take the request. Wait a moment and send it again.', true);
+				}
+			},
+			function (err) {
+				setStatus('Could not send the request to the conversation: ' + (err && err.message || err), true);
+			},
+		);
 	}
 
 	function requestHost(method, params) {
@@ -798,7 +805,7 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 		} catch (e) {}
 	}
 
-	var MAX_ASK_LENGTH = 4000;
+	var MAX_ASK_LENGTH = 8000;
 	var MAX_DOWNLOAD_BASE64_LENGTH = 40 * 1024 * 1024;
 	var DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 
