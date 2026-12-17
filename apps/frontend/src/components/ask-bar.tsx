@@ -618,7 +618,7 @@ export function AskInput({
 			ref={formRef}
 			onSubmit={submit}
 			onKeyDown={selectFollowUp}
-			onPaste={(event) => attachmentUpload.handlePaste(event.nativeEvent)}
+			onPaste={canAttachImages ? (event) => attachmentUpload.handlePaste(event.nativeEvent) : undefined}
 			className={cn(
 				'relative flex w-full flex-col bg-background p-2 pl-3 shadow-lg',
 				citations.length > 0 ||
