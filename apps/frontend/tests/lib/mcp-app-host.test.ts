@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CITATION_MENTION_TRIGGER } from '@nao/shared';
-import { askHostAboutStory } from '@/lib/mcp-app-host';
+import { askHostAboutStory, askHostToMoveStory, askHostToSetLive } from '@/lib/mcp-app-host';
 
 describe('askHostAboutStory', () => {
 	afterEach(() => {
@@ -36,5 +36,42 @@ describe('askHostAboutStory', () => {
 			},
 			'*',
 		);
+	});
+
+	it.each([
+		[
+			'moves to a folder by its id, quoting its path',
+			() => askHostToMoveStory('story-1', { id: 'folder-1', path: 'Team / Finance' }),
+			'Move the nao story story-1 to the folder "Team / Finance" (folder id folder-1).',
+		],
+		['moves to Home', () => askHostToMoveStory('story-1', null), 'Move the nao story story-1 to Home.'],
+		[
+			'turns live on with its schedule',
+			() =>
+				askHostToSetLive('story-1', {
+					isLive: true,
+					isLiveTextDynamic: false,
+					cacheSchedule: '0 0 * * 1',
+					cacheScheduleDescription: null,
+				}),
+			'Make the nao story story-1 live: refresh it on the schedule "0 0 * * 1", and keep its text as it is.',
+		],
+		[
+			'turns live off',
+			() =>
+				askHostToSetLive('story-1', {
+					isLive: false,
+					isLiveTextDynamic: false,
+					cacheSchedule: null,
+					cacheScheduleDescription: null,
+				}),
+			'Turn live off for the nao story story-1.',
+		],
+	])('%s', (_label, ask, text) => {
+		const postMessage = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+
+		ask();
+
+		expect(postMessage).toHaveBeenCalledWith({ type: 'nao-ask-host', text }, '*');
 	});
 });

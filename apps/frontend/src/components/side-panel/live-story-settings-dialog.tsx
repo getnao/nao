@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
+import { useMcpAppHost } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 interface LiveStorySettingsDialogProps {
@@ -53,6 +54,14 @@ const SCHEDULE_PRESETS = [
 
 const PROPOSED_SCHEDULE_PRESET = '0 0 * * *';
 
+/**
+ * In a conversation the assistant saves the settings with nao's live tool, which takes neither deliveries nor a
+ * schedule written in words, so a custom schedule is left out.
+ */
+function shownPresets(isInConversation: boolean) {
+	return isInConversation ? SCHEDULE_PRESETS.filter((preset) => preset.value !== 'custom') : SCHEDULE_PRESETS;
+}
+
 function resolvePresetValue(cacheSchedule: string | null, fallbackPreset: string): string {
 	if (!cacheSchedule) {
 		return fallbackPreset;
@@ -74,6 +83,7 @@ export function LiveStorySettingsDialog({
 	withDelivery = true,
 	onSaveSettings,
 }: LiveStorySettingsDialogProps) {
+	const isInConversation = !!useMcpAppHost();
 	const fallbackPreset = proposeLive ? PROPOSED_SCHEDULE_PRESET : 'manual';
 	const [localIsLive, setLocalIsLive] = useState(proposeLive || isLive);
 	const [localPreset, setLocalPreset] = useState(() => resolvePresetValue(cacheSchedule, fallbackPreset));
@@ -246,7 +256,7 @@ export function LiveStorySettingsDialog({
 											<SelectValue />
 										</SelectTrigger>
 										<SelectContent className='bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
-											{SCHEDULE_PRESETS.map((opt) => (
+											{shownPresets(isInConversation).map((opt) => (
 												<SelectItem key={opt.value} value={opt.value}>
 													{opt.label}
 												</SelectItem>
@@ -363,7 +373,7 @@ export function LiveStorySettingsDialog({
 						)}
 					</section>
 
-					{localIsLive && withDelivery && (
+					{localIsLive && withDelivery && !isInConversation && (
 						<>
 							<Separator />
 
