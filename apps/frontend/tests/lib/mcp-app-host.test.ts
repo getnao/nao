@@ -8,6 +8,7 @@ import {
 	askHostToMoveStory,
 	askHostToReplaceStoryBlock,
 	askHostToSetLive,
+	downloadInHost,
 } from '@/lib/mcp-app-host';
 
 describe('askHostAboutStory', () => {
@@ -119,6 +120,14 @@ describe('askHostAboutStory', () => {
 		expect(() =>
 			askHostToReplaceStoryBlock('story-1', '<table />', `<table formats="${'x'.repeat(8000)}" />`),
 		).toThrow('too long');
+		expect(postMessage).not.toHaveBeenCalled();
+	});
+
+	it('refuses a file too large for the shell, rather than sending a message it would drop', () => {
+		const postMessage = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+		const file = { size: 31 * 1024 * 1024, type: 'text/csv' } as Blob;
+
+		expect(() => downloadInHost('rows.csv', file)).toThrow('too large');
 		expect(postMessage).not.toHaveBeenCalled();
 	});
 });
