@@ -1,5 +1,6 @@
 import { MAX_SOURCE_LENGTH } from '@nao/shared/readable-source';
 import { STORY_FILTER_ID_REGEX } from '@nao/shared/sql-template';
+import { STORY_KIT_EDITABLE_BLOCKS } from '@nao/shared/story-app';
 import { MAX_STORY_IMAGES_PER_REQUEST } from '@nao/shared/story-image';
 import { STORY_LLM_MAX_OUTPUT_TOKENS, type StoryModelRequest } from '@nao/shared/story-models';
 import { STORY_QUERY_PARAM_VALUE_REGEX, type StoryQueryInputs } from '@nao/shared/story-query-inputs';
@@ -16,7 +17,9 @@ import { CustomStoryModelError } from '../services/custom-story-model';
 import { CustomStoryQueryNotAllowedError } from '../services/custom-story-query-access';
 import { CustomStorySqlError, MAX_CUSTOM_STORY_SQL_LENGTH } from '../services/custom-story-sql';
 import { InvalidStoryStateError } from '../services/custom-story-state';
+import { StoryBlockEditError } from '../services/story-block-edit';
 import { InvalidStoryFilePathError } from './story-file-path';
+import { StoryKitJsxEditError } from './story-kit-jsx';
 import { MAX_STORY_SNAPSHOT_BYTES } from './story-snapshot';
 
 export const storySnapshotHtml = z
@@ -25,6 +28,19 @@ export const storySnapshotHtml = z
 	.refine((html) => Buffer.byteLength(html, 'utf8') <= MAX_STORY_SNAPSHOT_BYTES, {
 		message: `The story snapshot exceeds ${MAX_STORY_SNAPSHOT_BYTES / 1024 / 1024} MB.`,
 	});
+
+const storyKitBlockComponent = z.enum(STORY_KIT_EDITABLE_BLOCKS);
+
+export const storyKitBlockRef = z.object({
+	component: storyKitBlockComponent,
+	props: z.record(z.string(), z.unknown()),
+});
+
+export const storyKitBlockChange = z.object({
+	component: storyKitBlockComponent.optional(),
+	set: z.record(z.string(), z.unknown()),
+	unset: z.array(z.string()),
+});
 
 export const STANDALONE_SQL_UNAVAILABLE = 'Only stories built in a chat can run their own SQL.';
 
@@ -109,6 +125,14 @@ export function toCustomStoryTrpcError(error: unknown): unknown {
 		return new TRPCError({ code: 'FORBIDDEN', message: error.message });
 	}
 	return error;
+}
+
+/** A block edit the story cannot take is shown to its editor as it is. */
+export function toStoryBlockEditTrpcError(error: unknown): unknown {
+	if (error instanceof StoryBlockEditError || error instanceof StoryKitJsxEditError) {
+		return new TRPCError({ code: 'BAD_REQUEST', message: error.message });
+	}
+	return toCustomStoryTrpcError(error);
 }
 
 /** A failing query is the story's content, not a server fault: its message reaches the frame instead of a masked 500. */

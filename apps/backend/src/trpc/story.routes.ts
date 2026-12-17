@@ -1,5 +1,4 @@
 import { BULK_ITEMS_LIMIT } from '@nao/shared';
-import { STORY_KIT_EDITABLE_BLOCKS } from '@nao/shared/story-app';
 import { extractQueryIds } from '@nao/shared/story-segments';
 import { pagePreview } from '@nao/shared/tools';
 import type { BulkStoryItem, StoryFormat, UserRole } from '@nao/shared/types';
@@ -105,6 +104,8 @@ import { logAnalyticsEvent } from '../utils/analytics-event';
 import {
 	mapBoundaryKey,
 	requestedStoryImages,
+	storyKitBlockChange,
+	storyKitBlockRef,
 	storyModelRequest,
 	storyQueryInputs,
 	storySnapshotHtml,
@@ -112,10 +113,10 @@ import {
 	storyStateChange,
 	toCustomStoryQueryTrpcError,
 	toCustomStoryTrpcError,
+	toStoryBlockEditTrpcError,
 } from '../utils/custom-story-trpc';
 import { buildDownloadResponse } from '../utils/story-download';
 import { themeFontStylesheets } from '../utils/story-headless-page';
-import { StoryKitJsxEditError } from '../utils/story-kit-jsx';
 import { getStandaloneStoryQueryData, withKpiPreviewData } from '../utils/story-query-data';
 import { buildStorySnapshotDownload } from '../utils/story-snapshot';
 import { extractStorySummary } from '../utils/story-summary';
@@ -209,7 +210,6 @@ const deliverySettingsInput = z.object({
 	recipientGroupIds: z.array(z.string()).default([]),
 });
 
-const storyKitBlockComponent = z.enum(STORY_KIT_EDITABLE_BLOCKS);
 const editSessionInput = z.object({ storyId: z.string(), sessionId: z.string().min(1).max(64) });
 
 const bulkStoryItemsInput = z.object({
@@ -832,12 +832,8 @@ export const storyRoutes = {
 				chatId: z.string(),
 				storySlug: z.string(),
 				versionNumber: z.number().int().positive(),
-				block: z.object({ component: storyKitBlockComponent, props: z.record(z.string(), z.unknown()) }),
-				change: z.object({
-					component: storyKitBlockComponent.optional(),
-					set: z.record(z.string(), z.unknown()),
-					unset: z.array(z.string()),
-				}),
+				block: storyKitBlockRef,
+				change: storyKitBlockChange,
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {
@@ -851,10 +847,7 @@ export const storyRoutes = {
 			try {
 				return await editCustomStoryBlock({ ...input, authorId: ctx.user.id });
 			} catch (error) {
-				if (error instanceof StoryBlockEditError || error instanceof StoryKitJsxEditError) {
-					throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
-				}
-				throw toCustomStoryTrpcError(error);
+				throw toStoryBlockEditTrpcError(error);
 			}
 		}),
 
@@ -864,7 +857,7 @@ export const storyRoutes = {
 				chatId: z.string(),
 				storySlug: z.string(),
 				versionNumber: z.number().int().positive(),
-				block: z.object({ component: storyKitBlockComponent, props: z.record(z.string(), z.unknown()) }),
+				block: storyKitBlockRef,
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {
@@ -878,10 +871,7 @@ export const storyRoutes = {
 			try {
 				return await appendCustomStoryBlock({ ...input, authorId: ctx.user.id });
 			} catch (error) {
-				if (error instanceof StoryBlockEditError || error instanceof StoryKitJsxEditError) {
-					throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
-				}
-				throw toCustomStoryTrpcError(error);
+				throw toStoryBlockEditTrpcError(error);
 			}
 		}),
 

@@ -15,6 +15,8 @@ import {
 } from '../services/custom-story';
 import { listCustomStoryModels, runCustomStoryModel } from '../services/custom-story-model';
 import { getCustomStoryStateByStoryId, setCustomStoryStateByStoryId } from '../services/custom-story-state';
+import { editCustomStoryBlock } from '../services/story-block-edit';
+import { assertStoryEditable, StoryEditLockedError } from '../services/story-edit-lock.service';
 import { readStoryImages } from '../services/story-image';
 import { readStoryMapBoundary } from '../services/story-map-boundary';
 import { listStoryVersionChanges } from '../services/story-version-history';
@@ -22,12 +24,15 @@ import { logAnalyticsEvent } from '../utils/analytics-event';
 import {
 	mapBoundaryKey,
 	requestedStoryImages,
+	storyKitBlockChange,
+	storyKitBlockRef,
 	storyModelRequest,
 	storyQueryInputs,
 	storySnapshotHtml,
 	storyStateChange,
 	toCustomStoryQueryTrpcError,
 	toCustomStoryTrpcError,
+	toStoryBlockEditTrpcError,
 } from '../utils/custom-story-trpc';
 import { themeFontStylesheets } from '../utils/story-headless-page';
 import { buildStorySnapshotDownload } from '../utils/story-snapshot';
@@ -160,6 +165,32 @@ export const standaloneCustomStoryRoutes = {
 				await setCustomStoryStateByStoryId(ctx.story.id, ctx.user.id, input.change);
 			} catch (error) {
 				throw toCustomStoryTrpcError(error);
+			}
+		}),
+
+	editBlock: standaloneOwnerProcedure
+		.input(
+			z.object({
+				versionNumber: z.number().int().positive(),
+				block: storyKitBlockRef,
+				change: storyKitBlockChange,
+			}),
+		)
+		.mutation(async ({ ctx, input }) => {
+			try {
+				await assertStoryEditable(ctx.story.id, { userId: ctx.user.id, chatId: null, sessionId: null });
+				return await editCustomStoryBlock({
+					storyId: ctx.story.id,
+					authorId: ctx.user.id,
+					versionNumber: input.versionNumber,
+					block: input.block,
+					change: input.change,
+				});
+			} catch (error) {
+				if (error instanceof StoryEditLockedError) {
+					throw new TRPCError({ code: 'CONFLICT', message: error.message });
+				}
+				throw toStoryBlockEditTrpcError(error);
 			}
 		}),
 
