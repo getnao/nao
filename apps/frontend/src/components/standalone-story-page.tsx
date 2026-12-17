@@ -22,6 +22,7 @@ import { StoryAskBar } from '@/components/story-ask-bar';
 import { StoryPageHeader } from '@/components/story-page-header';
 import { Spinner } from '@/components/ui/spinner';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
+import { StoryBlockEditProviders } from '@/contexts/story-block-edit-providers';
 import { SelectionProvider } from '@/contexts/text-selection';
 import { requestAskAboutCode, requestAskAboutElement, requestAskAboutSelection } from '@/stores/ask-bar';
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
@@ -197,18 +198,35 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 									storySlug={story.slug}
 									onPick={(ask) => requestAskAboutElement(ask, story.slug)}
 								>
-									<StandaloneStoryContent
-										code={editor.codeDraft}
-										queryData={queryData}
-										theme={storyTheme}
+									<StoryBlockEditProviders
+										enabled={
+											!isArchived &&
+											editor.versionNav.isViewingLatest &&
+											editor.versionNav.storedVersionNumber > 0 &&
+											presence.canEditBlocks &&
+											!editor.isCodeDirty
+										}
 										storyId={storyId}
-										chatId={story.chatId}
+										standaloneStoryId={storyId}
+										chatId=''
 										storySlug={story.slug}
-										cacheSchedule={live.isLive ? live.cacheSchedule : null}
-										isViewingLatest={editor.versionNav.isViewingLatest}
-										filtersEnabled={editor.versionNav.isViewingLatest && !editor.isCodeDirty}
-										isDataPending={isQueryDataPending}
-									/>
+										storyTitle={story.title}
+										storyCode={editor.code}
+										storyVersion={editor.versionNav.storedVersionNumber}
+									>
+										<StandaloneStoryContent
+											code={editor.codeDraft}
+											queryData={queryData}
+											theme={storyTheme}
+											storyId={storyId}
+											chatId={story.chatId}
+											storySlug={story.slug}
+											cacheSchedule={live.isLive ? live.cacheSchedule : null}
+											isViewingLatest={editor.versionNav.isViewingLatest}
+											filtersEnabled={editor.versionNav.isViewingLatest && !editor.isCodeDirty}
+											isDataPending={isQueryDataPending}
+										/>
+									</StoryBlockEditProviders>
 								</StoryElementPicker>
 							</>
 						}

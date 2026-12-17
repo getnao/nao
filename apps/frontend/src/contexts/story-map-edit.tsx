@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo } from 'react';
 import { buildStoryMapBlock } from '@nao/shared';
 import { useStoryBlockEdit } from './use-story-block-edit';
+import type { StoryBlockEditParams } from './use-story-block-edit';
 import type { displayMap } from '@nao/shared/tools';
 import { HOST_EDIT_DESCRIPTION } from '@/lib/mcp-app-host';
 import { useMcpAppHost } from '@/lib/mcp-app-session';
@@ -50,35 +51,13 @@ export function EditorStoryMapEditProvider({ onReplaceTag, children }: EditorSto
 	return <StoryMapEditContext.Provider value={value}>{children}</StoryMapEditContext.Provider>;
 }
 
-interface StoryMapEditProviderProps {
-	storyId?: string;
-	chatId: string;
-	storySlug: string;
-	storyTitle: string;
-	storyCode: string;
-	storyVersion?: number;
+interface StoryMapEditProviderProps extends StoryBlockEditParams {
 	enabled?: boolean;
 	children: React.ReactNode;
 }
 
-export function StoryMapEditProvider({
-	storyId,
-	chatId,
-	storySlug,
-	storyTitle,
-	storyCode,
-	storyVersion,
-	enabled = true,
-	children,
-}: StoryMapEditProviderProps) {
-	const { replaceBlock, isSaving } = useStoryBlockEdit({
-		storyId,
-		chatId,
-		storySlug,
-		storyTitle,
-		storyCode,
-		storyVersion,
-	});
+export function StoryMapEditProvider({ enabled = true, children, ...story }: StoryMapEditProviderProps) {
+	const { replaceBlock, isSaving } = useStoryBlockEdit(story);
 	const saveDescription = useMcpAppHost()?.canAsk ? CONVERSATION_SAVE_DESCRIPTION : VERSION_SAVE_DESCRIPTION;
 
 	const saveMap = useCallback(
