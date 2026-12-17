@@ -116,10 +116,9 @@ export async function canUserAccessShare(share: ShareAccessCheck, userId: string
 
 /** The story page also opens to an admin asked to review a request, which other readers of the share leave out. */
 export async function canOpenSharedStoryPage(share: ShareAccessCheck, userId: string): Promise<boolean> {
-	const canOpen =
-		(await isInShareAudience(share, userId)) ||
-		(await isReviewingRowSecurityBypass(share, share.projectId, userId));
-	return canReadShare(share, userId, canOpen);
+	const isReviewing = await isReviewingRowSecurityBypass(share, share.projectId, userId);
+	const canOpen = isReviewing || (await isInShareAudience(share, userId));
+	return canReadShare(share, userId, canOpen, isReviewing);
 }
 
 /** Admins review a request from the story itself, which they can already read by replaying its chat. */
@@ -143,13 +142,18 @@ async function isInShareAudience(share: ShareAccessCheck, userId: string): Promi
 	);
 }
 
-async function canReadShare(share: ShareAccessCheck, userId: string, canAccessShare: boolean): Promise<boolean> {
+async function canReadShare(
+	share: ShareAccessCheck,
+	userId: string,
+	canAccessShare: boolean,
+	isReviewing = false,
+): Promise<boolean> {
 	if (!canAccessShare || share.chatId || share.ownerUserId === userId) {
 		return canAccessShare;
 	}
 	const [restrictions, borrowsCopy] = await Promise.all([
 		getWarehouseRestrictions(share.projectId, userId),
-		borrowsOwnerCopy(share, userId),
+		isReviewing || borrowsOwnerCopy(share, userId),
 	]);
 	return readsOwnerCopy(restrictions, borrowsCopy);
 }
@@ -174,6 +178,15 @@ export async function borrowsOwnerRows(share: BorrowableShare, userId: string): 
 		hasProjectRowPolicies(share.projectId),
 	]);
 	return role !== 'editor' && hasRowPolicies;
+}
+
+/** On the story page, an admin reviewing a request also borrows the owner's rows, to see what approving would lend. */
+export async function borrowsOwnerRowsOnStoryPage(share: BorrowableShare, userId: string): Promise<boolean> {
+	const isReviewing =
+		Boolean(share.ownerUserId) &&
+		share.ownerUserId !== userId &&
+		(await isReviewingRowSecurityBypass(share, share.projectId, userId));
+	return isReviewing || borrowsOwnerRows(share, userId);
 }
 
 /** The owner's copy also holds what an admin owner read from the app database, so it is only lent without any. */
