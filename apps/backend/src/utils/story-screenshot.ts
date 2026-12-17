@@ -138,7 +138,7 @@ async function inspectDeck(page: Page): Promise<DeckSlide[]> {
 				break;
 			}
 			await delay(SLIDE_SETTLE_MS);
-			await waitForChartsDrawn(page);
+			await waitForChartsDrawn(page, Math.max(deadline - Date.now(), 1));
 		}
 		slides.push(
 			await page.evaluate(inspectSlide, {
