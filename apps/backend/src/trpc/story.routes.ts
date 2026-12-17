@@ -128,7 +128,6 @@ import {
 	cloudBillingMiddleware,
 	cloudBillingProjectProcedure,
 	memberOwnedResourceProcedure,
-	ownedResourceProcedure,
 	projectMemberProcedure,
 	projectProtectedProcedure,
 	protectedProcedure,
@@ -136,7 +135,7 @@ import {
 } from './trpc';
 import { assertUserGroupFeatureForTrpc } from './user-group-feature-access';
 
-const chatOwnerProcedure = ownedResourceProcedure(chatQueries.getChatOwnerId, 'chat');
+const chatOwnerProcedure = memberOwnedResourceProcedure(chatQueries.getChatOwnerId, 'chat');
 const storyOwnerProcedure = memberOwnedResourceProcedure(storyQueries.getStoryOwnerId, 'story').meta({
 	readsInMcpApp: true,
 });
@@ -146,6 +145,7 @@ const chatStoryProcedure = chatOwnerProcedure.use(async ({ ctx, getRawInput, nex
 	if (!projectId) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'Chat not found.' });
 	}
+	assertInMcpAppProject(ctx, projectId, 'Chat');
 	if (!(await canAccessStoryProject(projectId, ctx.user.id))) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'You do not have access to this project.' });
 	}
@@ -1194,6 +1194,7 @@ export const storyRoutes = {
 		}),
 
 	getLiveQueryData: cloudBillingChatStoryProcedure
+		.meta({ readsInMcpApp: true })
 		.input(z.object({ chatId: z.string(), queryId: z.string(), storySlug: z.string().optional() }))
 		.query(async ({ input, ctx }) => {
 			const storyVersion = input.storySlug
