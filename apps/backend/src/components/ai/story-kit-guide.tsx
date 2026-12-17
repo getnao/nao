@@ -84,7 +84,7 @@ export function storyKitGuideItems(): ReactElement[] {
 			row of KpiCards and one chart, or one chart and a short takeaway), cap tables with <Bold>maxRows</Bold>,
 			keep text short and split the rest into more slides. A block shrinks to the room left on its slide, so
 			content it cannot shrink, like rows of your own table, spills over what follows. Publish and check report
-			every slide whose content does not fit.
+			slides whose content does not fit.
 		</ListItem>,
 		<ListItem key='canvas'>
 			Only when the user asks for a fixed size or fixed proportions (given dimensions, a poster, a wall display),
