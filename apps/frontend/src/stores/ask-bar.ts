@@ -20,7 +20,6 @@ export type AskRequest = {
 	chatId: string | null;
 	selection?: AskSelection;
 	message?: string;
-	/** Text written into the input for the user to finish, such as the start of a request. */
 	prefill?: string;
 	shouldHighlight?: boolean;
 };

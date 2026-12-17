@@ -2,7 +2,6 @@ import { useSyncExternalStore } from 'react';
 
 export type McpAppViewer = { id: string; name: string; email: string };
 
-/** What the host lets the page do through the app shell: send a message to the assistant, download a file. */
 export type McpAppHostFeatures = { canAsk: boolean; canDownload: boolean };
 
 type McpAppSession = { token: string; viewer: McpAppViewer; host: McpAppHostFeatures };
@@ -34,7 +33,6 @@ export function getMcpAppHost(): McpAppHostFeatures | null {
 	return currentSession?.host ?? null;
 }
 
-/** Drops an edit capability while the page is shown in a conversation, which may only display the story. */
 export function useEditOutsideConversation<T>(edit: T | null): T | null {
 	return useMcpAppViewer() ? null : edit;
 }

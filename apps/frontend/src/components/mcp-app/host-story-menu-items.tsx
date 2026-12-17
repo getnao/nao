@@ -2,11 +2,7 @@ import { Archive, Gauge, PenLine } from 'lucide-react';
 
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 
-/**
- * The story actions that nao's MCP tools can do start a request in the ask bar, for the user to finish and send to the
- * assistant of the conversation, which runs the tool under their approval. The page itself never changes anything.
- * The menu starts it once closed, since it holds the focus while open.
- */
+/** The menu starts the request once closed, since it holds the focus while open. */
 export function HostStoryMenuItems({ startRequest }: { startRequest: (text: string) => void }) {
 	return (
 		<>

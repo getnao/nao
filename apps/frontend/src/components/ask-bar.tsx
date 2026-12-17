@@ -52,7 +52,6 @@ export interface AskMessage {
 	images?: ImageUploadData[];
 }
 
-/** A question opens a chat the page creates, or its message is handed on, as to the assistant around an MCP app. */
 type AskTarget =
 	| {
 			/** Creates the chat of a new question and returns its id. */
@@ -93,7 +92,6 @@ export function AskBar({
 	resumedQuestion?: AskQuestion;
 	/** What the page adds to each message, read as it is sent. */
 	getRequestBody?: AgentRequestBodyGetter;
-	/** Names the send button, which otherwise shows only an arrow. */
 	submitLabel?: string;
 	canAttachImages?: boolean;
 	onEnd?: () => void;
@@ -545,7 +543,6 @@ export function AskInput({
 	error?: string;
 	submitLabel?: string;
 	canAttachImages?: boolean;
-	/** Each new id writes its text into the input, replacing what was typed. */
 	prefill?: { id: number; text: string };
 	onRemoveCitation: (id: string) => void;
 	/** The input keeps the text when the submit fails, so the question can be sent again. */

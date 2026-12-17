@@ -293,10 +293,7 @@ function StoryPageHeaderContent({
 	);
 }
 
-/**
- * In a conversation the page only shows the story: whatever would change it, share it or start a chat goes. Picking
- * blocks stays when the conversation takes questions, since they are asked there.
- */
+/** Picking blocks stays when the conversation takes questions, since they are asked there. */
 function withoutChanges(props: StoryPageHeaderProps, canAskHost: boolean): StoryPageHeaderProps {
 	const { viewModeControls, versionControls } = props;
 	const elementSelection = canAskHost ? props.elementSelection : undefined;
