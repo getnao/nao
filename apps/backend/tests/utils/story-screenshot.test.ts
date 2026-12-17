@@ -142,7 +142,8 @@ describe.skipIf(!isChromeAvailable)('rendering a story screenshot', () => {
 					</div>
 				</div>
 				<div data-nao-slide-index="2" style="display: none"><div ${frame}>A</div><div ${frame}>B</div></div>
-				<div data-nao-slide-index="3" style="display: none">
+				<div data-nao-slide-index="3" style="display: none">Plain text</div>
+				<div data-nao-slide-index="4" style="display: none">
 					<div ${frame}><section class="nao-block" style="height: 50px"><canvas width="100" height="100" style="display: block"></canvas></section></div>
 				</div>`,
 				`const slots = document.querySelectorAll('[data-nao-slide-index]');
@@ -168,6 +169,7 @@ describe.skipIf(!isChromeAvailable)('rendering a story screenshot', () => {
 					{ title: '', cutOffPx: 0, cutOffText: '' },
 				],
 			},
+			{ frames: [] },
 			{ frames: [{ title: '', cutOffPx: 50, cutOffText: '' }] },
 		]);
 	});

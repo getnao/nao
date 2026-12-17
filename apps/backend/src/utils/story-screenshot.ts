@@ -156,10 +156,10 @@ async function inspectDeck(page: Page): Promise<DeckSlide[]> {
 async function waitForSlideShown(page: Page, index: number): Promise<boolean> {
 	return page
 		.waitForFunction(
-			(selector: string) =>
-				Array.from(document.querySelector(selector)?.children ?? []).some(
-					(child) => child.getClientRects().length > 0,
-				),
+			(selector: string) => {
+				const slot = document.querySelector(selector);
+				return slot !== null && getComputedStyle(slot).display !== 'none';
+			},
 			{ timeout: SLIDE_SHOWN_TIMEOUT_MS },
 			deckSlotSelector(index),
 		)
