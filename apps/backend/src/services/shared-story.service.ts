@@ -11,6 +11,7 @@ import { withKpiPreviewData } from '../utils/story-query-data';
 import { buildViewerSafeStorySource } from '../utils/story-structure';
 import { extractStorySummary } from '../utils/story-summary';
 import { resolveSeatedProjectRole } from './cloud-billing-access.service';
+import { withdrawRowSecurityReviews } from './notification.service';
 import { teardownStoryDelivery } from './story-delivery.service';
 import { readsAppDatabase } from './story-sql-queries';
 import { withCreationSources } from './story-version-history';
@@ -222,4 +223,5 @@ export async function unshareProjectWideStory(share: StoryShare): Promise<void> 
 async function makeStoryPrivate(share: StoryShare): Promise<void> {
 	const storyOwnerId = (await storyQueries.getStoryOwnerId(share.storyId)) ?? share.userId;
 	await storyFolderQueries.ensureStoryPrivate(share.storyId, { storyOwnerId, projectId: share.projectId });
+	await withdrawRowSecurityReviews(share.projectId, [share.storyId]);
 }

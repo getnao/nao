@@ -42,6 +42,7 @@ import {
 	notifyRowSecurityBypassDecided,
 	notifyRowSecurityBypassRequested,
 	notifyScheduledTestsFailed,
+	withdrawRowSecurityReviews,
 } from '../../src/services/notification.service';
 
 const RUN = {
@@ -308,6 +309,25 @@ describe('notifyRowSecurityBypassDecided', () => {
 			}),
 			expect.anything(),
 		);
+	});
+});
+
+describe('withdrawRowSecurityReviews', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it("removes only the story's pending items", async () => {
+		mocks.listByProjectAndCategory.mockResolvedValue([
+			review('pending-admin', 'admin-1', { role: 'approver', status: 'pending' }),
+			review('pending-owner', 'owner-1', { role: 'requester', status: 'pending' }),
+			review('approved-admin', 'admin-1', { role: 'approver', status: 'approved' }),
+			review('other-story', 'admin-1', { role: 'approver', status: 'pending', storyId: 'story-2' }),
+		]);
+
+		await withdrawRowSecurityReviews('project-1', ['story-1']);
+
+		expect(mocks.deleteNotifications).toHaveBeenCalledWith(['pending-admin', 'pending-owner']);
 	});
 });
 

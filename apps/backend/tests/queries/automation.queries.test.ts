@@ -69,7 +69,10 @@ describe('transferProjectAutomationsOfUser', () => {
 	});
 
 	it("hands the member's automations in the project and their run chats to the new owner", async () => {
-		await expect(transferProjectAutomationsOfUser(PROJECT_ID, LEAVER_ID, RECIPIENT_ID)).resolves.toBe(1);
+		await expect(transferProjectAutomationsOfUser(PROJECT_ID, LEAVER_ID, RECIPIENT_ID)).resolves.toEqual({
+			count: 1,
+			resetStoryIds: ['run-story'],
+		});
 
 		const owners = await db.select({ id: s.automation.id, userId: s.automation.userId }).from(s.automation);
 		expect(Object.fromEntries(owners.map((row) => [row.id, row.userId]))).toEqual({
