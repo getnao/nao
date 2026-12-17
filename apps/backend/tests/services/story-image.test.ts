@@ -110,6 +110,26 @@ describe('readStoryImages', () => {
 		expect((await sharp(shrunk).metadata()).width).toBe(2000);
 	});
 
+	it('keeps a large animation as it is, since resizing would keep only its first frame', async () => {
+		const frame = await photoLikePng(2200, 800);
+		const otherFrame = await sharp(frame).negate({ alpha: false }).png().toBuffer();
+		const animation = await sharp([frame, otherFrame], { join: { animated: true } })
+			.webp({ lossless: true })
+			.toBuffer();
+		vi.mocked(safeFetchModule.safeFetchBytes).mockResolvedValue({
+			bytes: animation,
+			contentType: 'image/webp',
+			url: 'https://cdn.acme.com/brand/loop.webp',
+		});
+
+		const result = (await readStoryImages(STORY, ['https://cdn.acme.com/brand/loop.webp']))[
+			'https://cdn.acme.com/brand/loop.webp'
+		];
+
+		expect(animation.length).toBeGreaterThan(512 * 1024);
+		expect(result).toEqual({ dataUri: `data:image/webp;base64,${animation.toString('base64')}` });
+	});
+
 	it('stops reading once the request has loaded its budget of large images', async () => {
 		const largeImage = Buffer.alloc(4 * 1024 * 1024);
 		vi.mocked(safeFetchModule.safeFetchBytes)
