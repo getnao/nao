@@ -16,7 +16,6 @@ export const Route = createFileRoute('/app-view')({
 
 const EXPIRED_MESSAGE = 'This nao session has ended. Open nao again from the conversation.';
 
-/** The signed-in nao page an MCP client opens in its app view, on a short session limited to one project. */
 function McpAppLayout() {
 	const viewer = useMcpAppViewer();
 	const [hasExpired, setHasExpired] = useState(false);

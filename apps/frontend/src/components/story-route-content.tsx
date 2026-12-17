@@ -6,7 +6,6 @@ import { SharedStoryPage } from '@/components/shared-story-page';
 import { StandaloneStoryPage } from '@/components/standalone-story-page';
 import { trpc } from '@/main';
 
-/** Picks the story page the viewer may use, in nao and in the signed-in app an MCP client opens. */
 export function StoryRouteContent({ storyId }: { storyId: string }) {
 	const { data: story } = useSuspenseQuery(trpc.story.resolve.queryOptions({ storyId }));
 

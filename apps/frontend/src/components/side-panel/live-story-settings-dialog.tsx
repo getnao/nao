@@ -54,10 +54,7 @@ const SCHEDULE_PRESETS = [
 
 const PROPOSED_SCHEDULE_PRESET = '0 0 * * *';
 
-/**
- * In a conversation the assistant saves the settings with nao's live tool, which takes neither deliveries nor a
- * schedule written in words, so a custom schedule is left out.
- */
+/** nao's live tool, which saves the settings in a conversation, takes no schedule written in words. */
 function shownPresets(isInConversation: boolean) {
 	return isInConversation ? SCHEDULE_PRESETS.filter((preset) => preset.value !== 'custom') : SCHEDULE_PRESETS;
 }

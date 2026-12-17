@@ -22,7 +22,6 @@ export function openLinkInHost(url: string): boolean {
 	return true;
 }
 
-/** Sends `text` to the conversation around this page as a message from the user, through the MCP app shell. */
 export function askHost(text: string) {
 	window.parent.postMessage({ type: 'nao-ask-host', text }, '*');
 }

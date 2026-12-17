@@ -86,7 +86,6 @@ export function FolderPickerDialog({
 		}
 	}
 
-	/** In a conversation the assistant moves the story with nao's tool, under the user's approval. */
 	function askConversationToMove(storyId: string, folderId: string | null) {
 		const folder = tree.find((item) => item.id === folderId);
 		askHostToMoveStory(storyId, folder ? { id: folder.id, path: getFolderPath(tree, folder) } : null);
