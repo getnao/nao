@@ -31,12 +31,12 @@ import {
 } from '../utils/custom-story-trpc';
 import { themeFontStylesheets } from '../utils/story-headless-page';
 import { buildStorySnapshotDownload } from '../utils/story-snapshot';
-import { protectedProcedure } from './trpc';
+import { assertInMcpAppProject, projectMemberProcedure } from './trpc';
 
 const versionNumber = z.number().int().positive().optional();
 
 /** A custom story outside any chat, opened by its owner. */
-const standaloneOwnerProcedure = protectedProcedure
+const standaloneOwnerProcedure = projectMemberProcedure
 	.input(z.object({ storyId: z.string() }))
 	.use(async ({ ctx, input, next }) => {
 		const story = await storyQueries.getStoryById(input.storyId);
@@ -50,6 +50,7 @@ const standaloneOwnerProcedure = protectedProcedure
 		if (!isOwnedStandalone) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 		}
+		assertInMcpAppProject(ctx, story.projectId, 'Story');
 		return next({ ctx: { story: { ...story, projectId: story.projectId! } } });
 	});
 
@@ -106,6 +107,7 @@ export const standaloneCustomStoryRoutes = {
 	listModels: standaloneOwnerProcedure.query(({ ctx }) => listCustomStoryModels(ctx.story.projectId, ctx.user.id)),
 
 	runModel: standaloneOwnerProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ request: storyModelRequest }))
 		.mutation(async ({ ctx, input }) => {
 			try {
@@ -151,6 +153,7 @@ export const standaloneCustomStoryRoutes = {
 	getState: standaloneOwnerProcedure.query(({ ctx }) => getCustomStoryStateByStoryId(ctx.story.id, ctx.user.id)),
 
 	setState: standaloneOwnerProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ change: storyStateChange }))
 		.mutation(async ({ ctx, input }) => {
 			try {
@@ -161,6 +164,7 @@ export const standaloneCustomStoryRoutes = {
 		}),
 
 	download: standaloneOwnerProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ format: z.enum(DOWNLOAD_FORMATS), html: storySnapshotHtml, versionNumber }))
 		.mutation(async ({ ctx, input }) => {
 			const version = input.versionNumber
