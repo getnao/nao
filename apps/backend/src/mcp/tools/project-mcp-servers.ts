@@ -2,12 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { McpServer } from '@modelcontextprotocol/server';
-import { isMcpServerGranted, type McpAccess, type McpServerConfig } from '@nao/shared';
+import { isMcpServerGranted, type McpAccess } from '@nao/shared';
 import { mcpCall, mcpConnect } from '@nao/shared/tools';
 
 import { validationErrorText } from '../../agents/tools/mcp-call';
 import type { DBProject } from '../../db/abstractSchema';
-import { McpArgsValidationError, mcpService } from '../../services/mcp';
+import { McpArgsValidationError, mcpService, parseMcpServers } from '../../services/mcp';
 import { McpAuthRequiredError } from '../../services/mcp-oauth';
 import { truncateMiddle } from '../../utils/utils';
 import type { McpContext, ToolContent, ToolResult } from '../logging';
@@ -25,6 +25,11 @@ const AUTH_REQUIRED_DESCRIPTION =
 
 type ContentBlock = { type: string; text?: unknown; data?: unknown; mimeType?: unknown };
 type ImageBlock = { type: 'image'; data: string; mimeType: string };
+type RemoteToolResult = {
+	content?: ContentBlock[];
+	structuredContent?: Record<string, unknown> | null;
+	isError?: boolean;
+};
 
 /** The project's MCP servers the user may reach, and the group access every call is checked against. */
 export interface UsableMcpServers {
@@ -43,10 +48,10 @@ export function registerProjectMcpServerTools(server: McpServer, ctx: McpContext
  * only the calls that use them should do.
  */
 export async function listUsableMcpServers(
-	project: Pick<DBProject, 'path' | 'disabledMcpServers'>,
+	project: Pick<DBProject, 'path' | 'envVars' | 'disabledMcpServers'>,
 	access: McpAccess,
 ): Promise<string[]> {
-	const configured = project.path ? await readRunnableServerNames(project.path) : [];
+	const configured = project.path ? await readRunnableServerNames(project.path, project.envVars) : [];
 	return configured.filter((name) => isMcpServerGranted(access, name) && !project.disabledMcpServers.includes(name));
 }
 
@@ -137,34 +142,46 @@ async function runOnServer(
 	}
 }
 
-async function readRunnableServerNames(projectFolder: string): Promise<string[]> {
+async function readRunnableServerNames(projectFolder: string, envVars: Record<string, string>): Promise<string[]> {
 	try {
-		const config = JSON.parse(await readFile(join(projectFolder, 'agent', 'mcps', 'mcp.json'), 'utf8'));
-		const servers: Record<string, McpServerConfig> = config?.mcpServers ?? {};
+		const servers = parseMcpServers(
+			await readFile(join(projectFolder, 'agent', 'mcps', 'mcp.json'), 'utf8'),
+			envVars,
+		);
 		return Object.keys(servers).filter((name) => mcpService.isTransportAllowed(servers[name]));
 	} catch {
 		return [];
 	}
 }
 
-/** Keeps the remote server's images and error flag, and caps everything else as one text block. */
+/**
+ * Keeps the remote server's images, structured data and error flag. Text is capped, and so is structured data: past
+ * the cap it is passed on as truncated text. It is also written as text when the server sent no text of its own.
+ */
 function toProxiedResult(result: unknown): ToolResult {
-	const { content, isError } = (result ?? {}) as { content?: unknown; isError?: unknown };
-	const blocks = Array.isArray(content) ? (content as ContentBlock[]) : [];
+	const { content, structuredContent, isError } = (result ?? {}) as RemoteToolResult;
+	const blocks = Array.isArray(content) ? content : [];
 	const images = blocks.filter(isImageBlock);
 	const textBlocks = blocks.filter((block) => !isImageBlock(block));
-	const hasOnlyImages = images.length > 0 && textBlocks.length === 0;
-	const text: ToolContent[] = hasOnlyImages
-		? []
-		: [{ type: 'text', text: capText(blocksToText(textBlocks, result)) }];
-	return { content: [...text, ...images], ...(isError === true && { isError: true }) };
+	const structuredJson = structuredContent ? JSON.stringify(structuredContent) : '';
+	const fitsStructured = structuredJson.length <= MAX_TEXT_CHARS;
+
+	const texts = textBlocks.length > 0 ? [blocksToText(textBlocks)] : [];
+	if (structuredJson && (texts.length === 0 || !fitsStructured)) {
+		texts.push(structuredJson);
+	}
+	if (texts.length === 0 && images.length === 0) {
+		texts.push(JSON.stringify(result ?? null));
+	}
+
+	return {
+		content: [...texts.map((text) => ({ type: 'text' as const, text: capText(text) })), ...images],
+		...(structuredContent && fitsStructured && { structuredContent }),
+		...(isError === true && { isError: true }),
+	};
 }
 
-/** A result without content blocks, such as a legacy `toolResult`, is passed on as JSON. */
-function blocksToText(blocks: ContentBlock[], result: unknown): string {
-	if (blocks.length === 0) {
-		return JSON.stringify(result ?? null);
-	}
+function blocksToText(blocks: ContentBlock[]): string {
 	return blocks
 		.map((block) => (block.type === 'text' && typeof block.text === 'string' ? block.text : JSON.stringify(block)))
 		.join('\n');

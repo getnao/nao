@@ -154,6 +154,25 @@ describe('call_nao_mcp_tool', () => {
 			{ content: [{ type: 'text', text: '{"type":"resource_link","uri":"linear://LIN-1","name":"LIN-1"}' }] },
 		],
 		[
+			'keeps structured data next to a text summary',
+			{ content: [{ type: 'text', text: '1 issue' }], structuredContent: { issues: ['LIN-1'] } },
+			{ content: [{ type: 'text', text: '1 issue' }], structuredContent: { issues: ['LIN-1'] } },
+		],
+		[
+			'also writes structured data as text when the server sent no text',
+			{
+				content: [{ type: 'image', data: 'aGk=', mimeType: 'image/png' }],
+				structuredContent: { issues: ['LIN-1'] },
+			},
+			{
+				content: [
+					{ type: 'text', text: '{"issues":["LIN-1"]}' },
+					{ type: 'image', data: 'aGk=', mimeType: 'image/png' },
+				],
+				structuredContent: { issues: ['LIN-1'] },
+			},
+		],
+		[
 			'writes a result without content as JSON',
 			{ toolResult: { id: 'LIN-1' } },
 			{ content: [{ type: 'text', text: '{"toolResult":{"id":"LIN-1"}}' }] },
@@ -172,6 +191,22 @@ describe('call_nao_mcp_tool', () => {
 		expect(text.length).toBeLessThanOrEqual(32_000);
 		expect(text).toContain('[truncated by nao]');
 		expect(text.endsWith('END')).toBe(true);
+	});
+
+	it('passes structured data over the cap on as truncated text', async () => {
+		mcpService.callTool.mockResolvedValue({
+			content: [{ type: 'text', text: '2 issues' }],
+			structuredContent: { issues: ['a'.repeat(50_000), 'LAST'] },
+		});
+
+		const result = await callLinear();
+		const [summary, data] = result.content.map((block) => (block.type === 'text' ? block.text : ''));
+
+		expect(result.structuredContent).toBeUndefined();
+		expect(summary).toBe('2 issues');
+		expect(data.length).toBeLessThanOrEqual(32_000);
+		expect(data).toContain('[truncated by nao]');
+		expect(data.endsWith('"LAST"]}')).toBe(true);
 	});
 
 	it.each<[string, Error, string[]]>([
@@ -240,7 +275,7 @@ describe('listUsableMcpServers', () => {
 	])('returns %s', async (_case, mcpJson, access, disabledMcpServers, expected) => {
 		const path = createProject(mcpJson);
 
-		expect(await listUsableMcpServers({ path, disabledMcpServers }, access)).toEqual(expected);
+		expect(await listUsableMcpServers({ path, envVars: {}, disabledMcpServers }, access)).toEqual(expected);
 	});
 
 	it.each<[string, boolean, string[]]>([
@@ -258,7 +293,19 @@ describe('listUsableMcpServers', () => {
 			}),
 		);
 
-		expect(await listUsableMcpServers({ path, disabledMcpServers: [] }, ALL_MCP_ACCESS)).toEqual(expected);
+		expect(await listUsableMcpServers({ path, envVars: {}, disabledMcpServers: [] }, ALL_MCP_ACCESS)).toEqual(
+			expected,
+		);
+	});
+
+	it("resolves the project's variables before reading names and transports", async () => {
+		env.isCloud = true;
+		const path = createProject(
+			'{"mcpServers":{"${TRACKER_NAME}":{"transport":"${TRACKER_TRANSPORT}","url":"https://mcp.linear.app/mcp"}}}',
+		);
+		const envVars = { TRACKER_NAME: 'linear', TRACKER_TRANSPORT: 'sse' };
+
+		expect(await listUsableMcpServers({ path, envVars, disabledMcpServers: [] }, GROUP_ACCESS)).toEqual(['linear']);
 	});
 
 	function createProject(mcpJson: string | null): string {

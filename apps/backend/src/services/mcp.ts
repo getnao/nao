@@ -188,6 +188,11 @@ function runtimeEnvReferences(headerValue: string): string[] {
 	return [...headerValue.matchAll(RUNTIME_ENV_PLACEHOLDER)].map((match) => match[1]);
 }
 
+/** The servers declared in `mcp.json`, with their variables resolved. Throws when the file is invalid. */
+export function parseMcpServers(fileContent: string, envVars: Record<string, string>): Record<string, McpServerConfig> {
+	return mcpJsonSchema.parse(resolveConfigEnvVars(JSON.parse(fileContent), envVars)).mcpServers;
+}
+
 function resolveConfigEnvVars(value: unknown, envVars: Record<string, string>): unknown {
 	if (typeof value === 'string') {
 		return replaceEnvVars(value, envVars);
@@ -1060,9 +1065,7 @@ export class McpService {
 		try {
 			const fileContent = await readFile(state.mcpJsonFilePath, 'utf8');
 			const envVars = state.projectId ? await getEnvVars(state.projectId) : {};
-			const resolved = resolveConfigEnvVars(JSON.parse(fileContent), envVars);
-			const parsed = mcpJsonSchema.parse(resolved);
-			state.mcpServers = parsed.mcpServers;
+			state.mcpServers = parseMcpServers(fileContent, envVars);
 			state.configError = null;
 		} catch (error) {
 			state.configError = this._formatConfigError(error);
