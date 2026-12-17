@@ -332,7 +332,7 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 			}
 			const version = await fetchLatestStoryVersion(story);
 
-			const embedUrl = storyEmbedUrl(story.id, ctx.projectId);
+			const embedUrl = storyEmbedUrl(story.id, ctx.projectId, ctx.userId);
 			const output: StoryMcpToolPayload = {
 				embedUrl,
 				id: story.id,

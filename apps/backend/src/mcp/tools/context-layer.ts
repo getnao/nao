@@ -395,7 +395,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 					return errorResult(savedLive.error);
 				}
 
-				const embedUrl = storyEmbedUrl(story.id, ctx.projectId);
+				const embedUrl = storyEmbedUrl(story.id, ctx.projectId, ctx.userId);
 				const output: StoryMcpToolPayload = {
 					embedUrl,
 					id: story.id,
@@ -501,7 +501,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 			if (title !== undefined && title !== story.title) {
 				await storyQueries.renameStory(story.id, title);
 			}
-			const embedUrl = storyEmbedUrl(story.id, ctx.projectId);
+			const embedUrl = storyEmbedUrl(story.id, ctx.projectId, ctx.userId);
 			const validatedChatId = await resolveChartChatId(chat_id, ctx);
 			const effectiveChatId = validatedChatId ?? story.chatId ?? undefined;
 			await cacheStoryQueryData(story, newCode, query_data, effectiveChatId, ctx);
