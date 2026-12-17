@@ -45,6 +45,11 @@ const settingsNavGroups: NavGroup[] = [
 				visible: ({ isViewer }) => !isViewer,
 				exact: true,
 			},
+			{
+				label: 'Notifications',
+				to: '/settings/notifications',
+				exact: true,
+			},
 		],
 	},
 	{

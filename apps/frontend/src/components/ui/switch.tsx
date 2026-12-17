@@ -4,20 +4,20 @@ import { cn } from '@/lib/utils';
 const trackClassName =
 	'relative inline-flex h-5 w-8 shrink-0 items-center rounded-full px-0.5 bg-muted shadow-[inset_0_0_0_1px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]';
 
-function SwitchThumb({ checked }: { checked: boolean }) {
+function SwitchThumb({ checked, mixed }: { checked: boolean; mixed?: boolean }) {
 	return (
 		<>
 			<span
 				aria-hidden='true'
 				className={cn(
 					'pointer-events-none absolute inset-0 rounded-full bg-brand-gradient transition-opacity',
-					checked ? 'opacity-100' : 'opacity-0',
+					checked ? 'opacity-100' : mixed ? 'opacity-40' : 'opacity-0',
 				)}
 			/>
 			<span
 				className={cn(
 					'pointer-events-none relative block h-4 w-4 rounded-full bg-background shadow-lg ring-0 transition-transform motion-safe:duration-300 motion-safe:ease-(--ease-spring)',
-					checked ? 'translate-x-3' : 'translate-x-0',
+					checked ? 'translate-x-3' : mixed ? 'translate-x-1.5' : 'translate-x-0',
 				)}
 			/>
 		</>
@@ -26,6 +26,7 @@ function SwitchThumb({ checked }: { checked: boolean }) {
 
 interface SwitchProps {
 	checked: boolean;
+	mixed?: boolean;
 	onCheckedChange?: (checked: boolean) => void;
 	disabled?: boolean;
 	id?: string;
@@ -36,6 +37,7 @@ interface SwitchProps {
 
 export function Switch({
 	checked,
+	mixed,
 	onCheckedChange,
 	disabled,
 	id,
@@ -61,7 +63,7 @@ export function Switch({
 				className,
 			)}
 		>
-			<SwitchThumb checked={checked} />
+			<SwitchThumb checked={checked} mixed={mixed} />
 		</button>
 	);
 }
