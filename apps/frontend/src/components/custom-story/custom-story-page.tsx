@@ -103,7 +103,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 		() => (versionNumber ? { chatId, storySlug, versionNumber } : null),
 		[chatId, storySlug, versionNumber],
 	);
-	const handleSaveChartSettings = useSaveChartSettings(chartSettingsTarget);
+	const handleSaveChartSettings = useSaveChartSettings(chartSettingsTarget, storyId);
 	const handleAsk = useCallback(
 		({ text, block, intent }: StoryElementCitation) => {
 			requestAsk({ chatId: null, selection: { text, block, intent, storySlug } });

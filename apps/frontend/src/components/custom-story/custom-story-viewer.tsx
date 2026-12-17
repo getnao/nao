@@ -115,7 +115,7 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 		() => (versionNumber ? { chatId, storySlug, versionNumber } : null),
 		[chatId, storySlug, versionNumber],
 	);
-	const handleSaveChartSettings = useSaveChartSettings(chartSettingsTarget);
+	const handleSaveChartSettings = useSaveChartSettings(chartSettingsTarget, storyId);
 
 	const handleAsk = useCallback(
 		(citation: StoryElementCitation) => {

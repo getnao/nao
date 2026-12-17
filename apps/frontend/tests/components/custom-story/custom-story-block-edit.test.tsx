@@ -9,6 +9,7 @@ import { createTestQueryClient } from '../../helpers/query-client';
 import { deferred } from '../../helpers/deferred';
 import type { ReactNode } from 'react';
 import { useSaveChartSettings } from '@/components/custom-story/custom-story-block-edit';
+import { setMcpAppSession } from '@/lib/mcp-app-session';
 
 const mocks = vi.hoisted(() => ({ editCustomStoryBlock: vi.fn() }));
 
@@ -38,6 +39,8 @@ const BLOCK = { component: 'Chart' as const, props: { queryId: 'q1', type: 'wate
 
 afterEach(() => {
 	cleanup();
+	setMcpAppSession(null);
+	vi.restoreAllMocks();
 	mocks.editCustomStoryBlock.mockReset();
 });
 
@@ -47,7 +50,9 @@ describe('useSaveChartSettings', () => {
 		const refresh = deferred<void>();
 		const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockReturnValue(refresh.promise);
 		mocks.editCustomStoryBlock.mockResolvedValue({ version: 4 });
-		const { result } = renderHook(() => useSaveChartSettings(TARGET), { wrapper: providerOf(queryClient) });
+		const { result } = renderHook(() => useSaveChartSettings(TARGET, 'story-1'), {
+			wrapper: providerOf(queryClient),
+		});
 
 		await result.current({ block: BLOCK, settings: { palette: 'warm' } });
 
@@ -75,7 +80,9 @@ describe('useSaveChartSettings', () => {
 			story.version += 1;
 			return { version: story.version };
 		});
-		const { result } = renderHook(() => useSaveChartSettings(TARGET), { wrapper: providerOf(queryClient) });
+		const { result } = renderHook(() => useSaveChartSettings(TARGET, 'story-1'), {
+			wrapper: providerOf(queryClient),
+		});
 
 		await Promise.all([
 			result.current({ block: BLOCK, settings: { palette: 'warm' } }),
@@ -84,6 +91,30 @@ describe('useSaveChartSettings', () => {
 		await result.current({ block: BLOCK, settings: null });
 
 		expect(story).toEqual({ version: 6, props: BLOCK.props });
+	});
+
+	it('asks the conversation to save, since the view there cannot write the story', async () => {
+		const postMessage = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer: { id: 'user-1', name: 'User', email: 'user@example.com' },
+			projectId: 'project-1',
+			host: { canAsk: true, canDownload: false },
+		});
+		const { result } = renderHook(() => useSaveChartSettings(TARGET, 'story-1'), {
+			wrapper: providerOf(createTestQueryClient()),
+		});
+
+		await result.current({ block: BLOCK, settings: { palette: 'warm' } });
+
+		expect(mocks.editCustomStoryBlock).not.toHaveBeenCalled();
+		expect(postMessage).toHaveBeenCalledWith(
+			{
+				type: 'nao-ask-host',
+				text: expect.stringContaining('{"set":{"settings":{"palette":"warm"}},"unset":[]}'),
+			},
+			'*',
+		);
 	});
 });
 

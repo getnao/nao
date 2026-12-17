@@ -233,13 +233,17 @@ function useTableFormatEdit(target: StoryTableFormatEditTarget | null) {
  * Until the story refetches, the frame still sends the version and block props it loaded with: saves run
  * one after the other on the version the previous one published, and on the block as it left it.
  */
-export function useSaveChartSettings(target: StoryEditTargetBase | null) {
+export function useSaveChartSettings(target: StoryEditTargetBase | null, storyId: string | null) {
 	const { mutateAsync } = useSaveBlockEditMutation({ waitForRefresh: false });
 	const unseenSaves = useRef<UnseenSettingsSaves | null>(null);
 	const pendingSave = useRef<Promise<unknown>>(Promise.resolve());
 
 	const save = useCallback(
 		async ({ block, settings }: StoryChartSettingsSave) => {
+			if (getMcpAppHost()?.canAsk) {
+				askHostToEditStoryKitBlock(storyIdToAskHost(storyId), block, settingsChange(settings));
+				return;
+			}
 			if (!target) {
 				throw new Error('This story has no version to change yet.');
 			}
@@ -258,7 +262,7 @@ export function useSaveChartSettings(target: StoryEditTargetBase | null) {
 			blocks.set(loadedBlockKey, withSettings(currentBlock, settings));
 			unseenSaves.current = { storyKey, version, blocks };
 		},
-		[mutateAsync, target],
+		[mutateAsync, target, storyId],
 	);
 
 	return useCallback(
