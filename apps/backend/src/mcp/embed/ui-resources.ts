@@ -468,7 +468,7 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 			if (generation !== previewGeneration) return;
 			var url = result && !result.isError && result.structuredContent && result.structuredContent.url;
 			if (typeof url === 'string' && canFrameEmbed(url, hostCapabilities)) {
-				setSrc(url);
+				setSrc(url + hostFeatureFlags());
 			} else {
 				renderWithoutSignIn(p);
 			}
@@ -540,6 +540,46 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 		if (mcpApp) {
 			return mcpApp.callServerTool({ name: name, arguments: args });
 		}
+		return requestHost('tools/call', { name: name, arguments: args });
+	}
+
+	function hostFeatureFlags() {
+		return (hostCapabilities.message ? '&ask=1' : '') + (hostCapabilities.downloadFile ? '&download=1' : '');
+	}
+
+	function downloadInHost(filename, mimeType, data) {
+		var params = {
+			contents: [
+				{
+					type: 'resource',
+					resource: { uri: 'file:///' + filename.replace(/[\\\\/]/g, '_'), mimeType: mimeType, blob: data },
+				},
+			],
+		};
+		var request = mcpApp
+			? mcpApp.downloadFile(params, { timeout: DOWNLOAD_TIMEOUT_MS })
+			: requestHost('ui/download-file', params);
+		request.then(
+			function (result) {
+				if (result && result.isError) {
+					setStatus('The file was not saved: the download was refused or cancelled.', true);
+				}
+			},
+			function (err) {
+				setStatus('Could not download the file: ' + (err && err.message || err), true);
+			},
+		);
+	}
+
+	function askHost(text) {
+		var params = { role: 'user', content: [{ type: 'text', text: text }] };
+		var request = mcpApp ? mcpApp.sendMessage(params) : requestHost('ui/message', params);
+		request.catch(function (err) {
+			setStatus('Could not send the request to the conversation: ' + (err && err.message || err), true);
+		});
+	}
+
+	function requestHost(method, params) {
 		return new Promise(function (resolve, reject) {
 			var requestId = 'nao-shell-' + ++hostRequestCount;
 			function onReply(event) {
@@ -553,10 +593,7 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 				}
 			}
 			window.addEventListener('message', onReply);
-			window.parent.postMessage(
-				{ jsonrpc: '2.0', id: requestId, method: 'tools/call', params: { name: name, arguments: args } },
-				'*',
-			);
+			window.parent.postMessage({ jsonrpc: '2.0', id: requestId, method: method, params: params }, '*');
 		});
 	}
 
@@ -761,6 +798,22 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 		} catch (e) {}
 	}
 
+	var MAX_ASK_LENGTH = 4000;
+	var MAX_DOWNLOAD_BASE64_LENGTH = 40 * 1024 * 1024;
+	var DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
+
+	function isDownloadRequest(msg) {
+		return (
+			msg.type === 'nao-download-file' &&
+			typeof msg.filename === 'string' &&
+			msg.filename.length > 0 &&
+			msg.filename.length <= 255 &&
+			typeof msg.data === 'string' &&
+			msg.data.length <= MAX_DOWNLOAD_BASE64_LENGTH &&
+			(msg.mimeType === undefined || typeof msg.mimeType === 'string')
+		);
+	}
+
 	var openLinkViaHost = function (url) {
 		if (!mcpApp || typeof mcpApp.openLink !== 'function') {
 			fallbackOpenInNewTab(url);
@@ -786,6 +839,12 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 			var safeUrl = safeHttpUrl(msg.url);
 			if (!safeUrl) return;
 			openLinkViaHost(safeUrl);
+		}
+		if (msg.type === 'nao-ask-host' && typeof msg.text === 'string' && msg.text.length <= MAX_ASK_LENGTH) {
+			askHost(msg.text);
+		}
+		if (isDownloadRequest(msg)) {
+			downloadInHost(msg.filename, msg.mimeType || 'application/octet-stream', msg.data);
 		}
 	});
 })();
