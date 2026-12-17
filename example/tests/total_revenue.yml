@@ -1,5 +1,9 @@
 name: total_revenue
 prompt: What is the total revenue from all orders?
-sql: |
-  SELECT SUM(amount) as total_revenue
-  FROM orders
+tags: [revenue]
+checks:
+  - type: data
+    database: duckdb-jaffle-shop
+    sql: |
+      SELECT SUM(amount) as total_revenue
+      FROM orders

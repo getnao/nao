@@ -509,6 +509,8 @@ function testDefinition(path: string, hash: string): TestDefinition {
 		sql: null,
 		databaseId: null,
 		assertions: [],
+		dataCheckId: null,
+		judges: [],
 		tags: [],
 		owner: null,
 		hash,

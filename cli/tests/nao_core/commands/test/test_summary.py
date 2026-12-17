@@ -39,6 +39,40 @@ def test_summarize_aggregates_every_run():
     assert summary["avg_tool_calls"] == 3.0
 
 
+def test_summarize_aggregates_strict_judge_results_and_cost():
+    summary = summarize(
+        [
+            run(
+                "openai:gpt-4.1",
+                True,
+                strict_passed=False,
+                judge_cost=0.03,
+                details={"checks": [{"type": "judge", "status": "passed"}]},
+            ),
+            run(
+                "openai:gpt-4.1",
+                False,
+                strict_passed=False,
+                details={"checks": [{"type": "judge", "status": "not_judged"}]},
+            ),
+            run(
+                "openai:gpt-4.1",
+                True,
+                strict_passed=True,
+                judge_cost=0.02,
+                details={"checks": [{"type": "judge", "status": "failed"}]},
+            ),
+        ]
+    )
+
+    assert summary["strict_passed"] == 1
+    assert summary["strict_failed"] == 2
+    assert summary["strict_pass_rate"] == 1 / 3
+    assert summary["judged"] == 2
+    assert summary["not_judged"] == 1
+    assert summary["judge_cost"] == pytest.approx(0.05)
+
+
 def test_summarize_by_model_groups_runs_per_model():
     runs = [
         run("openai:gpt-4.1", True, name="orders"),
@@ -55,6 +89,18 @@ def test_summarize_by_model_groups_runs_per_model():
     assert best.total_tokens == 100
     assert best.avg_duration_ms == 2000
     assert (worst.passed, worst.failed, worst.pass_rate) == (1, 1, 50.0)
+
+
+def test_summarize_by_model_computes_strict_pass_rate():
+    summaries = summarize_by_model(
+        [
+            run("openai:gpt-4.1", True, strict_passed=False),
+            run("openai:gpt-4.1", True, strict_passed=True),
+        ]
+    )
+
+    assert summaries[0].pass_rate == 100.0
+    assert summaries[0].strict_pass_rate == 50.0
 
 
 def test_summarize_by_model_ranks_the_cheapest_model_first_on_equal_pass_rates():

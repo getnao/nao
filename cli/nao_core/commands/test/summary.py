@@ -19,6 +19,7 @@ class ModelSummary:
     passed: int
     failed: int
     pass_rate: float
+    strict_pass_rate: float
     total_tokens: int
     total_cost: float
     total_duration_ms: int
@@ -37,11 +38,20 @@ def summarize(runs: Runs) -> dict[str, Any]:
     total_duration_ms = _sum(runs, "duration_ms")
     total_tool_calls = _sum(runs, "tool_call_count")
     passed = sum(1 for run in runs if run.get("passed"))
+    strict_passed = sum(1 for run in runs if run.get("strict_passed", run.get("passed")))
+    judged = sum(1 for run in runs if _judge_statuses(run) & {"passed", "failed"})
+    not_judged = sum(1 for run in runs if "not_judged" in _judge_statuses(run))
 
     return {
         "total": total,
         "passed": passed,
         "failed": total - passed,
+        "strict_passed": strict_passed,
+        "strict_failed": total - strict_passed,
+        "strict_pass_rate": strict_passed / total if total else 0,
+        "judged": judged,
+        "not_judged": not_judged,
+        "judge_cost": _sum(runs, "judge_cost"),
         "total_tokens": _sum(runs, "tokens"),
         "total_cost": _sum(runs, "cost"),
         "total_duration_ms": total_duration_ms,
@@ -155,6 +165,7 @@ def with_model_summaries(data: dict[str, Any]) -> dict[str, Any]:
 def _summarize_model(model: str, runs: Runs) -> ModelSummary:
     total = len(runs)
     passed = sum(1 for run in runs if run.get("passed"))
+    strict_passed = sum(1 for run in runs if run.get("strict_passed", run.get("passed")))
     total_duration_ms = _sum(runs, "duration_ms")
     total_tool_calls = _sum(runs, "tool_call_count")
 
@@ -176,6 +187,7 @@ def _summarize_model(model: str, runs: Runs) -> ModelSummary:
         passed=passed,
         failed=total - passed,
         pass_rate=round(passed / total * 100, 1) if total else 0.0,
+        strict_pass_rate=round(strict_passed / total * 100, 1) if total else 0.0,
         total_tokens=int(_sum(runs, "tokens")),
         total_cost=round(_sum(runs, "cost"), 6),
         total_duration_ms=int(total_duration_ms),
@@ -191,3 +203,8 @@ def _summarize_model(model: str, runs: Runs) -> ModelSummary:
 
 def _sum(runs: Runs, field: str) -> float:
     return sum(run.get(field) or 0 for run in runs)
+
+
+def _judge_statuses(run: Mapping[str, Any]) -> set[str]:
+    checks = run.get("check_results") or (run.get("details") or {}).get("checks") or []
+    return {str(check.get("status")) for check in checks if check.get("type") == "judge"}

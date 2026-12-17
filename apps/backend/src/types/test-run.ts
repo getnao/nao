@@ -37,7 +37,7 @@ export function getDefaultTestRunThreads(modelCount: number): number {
 export const testComparisonTolerancesSchema = z.object({
 	rtol: z.number().min(0).default(1e-5),
 	atol: z.number().min(0).default(1e-8),
-	decimals: z.number().int().min(0).max(100).default(2),
+	decimals: z.number().int().min(0).max(100).optional(),
 });
 export type TestComparisonTolerances = z.infer<typeof testComparisonTolerancesSchema>;
 
@@ -46,6 +46,7 @@ export const DEFAULT_TEST_COMPARISON_TOLERANCES: TestComparisonTolerances = test
 export const testAssertionSchema = z
 	.object({
 		type: z.literal('tool_call'),
+		id: z.string().trim().min(1).optional(),
 		tool: z.string().trim().min(1),
 		args: z
 			.record(z.string(), z.unknown())
@@ -58,6 +59,76 @@ export const testAssertionSchema = z
 	.strict();
 export type TestAssertion = z.infer<typeof testAssertionSchema>;
 
+const checkIdSchema = z.string().trim().min(1).optional();
+
+export const testDataCheckSchema = z
+	.object({
+		type: z.literal('data'),
+		id: checkIdSchema,
+		sql: z.string().trim().min(1),
+		database: z.string().trim().min(1).optional(),
+	})
+	.strict();
+
+export const testToolCheckSchema = z
+	.object({
+		type: z.literal('tool'),
+		id: checkIdSchema,
+		tool: z.string().trim().min(1),
+		args: z
+			.record(z.string(), z.unknown())
+			.refine((args) => Object.keys(args).length > 0, {
+				message: "'args' must not be empty; omit 'args' to match any call to the tool",
+			})
+			.optional(),
+		min_count: z.number().int().min(1).default(1),
+	})
+	.strict();
+
+export const testJudgeCheckSchema = z
+	.object({
+		type: z.literal('judge'),
+		id: checkIdSchema,
+		rule: z.string().trim().min(1),
+		reviews: z.string().trim().min(1).optional(),
+		when: z.enum(['always', 'failed']).default('always'),
+	})
+	.strict()
+	.refine((check) => check.when !== 'failed' || check.reviews !== undefined, {
+		message: "'when: failed' requires 'reviews'",
+		path: ['reviews'],
+	});
+
+export const testCheckSchema = z.discriminatedUnion('type', [
+	testDataCheckSchema,
+	testToolCheckSchema,
+	testJudgeCheckSchema,
+]);
+export const testChecksSchema = z.array(testCheckSchema).superRefine((checks, context) => {
+	const dataChecks = checks.filter((check) => check.type === 'data');
+	if (dataChecks.length > 1) {
+		context.addIssue({ code: 'custom', message: 'checks can contain at most one data check' });
+	}
+	const ids = checks.flatMap((check) => (check.id ? [check.id] : []));
+	for (const id of new Set(ids.filter((candidate, index) => ids.indexOf(candidate) !== index))) {
+		context.addIssue({ code: 'custom', message: `duplicate check id '${id}'` });
+	}
+	const dataIds = new Set(dataChecks.flatMap((check) => (check.id ? [check.id] : [])));
+	for (const [index, check] of checks.entries()) {
+		if (check.type === 'judge' && check.reviews && !dataIds.has(check.reviews)) {
+			context.addIssue({
+				code: 'custom',
+				message: "'reviews' must name a data check id in the same file",
+				path: [index, 'reviews'],
+			});
+		}
+	}
+});
+export type TestDataCheck = z.infer<typeof testDataCheckSchema>;
+export type TestToolCheck = z.infer<typeof testToolCheckSchema>;
+export type TestJudgeCheck = z.infer<typeof testJudgeCheckSchema>;
+export type TestCheck = z.infer<typeof testCheckSchema>;
+
 export interface TestToolCall {
 	toolName: string;
 	args?: Record<string, unknown> | null;
@@ -65,10 +136,41 @@ export interface TestToolCall {
 
 export interface TestVerdict {
 	passed: boolean;
+	strictPassed?: boolean;
 	message: string;
 	/** Readable diff between the agent data and the expected data, when they differ. */
 	comparison: string | null;
+	decidedBy?: 'hard_failure' | 'strict' | 'normalized';
+	checks?: TestCheckResult[];
+	judgeCost?: number | null;
 }
+
+export interface TestToolCheckResult {
+	type: 'tool';
+	id?: string;
+	passed: boolean;
+	message: string;
+}
+
+export interface TestDataCheckResult {
+	type: 'data';
+	id?: string;
+	passed: boolean;
+	message: string;
+	decidedBy: NonNullable<TestVerdict['decidedBy']>;
+}
+
+export interface TestJudgeCheckResult {
+	type: 'judge';
+	id?: string;
+	reviews?: string;
+	status: 'passed' | 'failed' | 'skipped' | 'not_judged';
+	reason: string;
+}
+
+export type TestCheckResult = TestToolCheckResult | TestDataCheckResult | TestJudgeCheckResult;
+
+export const MAX_TEST_JUDGE_ROWS = 50;
 
 export interface TestRunResultDetails {
 	responseText: string | null;
@@ -83,6 +185,9 @@ export interface TestRunResultDetails {
 	verificationSql: string | null;
 	/** The agent's queries the verification SQL reads from, or all of them when no verification named any. */
 	sourceQueries: TestSourceQuery[];
+	strictPassed?: boolean;
+	checks?: TestCheckResult[];
+	judgeCost?: number | null;
 }
 
 /** A query the agent ran in the chat, whose result the verification SQL selects from under its id. */
@@ -266,6 +371,8 @@ export interface TestDefinition {
 	sql: string | null;
 	databaseId: string | null;
 	assertions: TestAssertion[];
+	dataCheckId: string | null;
+	judges: TestJudgeCheck[];
 	tags: string[];
 	owner: string | null;
 	/** Hash of the file content, to tell whether a test changed between two runs. */

@@ -13,6 +13,7 @@ import type { ReasoningEffort } from '../types/llm';
 import {
 	getDefaultTestRunThreads,
 	type InvalidTestFile,
+	MAX_TEST_JUDGE_ROWS,
 	MAX_TEST_RUN_ATTEMPTS,
 	MAX_TEST_RUN_THREADS,
 	type StoredTestRunPlan,
@@ -66,7 +67,6 @@ const MAX_TEST_RUN_RESUMES = 2;
 const SNAPSHOT_EXPIRED_MESSAGE =
 	'The test run waited too long in the queue and its copy of the context changes expired.';
 const MISSING_STARTER_MESSAGE = 'The user who started the test run no longer exists.';
-const MAX_STORED_ROWS = 50;
 const NO_CONTEXT_CHANGES_MESSAGE = 'Your File Explorer has no context changes to compare.';
 
 /** Runs this process is executing, so a cancellation can stop their attempts. */
@@ -717,7 +717,7 @@ function buildResultDetails(
 	const { verification } = evaluation;
 	const columns = verification ? comparedColumns(verification.expectedData, verification.expectedColumns) : [];
 	const storedRows = (records: Record<string, unknown>[] | null | undefined) =>
-		records ? orderRecordsForComparison(records, columns, tolerances.decimals).slice(0, MAX_STORED_ROWS) : null;
+		records ? orderRecordsForComparison(records, columns, tolerances.decimals).slice(0, MAX_TEST_JUDGE_ROWS) : null;
 	const verifiedSourceQueries = verification?.sourceQueries ?? [];
 	return {
 		responseText: agentResult.text,
@@ -726,6 +726,9 @@ function buildResultDetails(
 		actualRowCount: verification?.data?.length ?? null,
 		expectedRowCount: verification?.expectedData.length ?? null,
 		comparison: evaluation.verdict.comparison,
+		strictPassed: evaluation.verdict.strictPassed,
+		checks: evaluation.verdict.checks,
+		judgeCost: evaluation.verdict.judgeCost,
 		referenceSql: test.sql,
 		verificationSql: evaluation.verification?.sql ?? null,
 		sourceQueries:
