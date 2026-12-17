@@ -64,9 +64,11 @@ describe('MCP app session', () => {
 		['MCP was turned off for the project', () => getMcpEndpointSettings.mockResolvedValue({ enabled: false })],
 	])('stops resolving a token once %s', async (_reason, revokeAccess) => {
 		const session = await exchangeMcpAppEntryCode(await createMcpAppEntryCode(USER_ID, PROJECT_ID));
+		const authorization = `Bearer ${session?.token}`;
+		expect(await resolveMcpAppSession(authorization)).not.toBeNull();
 		revokeAccess();
 
-		expect(await resolveMcpAppSession(`Bearer ${session?.token}`)).toBeNull();
+		expect(await resolveMcpAppSession(authorization)).toBeNull();
 	});
 
 	it.each([null, 'Bearer nao_api_key', 'Bearer naoapp_unknown'])('ignores the header %s', async (authorization) => {
