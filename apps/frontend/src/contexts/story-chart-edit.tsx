@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useMemo } from 'react';
 import { buildStoryChartBlock } from '@nao/shared';
 import { useStoryBlockEdit } from './use-story-block-edit';
 import type { displayChart } from '@nao/shared/tools';
-import { useEditOutsideConversation } from '@/lib/mcp-app-session';
+import { HOST_EDIT_DESCRIPTION } from '@/lib/mcp-app-host';
+import { useMcpAppHost } from '@/lib/mcp-app-session';
 
 type EditableChartInput = displayChart.ChartInput | displayChart.KpiCardInput;
 
@@ -22,12 +23,13 @@ export interface StoryChartEditHandlers {
 }
 
 const VERSION_SAVE_DESCRIPTION = 'Tweak the chart parameters. Changes are saved to the story as a new version.';
+const CONVERSATION_SAVE_DESCRIPTION = `Tweak the chart parameters. ${HOST_EDIT_DESCRIPTION}`;
 const EDITOR_SAVE_DESCRIPTION =
 	'Tweak the chart parameters. Changes apply to the story you are editing and are saved when you save the story.';
 
 const StoryChartEditContext = createContext<StoryChartEditHandlers | null>(null);
 
-export const useStoryChartEdit = () => useEditOutsideConversation(useContext(StoryChartEditContext));
+export const useStoryChartEdit = () => useContext(StoryChartEditContext);
 
 interface EditorStoryChartEditProviderProps {
 	/**
@@ -54,6 +56,7 @@ export function EditorStoryChartEditProvider({ onReplaceTag, children }: EditorS
 }
 
 interface StoryChartEditProviderProps {
+	storyId?: string;
 	chatId: string;
 	storySlug: string;
 	storyTitle: string;
@@ -64,6 +67,7 @@ interface StoryChartEditProviderProps {
 }
 
 export function StoryChartEditProvider({
+	storyId,
 	chatId,
 	storySlug,
 	storyTitle,
@@ -73,12 +77,14 @@ export function StoryChartEditProvider({
 	children,
 }: StoryChartEditProviderProps) {
 	const { replaceBlock, isSaving } = useStoryBlockEdit({
+		storyId,
 		chatId,
 		storySlug,
 		storyTitle,
 		storyCode,
 		storyVersion,
 	});
+	const saveDescription = useMcpAppHost()?.canAsk ? CONVERSATION_SAVE_DESCRIPTION : VERSION_SAVE_DESCRIPTION;
 
 	const saveChart = useCallback(
 		(rawTag: string, config: EditableChartInput) => replaceBlock(rawTag, buildStoryChartBlock(config)),
@@ -86,11 +92,8 @@ export function StoryChartEditProvider({
 	);
 
 	const value = useMemo<StoryChartEditHandlers | null>(
-		() =>
-			enabled
-				? { saveChart, isSaving, saveDescription: VERSION_SAVE_DESCRIPTION, story: { chatId, storySlug } }
-				: null,
-		[enabled, saveChart, isSaving, chatId, storySlug],
+		() => (enabled ? { saveChart, isSaving, saveDescription, story: { chatId, storySlug } } : null),
+		[enabled, saveChart, isSaving, saveDescription, chatId, storySlug],
 	);
 
 	return <StoryChartEditContext.Provider value={value}>{children}</StoryChartEditContext.Provider>;

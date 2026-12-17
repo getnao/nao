@@ -2,7 +2,13 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CITATION_MENTION_TRIGGER } from '@nao/shared';
-import { askHostAboutStory, askHostToMoveStory, askHostToSetLive } from '@/lib/mcp-app-host';
+import {
+	askHostAboutStory,
+	askHostToEditStoryKitBlock,
+	askHostToMoveStory,
+	askHostToReplaceStoryBlock,
+	askHostToSetLive,
+} from '@/lib/mcp-app-host';
 
 describe('askHostAboutStory', () => {
 	afterEach(() => {
@@ -67,11 +73,52 @@ describe('askHostAboutStory', () => {
 				}),
 			'Turn live off for the nao story story-1.',
 		],
+		[
+			'replaces a block of a story',
+			() =>
+				askHostToReplaceStoryBlock(
+					'story-1',
+					'<chart query_id="q1" />',
+					'<chart query_id="q1" chart_type="bar" />',
+				),
+			[
+				'In the nao story story-1, replace this block:',
+				'<chart query_id="q1" />',
+				'with:',
+				'<chart query_id="q1" chart_type="bar" />',
+				'Keep the rest of the story as it is.',
+			].join('\n'),
+		],
+		[
+			'changes a block of a custom story',
+			() =>
+				askHostToEditStoryKitBlock(
+					'story-1',
+					{ component: 'LineChart', props: { query: 'q1' } },
+					{ component: 'BarChart', set: { stacked: true }, unset: ['curve'] },
+				),
+			[
+				'In the nao custom story story-1, change the LineChart block with these props:',
+				'{"query":"q1"}',
+				'Apply this change to it (component to switch to, props to set, props to remove):',
+				'{"component":"BarChart","set":{"stacked":true},"unset":["curve"]}',
+				'Keep the rest of the story as it is.',
+			].join('\n'),
+		],
 	])('%s', (_label, ask, text) => {
 		const postMessage = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
 
 		ask();
 
 		expect(postMessage).toHaveBeenCalledWith({ type: 'nao-ask-host', text }, '*');
+	});
+
+	it('refuses a block edit too long for the conversation, rather than sending a message it would drop', () => {
+		const postMessage = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+
+		expect(() =>
+			askHostToReplaceStoryBlock('story-1', '<table />', `<table formats="${'x'.repeat(8000)}" />`),
+		).toThrow('too long');
+		expect(postMessage).not.toHaveBeenCalled();
 	});
 });

@@ -1,9 +1,13 @@
 import { useCallback, useEffect } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { replaceUniqueStoryBlockTag } from './story-chart-edit-utils';
+import { askHostToReplaceStoryBlock } from '@/lib/mcp-app-host';
+import { getMcpAppHost } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 interface StoryBlockEditParams {
+	/** Needed in a conversation, which is asked to save the edit instead. */
+	storyId?: string;
 	chatId: string;
 	storySlug: string;
 	storyTitle: string;
@@ -34,6 +38,7 @@ const saveQueues = new Map<string, StoryBlockSaveQueue>();
  * the previous one saved, whichever kind of embed it edited.
  */
 export function useStoryBlockEdit({
+	storyId,
 	chatId,
 	storySlug,
 	storyTitle,
@@ -86,6 +91,12 @@ export function useStoryBlockEdit({
 
 	const replaceBlock = useCallback(
 		(rawTag: string, nextTag: string) => {
+			if (storyId && getMcpAppHost()?.canAsk) {
+				return new Promise<void>((resolve) => {
+					askHostToReplaceStoryBlock(storyId, rawTag, nextTag);
+					resolve();
+				});
+			}
 			const queue = getSaveQueue(queueKey, storyCode, storyVersion);
 			queue.pendingSaves += 1;
 			const run = queue.tail
@@ -118,7 +129,7 @@ export function useStoryBlockEdit({
 			queue.tail = run.catch(() => {});
 			return run;
 		},
-		[chatId, storySlug, storyTitle, storyCode, storyVersion, queueKey, createVersion],
+		[storyId, chatId, storySlug, storyTitle, storyCode, storyVersion, queueKey, createVersion],
 	);
 
 	return { replaceBlock, isSaving };

@@ -2,7 +2,6 @@ import { createContext, useCallback, useContext, useMemo } from 'react';
 import { buildStoryTableBlock } from '@nao/shared';
 import { useStoryBlockEdit } from './use-story-block-edit';
 import type { StoryTableBlockInput } from '@nao/shared';
-import { useEditOutsideConversation } from '@/lib/mcp-app-session';
 
 export interface StoryTableEditHandlers {
 	/**
@@ -16,9 +15,10 @@ export interface StoryTableEditHandlers {
 
 const StoryTableEditContext = createContext<StoryTableEditHandlers | null>(null);
 
-export const useStoryTableEdit = () => useEditOutsideConversation(useContext(StoryTableEditContext));
+export const useStoryTableEdit = () => useContext(StoryTableEditContext);
 
 interface StoryTableEditProviderProps {
+	storyId?: string;
 	chatId: string;
 	storySlug: string;
 	storyTitle: string;
@@ -33,6 +33,7 @@ interface StoryTableEditProviderProps {
  * persist conditional-formatting edits back to the story via `story.createVersion`.
  */
 export function StoryTableEditProvider({
+	storyId,
 	chatId,
 	storySlug,
 	storyTitle,
@@ -42,6 +43,7 @@ export function StoryTableEditProvider({
 	children,
 }: StoryTableEditProviderProps) {
 	const { replaceBlock, isSaving } = useStoryBlockEdit({
+		storyId,
 		chatId,
 		storySlug,
 		storyTitle,

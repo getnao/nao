@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useMemo } from 'react';
 import { buildStoryMapBlock } from '@nao/shared';
 import { useStoryBlockEdit } from './use-story-block-edit';
 import type { displayMap } from '@nao/shared/tools';
-import { useEditOutsideConversation } from '@/lib/mcp-app-session';
+import { HOST_EDIT_DESCRIPTION } from '@/lib/mcp-app-host';
+import { useMcpAppHost } from '@/lib/mcp-app-session';
 
 export interface StoryMapEditHandlers {
 	/**
@@ -17,12 +18,13 @@ export interface StoryMapEditHandlers {
 }
 
 const VERSION_SAVE_DESCRIPTION = 'Tweak the map parameters. Changes are saved to the story as a new version.';
+const CONVERSATION_SAVE_DESCRIPTION = `Tweak the map parameters. ${HOST_EDIT_DESCRIPTION}`;
 const EDITOR_SAVE_DESCRIPTION =
 	'Tweak the map parameters. Changes apply to the story you are editing and are saved when you save the story.';
 
 const StoryMapEditContext = createContext<StoryMapEditHandlers | null>(null);
 
-export const useStoryMapEdit = () => useEditOutsideConversation(useContext(StoryMapEditContext));
+export const useStoryMapEdit = () => useContext(StoryMapEditContext);
 
 interface EditorStoryMapEditProviderProps {
 	/**
@@ -49,6 +51,7 @@ export function EditorStoryMapEditProvider({ onReplaceTag, children }: EditorSto
 }
 
 interface StoryMapEditProviderProps {
+	storyId?: string;
 	chatId: string;
 	storySlug: string;
 	storyTitle: string;
@@ -59,6 +62,7 @@ interface StoryMapEditProviderProps {
 }
 
 export function StoryMapEditProvider({
+	storyId,
 	chatId,
 	storySlug,
 	storyTitle,
@@ -68,12 +72,14 @@ export function StoryMapEditProvider({
 	children,
 }: StoryMapEditProviderProps) {
 	const { replaceBlock, isSaving } = useStoryBlockEdit({
+		storyId,
 		chatId,
 		storySlug,
 		storyTitle,
 		storyCode,
 		storyVersion,
 	});
+	const saveDescription = useMcpAppHost()?.canAsk ? CONVERSATION_SAVE_DESCRIPTION : VERSION_SAVE_DESCRIPTION;
 
 	const saveMap = useCallback(
 		(rawTag: string, config: displayMap.Input) => replaceBlock(rawTag, buildStoryMapBlock(config)),
@@ -81,8 +87,8 @@ export function StoryMapEditProvider({
 	);
 
 	const value = useMemo<StoryMapEditHandlers | null>(
-		() => (enabled ? { saveMap, isSaving, saveDescription: VERSION_SAVE_DESCRIPTION } : null),
-		[enabled, saveMap, isSaving],
+		() => (enabled ? { saveMap, isSaving, saveDescription } : null),
+		[enabled, saveMap, isSaving, saveDescription],
 	);
 
 	return <StoryMapEditContext.Provider value={value}>{children}</StoryMapEditContext.Provider>;

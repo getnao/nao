@@ -6,6 +6,8 @@ import type {
 	StoryBlockChartConfig,
 	StoryBlockEditPayload,
 	StoryChartSettingsSave,
+	StoryKitBlockChange,
+	StoryKitBlockRef,
 	StoryTableFormatEditRequest,
 } from '@nao/shared/story-app';
 import type { StoryTheme } from '@nao/shared/story-theme';
@@ -18,10 +20,13 @@ import {
 	toDialogConfig,
 	toHexColors,
 } from '@/lib/story-kit-block-edit';
+import { askHostToEditStoryKitBlock, HOST_EDIT_DESCRIPTION } from '@/lib/mcp-app-host';
+import { getMcpAppHost, useMcpAppHost } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 const BLOCK_EDIT_DESCRIPTION = 'Changes are saved to the story as a new version.';
 const TABLE_FORMAT_EDIT_DESCRIPTION = `Apply conditional formatting to columns. ${BLOCK_EDIT_DESCRIPTION}`;
+const TABLE_FORMAT_HOST_EDIT_DESCRIPTION = `Apply conditional formatting to columns. ${HOST_EDIT_DESCRIPTION}`;
 
 export interface StoryEditTargetBase {
 	chatId: string;
@@ -29,11 +34,15 @@ export interface StoryEditTargetBase {
 	versionNumber: number;
 }
 
-export interface StoryBlockEditTarget extends StoryEditTargetBase {
+interface StoryEditDialogTarget extends StoryEditTargetBase {
+	storyId: string | null;
+}
+
+export interface StoryBlockEditTarget extends StoryEditDialogTarget {
 	payload: StoryBlockEditPayload;
 }
 
-export interface StoryTableFormatEditTarget extends StoryEditTargetBase {
+export interface StoryTableFormatEditTarget extends StoryEditDialogTarget {
 	request: StoryTableFormatEditRequest;
 }
 
@@ -45,6 +54,7 @@ interface CustomStoryBlockEditDialogProps {
 
 export function CustomStoryBlockEditDialog({ target, theme, onClose }: CustomStoryBlockEditDialogProps) {
 	const edit = useChartConfigEdit(target);
+	const isInConversation = useMcpAppHost()?.canAsk === true;
 	if (!edit) {
 		return null;
 	}
@@ -53,7 +63,7 @@ export function CustomStoryBlockEditDialog({ target, theme, onClose }: CustomSto
 			{...edit}
 			open
 			onOpenChange={closeOnDismiss(onClose)}
-			description={BLOCK_EDIT_DESCRIPTION}
+			description={isInConversation ? HOST_EDIT_DESCRIPTION : BLOCK_EDIT_DESCRIPTION}
 			previewTheme={theme}
 		/>
 	);
@@ -66,6 +76,7 @@ interface CustomStoryTableFormatDialogProps {
 
 export function CustomStoryTableFormatDialog({ target, onClose }: CustomStoryTableFormatDialogProps) {
 	const edit = useTableFormatEdit(target);
+	const isInConversation = useMcpAppHost()?.canAsk === true;
 	if (!edit) {
 		return null;
 	}
@@ -74,7 +85,7 @@ export function CustomStoryTableFormatDialog({ target, onClose }: CustomStoryTab
 			{...edit}
 			open
 			onOpenChange={closeOnDismiss(onClose)}
-			description={TABLE_FORMAT_EDIT_DESCRIPTION}
+			description={isInConversation ? TABLE_FORMAT_HOST_EDIT_DESCRIPTION : TABLE_FORMAT_EDIT_DESCRIPTION}
 		/>
 	);
 }
@@ -88,7 +99,7 @@ function closeOnDismiss(onClose: () => void) {
 }
 
 function useChartConfigEdit(target: StoryBlockEditTarget | null) {
-	const saveMutation = useSaveBlockEditMutation();
+	const saveMutation = useSaveBlockEdit();
 	const colors = useMemo(() => target && toHexColors(target.payload.colors), [target]);
 	const config = useMemo(() => target && colors && toDialogConfig(target.payload.config, colors), [target, colors]);
 
@@ -96,11 +107,11 @@ function useChartConfigEdit(target: StoryBlockEditTarget | null) {
 		return null;
 	}
 
-	const { chatId, storySlug, versionNumber, payload } = target;
+	const { payload } = target;
 	const save = async (next: StoryBlockChartConfig) => {
 		const change = diffKitBlock(payload.block, payload.config, fromDialogConfig(payload.config, colors, next));
 		if (change) {
-			await saveMutation.mutateAsync({ chatId, storySlug, versionNumber, block: payload.block, change });
+			await saveMutation.save(target, payload.block, change);
 		}
 	};
 
@@ -116,15 +127,15 @@ function useChartConfigEdit(target: StoryBlockEditTarget | null) {
 }
 
 function useTableFormatEdit(target: StoryTableFormatEditTarget | null) {
-	const saveMutation = useSaveBlockEditMutation();
+	const saveMutation = useSaveBlockEdit();
 	if (!target) {
 		return null;
 	}
-	const { chatId, storySlug, versionNumber, request } = target;
+	const { request } = target;
 	const save = async (next: ColumnConditionalFormats) => {
 		const change = tableFormatChange(request.formats, next);
 		if (change) {
-			await saveMutation.mutateAsync({ chatId, storySlug, versionNumber, block: request.block, change });
+			await saveMutation.save(target, request.block, change);
 		}
 	};
 	return {
@@ -198,6 +209,20 @@ function withSettings(block: ChartBlock, settings: unknown): ChartBlock {
 
 function isCleared(settings: unknown): boolean {
 	return settings === null || settings === undefined;
+}
+
+/** Saves a block edit as a new version, or in a conversation asks it to, since the view there cannot save. */
+function useSaveBlockEdit() {
+	const mutation = useSaveBlockEditMutation();
+	const save = async (target: StoryEditDialogTarget, block: StoryKitBlockRef, change: StoryKitBlockChange) => {
+		if (target.storyId && getMcpAppHost()?.canAsk) {
+			askHostToEditStoryKitBlock(target.storyId, block, change);
+			return;
+		}
+		const { chatId, storySlug, versionNumber } = target;
+		await mutation.mutateAsync({ chatId, storySlug, versionNumber, block, change });
+	};
+	return { save, isPending: mutation.isPending };
 }
 
 /**

@@ -116,18 +116,18 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 	const handleEditBlock = useCallback(
 		(payload: StoryBlockEditPayload) => {
 			if (content) {
-				setEditTarget({ chatId, storySlug, versionNumber: content.version.number, payload });
+				setEditTarget({ storyId, chatId, storySlug, versionNumber: content.version.number, payload });
 			}
 		},
-		[chatId, content, storySlug],
+		[chatId, content, storyId, storySlug],
 	);
 	const handleEditTableFormat = useCallback(
 		(request: StoryTableFormatEditRequest) => {
 			if (content) {
-				setTableFormatTarget({ chatId, storySlug, versionNumber: content.version.number, request });
+				setTableFormatTarget({ storyId, chatId, storySlug, versionNumber: content.version.number, request });
 			}
 		},
-		[chatId, content, storySlug],
+		[chatId, content, storyId, storySlug],
 	);
 	const versionNumber = content?.version.number;
 	const chartSettingsTarget = useMemo(
