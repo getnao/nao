@@ -28,16 +28,17 @@ export function automationUrl(automationId: string): string {
 	return appUrl(`/automations/${automationId}`);
 }
 
-export function storyEmbedUrl(storyId: string, projectId: string): string {
-	const token = generateEmbedToken('story', storyId, projectId);
+export function storyEmbedUrl(storyId: string, projectId: string, viewerId: string): string {
+	const token = generateEmbedToken('story', storyId, projectId, viewerId);
 	return storyEmbedUrlWithToken(storyId, token);
 }
 
 export function storyEmbedUrls(
 	storyId: string,
 	projectId: string,
+	viewerId: string,
 ): { embedUrl: string; pdfUrl: string; htmlUrl: string } {
-	const token = generateEmbedToken('story', storyId, projectId);
+	const token = generateEmbedToken('story', storyId, projectId, viewerId);
 	return {
 		embedUrl: storyEmbedUrlWithToken(storyId, token),
 		pdfUrl: storyEmbedDownloadUrlWithToken(storyId, token, 'pdf'),
@@ -45,8 +46,13 @@ export function storyEmbedUrls(
 	};
 }
 
-export function storyEmbedDownloadUrl(storyId: string, projectId: string, format: DownloadFormat): string {
-	const token = generateEmbedToken('story', storyId, projectId);
+export function storyEmbedDownloadUrl(
+	storyId: string,
+	projectId: string,
+	viewerId: string,
+	format: DownloadFormat,
+): string {
+	const token = generateEmbedToken('story', storyId, projectId, viewerId);
 	return storyEmbedDownloadUrlWithToken(storyId, token, format);
 }
 
