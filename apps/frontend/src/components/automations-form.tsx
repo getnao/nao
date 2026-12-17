@@ -3,7 +3,7 @@ import { formatSlackChannels, getSlackChannelsSaveError, parseSlackChannels } fr
 import { isSameModel } from '@nao/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { Calendar, Check, Copy, Mail, Plus, Trash2, Webhook, X } from 'lucide-react';
+import { Calendar, Check, ChevronDown, Copy, Mail, Plus, Trash2, Webhook, X } from 'lucide-react';
 import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { AutomationDraft, AutomationDraftUpdate } from '@nao/shared/automation-draft';
 import type { McpServerStatus } from '@nao/shared';
@@ -1059,18 +1059,16 @@ function AutomationDataSourceSection({
 	return (
 		<section className='grid gap-1.5'>
 			<label className='text-sm font-medium'>Data source</label>
-			<div className='grid gap-1 rounded-xl border bg-background/60 p-1'>
-				<div className='flex items-center gap-2 rounded-lg px-2 py-1.5'>
-					<span className='text-sm font-medium'>{selectedSource.label}</span>
-				</div>
+			<div className='rounded-xl border bg-background/60 p-1'>
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
 						<button
 							type='button'
 							disabled={disabled}
-							className='inline-flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground disabled:opacity-50'
+							className='inline-flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm font-medium transition-colors hover:bg-muted/40 disabled:opacity-50'
 						>
-							<span>Change Data Source</span>
+							<span>{selectedSource.label}</span>
+							<ChevronDown className='size-4 text-muted-foreground' />
 						</button>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align='start' className='w-auto min-w-44'>
