@@ -99,7 +99,10 @@ export function LiveStorySettingsDialog({
 	const [isSaving, setIsSaving] = useState(false);
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const handleDeliveryStatusChange = useCallback((status: StoryDeliveryStatus) => setDeliveryStatus(status), []);
-	const { enabled: savedAutoFix, save: saveAutoFix } = useStoryAutoFix(story, open && withDelivery);
+	const { enabled: savedAutoFix, save: saveAutoFix } = useStoryAutoFix(
+		story,
+		open && withDelivery && !isInConversation,
+	);
 	const [localAutoFix, setLocalAutoFix] = useState(false);
 	const isBusy = isUpdating || isSaving;
 
@@ -268,58 +271,60 @@ export function LiveStorySettingsDialog({
 
 									{localPreset === 'custom' && (
 										<div className='flex flex-col gap-3'>
-											<div className='flex flex-col gap-1.5'>
-												<label className='text-sm font-medium text-muted-foreground'>
-													Describe in plain English
-												</label>
-												<div className='flex gap-2'>
-													<Input
-														value={nlInput}
-														onChange={(e) => {
-															const value = e.target.value;
-															setNlInput(value);
-															setNlConvertFailed(false);
-															if (!value.trim()) {
-																setSavedNlInput('');
-															}
-														}}
-														placeholder='e.g. every weekday at 9am'
-														className='h-8 text-sm flex-1 bg-panel'
-														onKeyDown={(e) => {
-															if (e.key === 'Enter') {
-																handleNlConvert();
-															}
-														}}
-													/>
-													<Button
-														variant='outline'
-														size='sm'
-														className='gap-1 shrink-0 h-8 rounded-full'
-														onClick={handleNlConvert}
-														disabled={!nlInput.trim() || cronNlpMutation.isPending}
-													>
-														{cronNlpMutation.isPending ? (
-															<Loader2 className='size-3 animate-spin' />
-														) : (
-															<Wand2 className='size-3' />
-														)}
-														<span>Convert</span>
-													</Button>
+											{!isInConversation && (
+												<div className='flex flex-col gap-1.5'>
+													<label className='text-sm font-medium text-muted-foreground'>
+														Describe in plain English
+													</label>
+													<div className='flex gap-2'>
+														<Input
+															value={nlInput}
+															onChange={(e) => {
+																const value = e.target.value;
+																setNlInput(value);
+																setNlConvertFailed(false);
+																if (!value.trim()) {
+																	setSavedNlInput('');
+																}
+															}}
+															placeholder='e.g. every weekday at 9am'
+															className='h-8 text-sm flex-1 bg-panel'
+															onKeyDown={(e) => {
+																if (e.key === 'Enter') {
+																	handleNlConvert();
+																}
+															}}
+														/>
+														<Button
+															variant='outline'
+															size='sm'
+															className='gap-1 shrink-0 h-8 rounded-full'
+															onClick={handleNlConvert}
+															disabled={!nlInput.trim() || cronNlpMutation.isPending}
+														>
+															{cronNlpMutation.isPending ? (
+																<Loader2 className='size-3 animate-spin' />
+															) : (
+																<Wand2 className='size-3' />
+															)}
+															<span>Convert</span>
+														</Button>
+													</div>
+													{(cronNlpMutation.isError || nlConvertFailed) && (
+														<p className='text-[11px] text-destructive'>
+															Could not convert to cron expression. Try a different
+															description.
+														</p>
+													)}
+													{!(cronNlpMutation.isError || nlConvertFailed) && (
+														<p className='text-[11px] text-muted-foreground'>
+															{hasUnsavedDescriptionChanges
+																? 'Click Convert to update the cron expression and saved description.'
+																: 'This description is saved with the cron expression.'}
+														</p>
+													)}
 												</div>
-												{(cronNlpMutation.isError || nlConvertFailed) && (
-													<p className='text-[11px] text-destructive'>
-														Could not convert to cron expression. Try a different
-														description.
-													</p>
-												)}
-												{!(cronNlpMutation.isError || nlConvertFailed) && (
-													<p className='text-[11px] text-muted-foreground'>
-														{hasUnsavedDescriptionChanges
-															? 'Click Convert to update the cron expression and saved description.'
-															: 'This description is saved with the cron expression.'}
-													</p>
-												)}
-											</div>
+											)}
 
 											<div className='flex flex-col gap-1.5'>
 												<label className='text-sm font-medium text-muted-foreground'>
