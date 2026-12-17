@@ -13,6 +13,7 @@ vi.mock('../../src/queries/project.queries', () => ({
 
 import {
 	assertInMcpAppProject,
+	memberOwnedResourceProcedure,
 	projectMemberProcedure,
 	projectProtectedProcedure,
 	protectedProcedure,
@@ -96,6 +97,9 @@ describe('procedures reached with an MCP app session', () => {
 		}),
 		renameStory: projectMemberProcedure.mutation(() => 'renamed'),
 		runStoryQuery: projectMemberProcedure.meta({ viewsInMcpApp: true }).mutation(() => 'rows'),
+		ownStory: memberOwnedResourceProcedure(async (storyId) => (storyId === 'mine' ? 'user-1' : 'user-2'), 'story')
+			.input(z.object({ storyId: z.string() }))
+			.query(() => 'story'),
 	});
 	const caller = appRouter.createCaller({
 		session: null,
@@ -129,6 +133,14 @@ describe('procedures reached with an MCP app session', () => {
 
 	it('runs a mutation that displaying a story needs', async () => {
 		expect(await caller.runStoryQuery()).toBe('rows');
+	});
+
+	it.each([
+		['serves', 'mine', undefined],
+		['refuses', 'theirs', 'FORBIDDEN'],
+	])('%s a resource by its owner', async (_label, storyId, code) => {
+		const read = caller.ownStory({ storyId });
+		await (code ? expect(read).rejects.toMatchObject({ code }) : expect(read).resolves.toBe('story'));
 	});
 
 	it.each(['protected', 'session'] as const)(

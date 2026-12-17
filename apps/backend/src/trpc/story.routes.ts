@@ -126,6 +126,7 @@ import {
 	canSendProcedure,
 	cloudBillingMiddleware,
 	cloudBillingProjectProcedure,
+	memberOwnedResourceProcedure,
 	ownedResourceProcedure,
 	projectMemberProcedure,
 	projectProtectedProcedure,
@@ -134,7 +135,7 @@ import {
 import { assertUserGroupFeatureForTrpc } from './user-group-feature-access';
 
 const chatOwnerProcedure = ownedResourceProcedure(chatQueries.getChatOwnerId, 'chat');
-const storyOwnerProcedure = ownedResourceProcedure(storyQueries.getStoryOwnerId, 'story');
+const storyOwnerProcedure = memberOwnedResourceProcedure(storyQueries.getStoryOwnerId, 'story');
 const chatStoryProcedure = chatOwnerProcedure.use(async ({ ctx, getRawInput, next }) => {
 	const input = (await getRawInput()) as { chatId: string };
 	const projectId = await chatQueries.getChatProjectId(input.chatId);
@@ -177,6 +178,7 @@ const storyOwnerProjectProcedure = storyOwnerProcedure.use(async ({ ctx, getRawI
 	if (!projectId) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 	}
+	assertInMcpAppProject(ctx, projectId, 'Story');
 	if (!(await canAccessStoryProject(projectId, ctx.user.id))) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'You do not have access to this project.' });
 	}

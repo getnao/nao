@@ -399,23 +399,37 @@ export function ownedResourceProcedure(
 	resourceName: string,
 ) {
 	return protectedProcedure.use(async ({ ctx, getRawInput, next }) => {
-		const rawInput = (await getRawInput()) as Record<string, unknown>;
-		const resourceId = rawInput[`${resourceName}Id`];
-		if (typeof resourceId !== 'string') {
-			throw new TRPCError({ code: 'BAD_REQUEST', message: `${resourceName}Id is required.` });
-		}
-
-		const ownerId = await getOwnerId(resourceId);
-		if (!ownerId) {
-			throw new TRPCError({ code: 'NOT_FOUND', message: `${resourceName} not found.` });
-		}
-		if (ownerId !== ctx.user.id) {
-			throw new TRPCError({
-				code: 'FORBIDDEN',
-				message: `You are not authorized to modify this ${resourceName}.`,
-			});
-		}
-
+		await assertOwnsResource(getOwnerId, resourceName, await getRawInput(), ctx.user.id);
 		return next({ ctx });
 	});
+}
+
+/** Like `ownedResourceProcedure`, and open to the MCP app session, so it must check the resource's project too. */
+export function memberOwnedResourceProcedure(
+	getOwnerId: (resourceId: string) => Promise<string | undefined>,
+	resourceName: string,
+) {
+	return projectMemberProcedure.use(async ({ ctx, getRawInput, next }) => {
+		await assertOwnsResource(getOwnerId, resourceName, await getRawInput(), ctx.user.id);
+		return next({ ctx });
+	});
+}
+
+async function assertOwnsResource(
+	getOwnerId: (resourceId: string) => Promise<string | undefined>,
+	resourceName: string,
+	rawInput: unknown,
+	userId: string,
+) {
+	const resourceId = (rawInput as Record<string, unknown>)[`${resourceName}Id`];
+	if (typeof resourceId !== 'string') {
+		throw new TRPCError({ code: 'BAD_REQUEST', message: `${resourceName}Id is required.` });
+	}
+	const ownerId = await getOwnerId(resourceId);
+	if (!ownerId) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: `${resourceName} not found.` });
+	}
+	if (ownerId !== userId) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: `You are not authorized to modify this ${resourceName}.` });
+	}
 }
