@@ -1,5 +1,4 @@
-import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
-import { ArchiveRestoreIcon } from 'lucide-react';
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
 
 import type { StoryElementAsk } from '@nao/shared/story-app';
@@ -13,7 +12,6 @@ import { StoryElementPicker } from '@/components/story-element-picker';
 import { StoryTabbedContent } from '@/components/story-tabbed-content';
 import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
-import { Button } from '@/components/ui/button';
 import { trpc } from '@/main';
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
@@ -21,6 +19,7 @@ import { ShareDialog } from '@/components/share-dialog';
 import { StoryPageBody } from '@/components/story-page-body';
 import { StoryAskBar } from '@/components/story-ask-bar';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
+import { ArchivedBanner } from '@/components/side-panel/story-archived-banner';
 import { StoryPageHeader } from '@/components/story-page-header';
 import { useCloseViewsWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { SelectionProvider } from '@/contexts/text-selection';
@@ -35,7 +34,6 @@ import { useStoryPageEditor } from '@/hooks/use-story-page-editor';
 import { useStoryVersionQueryData } from '@/hooks/use-story-version-query-data';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
-import { invalidateStoryArchiveCaches } from '@/lib/stories-cache';
 
 export function OwnedStoryPage({
 	chatId,
@@ -47,7 +45,6 @@ export function OwnedStoryPage({
 	isOwner: boolean;
 }) {
 	const { data: story } = useSuspenseQuery(trpc.story.getLatest.queryOptions({ chatId, storySlug }));
-	const queryClient = useQueryClient();
 	const { running: isChatRunning } = useChatActivity(chatId);
 	const [isLiveSettingsOpen, setIsLiveSettingsOpen] = useState(false);
 	const [isShareDialogOpen, setIsShareDialogOpen] = useState(false);
@@ -97,10 +94,6 @@ export function OwnedStoryPage({
 		isViewingLatest: editor.versionNav.isViewingLatest,
 		latestQueryData: story.queryData as QueryDataMap | null,
 	});
-	const unarchiveMutation = useMutation(
-		trpc.story.unarchive.mutationOptions({ onSuccess: () => invalidateStoryArchiveCaches(queryClient) }),
-	);
-
 	const isArchived = Boolean(story.archivedAt);
 	const canEditCharts = !isArchived;
 	const storyTheme = useStoryThemeForCurrentMode(story.theme);
@@ -192,19 +185,7 @@ export function OwnedStoryPage({
 			<StoryEditPresenceBanner presence={presence} />
 
 			{story.archivedAt && isOwner && (
-				<div className='flex items-center justify-between gap-3 border-b bg-muted/50 px-4 py-2 md:px-6'>
-					<span className='text-xs text-muted-foreground'>This story has been archived.</span>
-					<Button
-						variant='outline'
-						size='sm'
-						className='gap-1.5 shrink-0 rounded-full'
-						onClick={() => unarchiveMutation.mutate({ chatId, storySlug })}
-						disabled={unarchiveMutation.isPending}
-					>
-						<ArchiveRestoreIcon className='size-3' />
-						<span>Unarchive</span>
-					</Button>
-				</div>
+				<ArchivedBanner chatId={chatId} storySlug={storySlug} className='md:px-6' />
 			)}
 
 			<div className='relative flex min-h-0 flex-1 flex-col'>
