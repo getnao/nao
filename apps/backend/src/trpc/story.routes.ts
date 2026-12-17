@@ -130,11 +130,14 @@ import {
 	projectMemberProcedure,
 	projectProtectedProcedure,
 	protectedProcedure,
+	storyViewMemberProcedure,
 } from './trpc';
 import { assertUserGroupFeatureForTrpc } from './user-group-feature-access';
 
 const chatOwnerProcedure = ownedResourceProcedure(chatQueries.getChatOwnerId, 'chat');
-const storyOwnerProcedure = memberOwnedResourceProcedure(storyQueries.getStoryOwnerId, 'story');
+const storyOwnerProcedure = memberOwnedResourceProcedure(storyQueries.getStoryOwnerId, 'story').meta({
+	readsInMcpApp: true,
+});
 const chatStoryProcedure = chatOwnerProcedure.use(async ({ ctx, getRawInput, next }) => {
 	const input = (await getRawInput()) as { chatId: string };
 	const projectId = await chatQueries.getChatProjectId(input.chatId);
@@ -149,7 +152,7 @@ const chatStoryProcedure = chatOwnerProcedure.use(async ({ ctx, getRawInput, nex
 const cloudBillingChatStoryProcedure = chatStoryProcedure.use(
 	cloudBillingMiddleware<{ projectId: string }>(({ projectId }) => ({ projectId })),
 );
-const storyEditorProcedure = projectMemberProcedure.use(async ({ ctx, getRawInput, next }) => {
+const storyEditorProcedure = storyViewMemberProcedure.use(async ({ ctx, getRawInput, next }) => {
 	const input = (await getRawInput()) as { chatId?: unknown; storySlug?: unknown };
 	if (typeof input.chatId !== 'string' || typeof input.storySlug !== 'string') {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: 'chatId and storySlug are required.' });
@@ -316,7 +319,7 @@ export const storyRoutes = {
 			return stories.map(toReferenceableStoryItem);
 		}),
 
-	resolve: projectMemberProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
+	resolve: storyViewMemberProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
 		const story = await storyQueries.getStoryById(input.storyId);
 		if (!story) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
@@ -344,7 +347,7 @@ export const storyRoutes = {
 		};
 	}),
 
-	getEditState: projectMemberProcedure.input(editSessionInput).query(async ({ input, ctx }) => {
+	getEditState: storyViewMemberProcedure.input(editSessionInput).query(async ({ input, ctx }) => {
 		await assertCanOpenStoryInContext(ctx, input.storyId);
 		const [latest, lock] = await Promise.all([
 			storyQueries.getLatestVersionStamp(input.storyId),
@@ -366,10 +369,12 @@ export const storyRoutes = {
 		await releaseStoryEditLock(input.storyId, manualHolder(ctx.user.id, input.sessionId));
 	}),
 
-	getAutoFixStatus: projectMemberProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
-		await assertCanOpenStoryInContext(ctx, input.storyId);
-		return getStoryAutoFixStatus(input.storyId);
-	}),
+	getAutoFixStatus: storyViewMemberProcedure
+		.input(z.object({ storyId: z.string() }))
+		.query(async ({ input, ctx }) => {
+			await assertCanOpenStoryInContext(ctx, input.storyId);
+			return getStoryAutoFixStatus(input.storyId);
+		}),
 
 	listQuickQuestions: projectMemberProcedure
 		.input(z.object({ storyId: z.string() }))
@@ -397,7 +402,7 @@ export const storyRoutes = {
 			return { storySlug: story.slug, chats };
 		}),
 
-	getOrigin: projectMemberProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
+	getOrigin: storyViewMemberProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
 		const story = await storyQueries.getStoryById(input.storyId);
 		if (!story) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });

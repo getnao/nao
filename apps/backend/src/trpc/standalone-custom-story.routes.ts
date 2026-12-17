@@ -36,12 +36,12 @@ import {
 } from '../utils/custom-story-trpc';
 import { themeFontStylesheets } from '../utils/story-headless-page';
 import { buildStorySnapshotDownload } from '../utils/story-snapshot';
-import { assertInMcpAppProject, projectMemberProcedure } from './trpc';
+import { assertInMcpAppProject, storyViewMemberProcedure } from './trpc';
 
 const versionNumber = z.number().int().positive().optional();
 
 /** A custom story outside any chat, opened by its owner. */
-const standaloneOwnerProcedure = projectMemberProcedure
+const standaloneOwnerProcedure = storyViewMemberProcedure
 	.input(z.object({ storyId: z.string() }))
 	.use(async ({ ctx, input, next }) => {
 		const story = await storyQueries.getStoryById(input.storyId);

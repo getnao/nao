@@ -142,11 +142,11 @@ import {
 	assertInMcpAppProject,
 	cloudBillingAdminProcedure,
 	contextAdminProtectedProcedure,
-	projectMemberProcedure,
 	projectProtectedProcedure,
 	protectedProcedure,
 	publicProcedure,
 	rateLimitedBy,
+	storyViewMemberProcedure,
 } from './trpc';
 
 const isoDateString = z.string().refine(isValidIsoDateString, {
@@ -406,7 +406,7 @@ export const projectRoutes = {
 		}));
 	}),
 
-	getCurrent: projectMemberProcedure.query(async ({ ctx }) => {
+	getCurrent: storyViewMemberProcedure.query(async ({ ctx }) => {
 		const project = await projectQueries.getProjectByUserId(ctx.user.id, ctx.selectedProjectId);
 		if (!project) {
 			return null;
