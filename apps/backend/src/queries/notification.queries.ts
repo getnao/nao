@@ -1,5 +1,5 @@
 import type { StoryHealthNotificationPayload } from '@nao/shared/types';
-import { and, count, desc, eq, gte, isNull } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, isNull } from 'drizzle-orm';
 
 import s, { DBNotification, NewNotification } from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -58,6 +58,31 @@ export const markAllRead = async (userId: string, projectId: string): Promise<vo
 			),
 		)
 		.execute();
+};
+
+export const listByProjectAndCategory = async (
+	projectId: string,
+	category: DBNotification['category'],
+): Promise<DBNotification[]> => {
+	return db
+		.select()
+		.from(s.notification)
+		.where(and(eq(s.notification.projectId, projectId), eq(s.notification.category, category)))
+		.execute();
+};
+
+export const updateNotification = async (
+	id: string,
+	change: Partial<Pick<DBNotification, 'title' | 'body' | 'payload'>>,
+): Promise<void> => {
+	await db.update(s.notification).set(change).where(eq(s.notification.id, id)).execute();
+};
+
+export const deleteNotifications = async (ids: string[]): Promise<void> => {
+	if (ids.length === 0) {
+		return;
+	}
+	await db.delete(s.notification).where(inArray(s.notification.id, ids)).execute();
 };
 
 /** Story health alerts go out once a day at most per story and reason. */

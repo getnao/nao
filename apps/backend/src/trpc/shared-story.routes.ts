@@ -626,10 +626,16 @@ export const sharedStoryRoutes = {
 		}),
 
 	reviewRowSecurityBypass: adminProtectedProcedure
-		.input(z.object({ storyId: z.string(), isApproved: z.boolean() }))
+		.input(
+			z.object({
+				storyId: z.string(),
+				isApproved: z.boolean(),
+				note: z.string().trim().max(2000).optional(),
+			}),
+		)
 		.mutation(async ({ input, ctx }) => {
 			const { story, actor } = await loadManagedStory(input.storyId, ctx);
-			await reviewRowSecurityBypass(story, actor, input.isApproved);
+			await reviewRowSecurityBypass(story, actor, input.isApproved, input.note);
 		}),
 
 	togglePin: adminProtectedProcedure.input(z.object({ storyId: z.string() })).mutation(async ({ input, ctx }) => {

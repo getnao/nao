@@ -183,7 +183,12 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 	}
 }
 
-export async function reviewRowSecurityBypass(story: DBStory, actor: ShareActor, isApproved: boolean): Promise<void> {
+export async function reviewRowSecurityBypass(
+	story: DBStory,
+	actor: ShareActor,
+	isApproved: boolean,
+	note?: string | null,
+): Promise<void> {
 	if (actor.role !== 'admin') {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'Only an admin can review this request.' });
 	}
@@ -194,26 +199,29 @@ export async function reviewRowSecurityBypass(story: DBStory, actor: ShareActor,
 	if (!share || !(await sharedStoryQueries.decidePendingRowSecurityBypass(share.id, isApproved))) {
 		throw new TRPCError({ code: 'CONFLICT', message: 'This request was already reviewed or withdrawn.' });
 	}
-	tellOwnerOfRowSecurityDecision(story, actor, await storyQueries.getStoryOwnerId(story.id), isApproved);
+	await tellOwnerOfRowSecurityDecision(story, actor, await storyQueries.getStoryOwnerId(story.id), isApproved, note);
 }
 
-/** Whether an admin approves from the banner or by ticking or clearing the option in the share dialog, the owner hears it. */
-function tellOwnerOfRowSecurityDecision(
+/**
+ * Whether an admin approves from the banner or by ticking or clearing the option in the share dialog, the owner hears it.
+ * A failed notification never undoes the decision.
+ */
+async function tellOwnerOfRowSecurityDecision(
 	story: DBStory,
 	actor: ShareActor,
 	ownerId: string | undefined,
 	isApproved: boolean,
-): void {
-	if (!ownerId || ownerId === actor.id) {
-		return;
-	}
-	notifyRowSecurityBypassDecided({
+	note?: string | null,
+): Promise<void> {
+	await notifyRowSecurityBypassDecided({
 		projectId: actor.projectId,
-		ownerId,
+		reviewerId: actor.id,
 		reviewerName: actor.name,
 		storyId: story.id,
 		storyTitle: story.title,
 		isApproved,
+		ownerId,
+		note,
 	}).catch((error) => {
 		console.error('Failed to notify the owner of a row-level data rights review', error);
 	});

@@ -14,6 +14,7 @@ import {
 	ChevronRight,
 	EyeOff,
 	FlaskConical,
+	Hand,
 	InboxIcon,
 	Loader2,
 	Mail,
@@ -932,6 +933,7 @@ const NOTIFICATION_CATEGORY_ICONS: Record<NotificationCategory, ComponentType<{ 
 	subscription: BellPlus,
 	test_run: FlaskConical,
 	story_health: CircleDollarSign,
+	request: Hand,
 };
 
 function getNotificationPresentation(

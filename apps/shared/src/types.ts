@@ -45,6 +45,7 @@ export const NOTIFICATION_CATEGORIES = [
 	'subscription',
 	'test_run',
 	'story_health',
+	'request',
 ] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
@@ -57,6 +58,7 @@ export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> 
 	subscription: 'Subscriptions',
 	test_run: 'Scheduled tests',
 	story_health: 'Story monitoring',
+	request: 'Requests',
 };
 
 export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<NotificationCategory, string> = {
@@ -68,6 +70,7 @@ export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<NotificationCategory, st
 	subscription: "When you're added to a story's scheduled delivery.",
 	test_run: 'When a scheduled run of the tests you scheduled fails.',
 	story_health: 'When a story you edit goes over its daily cost limit or fails to deliver.',
+	request: 'When someone asks you to approve sharing, or the decision on a request you sent.',
 };
 
 export const FEEDBACK_VOTES = ['up', 'down'] as const;
@@ -179,6 +182,32 @@ export type StoryTransferNotificationPayload = {
 	storyTitle: string | null;
 	previousOwnerName: string | null;
 };
+
+export const ROW_SECURITY_REVIEW_ROLES = ['approver', 'requester'] as const;
+export type RowSecurityReviewRole = (typeof ROW_SECURITY_REVIEW_ROLES)[number];
+
+export type RowSecurityReviewNotificationPayload = {
+	kind: 'row_security_review';
+	storyId: string;
+	storyTitle: string;
+	requesterId: string;
+	requesterName: string;
+	ownerName: string;
+	audienceLabel: string | null;
+	status: 'pending' | 'approved' | 'declined';
+	role: RowSecurityReviewRole;
+	decidedByName?: string;
+	decidedById?: string;
+	note?: string | null;
+};
+
+export function isRowSecurityReviewPayload(payload: unknown): payload is RowSecurityReviewNotificationPayload {
+	return (
+		typeof payload === 'object' &&
+		payload !== null &&
+		(payload as { kind?: unknown }).kind === 'row_security_review'
+	);
+}
 
 export const MAX_PRELOADED_SKILLS = 50;
 
