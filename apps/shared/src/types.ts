@@ -264,6 +264,21 @@ export function isProblemNotification(notification: { category: NotificationCate
 	);
 }
 
+/** Waits for the user until handled: a request they must review, or a problem they haven't read. */
+export function isWaitingNotification(notification: {
+	category: NotificationCategory;
+	payload?: unknown;
+	readAt: Date | string | null;
+}): boolean {
+	return (
+		isPendingApproverReview(notification.payload) || (isProblemNotification(notification) && !notification.readAt)
+	);
+}
+
+export function isPendingApproverReview(payload: unknown): payload is RowSecurityReviewNotificationPayload {
+	return isRowSecurityReviewPayload(payload) && payload.role === 'approver' && payload.status === 'pending';
+}
+
 export function isRowSecurityReviewPayload(payload: unknown): payload is RowSecurityReviewNotificationPayload {
 	return (
 		typeof payload === 'object' && payload !== null && 'kind' in payload && payload.kind === 'row_security_review'

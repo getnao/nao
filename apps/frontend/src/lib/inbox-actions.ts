@@ -1,4 +1,9 @@
-import { isProblemNotification, isRowSecurityReviewPayload } from '@nao/shared/types';
+import {
+	isPendingApproverReview,
+	isProblemNotification,
+	isRowSecurityReviewPayload,
+	isWaitingNotification,
+} from '@nao/shared/types';
 import type { RowSecurityReviewNotificationPayload } from '@nao/shared/types';
 
 import type { AutomationFeedItem, NotificationFeedItem } from '@/components/automations-feed';
@@ -17,8 +22,7 @@ export function getRowSecurityReviewFromNotification(
 }
 
 export function isPendingApproverRequest(item: AutomationFeedItem): item is NotificationFeedItem {
-	const review = getRowSecurityReview(item);
-	return Boolean(review && review.role === 'approver' && review.status === 'pending');
+	return item.kind === 'notification' && isPendingApproverReview(item.notification.payload);
 }
 
 export function isInboxProblem(item: AutomationFeedItem): item is NotificationFeedItem {
@@ -26,7 +30,7 @@ export function isInboxProblem(item: AutomationFeedItem): item is NotificationFe
 }
 
 export function isWaitingAction(item: AutomationFeedItem): item is NotificationFeedItem {
-	return (isInboxProblem(item) && !item.notification.readAt) || isPendingApproverRequest(item);
+	return item.kind === 'notification' && isWaitingNotification(item.notification);
 }
 
 export function waitingActionItems(items: AutomationFeedItem[]): NotificationFeedItem[] {
