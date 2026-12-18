@@ -228,7 +228,7 @@ export const DisplayMapToolCall = ({
 	}
 
 	if (isLoadingRows) {
-		return <VisualizationSkeleton label='Loading map data' />;
+		return <VisualizationSkeleton label='Loading map data' revealTargetId={toolCallId} />;
 	}
 
 	if (!sourceData) {
