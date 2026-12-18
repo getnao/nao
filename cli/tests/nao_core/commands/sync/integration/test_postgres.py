@@ -16,7 +16,6 @@ import pytest
 from rich.progress import Progress
 
 from nao_core.commands.sync.providers.databases.provider import sync_database
-
 from nao_core.config.databases.postgres import PostgresConfig
 
 from .base import BaseSyncIntegrationTests, SyncTestSpec, dml_statements
