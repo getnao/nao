@@ -209,10 +209,9 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		page: '/settings/notifications',
 		pageLabel: 'Notifications',
 		section: 'What you get',
-		title: 'Budgets and scheduled tests',
-		description: 'Budget alerts, seat warnings and failed scheduled tests.',
+		title: 'Budgets, seats and scheduled tests',
+		description: 'Budget limits, seat changes and failed scheduled tests.',
 		keywords: ['budget', 'seats', 'tests', 'inbox', 'email', 'slack'],
-		adminOnly: true,
 	},
 
 	// ── Organization ─────────────────────────────────────────
