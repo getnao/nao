@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDropdownMenu } from '../helpers/dropdown-menu';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -17,6 +17,7 @@ const {
 	submitStoryFeedback,
 	archiveStory,
 	queryClient,
+	historyState,
 } = vi.hoisted(() => ({
 	favoritesQuery: { data: undefined as { storyIds: string[] } | undefined },
 	resolvedStoryQuery: {
@@ -27,6 +28,17 @@ const {
 	submitStoryFeedback: vi.fn(),
 	archiveStory: vi.fn(),
 	queryClient: { invalidateQueries: vi.fn() },
+	historyState: { fromInbox: false },
+}));
+
+vi.mock('@tanstack/react-router', () => ({
+	Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) => (
+		<a href={to} className={className}>
+			{children}
+		</a>
+	),
+	useRouterState: ({ select }: { select: (state: { location: { state: typeof historyState } }) => unknown }) =>
+		select({ location: { state: historyState } }),
 }));
 
 vi.mock('@tanstack/react-query', () => ({
@@ -371,6 +383,16 @@ describe('StoryPageHeader story origin', () => {
 		});
 
 		expect(Boolean(screen.queryByText('origin of story-1'))).toBe(hasVersions);
+	});
+
+	it.each([true, false])('links back to the inbox only when opened from it (fromInbox: %s)', (fromInbox) => {
+		historyState.fromInbox = fromInbox;
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
+		historyState.fromInbox = false;
+
+		expect(screen.queryByRole('link', { name: 'Inbox' })?.getAttribute('href') ?? null).toBe(
+			fromInbox ? '/inbox' : null,
+		);
 	});
 });
 
