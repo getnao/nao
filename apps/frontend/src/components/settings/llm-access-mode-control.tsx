@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { Users } from 'lucide-react';
 import { useState } from 'react';
 
 import { UpgradeToEnterprise } from '@/components/settings/upgrade-to-enterprise';
@@ -97,14 +98,19 @@ export function LlmAccessModeSummary() {
 		return null;
 	}
 	return (
-		<section className='flex flex-col gap-1 rounded-lg border p-3 text-sm sm:flex-row sm:items-center sm:justify-between sm:p-4'>
-			<span>
-				<span className='font-medium'>Model access: </span>
-				<span className='text-muted-foreground'>
-					{readiness.data.mode === 'user_group' ? 'restricted by user group' : 'every member, every model'}
+		<section className='flex flex-col gap-2 bg-muted/30 px-4 py-2.5 text-sm sm:flex-row sm:items-center sm:justify-between'>
+			<span className='flex items-center gap-2'>
+				<Users className='size-4 shrink-0 text-muted-foreground' />
+				<span>
+					<span className='font-medium'>Model access: </span>
+					<span className='text-muted-foreground'>
+						{readiness.data.mode === 'user_group'
+							? 'restricted by user group'
+							: 'every member, every model'}
+					</span>
 				</span>
 			</span>
-			<Button variant='secondary' size='sm' className='w-fit' asChild>
+			<Button variant='outline' size='sm' className='w-fit' asChild>
 				<Link to='/settings/project/user-groups' search={{ tab: 'groups' }}>
 					Manage in Users & Groups
 				</Link>

@@ -5,6 +5,7 @@ import { Check, ChevronDown, MoreHorizontal, Plus, TriangleAlert, X } from 'luci
 import { useEffect, useRef, useState } from 'react';
 
 import { CustomModelDialog } from './custom-model-dialog';
+import { ProviderIconTile } from './llm-provider-card';
 import { DatabricksServingEndpoints } from './databricks-serving-endpoints';
 import { ModelParametersDialog } from './model-parameters-dialog';
 import { applySavedModelSettings } from './model-settings-overrides';
@@ -22,6 +23,12 @@ const INHERITED_KEY_LABELS: Record<InheritedKeySource, string> = {
 	config: 'nao_config.yaml',
 	decision: 'Decision models',
 };
+
+const MODEL_CHIP_CLASS = 'rounded-md border text-sm transition-colors cursor-pointer';
+const ENABLED_MODEL_CHIP_CLASS = 'border-primary/40 bg-primary/10 text-primary';
+const DISABLED_MODEL_CHIP_CLASS =
+	'border-border bg-background text-muted-foreground hover:border-foreground/20 hover:text-foreground';
+const MODEL_CHIP_ACTION_CLASS = 'ml-1 p-0.5 rounded hover:bg-primary/15 transition-colors cursor-pointer';
 
 export interface LlmProviderFormProps {
 	provider: LlmProvider;
@@ -53,7 +60,6 @@ export interface LlmProviderFormProps {
 	error: { message: string } | null;
 	title: string;
 	showPlusIcon?: boolean;
-	noWrapper?: boolean;
 }
 
 export function LlmProviderForm({
@@ -72,7 +78,6 @@ export function LlmProviderForm({
 	error,
 	title,
 	showPlusIcon = false,
-	noWrapper = false,
 }: LlmProviderFormProps) {
 	const [showAdvanced, setShowAdvanced] = useState(!!initialValues?.baseUrl);
 	const [customModelInput, setCustomModelInput] = useState('');
@@ -267,16 +272,17 @@ export function LlmProviderForm({
 			className='flex flex-col gap-3'
 		>
 			{/* Header */}
-			<div className='flex items-center justify-between'>
-				<span className='text-sm font-medium text-foreground'>
-					{title}
-					{inheritedKeyLabel && (
-						<span className='text-muted-foreground font-normal ml-1'>
-							(using {inheritedKeyLabel} API key)
-						</span>
-					)}
-				</span>
-				<Button variant='ghost' size='icon-sm' onClick={onCancel} type='button'>
+			<div className='flex items-center justify-between gap-4'>
+				<div className='flex min-w-0 items-center gap-3'>
+					<ProviderIconTile provider={provider} baseUrl={initialValues?.baseUrl} />
+					<div className='grid min-w-0 gap-0.5'>
+						<span className='text-sm font-medium text-foreground'>{title}</span>
+						{inheritedKeyLabel && (
+							<span className='text-xs text-muted-foreground'>Using {inheritedKeyLabel} API key</span>
+						)}
+					</div>
+				</div>
+				<Button variant='ghost-muted' size='icon-sm' onClick={onCancel} type='button' aria-label='Close'>
 					<X className='size-4' />
 				</Button>
 			</div>
@@ -366,7 +372,7 @@ export function LlmProviderForm({
 										return (
 											<div
 												key={model.id}
-												className='flex items-center gap-1.5 pl-3 pr-1 py-1 rounded-md text-sm bg-primary text-primary-foreground'
+												className={`flex items-center gap-1.5 pl-3 pr-1 py-1 ${MODEL_CHIP_CLASS} ${ENABLED_MODEL_CHIP_CLASS}`}
 											>
 												<button
 													type='button'
@@ -379,7 +385,7 @@ export function LlmProviderForm({
 												<button
 													type='button'
 													onClick={() => setEditingModelParamsId(model.id)}
-													className='ml-1 p-0.5 rounded hover:bg-primary-foreground/20 transition-colors cursor-pointer'
+													className={MODEL_CHIP_ACTION_CLASS}
 													aria-label={`Edit ${model.name} parameters`}
 												>
 													<MoreHorizontal className='size-3.5' />
@@ -393,10 +399,7 @@ export function LlmProviderForm({
 											key={model.id}
 											type='button'
 											onClick={() => toggleModel(model.id)}
-											className={`
-												flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm transition-all cursor-pointer
-												${isEnabled ? 'bg-primary text-primary-foreground' : 'bg-secondary text-muted-foreground hover:text-foreground'}
-											`}
+											className={`flex items-center gap-1.5 px-3 py-1 ${MODEL_CHIP_CLASS} ${isEnabled ? ENABLED_MODEL_CHIP_CLASS : DISABLED_MODEL_CHIP_CLASS}`}
 										>
 											{isEnabled && <Check className='size-3' />}
 											{model.name}
@@ -414,7 +417,7 @@ export function LlmProviderForm({
 													return (
 														<div
 															key={modelId}
-															className='flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-md text-sm bg-primary text-primary-foreground'
+															className={`flex items-center gap-1.5 pl-2 pr-1 py-1 ${MODEL_CHIP_CLASS} ${ENABLED_MODEL_CHIP_CLASS}`}
 														>
 															<button
 																type='button'
@@ -428,7 +431,7 @@ export function LlmProviderForm({
 															<button
 																type='button'
 																onClick={() => setEditingCustomModelId(modelId)}
-																className='ml-1 p-0.5 rounded hover:bg-primary-foreground/20 transition-colors cursor-pointer'
+																className={MODEL_CHIP_ACTION_CLASS}
 																aria-label={`Edit ${modelId}`}
 															>
 																<MoreHorizontal className='size-3.5' />
@@ -461,8 +464,10 @@ export function LlmProviderForm({
 									size='sm'
 									onClick={addCustomModel}
 									disabled={!customModelInput.trim()}
+									className='h-9'
 								>
-									<Plus className='size-4' />
+									<Plus />
+									Add
 								</Button>
 							</div>
 							{kind === 'databricks' && (
@@ -598,19 +603,12 @@ export function LlmProviderForm({
 		</form.Field>
 	);
 
-	if (noWrapper) {
-		return (
-			<>
-				{content}
-				{customModelDialog}
-				{modelParametersDialog}
-			</>
-		);
-	}
-
 	return (
 		<>
-			<div ref={containerRef} className='flex flex-col gap-3 p-4 rounded-lg border border-primary/50 bg-muted/30'>
+			<div
+				ref={containerRef}
+				className='flex flex-col gap-3 p-4 bg-muted/30 shadow-[inset_2px_0_0_0_var(--color-primary)]'
+			>
 				{content}
 			</div>
 			{customModelDialog}

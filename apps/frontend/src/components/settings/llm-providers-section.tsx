@@ -2,12 +2,21 @@ import { PROVIDER_META } from '@nao/backend/provider-meta';
 import { formatMicroUsd } from '@nao/shared/billing';
 import { providerLabel, providerLabels } from '@nao/shared/types';
 import { useQuery } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
 import { LlmAccessModeSummary } from './llm-access-mode-control';
 import { ProviderCard } from './llm-provider-card';
 import { LlmProviderForm } from './llm-provider-form';
-import type { LlmProvider } from '@nao/shared/types';
+import type { LlmProvider, LlmProviderKind } from '@nao/shared/types';
+import { Button } from '@/components/ui/button';
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { LlmProviderIcon } from '@/components/ui/llm-provider-icon';
 import { trpc } from '@/main';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useLlmProviders } from '@/hooks/use-llm-providers';
@@ -84,7 +93,7 @@ export function LlmProvidersSection({ isAdmin, providerToEdit, onProviderToEditO
 	};
 
 	return (
-		<div className='grid gap-4'>
+		<div className='flex flex-col divide-y divide-border'>
 			{isAdmin && <LlmAccessModeSummary />}
 
 			{managedCreditStatus.data?.enabled && (
@@ -226,57 +235,66 @@ export function LlmProvidersSection({ isAdmin, providerToEdit, onProviderToEditO
 				);
 			})}
 
-			{/* Add new config form */}
-			{isAdmin && !editingState?.isEditing && (availableProvidersToAdd.length > 0 || editingState) && (
-				<div className='flex flex-col gap-3 p-4 rounded-lg border border-dashed border-border'>
-					{!editingState && availableProvidersToAdd.length > 0 && (
-						<div className='grid gap-2'>
-							<label className='text-sm font-medium text-foreground'>Add Provider</label>
-							<div className='flex flex-wrap gap-2'>
-								{availableProvidersToAdd.map((provider) => (
-									<button
-										key={provider}
-										type='button'
-										onClick={() => handleSelectProvider(provider)}
-										className='px-4 py-2 rounded-md text-sm font-medium transition-all cursor-pointer bg-secondary text-muted-foreground hover:text-foreground'
-									>
-										{providerLabels[provider]}
-									</button>
-								))}
-							</div>
-						</div>
-					)}
+			{isAdmin && editingState && !editingState.isEditing && (
+				<LlmProviderForm
+					provider={editingState.provider}
+					isEditing={false}
+					inheritedKeySource={editingState.inheritedKeySource}
+					initialName={editingState.configName}
+					currentModels={currentModels}
+					takenNames={takenConfigNames}
+					onSubmit={handleSubmit}
+					onCancel={handleCancel}
+					isPending={upsertPending}
+					error={upsertError}
+					title={`Add ${providerLabel(editingState.provider)}`}
+					showPlusIcon
+				/>
+			)}
 
-					{editingState && !editingState.isEditing && (
-						<LlmProviderForm
-							provider={editingState.provider}
-							isEditing={false}
-							inheritedKeySource={editingState.inheritedKeySource}
-							initialName={editingState.configName}
-							currentModels={currentModels}
-							takenNames={takenConfigNames}
-							onSubmit={handleSubmit}
-							onCancel={handleCancel}
-							isPending={upsertPending}
-							error={upsertError}
-							title={`Add ${providerLabel(editingState.provider)}`}
-							showPlusIcon
-							noWrapper
-						/>
-					)}
-				</div>
+			{isAdmin && !editingState && availableProvidersToAdd.length > 0 && (
+				<AddProviderMenu providers={availableProvidersToAdd} onSelect={handleSelectProvider} />
 			)}
 
 			{projectConfigs.length === 0 &&
 				unconfiguredEnvProviders.length === 0 &&
 				unconfiguredConfigProviders.length === 0 &&
 				availableProvidersToAdd.length === 0 && (
-					<p className='text-sm text-muted-foreground'>
+					<p className='p-4 text-sm text-muted-foreground'>
 						{isAdmin
 							? 'No providers configured. Add an API key above.'
 							: 'No providers configured. Contact an admin to set up LLM providers.'}
 					</p>
 				)}
+		</div>
+	);
+}
+
+function AddProviderMenu({
+	providers,
+	onSelect,
+}: {
+	providers: readonly LlmProviderKind[];
+	onSelect: (provider: LlmProviderKind) => void;
+}) {
+	return (
+		<div className='p-2'>
+			<DropdownMenu>
+				<DropdownMenuTrigger asChild>
+					<Button variant='ghost-muted' className='w-full justify-start px-2'>
+						<Plus />
+						Add provider
+					</Button>
+				</DropdownMenuTrigger>
+				<DropdownMenuContent align='start' className='max-h-80 w-56 overflow-y-auto'>
+					{providers.map((provider) => (
+						<DropdownMenuItem key={provider} onSelect={() => onSelect(provider)}>
+							<LlmProviderIcon provider={provider} className='size-4' />
+							{providerLabels[provider]}
+						</DropdownMenuItem>
+					))}
+				</DropdownMenuContent>
+			</DropdownMenu>
 		</div>
 	);
 }
