@@ -25,6 +25,9 @@ describe('TableFormatEditDialog', () => {
 			/>,
 		);
 
+		expect(screen.getAllByText('Customer Id').length).toBeGreaterThan(0);
+		expect(screen.getByText('customer_id')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Rename customer_id' }));
 		fireEvent.change(screen.getByLabelText('Display label for customer_id'), {
 			target: { value: 'Customer ID' },
 		});
@@ -41,15 +44,15 @@ describe('TableFormatEditDialog', () => {
 	it('persists keyboard drag order when the saved columns are reloaded', async () => {
 		stubResizeObserver();
 		vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-			const top = this.textContent?.includes('revenue') ? 40 : 0;
+			const left = this.textContent?.includes('revenue') ? 160 : 0;
 			return {
-				x: 0,
-				y: top,
-				top,
-				left: 0,
-				right: 300,
-				bottom: top + 40,
-				width: 300,
+				x: left,
+				y: 0,
+				top: 0,
+				left,
+				right: left + 160,
+				bottom: 40,
+				width: 160,
 				height: 40,
 				toJSON: () => ({}),
 			};
@@ -77,12 +80,13 @@ describe('TableFormatEditDialog', () => {
 		revenueHandle.focus();
 		fireEvent.keyDown(revenueHandle, { key: ' ', code: 'Space' });
 		await waitFor(() => expect(revenueHandle.getAttribute('aria-pressed')).toBe('true'));
-		fireEvent.keyDown(document, { key: 'ArrowUp', code: 'ArrowUp' });
+		fireEvent.keyDown(document, { key: 'ArrowLeft', code: 'ArrowLeft' });
 		fireEvent.keyDown(document, { key: ' ', code: 'Space' });
 		await waitFor(() =>
-			expect(
-				screen.getAllByLabelText(/^Display label for /).map((input) => input.getAttribute('aria-label')),
-			).toEqual(['Display label for revenue', 'Display label for customer_id']),
+			expect(screen.getAllByLabelText(/^Rename /).map((button) => button.getAttribute('aria-label'))).toEqual([
+				'Rename revenue',
+				'Rename customer_id',
+			]),
 		);
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -90,8 +94,27 @@ describe('TableFormatEditDialog', () => {
 
 		view.unmount();
 		render(<TableFormatEditDialog {...props} editableColumns={savedColumns} />);
-		expect(
-			screen.getAllByLabelText(/^Display label for /).map((input) => input.getAttribute('aria-label')),
-		).toEqual(['Display label for revenue', 'Display label for customer_id']);
+		expect(screen.getAllByLabelText(/^Rename /).map((button) => button.getAttribute('aria-label'))).toEqual([
+			'Rename revenue',
+			'Rename customer_id',
+		]);
+	});
+
+	it('previews conditional formatting on sample rows', () => {
+		stubResizeObserver();
+
+		render(
+			<TableFormatEditDialog
+				open
+				onOpenChange={vi.fn()}
+				columns={['revenue']}
+				editableColumns={[{ key: 'revenue' }]}
+				data={[{ revenue: 10 }]}
+				formats={{ revenue: { type: 'threshold', operator: '>=', value: 5, color: 'rgb(1, 2, 3)' } }}
+				onSave={vi.fn().mockResolvedValue(undefined)}
+			/>,
+		);
+
+		expect(screen.getByText('10').style.backgroundColor).toBe('rgb(1, 2, 3)');
 	});
 });
