@@ -304,7 +304,38 @@ describe('notifyRowSecurityBypassDecided', () => {
 		mocks.getUsersByIds.mockImplementation(async (ids: string[]) =>
 			ids.map((id) => ({ id, name: id, email: `${id}@example.com` })),
 		);
+		mocks.getUser.mockImplementation(async ({ id }: { id: string }) => ({
+			id,
+			name: id,
+			email: `${id}@example.com`,
+		}));
 		mocks.deliver.mockResolvedValue(undefined);
+	});
+
+	it("tells the owner about their rows and someone else who asked about the owner's rows", async () => {
+		mocks.listByProjectAndCategory.mockResolvedValue([
+			review('requester-item', 'member-1', { role: 'requester', status: 'pending', requesterName: 'Bob' }),
+		]);
+
+		await notifyRowSecurityBypassDecided({
+			projectId: 'project-1',
+			reviewerId: 'admin-1',
+			reviewerName: 'Carl',
+			storyId: 'story-1',
+			storyTitle: 'Revenue',
+			isApproved: true,
+			ownerId: 'owner-1',
+		});
+
+		const copies = Object.fromEntries(
+			mocks.deliver.mock.calls.map(([recipient, item]) => [recipient.id, `${item.title} / ${item.body}`]),
+		);
+		expect(copies).toEqual({
+			'owner-1':
+				'Carl approved sharing a story with your row-level data rights / Viewers of "Revenue" now see your rows.',
+			'member-1':
+				'Carl approved sharing a story with Ada\'s row-level data rights / Viewers of "Revenue" now see Ada\'s rows.',
+		});
 	});
 
 	it("turns admins' items into the decision, and tells the owner again as a new unread item", async () => {
@@ -369,7 +400,12 @@ describe('withdrawRowSecurityReviews', () => {
 function review(
 	id: string,
 	userId: string,
-	payload: { role: 'approver' | 'requester'; status: 'pending' | 'approved' | 'declined'; storyId?: string },
+	payload: {
+		role: 'approver' | 'requester';
+		status: 'pending' | 'approved' | 'declined';
+		storyId?: string;
+		requesterName?: string;
+	},
 ) {
 	return {
 		id,
