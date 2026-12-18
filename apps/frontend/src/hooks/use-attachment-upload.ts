@@ -13,6 +13,8 @@ import { uploadAttachment } from '@/lib/attachments';
 
 export type AttachmentKind = 'image' | 'document';
 
+const TOO_MANY_ATTACHMENTS = `A message can carry at most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments.`;
+
 export interface Attachment {
 	id: string;
 	kind: AttachmentKind;
@@ -75,7 +77,7 @@ export function useAttachmentUpload({
 
 			const room = Math.max(0, MAX_ATTACHMENTS_PER_MESSAGE - attachments.length);
 			if (accepted.length > room) {
-				setRejection(`A message can carry at most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments.`);
+				setRejection(TOO_MANY_ATTACHMENTS);
 			}
 
 			const withinLimit = accepted.slice(0, room);
@@ -119,6 +121,21 @@ export function useAttachmentUpload({
 			]);
 		},
 		[disabled],
+	);
+
+	/** Files already in storage, such as one picked from the chat overview, each attached once. */
+	const attachStoredDocuments = useCallback(
+		(documents: DocumentAttachment[]) => {
+			if (disabled) {
+				return;
+			}
+			const attachedPaths = new Set(attachments.map((attachment) => attachment.path));
+			const newDocuments = documents.filter((document) => !attachedPaths.has(document.path));
+			const room = Math.max(0, MAX_ATTACHMENTS_PER_MESSAGE - attachments.length);
+			setRejection(newDocuments.length > room ? TOO_MANY_ATTACHMENTS : undefined);
+			restoreDocuments(newDocuments.slice(0, room));
+		},
+		[attachments, disabled, restoreDocuments],
 	);
 
 	const openFilePicker = useCallback(() => {
@@ -185,6 +202,7 @@ export function useAttachmentUpload({
 		removeAttachment,
 		clearAttachments,
 		restoreDocuments,
+		attachStoredDocuments,
 		openFilePicker,
 		handleFileInputChange,
 		handlePaste,

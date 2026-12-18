@@ -88,7 +88,13 @@ import {
 } from '@/lib/reference-mention-menu';
 import { hasAnyStoryReference, mayCarryStories, readDroppedReferences } from '@/lib/story-reference';
 import { takePendingStoryReferences, usePendingStoryReferences } from '@/stores/story-references';
+import { isStoredFilePath } from '@/lib/attachments';
 import { messageQueueStore } from '@/stores/chat-message-queue';
+import {
+	takeChatInputAttachRequest,
+	toStoredDocument,
+	useChatInputAttachRequest,
+} from '@/stores/chat-input-attachments';
 import { chatInputRestoreStore, useChatInputRestore } from '@/stores/chat-input-restore';
 import { useChatInputFocusRequest } from '@/stores/chat-input-focus';
 import { EMPTY_CHAT_DRAFT } from '@/stores/chat-drafts';
@@ -302,6 +308,7 @@ function ChatInputBase({
 		maxDocumentSizeMb: uploadLimits.data?.maxFileSizeMb ?? 0,
 	});
 	const chatInputRestore = useChatInputRestore(!!allowQueueing);
+	const attachRequest = useChatInputAttachRequest(!!allowQueueing);
 
 	const agentSettings = useQuery({
 		...trpc.project.getAgentSettings.queryOptions(),
@@ -517,15 +524,37 @@ function ChatInputBase({
 
 		const restoreImages = async () => {
 			const files = await Promise.all(
-				chatInputRestore.images.map(({ url, mediaType }, index) =>
-					dataUrlToFile(url, mediaType, `image-${index + 1}`),
-				),
+				chatInputRestore.images.map(({ url }, index) => urlToFile(url, `image-${index + 1}`)),
 			);
 			await attachmentUpload.addFiles(files);
 			requestAnimationFrame(() => promptRef.current?.focus());
 		};
 		restoreImages();
 	}, [allowQueueing, chatInputRestore]); // eslint-disable-line react-hooks/exhaustive-deps
+
+	useEffect(() => {
+		if (!attachRequest) {
+			return;
+		}
+		const request = takeChatInputAttachRequest();
+		if (!request) {
+			return;
+		}
+		attachmentUpload.attachStoredDocuments(request.documents);
+		requestAnimationFrame(() => promptRef.current?.focus());
+	}, [attachRequest]); // eslint-disable-line react-hooks/exhaustive-deps
+
+	const { attachStoredDocuments, addFiles } = attachmentUpload;
+	const attachMentionedFile = useCallback(
+		(file: { path: string; filename: string }) => {
+			if (isStoredFilePath(file.path)) {
+				attachStoredDocuments([toStoredDocument(file)]);
+				return;
+			}
+			urlToFile(file.path, file.filename).then((image) => addFiles([image]));
+		},
+		[attachStoredDocuments, addFiles],
+	);
 
 	useEffect(() => {
 		const el = dropZoneRef.current;
@@ -900,6 +929,7 @@ function ChatInputBase({
 						onChange={handlePromptChange}
 						onEnter={submitMessage}
 						onMentionDeleted={citationPills.handleMentionDeleted}
+						onFileMentioned={attachMentionedFile}
 						newSkillDialog={newSkillDialog}
 					/>
 
@@ -1039,10 +1069,11 @@ function ChatAllowanceExhausted({ scope }: { scope: ChatAllowanceExhaustedScope 
 	);
 }
 
-async function dataUrlToFile(url: string, mediaType: string, name: string): Promise<File> {
+/** Works for a `data:` URL and for a sent image served by the backend, which both carry their media type. */
+async function urlToFile(url: string, name: string): Promise<File> {
 	const response = await fetch(url);
 	const blob = await response.blob();
-	return new File([blob], name, { type: mediaType });
+	return new File([blob], name, { type: blob.type });
 }
 
 function ChatInputAdminBadge() {
