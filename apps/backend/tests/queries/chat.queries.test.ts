@@ -220,6 +220,33 @@ describe('a request that failed before any answer', () => {
 	});
 });
 
+describe('a fork of a chat', () => {
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'fork-user', name: 'User', email: 'fork@example.com' });
+		await db.insert(s.project).values({ id: 'fork-project', name: 'Sales', type: 'local', path: '/tmp' });
+	});
+
+	it('points a chart mention at the copy of the chart', async () => {
+		const chart = {
+			type: 'tool-display_chart',
+			toolCallId: 'call_source_chart',
+			state: 'output-available',
+			input: { query_id: 'query_1', chart_type: 'bar' },
+			output: { success: true },
+		} as unknown as UIMessagePart;
+		const fork = await createForkedChat({ userId: 'fork-user', projectId: 'fork-project', title: 'Fork' }, [
+			{ role: 'assistant', parts: [chart] },
+			{ role: 'user', parts: [{ type: 'text', text: 'Why does @[chart:call_source_chart] dip?' }] },
+		]);
+
+		const [answer, question] = await getChatMessages(fork.id);
+		const copiedChartId = (answer.parts[0] as { toolCallId: string }).toolCallId;
+
+		expect(copiedChartId).not.toBe('call_source_chart');
+		expect(question.parts[0]).toMatchObject({ text: `Why does @[chart:${copiedChartId}] dip?` });
+	});
+});
+
 describe('snapshots of an answer still streaming', () => {
 	const chatId = 'snapshot-chat';
 
