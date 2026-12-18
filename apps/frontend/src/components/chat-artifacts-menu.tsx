@@ -1,4 +1,4 @@
-import { AtSign, ChevronDown, Layers, Paperclip, Plus, Presentation, Sparkles, Table2 } from 'lucide-react';
+import { AtSign, ChevronDown, Layers, Plus, Presentation, Table2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getPeriodElapsedRatio } from '@nao/shared/date';
 import type { ReactNode, RefObject } from 'react';
@@ -450,22 +450,11 @@ function FilesSection({ files, onOpenFile }: { files: FileArtifact[]; onOpenFile
 					key={file.path}
 					icon={<AttachmentFileIcon fileName={file.path} className='size-3.5' />}
 					label={<MiddleTruncatedText text={file.filename} />}
-					trailing={<FileOriginIcon origin={file.origin} />}
 					title={file.path}
 					onClick={() => onOpenFile(file)}
 				/>
 			))}
 		</ArtifactSection>
-	);
-}
-
-function FileOriginIcon({ origin }: { origin: FileArtifact['origin'] }) {
-	const Icon = origin === 'uploaded' ? Paperclip : Sparkles;
-	const label = origin === 'uploaded' ? 'Uploaded' : 'Created in this chat';
-	return (
-		<span role='img' aria-label={label} title={label} className='shrink-0 text-muted-foreground/70'>
-			<Icon className='size-3' strokeWidth={2.25} />
-		</span>
 	);
 }
 
@@ -571,12 +560,11 @@ interface ArtifactItemProps {
 	label: ReactNode;
 	detail?: string;
 	detailTitle?: string;
-	trailing?: ReactNode;
 	title?: string;
 	onClick: () => void;
 }
 
-function ArtifactItem({ icon, label, detail, detailTitle, trailing, title, onClick }: ArtifactItemProps) {
+function ArtifactItem({ icon, label, detail, detailTitle, title, onClick }: ArtifactItemProps) {
 	return (
 		<button
 			type='button'
@@ -591,7 +579,6 @@ function ArtifactItem({ icon, label, detail, detailTitle, trailing, title, onCli
 					{detail}
 				</span>
 			)}
-			{trailing}
 		</button>
 	);
 }
