@@ -289,7 +289,7 @@ describe('ChatArtifactsMenu', () => {
 		expect(screen.queryByText('sales.csv')).toBeNull();
 	});
 
-	it('tells uploaded files from created ones and cuts long names in the middle to keep the extension', () => {
+	it('lists uploaded and created files without an origin icon and cuts long names in the middle', () => {
 		mocks.sections = ['files'];
 		mocks.messages = [
 			user('u1', makeFilePart('quarterly_revenue_breakdown_final.csv')),
@@ -300,10 +300,8 @@ describe('ChatArtifactsMenu', () => {
 		const uploaded = screen.getByRole('button', { name: /quarterly_revenue/ });
 		expect(uploaded.textContent).toBe('quarterly_revenue_breakdown_final.csv');
 		expect(screen.getByText('inal.csv').previousElementSibling?.textContent).toBe('quarterly_revenue_breakdown_f');
-		expect(screen.getByRole('img', { name: 'Uploaded' }).closest('button')).toBe(uploaded);
-		expect(screen.getByRole('img', { name: 'Created in this chat' }).closest('button')?.textContent).toBe(
-			'notes.txt',
-		);
+		const created = screen.getByRole('button', { name: 'notes.txt' });
+		expect([uploaded, created].map((row) => row.querySelectorAll('svg').length)).toEqual([1, 1]);
 	});
 
 	it.each([
