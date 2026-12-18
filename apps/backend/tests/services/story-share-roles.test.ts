@@ -19,6 +19,7 @@ import {
 	askAdminsToReviewRowSecurity,
 	notifyRowSecurityBypassDecided,
 	notifySharedItem,
+	withdrawRowSecurityReviews,
 } from '../../src/services/notification.service';
 import { assertCanShareWith } from '../../src/services/project-sharing.service';
 import {
@@ -46,6 +47,7 @@ vi.mock('../../src/services/notification.service', () => ({
 	notifySharedItem: vi.fn(async () => undefined),
 	askAdminsToReviewRowSecurity: vi.fn(),
 	notifyRowSecurityBypassDecided: vi.fn(async () => undefined),
+	withdrawRowSecurityReviews: vi.fn(async () => undefined),
 }));
 vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
@@ -447,6 +449,19 @@ describe('story edit rights shared through roles', () => {
 		expect(vi.mocked(notifyRowSecurityBypassDecided).mock.calls.map(([decision]) => decision.isApproved)).toEqual(
 			decisions,
 		);
+	});
+
+	it.each([
+		{ name: 'turns the option off', change: { users: [viewer(VIEWER_ID)], bypassRowSecurity: false } },
+		{ name: 'makes the story private', change: {} },
+	])("withdraws a pending request from admins' inboxes when the owner $name", async ({ change }) => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+		expect(withdrawRowSecurityReviews).not.toHaveBeenCalled();
+
+		await save(change);
+
+		expect(withdrawRowSecurityReviews).toHaveBeenCalledWith(PROJECT_ID, [STORY_ID]);
+		expect(notifyRowSecurityBypassDecided).not.toHaveBeenCalled();
 	});
 
 	it.each([

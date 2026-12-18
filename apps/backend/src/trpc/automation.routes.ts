@@ -36,6 +36,7 @@ import {
 import { startAutomationEditChat } from '../services/automation-editor.service';
 import { getAutomationShareSettings, saveAutomationShareSettings } from '../services/automation-share.service';
 import { naturalLanguageToCron } from '../services/cron-nlp';
+import { withdrawRowSecurityReviews } from '../services/notification.service';
 import { listShareableMembers } from '../services/project-sharing.service';
 import { hasTableAccessOf, MISSING_TABLE_ACCESS_MESSAGE } from '../services/user-group-context-access.service';
 import { llmProviderSchema } from '../types/llm';
@@ -352,7 +353,11 @@ export const automationRoutes = {
 				return { success: true as const };
 			}
 			await assertCanOwnAutomation(ctx.project.id, input.newOwnerId, automation.userId);
-			await automationQueries.transferAutomationOwnership(automation.id, input.newOwnerId);
+			const { resetStoryIds } = await automationQueries.transferAutomationOwnership(
+				automation.id,
+				input.newOwnerId,
+			);
+			await withdrawRowSecurityReviews(ctx.project.id, resetStoryIds);
 			return { success: true as const };
 		}),
 
@@ -368,12 +373,13 @@ export const automationRoutes = {
 				return { transferredCount: 0 };
 			}
 			await assertCanOwnAutomation(ctx.project.id, input.recipientId, input.fromUserId);
-			const transferredCount = await automationQueries.transferProjectAutomationsOfUser(
+			const { count, resetStoryIds } = await automationQueries.transferProjectAutomationsOfUser(
 				ctx.project.id,
 				input.fromUserId,
 				input.recipientId,
 			);
-			return { transferredCount };
+			await withdrawRowSecurityReviews(ctx.project.id, resetStoryIds);
+			return { transferredCount: count };
 		}),
 
 	deleteAsAdmin: automationAdminProcedure.input(z.object({ id: z.string() })).mutation(async ({ ctx, input }) => {

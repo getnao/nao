@@ -44,6 +44,7 @@ import { Route as SidebarLayoutSettingsStorageRouteImport } from './routes/_side
 import { Route as SidebarLayoutSettingsRecommendationsRouteImport } from './routes/_sidebar-layout.settings.recommendations';
 import { Route as SidebarLayoutSettingsProjectRouteImport } from './routes/_sidebar-layout.settings.project';
 import { Route as SidebarLayoutSettingsOrganizationRouteImport } from './routes/_sidebar-layout.settings.organization';
+import { Route as SidebarLayoutSettingsNotificationsRouteImport } from './routes/_sidebar-layout.settings.notifications';
 import { Route as SidebarLayoutSettingsMonitoringRouteImport } from './routes/_sidebar-layout.settings.monitoring';
 import { Route as SidebarLayoutSettingsMemoryRouteImport } from './routes/_sidebar-layout.settings.memory';
 import { Route as SidebarLayoutSettingsMcpEndpointRouteImport } from './routes/_sidebar-layout.settings.mcp-endpoint';
@@ -265,6 +266,11 @@ const SidebarLayoutSettingsProjectRoute = SidebarLayoutSettingsProjectRouteImpor
 const SidebarLayoutSettingsOrganizationRoute = SidebarLayoutSettingsOrganizationRouteImport.update({
 	id: '/organization',
 	path: '/organization',
+	getParentRoute: () => SidebarLayoutSettingsRoute,
+} as any);
+const SidebarLayoutSettingsNotificationsRoute = SidebarLayoutSettingsNotificationsRouteImport.update({
+	id: '/notifications',
+	path: '/notifications',
 	getParentRoute: () => SidebarLayoutSettingsRoute,
 } as any);
 const SidebarLayoutSettingsMonitoringRoute = SidebarLayoutSettingsMonitoringRouteImport.update({
@@ -549,6 +555,7 @@ export interface FileRoutesByFullPath {
 	'/settings/mcp-endpoint': typeof SidebarLayoutSettingsMcpEndpointRoute;
 	'/settings/memory': typeof SidebarLayoutSettingsMemoryRoute;
 	'/settings/monitoring': typeof SidebarLayoutSettingsMonitoringRouteWithChildren;
+	'/settings/notifications': typeof SidebarLayoutSettingsNotificationsRoute;
 	'/settings/organization': typeof SidebarLayoutSettingsOrganizationRouteWithChildren;
 	'/settings/project': typeof SidebarLayoutSettingsProjectRouteWithChildren;
 	'/settings/recommendations': typeof SidebarLayoutSettingsRecommendationsRoute;
@@ -631,6 +638,7 @@ export interface FileRoutesByTo {
 	'/settings/logs': typeof SidebarLayoutSettingsLogsRoute;
 	'/settings/mcp-endpoint': typeof SidebarLayoutSettingsMcpEndpointRoute;
 	'/settings/memory': typeof SidebarLayoutSettingsMemoryRoute;
+	'/settings/notifications': typeof SidebarLayoutSettingsNotificationsRoute;
 	'/settings/recommendations': typeof SidebarLayoutSettingsRecommendationsRoute;
 	'/settings/storage': typeof SidebarLayoutSettingsStorageRoute;
 	'/settings/usage': typeof SidebarLayoutSettingsUsageRouteWithChildren;
@@ -713,6 +721,7 @@ export interface FileRoutesById {
 	'/_sidebar-layout/settings/mcp-endpoint': typeof SidebarLayoutSettingsMcpEndpointRoute;
 	'/_sidebar-layout/settings/memory': typeof SidebarLayoutSettingsMemoryRoute;
 	'/_sidebar-layout/settings/monitoring': typeof SidebarLayoutSettingsMonitoringRouteWithChildren;
+	'/_sidebar-layout/settings/notifications': typeof SidebarLayoutSettingsNotificationsRoute;
 	'/_sidebar-layout/settings/organization': typeof SidebarLayoutSettingsOrganizationRouteWithChildren;
 	'/_sidebar-layout/settings/project': typeof SidebarLayoutSettingsProjectRouteWithChildren;
 	'/_sidebar-layout/settings/recommendations': typeof SidebarLayoutSettingsRecommendationsRoute;
@@ -800,6 +809,7 @@ export interface FileRouteTypes {
 		| '/settings/mcp-endpoint'
 		| '/settings/memory'
 		| '/settings/monitoring'
+		| '/settings/notifications'
 		| '/settings/organization'
 		| '/settings/project'
 		| '/settings/recommendations'
@@ -882,6 +892,7 @@ export interface FileRouteTypes {
 		| '/settings/logs'
 		| '/settings/mcp-endpoint'
 		| '/settings/memory'
+		| '/settings/notifications'
 		| '/settings/recommendations'
 		| '/settings/storage'
 		| '/settings/usage'
@@ -963,6 +974,7 @@ export interface FileRouteTypes {
 		| '/_sidebar-layout/settings/mcp-endpoint'
 		| '/_sidebar-layout/settings/memory'
 		| '/_sidebar-layout/settings/monitoring'
+		| '/_sidebar-layout/settings/notifications'
 		| '/_sidebar-layout/settings/organization'
 		| '/_sidebar-layout/settings/project'
 		| '/_sidebar-layout/settings/recommendations'
@@ -1280,6 +1292,13 @@ declare module '@tanstack/react-router' {
 			path: '/organization';
 			fullPath: '/settings/organization';
 			preLoaderRoute: typeof SidebarLayoutSettingsOrganizationRouteImport;
+			parentRoute: typeof SidebarLayoutSettingsRoute;
+		};
+		'/_sidebar-layout/settings/notifications': {
+			id: '/_sidebar-layout/settings/notifications';
+			path: '/notifications';
+			fullPath: '/settings/notifications';
+			preLoaderRoute: typeof SidebarLayoutSettingsNotificationsRouteImport;
 			parentRoute: typeof SidebarLayoutSettingsRoute;
 		};
 		'/_sidebar-layout/settings/monitoring': {
@@ -1780,6 +1799,7 @@ interface SidebarLayoutSettingsRouteChildren {
 	SidebarLayoutSettingsMcpEndpointRoute: typeof SidebarLayoutSettingsMcpEndpointRoute;
 	SidebarLayoutSettingsMemoryRoute: typeof SidebarLayoutSettingsMemoryRoute;
 	SidebarLayoutSettingsMonitoringRoute: typeof SidebarLayoutSettingsMonitoringRouteWithChildren;
+	SidebarLayoutSettingsNotificationsRoute: typeof SidebarLayoutSettingsNotificationsRoute;
 	SidebarLayoutSettingsOrganizationRoute: typeof SidebarLayoutSettingsOrganizationRouteWithChildren;
 	SidebarLayoutSettingsProjectRoute: typeof SidebarLayoutSettingsProjectRouteWithChildren;
 	SidebarLayoutSettingsRecommendationsRoute: typeof SidebarLayoutSettingsRecommendationsRoute;
@@ -1799,6 +1819,7 @@ const SidebarLayoutSettingsRouteChildren: SidebarLayoutSettingsRouteChildren = {
 	SidebarLayoutSettingsMcpEndpointRoute: SidebarLayoutSettingsMcpEndpointRoute,
 	SidebarLayoutSettingsMemoryRoute: SidebarLayoutSettingsMemoryRoute,
 	SidebarLayoutSettingsMonitoringRoute: SidebarLayoutSettingsMonitoringRouteWithChildren,
+	SidebarLayoutSettingsNotificationsRoute: SidebarLayoutSettingsNotificationsRoute,
 	SidebarLayoutSettingsOrganizationRoute: SidebarLayoutSettingsOrganizationRouteWithChildren,
 	SidebarLayoutSettingsProjectRoute: SidebarLayoutSettingsProjectRouteWithChildren,
 	SidebarLayoutSettingsRecommendationsRoute: SidebarLayoutSettingsRecommendationsRoute,

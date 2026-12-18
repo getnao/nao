@@ -1,13 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+	deleteNotifications: vi.fn(),
 	deliver: vi.fn(),
+	deliverEmail: vi.fn(),
+	getSharedStoryInfo: vi.fn(),
 	getStoryById: vi.fn(),
 	getStoryOwner: vi.fn(),
+	getStoryShareAccess: vi.fn(),
 	getUser: vi.fn(),
 	getUserName: vi.fn(),
 	getUsersByIds: vi.fn(),
+	listByProjectAndCategory: vi.fn(),
 	listUsersWithProjectAccess: vi.fn(),
+	updateNotification: vi.fn(),
 }));
 
 vi.mock('../../src/queries/user.queries', () => ({
@@ -17,17 +23,33 @@ vi.mock('../../src/queries/user.queries', () => ({
 }));
 vi.mock('../../src/queries/project.queries', () => ({ listUsersWithProjectAccess: mocks.listUsersWithProjectAccess }));
 vi.mock('../../src/queries/shared-chat.queries', () => ({}));
-vi.mock('../../src/queries/shared-story.queries', () => ({}));
+vi.mock('../../src/queries/shared-story.queries', () => ({
+	getSharedStoryInfo: mocks.getSharedStoryInfo,
+	getStoryShareAccess: mocks.getStoryShareAccess,
+}));
+vi.mock('../../src/queries/notification.queries', () => ({
+	deleteNotifications: mocks.deleteNotifications,
+	listByProjectAndCategory: mocks.listByProjectAndCategory,
+	updateNotification: mocks.updateNotification,
+}));
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryById: mocks.getStoryById,
 	getStoryOwner: mocks.getStoryOwner,
 }));
 vi.mock('../../src/services/story-recipients', () => ({}));
 vi.mock('../../src/services/notification-channels', () => ({
-	notificationChannels: [{ id: 'in_app', isEnabled: () => true, deliver: mocks.deliver }],
+	notificationChannels: [
+		{ id: 'in_app', isEnabled: () => true, deliver: mocks.deliver },
+		{ id: 'email', isEnabled: () => true, deliver: mocks.deliverEmail },
+	],
 }));
 
-import { notifyRowSecurityBypassRequested, notifyScheduledTestsFailed } from '../../src/services/notification.service';
+import {
+	notifyRowSecurityBypassDecided,
+	notifyRowSecurityBypassRequested,
+	notifyScheduledTestsFailed,
+	withdrawRowSecurityReviews,
+} from '../../src/services/notification.service';
 
 const RUN = {
 	id: 'run-1',
@@ -184,6 +206,18 @@ describe('notifyRowSecurityBypassRequested', () => {
 		);
 		mocks.getStoryById.mockResolvedValue({ id: 'story-1', title: 'Revenue' });
 		mocks.getStoryOwner.mockResolvedValue({ id: 'owner-1', name: 'Ada' });
+		mocks.getStoryShareAccess.mockResolvedValue({
+			visibility: 'specific',
+			recipientUserIds: ['user-1'],
+			allowedGroupIds: [],
+		});
+		mocks.listByProjectAndCategory.mockResolvedValue([]);
+		mocks.getSharedStoryInfo.mockResolvedValue({ id: 'share-1', rowSecurityBypass: 'pending' });
+		mocks.getUser.mockImplementation(async ({ id }: { id: string }) => ({
+			id,
+			name: id,
+			email: `${id}@example.com`,
+		}));
 		mocks.deliver.mockResolvedValue(undefined);
 	});
 
@@ -191,27 +225,201 @@ describe('notifyRowSecurityBypassRequested', () => {
 		{
 			requesterId: 'owner-1',
 			requesterName: 'Ada',
-			title: 'Ada asks to share a story with their row-level data rights',
+			adminIds: ['admin-1', 'admin-2'],
+			title: 'Ada asks to share Revenue with their row-level data rights',
 		},
 		{
 			requesterId: 'admin-2',
 			requesterName: 'Bob',
-			title: "Bob asks to share a story with Ada's row-level data rights",
+			adminIds: ['admin-1'],
+			title: "Bob asks to share Revenue with Ada's row-level data rights",
 		},
 	])(
-		'asks every other admin to review a request by $requesterName',
-		async ({ requesterId, requesterName, title }) => {
+		'asks every other admin to review a request by $requesterName, and keeps a copy for them',
+		async ({ requesterId, requesterName, adminIds, title }) => {
 			mocks.getUserName.mockResolvedValue(requesterName);
 
 			await notifyRowSecurityBypassRequested({ projectId: 'project-1', requesterId, storyIds: ['story-1'] });
 
 			const recipientIds = mocks.deliver.mock.calls.map(([recipient]) => recipient.id);
-			expect(recipientIds).toEqual(requesterId === 'admin-2' ? ['admin-1'] : ['admin-1', 'admin-2']);
+			expect(recipientIds).toEqual([...adminIds, requesterId]);
 			expect(mocks.deliver).toHaveBeenCalledWith(
 				expect.anything(),
 				expect.objectContaining({ title, linkUrl: expect.stringContaining('story-1') }),
 				expect.anything(),
 			);
+			expect(mocks.deliver).toHaveBeenCalledWith(
+				expect.objectContaining({ id: requesterId }),
+				expect.objectContaining({ title: 'Waiting for an admin · Revenue' }),
+				expect.anything(),
+			);
+			expect(mocks.deliverEmail.mock.calls.map(([recipient]) => recipient.id)).toEqual(adminIds);
 		},
 	);
+
+	it('removes the Inbox copies instead of emailing a request decided while they were written', async () => {
+		mocks.getUserName.mockResolvedValue('Ada');
+		mocks.getSharedStoryInfo
+			.mockResolvedValueOnce({ id: 'share-1', rowSecurityBypass: 'pending' })
+			.mockResolvedValueOnce({ id: 'share-1', rowSecurityBypass: 'approved' });
+		mocks.listByProjectAndCategory
+			.mockResolvedValueOnce([])
+			.mockResolvedValueOnce([
+				review('pending-admin', 'admin-1', { role: 'approver', status: 'pending' }),
+				review('approved-admin', 'admin-2', { role: 'approver', status: 'approved' }),
+			]);
+
+		await notifyRowSecurityBypassRequested({
+			projectId: 'project-1',
+			requesterId: 'owner-1',
+			storyIds: ['story-1'],
+		});
+
+		expect(mocks.deleteNotifications).toHaveBeenLastCalledWith(['pending-admin']);
+		expect(mocks.deliverEmail).not.toHaveBeenCalled();
+	});
+
+	it("replaces the story's earlier items when the owner asks again", async () => {
+		mocks.getUserName.mockResolvedValue('Ada');
+		mocks.listByProjectAndCategory.mockResolvedValue([
+			review('declined-admin', 'admin-1', { role: 'approver', status: 'declined' }),
+			review('other-story', 'admin-1', { role: 'approver', status: 'pending', storyId: 'story-2' }),
+		]);
+
+		await notifyRowSecurityBypassRequested({
+			projectId: 'project-1',
+			requesterId: 'owner-1',
+			storyIds: ['story-1'],
+		});
+
+		expect(mocks.deleteNotifications).toHaveBeenCalledWith(['declined-admin']);
+		expect(mocks.updateNotification).not.toHaveBeenCalled();
+		expect(mocks.deliver.mock.calls.map(([recipient]) => recipient.id)).toEqual(['admin-1', 'admin-2', 'owner-1']);
+	});
 });
+
+describe('notifyRowSecurityBypassDecided', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.getUsersByIds.mockImplementation(async (ids: string[]) =>
+			ids.map((id) => ({ id, name: id, email: `${id}@example.com` })),
+		);
+		mocks.getUser.mockImplementation(async ({ id }: { id: string }) => ({
+			id,
+			name: id,
+			email: `${id}@example.com`,
+		}));
+		mocks.deliver.mockResolvedValue(undefined);
+	});
+
+	it("tells the owner about their rows and someone else who asked about the owner's rows", async () => {
+		mocks.listByProjectAndCategory.mockResolvedValue([
+			review('requester-item', 'member-1', { role: 'requester', status: 'pending', requesterName: 'Bob' }),
+		]);
+
+		await notifyRowSecurityBypassDecided({
+			projectId: 'project-1',
+			reviewerId: 'admin-1',
+			reviewerName: 'Carl',
+			storyId: 'story-1',
+			storyTitle: 'Revenue',
+			isApproved: true,
+			ownerId: 'owner-1',
+		});
+
+		const copies = Object.fromEntries(
+			mocks.deliver.mock.calls.map(([recipient, item]) => [recipient.id, `${item.title} / ${item.body}`]),
+		);
+		expect(copies).toEqual({
+			'owner-1':
+				'Carl approved sharing a story with your row-level data rights / Viewers of "Revenue" now see your rows.',
+			'member-1':
+				'Carl approved sharing a story with Ada\'s row-level data rights / Viewers of "Revenue" now see Ada\'s rows.',
+		});
+	});
+
+	it("turns admins' items into the decision, and tells the owner again as a new unread item", async () => {
+		mocks.listByProjectAndCategory.mockResolvedValue([
+			review('reviewer-item', 'admin-1', { role: 'approver', status: 'pending' }),
+			review('other-admin-item', 'admin-2', { role: 'approver', status: 'pending' }),
+			review('owner-item', 'owner-1', { role: 'requester', status: 'pending' }),
+		]);
+
+		await notifyRowSecurityBypassDecided({
+			projectId: 'project-1',
+			reviewerId: 'admin-1',
+			reviewerName: 'Bob',
+			storyId: 'story-1',
+			storyTitle: 'Revenue',
+			isApproved: false,
+			ownerId: 'owner-1',
+			note: 'Too broad',
+		});
+
+		expect(mocks.updateNotification.mock.calls.map(([id]) => id)).toEqual(['reviewer-item', 'other-admin-item']);
+		expect(mocks.updateNotification).toHaveBeenCalledWith(
+			'other-admin-item',
+			expect.objectContaining({ title: 'Declined by Bob' }),
+		);
+		expect(mocks.deleteNotifications).toHaveBeenCalledWith(['owner-item']);
+		expect(mocks.deliver).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ id: 'owner-1' }),
+			expect.objectContaining({
+				title: 'Bob declined sharing a story with your row-level data rights',
+				body: 'Viewers of "Revenue" keep seeing their own rows. Bob: Too broad',
+			}),
+			expect.anything(),
+		);
+		expect(mocks.deliverEmail).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ id: 'owner-1' }),
+			expect.anything(),
+			expect.anything(),
+		);
+	});
+});
+
+describe('withdrawRowSecurityReviews', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it("removes only the story's pending items", async () => {
+		mocks.listByProjectAndCategory.mockResolvedValue([
+			review('pending-admin', 'admin-1', { role: 'approver', status: 'pending' }),
+			review('pending-owner', 'owner-1', { role: 'requester', status: 'pending' }),
+			review('approved-admin', 'admin-1', { role: 'approver', status: 'approved' }),
+			review('other-story', 'admin-1', { role: 'approver', status: 'pending', storyId: 'story-2' }),
+		]);
+
+		await withdrawRowSecurityReviews('project-1', ['story-1']);
+
+		expect(mocks.deleteNotifications).toHaveBeenCalledWith(['pending-admin', 'pending-owner']);
+	});
+});
+
+function review(
+	id: string,
+	userId: string,
+	payload: {
+		role: 'approver' | 'requester';
+		status: 'pending' | 'approved' | 'declined';
+		storyId?: string;
+		requesterName?: string;
+	},
+) {
+	return {
+		id,
+		userId,
+		category: 'request',
+		payload: {
+			kind: 'row_security_review',
+			storyId: 'story-1',
+			storyTitle: 'Revenue',
+			requesterId: 'owner-1',
+			requesterName: 'Ada',
+			ownerName: 'Ada',
+			audienceLabel: '1 person',
+			...payload,
+		},
+	};
+}

@@ -1,0 +1,1 @@
+CREATE INDEX "notification_project_category_idx" ON "notification" USING btree ("project_id","category");
