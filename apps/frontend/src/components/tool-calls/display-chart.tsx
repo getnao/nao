@@ -218,7 +218,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 
 	if (!chartConfig.series?.length) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the chart because no series are configured.
 			</div>
 		);
@@ -230,7 +230,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 
 	if (!sourceData) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the chart because the data is missing.
 			</div>
 		);
@@ -238,7 +238,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 
 	if (!sourceData.data || sourceData.data.length === 0) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the chart because the data is empty.
 			</div>
 		);
@@ -325,6 +325,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 				isKpiChartView ? 'py-3' : '',
 				hasFixedAspect ? 'aspect-3/2' : '',
 			)}
+			data-replay-target-id={toolCallId}
 		>
 			<div
 				className={cn(

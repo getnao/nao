@@ -208,7 +208,7 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 	}
 
 	return (
-		<div className='my-2'>
+		<div className='my-2' data-replay-target-id={toolCallId}>
 			<DataTableCard
 				data={rows}
 				columns={columns}
