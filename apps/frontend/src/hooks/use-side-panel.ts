@@ -54,6 +54,7 @@ export const useSidePanel = ({
 		}: { onComplete?: () => void; contentWidth: number } & React.CSSProperties) => {
 			const sidePanel = sidePanelRef.current;
 			if (!sidePanel) {
+				onComplete?.();
 				return;
 			}
 

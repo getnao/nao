@@ -253,6 +253,14 @@ function InboxPage() {
 	const storyPanelRef = useRef<HTMLDivElement>(null);
 	const storyPanel = useSidePanel({ containerRef: reviewContainerRef, sidePanelRef: storyPanelRef });
 	const reviewStoryId = reviewItem ? (getRowSecurityReview(reviewItem)?.storyId ?? null) : null;
+	const isReviewing = reviewItem !== null;
+	const { close: closeStoryPanel } = storyPanel;
+
+	useEffect(() => {
+		if (!isReviewing) {
+			closeStoryPanel();
+		}
+	}, [isReviewing, closeStoryPanel]);
 
 	function handleOpenReviewItem(notificationId: string, linkUrl: string | null) {
 		if (!reviewStoryId) {
