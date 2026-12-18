@@ -13,6 +13,9 @@ import uuid
 
 import ibis
 import pytest
+from rich.progress import Progress
+
+from nao_core.commands.sync.providers.databases.provider import sync_database
 
 from nao_core.config.databases.postgres import PostgresConfig
 
@@ -133,3 +136,12 @@ def spec():
 
 class TestPostgresSyncIntegration(BaseSyncIntegrationTests):
     """Verify the sync pipeline produces correct output against a live Postgres database."""
+
+    def test_enum_columns_are_typed_as_strings(self, tmp_path_factory, db_config, spec):
+        config = db_config.model_copy(update={"schema_name": spec.another_schema})
+        output = tmp_path_factory.mktemp("postgres_enum")
+        with Progress(transient=True) as progress:
+            sync_database(config, output, progress)
+
+        table_dir = self._schema_path(output, config, spec, spec.another_schema) / f"table={spec.another_table}"
+        assert "- tier (string NOT NULL)" in (table_dir / "columns.md").read_text()

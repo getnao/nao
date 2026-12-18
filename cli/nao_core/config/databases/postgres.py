@@ -128,7 +128,10 @@ def _fetch_postgres_schema_metadata(
                 SELECT
                     c.relname,
                     a.attname,
-                    pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
+                    CASE
+                        WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_enum e WHERE e.enumtypid = a.atttypid) THEN 'enum'
+                        ELSE pg_catalog.format_type(a.atttypid, a.atttypmod)
+                    END AS data_type,
                     a.attnotnull,
                     d.description
                 FROM pg_catalog.pg_attribute a
