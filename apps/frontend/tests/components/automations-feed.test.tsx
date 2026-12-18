@@ -121,6 +121,30 @@ describe('AutomationsFeed', () => {
 			true,
 		);
 	});
+
+	it('describes a decided request in the reading pane as asked, not as a new request', () => {
+		render(
+			<TooltipProvider>
+				<AutomationsFeed
+					layout='split'
+					items={[
+						rowSecurityRequestItem('notification-1', {
+							role: 'requester',
+							status: 'approved',
+							decidedByName: 'Lea',
+						}),
+					]}
+					isLoading={false}
+					hasAutomations={false}
+					canCreateAutomation={false}
+				/>
+			</TooltipProvider>,
+		);
+
+		expect(screen.getByText(/to share this story/).textContent).toBe(
+			'Marc asked to share this story with their data rights.',
+		);
+	});
 });
 
 function renderSharedNotification(
