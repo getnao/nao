@@ -1,6 +1,11 @@
 import 'prompt-mentions/style.css';
 
-import { DATABASE_MENTION_TRIGGER, SKILL_MENTION_TRIGGER, STORY_REFERENCE_MENTION_TRIGGER } from '@nao/shared';
+import {
+	DATABASE_MENTION_TRIGGER,
+	getFilePathFromMentionId,
+	SKILL_MENTION_TRIGGER,
+	STORY_REFERENCE_MENTION_TRIGGER,
+} from '@nao/shared';
 import { story } from '@nao/shared/tools';
 import { useQuery } from '@tanstack/react-query';
 import { useRouterState } from '@tanstack/react-router';
@@ -86,6 +91,7 @@ type ChatPromptProps = {
 	onChange: (value: string, mentions: SelectedMention[]) => void;
 	onEnter?: (value: string, mentions: SelectedMention[]) => void;
 	onMentionDeleted?: (mention: SelectedMention) => void;
+	onFileMentioned?: (file: { path: string; filename: string }) => void;
 	/** Opens the new skill dialog from outside the prompt, such as the + menu; the prompt keeps it to itself otherwise. */
 	newSkillDialog?: { isOpen: boolean; onOpenChange: (isOpen: boolean) => void };
 };
@@ -137,6 +143,7 @@ export const ChatPrompt = memo(function ChatPrompt({
 	onChange,
 	onEnter,
 	onMentionDeleted,
+	onFileMentioned,
 	newSkillDialog,
 }: ChatPromptProps) {
 	const activeProjectId = useActiveProjectId();
@@ -157,7 +164,7 @@ export const ChatPrompt = memo(function ChatPrompt({
 	const openSkillInContextHub = useOpenSkillInContextHub();
 	const isInContextHub = useRouterState({ select: (state) => isContextHubPathname(state.location.pathname) });
 	const storyMentionOptions = useStoryMentionOptions(storyCreationEnabled);
-	const referenceOptions = useReferenceOptions(mentionsEnabled);
+	const referenceOptions = useReferenceOptions(mentionsEnabled, onFileMentioned ? 'all' : 'none');
 	const setIsSearching = referenceOptions.setIsSearching;
 
 	const promptTheme = useMemo(
@@ -227,23 +234,31 @@ export const ChatPrompt = memo(function ChatPrompt({
 		(value: string, mentions: SelectedMention[]) => {
 			setIsSearching(isTypingMentionQuery(DATABASE_MENTION_TRIGGER));
 			onChange(
-				value.replaceAll(CREATE_SKILL_TOKEN, ''),
-				mentions.filter((mention) => mention.id !== CREATE_SKILL_MENTION_ID),
+				removeActionTokens(value, mentions),
+				mentions.filter((mention) => !isActionMention(mention)),
 			);
 		},
 		[setIsSearching, onChange],
 	);
 
-	/** "Create a skill" is an action, not a mention: it opens the new skill dialog over the message being written. */
+	/**
+	 * "Create a skill" and a file of this chat are actions, not mentions: the first opens the new skill dialog over the
+	 * message being written, the second attaches the file to it.
+	 */
 	const handleMentionAdded = useCallback(
 		(mention: SelectedMention) => {
-			if (mention.id !== CREATE_SKILL_MENTION_ID) {
+			if (!isActionMention(mention)) {
 				return;
 			}
-			setTimeout(() => promptRef.current && removeCreateSkillPill(promptRef.current));
-			setIsNewSkillOpen(true);
+			setTimeout(() => promptRef.current && removeActionPill(promptRef.current, mention));
+			const filePath = getFilePathFromMentionId(mention.id);
+			if (filePath) {
+				onFileMentioned?.({ path: filePath, filename: mention.label });
+			} else {
+				setIsNewSkillOpen(true);
+			}
 		},
-		[promptRef, setIsNewSkillOpen],
+		[promptRef, setIsNewSkillOpen, onFileMentioned],
 	);
 
 	/** A new personal skill is mentioned in the message, ready to use; a team skill only exists once published. */
@@ -297,27 +312,47 @@ function isContextHubPathname(pathname: string): boolean {
 const CONTEXT_HUB_PATHNAMES = ['/context-hub', '/settings/context-explorer'];
 
 /**
- * The prompt cannot drop one mention, so it is rewritten without the "Create a skill" pill. Citation pills cannot be
+ * The prompt cannot drop one mention, so it is rewritten without the action pill. Citation pills cannot be
  * rebuilt from the text alone, so a prompt holding one keeps the pill, which the change handler leaves out anyway.
  */
-function removeCreateSkillPill(prompt: PromptHandle): void {
-	const mentions = prompt.getMentions().filter((mention) => mention.id !== CREATE_SKILL_MENTION_ID);
+function removeActionPill(prompt: PromptHandle, action: SelectedMention): void {
+	const mentions = prompt.getMentions().filter((mention) => mention.id !== action.id);
 	if (mentions.some((mention) => mention.trigger === CITATION_MENTION_TRIGGER)) {
 		return;
 	}
-	const text = prompt.getValue().replaceAll(CREATE_SKILL_TOKEN, '');
+	const text = prompt.getValue().replaceAll(toMentionToken(action), '');
 	prompt.clear();
 	writeCitedText(prompt, text, [], mentions);
 	prompt.focus();
 }
 
+function isActionMention(mention: SelectedMention): boolean {
+	return mention.id === CREATE_SKILL_MENTION_ID || getFilePathFromMentionId(mention.id) !== null;
+}
+
+function removeActionTokens(value: string, mentions: SelectedMention[]): string {
+	return mentions
+		.filter(isActionMention)
+		.reduce((text, mention) => text.replaceAll(toMentionToken(mention), ''), value);
+}
+
+function toMentionToken(mention: SelectedMention): string {
+	return `${mention.trigger}[${mention.id}]`;
+}
+
 /**
  * The menu searches every level of the options it is given, which would list the quick picks twice and
  * offer the browse-only containers. So it browses the tree, and searches a flat list of mentionable items.
+ * Only the chat's own input offers the objects of the chat: the ask bar sends its question to a fork, where the
+ * charts get new ids.
  */
-function useReferenceOptions(enabled: boolean) {
+function useReferenceOptions(enabled: boolean, chatObjects: 'all' | 'none') {
 	const [isSearching, setIsSearching] = useState(false);
-	const { browseOptions, searchOptions, origins } = useReferenceMentionMenu({ excludeCurrentChat: true, enabled });
+	const { browseOptions, searchOptions, origins } = useReferenceMentionMenu({
+		excludeCurrentChat: true,
+		enabled,
+		chatObjects,
+	});
 	const originOwner = useId();
 	const shownOptions = isSearching ? searchOptions : browseOptions;
 	const options = useMemo(
@@ -405,7 +440,6 @@ function placeCaretAtEnd(editor: HTMLElement) {
 
 /** Skill names are lowercase letters, digits and dashes, so this id never collides with a skill. */
 const CREATE_SKILL_MENTION_ID = ':create-skill';
-const CREATE_SKILL_TOKEN = `${SKILL_MENTION_TRIGGER}[${CREATE_SKILL_MENTION_ID}]`;
 const CREATE_SKILL_OPTION: MentionOption = {
 	id: CREATE_SKILL_MENTION_ID,
 	label: 'Create a skill',

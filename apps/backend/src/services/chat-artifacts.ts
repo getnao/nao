@@ -1,3 +1,4 @@
+import { replaceChartAndQueryReferences } from '@nao/shared';
 import { isQueryResultPart } from '@nao/shared/execute-sql-parts';
 import { isToolUIPart } from 'ai';
 
@@ -78,6 +79,58 @@ export function appendChatArtifacts<T extends MessageLike>(messages: T[], artifa
 	}
 	const artifactsPart: UIMessagePart = { type: 'text', text: renderToMarkdown(ChatArtifactsPrompt({ artifacts })) };
 	return appendToLastUserMessage(messages, artifactsPart);
+}
+
+/**
+ * A user mentions a chart or a query result of the conversation by its id; the model reads which
+ * one instead. Titles are JSON-quoted so they read as a quoted value, not as the user's words.
+ */
+export function describeChartAndQueryMentions<T extends MessageLike>(messages: T[]): T[] {
+	const charts = collectDisplayedCharts(messages);
+	const describe = {
+		chart: (toolCallId: string) => {
+			const chart = charts.get(toolCallId);
+			return chart
+				? `@(${chart.kind} ${JSON.stringify(chart.title ?? 'untitled')} of tool call ${toolCallId}, drawn from query result ${chart.queryId})`
+				: '@(a chart that is no longer in this conversation)';
+		},
+		query: (queryId: string) => `@(query result ${queryId})`,
+	};
+	return messages.map((message) =>
+		message.role === 'user'
+			? {
+					...message,
+					parts: message.parts.map((part) =>
+						part.type === 'text'
+							? { ...part, text: replaceChartAndQueryReferences(part.text, describe) }
+							: part,
+					),
+				}
+			: message,
+	);
+}
+
+type DisplayedChart = { kind: 'chart' | 'table' | 'map'; title?: string; queryId: string };
+
+function collectDisplayedCharts(messages: MessageLike[]): Map<string, DisplayedChart> {
+	const charts = new Map<string, DisplayedChart>();
+	for (const message of messages) {
+		for (const part of message.parts) {
+			if ((part.type === 'tool-display_chart' || part.type === 'tool-display_map') && part.input?.query_id) {
+				charts.set(part.toolCallId, {
+					kind:
+						part.type === 'tool-display_map'
+							? 'map'
+							: part.input.chart_type === 'table'
+								? 'table'
+								: 'chart',
+					title: part.input.title,
+					queryId: part.input.query_id,
+				});
+			}
+		}
+	}
+	return charts;
 }
 
 function appendToLastUserMessage<T extends MessageLike>(messages: T[], part: UIMessagePart): T[] {
