@@ -39,5 +39,5 @@ export async function buildChatDownloadResponse(
 		codeOptions,
 	);
 	const queryData = await getQueryDataFromCode(input.chatId, code);
-	return buildDownloadResponse(input.format, input.title, code, queryData, input.dateFormat);
+	return buildDownloadResponse(input.format, input.title, code, queryData, input.dateFormat, null, null);
 }

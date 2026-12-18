@@ -347,6 +347,7 @@ function SharedStoryContent({
 			<StoryTabbedContent
 				code={restrictedContent.code}
 				storyId={storyId}
+				isSharedStory
 				baselineQueryData={queryData}
 				filterApi={filterApi}
 				theme={theme}

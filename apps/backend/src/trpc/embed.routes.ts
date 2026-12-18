@@ -6,7 +6,8 @@ import { getMcpQueryData } from '../queries/mcp-query-data.queries';
 import { getCustomBoundaries } from '../queries/project.queries';
 import { getActiveThemeForProject } from '../services/custom-story';
 import { logAnalyticsEvent } from '../utils/analytics-event';
-import { loadEmbedStoryContent } from '../utils/embed-story';
+import { requestedStoryImages } from '../utils/custom-story-trpc';
+import { loadEmbedStoryContent, readEmbedStoryImages } from '../utils/embed-story';
 import { assertProjectMcpEnabled, verifyEmbedToken } from '../utils/embed-token';
 import { buildDownloadResponse } from '../utils/story-download';
 import { storyPath } from '../utils/story-links';
@@ -51,6 +52,12 @@ export const embedRoutes = router({
 			openInNaoPath: storyPath(story.storyId),
 		};
 	}),
+
+	getStoryImages: publicProcedure
+		.input(tokenInput.extend({ storyId: z.string(), sources: requestedStoryImages }))
+		.query(({ input, ctx }) =>
+			readEmbedStoryImages(input.storyId, input.token, input.sources, ctx.session?.user?.id),
+		),
 
 	getChart: publicProcedure.input(tokenInput.extend({ chartEmbedId: z.string() })).query(async ({ input }) => {
 		const payload = resolveChartToken(input.token, input.chartEmbedId);
@@ -152,6 +159,7 @@ export const embedRoutes = router({
 				story.queryData,
 				story.dateFormat,
 				story.theme,
+				story.storyId,
 			);
 		}),
 });

@@ -49,7 +49,10 @@ describe('publishing a custom story', () => {
 			path: '/tmp/project',
 			agentSettings: { readableSources: ['https://cdn.acme.com/brand'] },
 		});
-		await db.insert(s.chat).values({ id: 'chat-1', projectId: 'project-1', userId: 'user-1', title: 'Chat' });
+		await db.insert(s.chat).values([
+			{ id: 'chat-1', projectId: 'project-1', userId: 'user-1', title: 'Chat' },
+			{ id: 'chat-elsewhere', projectId: 'project-1', userId: 'user-1', title: 'Another chat' },
+		]);
 		await db
 			.insert(s.story)
 			.values({ id: STORY_ID, chatId: 'chat-1', slug: 'revenue', title: 'Revenue', format: 'custom' });
@@ -63,6 +66,7 @@ describe('publishing a custom story', () => {
 		await db.delete(s.storyEditLock);
 		await db.delete(s.storyDataCache);
 		await db.delete(s.storyDraftFile);
+		await db.delete(s.storyImage);
 		await storyFileQueries.writeDraftFile(STORY_ID, { path: 'app.jsx', content: 'export default () => null;' });
 	});
 
@@ -181,6 +185,24 @@ describe('publishing a custom story', () => {
 
 		expect(output).toMatchObject({ success: published });
 		expect(await db.select().from(s.storyVersion)).toHaveLength(published ? 1 : 0);
+	});
+
+	it.each([
+		['the chat that publishes', 'chat-1', true],
+		['another chat', 'chat-elsewhere', false],
+	])('with an image attached in %s, publishes: %s', async (_case, chatId, published) => {
+		const imageId = await attachImage(chatId);
+		await storyFileQueries.writeDraftFile(STORY_ID, {
+			path: 'app.jsx',
+			content: `export default () => <Image src="attachment://${imageId}" alt="" />;`,
+		});
+
+		const output = await publish();
+
+		expect(output).toMatchObject({ success: published });
+		expect(await db.select({ imageId: s.storyImage.imageId }).from(s.storyImage)).toEqual(
+			published ? [{ imageId }] : [],
+		);
 	});
 
 	it('refuses to publish when a query the story reads returns an image from a source the project does not allow', async () => {
@@ -314,6 +336,15 @@ function publish(queryResults: ToolContext['queryResults'] = new Map(), chatId =
 		{ action: 'publish', id: STORY_ID },
 		createToolContext({ userGroupFeatures: ['storyCreation', 'customStoryCreation'], queryResults, chatId }),
 	);
+}
+
+async function attachImage(chatId: string): Promise<string> {
+	const imageId = crypto.randomUUID();
+	const messageId = crypto.randomUUID();
+	await db.insert(s.messageImage).values({ id: imageId, data: 'cG5n', mediaType: 'image/png' });
+	await db.insert(s.chatMessage).values({ id: messageId, chatId, role: 'user' });
+	await db.insert(s.messagePart).values({ messageId, order: 0, type: 'file', mediaType: 'image/png', imageId });
+	return imageId;
 }
 
 async function expectPublished() {

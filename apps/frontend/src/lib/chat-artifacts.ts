@@ -1,7 +1,7 @@
 import { extractStoryReferenceIds, extractStoryReferenceTags } from '@nao/shared';
 import { isQueryResultPart } from '@nao/shared/execute-sql-parts';
 import { getMessageDocuments, isToolUIPart } from './ai';
-import { areStoriesEqual, findStories } from './story.utils';
+import { areStoriesEqual, findStories, findStoryIdBySlug } from './story.utils';
 import type { UIMessage, UIMessagePart, UIToolPart } from '@nao/backend/chat';
 import type { ChatPanelSection } from '@nao/shared/types';
 import type { StorySummary } from './story.utils';
@@ -55,6 +55,7 @@ const SLIDES_TAG = '<Slides';
 
 const artifactsByMessages = new WeakMap<UIMessage[], ChatArtifacts>();
 const artifactsByMessage = new WeakMap<UIMessage, MessageArtifacts>();
+const storyIdsByMessages = new WeakMap<UIMessage[], string[]>();
 
 /**
  * Everything a conversation produced or received that outlives a single message.
@@ -83,6 +84,20 @@ export function collectChatArtifacts(messages: UIMessage[]): ChatArtifacts {
 	};
 	artifactsByMessages.set(messages, artifacts);
 	return artifacts;
+}
+
+/** Ids of the stories the conversation made or mentions. */
+export function findChatStoryIds(messages: UIMessage[]): string[] {
+	const cached = storyIdsByMessages.get(messages);
+	if (cached) {
+		return cached;
+	}
+	const { stories, mentionedStories } = collectChatArtifacts(messages);
+	const visibleMessages = messages.filter((message) => !message.isForked);
+	const ownStoryIds = stories.flatMap((story) => findStoryIdBySlug(visibleMessages, story.id) ?? []);
+	const storyIds = [...new Set([...ownStoryIds, ...mentionedStories.map((story) => story.storyId)])];
+	storyIdsByMessages.set(messages, storyIds);
+	return storyIds;
 }
 
 /** The tool call of the latest run of a query, which is the one the conversation shows for it. */

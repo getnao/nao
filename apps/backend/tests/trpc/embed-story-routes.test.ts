@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	loadEmbedStoryContent: vi.fn(),
+	readEmbedStoryImages: vi.fn(),
 	buildDownloadResponse: vi.fn(),
 	verifyEmbedToken: vi.fn(),
 	getMcpChartEmbedById: vi.fn(),
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../src/utils/embed-story', () => ({
 	loadEmbedStoryContent: mocks.loadEmbedStoryContent,
+	readEmbedStoryImages: mocks.readEmbedStoryImages,
 }));
 vi.mock('../../src/utils/story-download', () => ({
 	buildDownloadResponse: mocks.buildDownloadResponse,
@@ -74,6 +76,7 @@ describe('public embedded Story routes', () => {
 			{ query_orders: { columns: ['id'], data: [{ id: 1 }] } },
 			null,
 			null,
+			'story-1',
 		);
 	});
 
@@ -83,6 +86,22 @@ describe('public embedded Story routes', () => {
 		await caller.getStory({ storyId: 'story-1', token: 'token' });
 
 		expect(mocks.loadEmbedStoryContent).toHaveBeenCalledWith('story-1', 'token', 'viewer-1');
+	});
+
+	it('reads embedded story images through the guarded utility', async () => {
+		mocks.readEmbedStoryImages.mockResolvedValue({
+			'gs://bucket/logo.png': { dataUri: 'data:image/png;base64,AA==' },
+		});
+
+		await expect(
+			caller.getStoryImages({ storyId: 'story-1', token: 'token', sources: ['gs://bucket/logo.png'] }),
+		).resolves.toEqual({ 'gs://bucket/logo.png': { dataUri: 'data:image/png;base64,AA==' } });
+		expect(mocks.readEmbedStoryImages).toHaveBeenCalledWith(
+			'story-1',
+			'token',
+			['gs://bucket/logo.png'],
+			undefined,
+		);
 	});
 });
 

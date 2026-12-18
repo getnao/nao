@@ -19,6 +19,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 
 interface StoryAppViewProps {
+	storyId: string;
+	embedToken: string;
 	title: string;
 	code: string;
 	queryData: QueryDataMap | null;
@@ -27,7 +29,16 @@ interface StoryAppViewProps {
 	onDownload?: (format: DownloadFormat) => Promise<void>;
 }
 
-export function StoryAppView({ title, code, queryData, theme, naoUrl, onDownload }: StoryAppViewProps) {
+export function StoryAppView({
+	storyId,
+	embedToken,
+	title,
+	code,
+	queryData,
+	theme,
+	naoUrl,
+	onDownload,
+}: StoryAppViewProps) {
 	const storyTheme = useStoryThemeForCurrentMode(theme);
 
 	return (
@@ -36,16 +47,20 @@ export function StoryAppView({ title, code, queryData, theme, naoUrl, onDownload
 				{onDownload ? <StoryDownloadButton onDownload={onDownload} /> : null}
 				{naoUrl ? <OpenInNaoButton url={naoUrl} /> : null}
 			</McpAppHeader>
-			<StoryBody code={code} queryData={queryData} theme={storyTheme} />
+			<StoryBody storyId={storyId} embedToken={embedToken} code={code} queryData={queryData} theme={storyTheme} />
 		</div>
 	);
 }
 
 function StoryBody({
+	storyId,
+	embedToken,
 	code,
 	queryData,
 	theme,
 }: {
+	storyId: string;
+	embedToken: string;
 	code: string;
 	queryData: QueryDataMap | null;
 	theme: ReturnType<typeof useStoryThemeForCurrentMode>;
@@ -115,7 +130,8 @@ function StoryBody({
 	return (
 		<StoryTabbedContent
 			code={code}
-			storyId={null}
+			storyId={storyId}
+			embedToken={embedToken}
 			baselineQueryData={queryData}
 			theme={theme}
 			renderChart={renderChart}

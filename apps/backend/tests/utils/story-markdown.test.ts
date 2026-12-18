@@ -1,7 +1,9 @@
 import '../../src/env';
 
+import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 
+import { getChartById } from '../../src/queries/chart-image';
 import { generateStoryMarkdown } from '../../src/utils/story-markdown';
 
 vi.mock('../../src/db/db', async () => {
@@ -20,6 +22,7 @@ const QUERY_DATA = {
 		],
 	},
 };
+const IMAGE_ID = '2f1c9b3e-0000-4000-8000-000000000000';
 const IMAGE_PATTERN = /!\[Revenue \\\[EUR\\\]\]\((https?:\/\/[^)]+\/c\/story\/[\w-]+\.png)\)/;
 
 describe('generateStoryMarkdown', () => {
@@ -72,6 +75,29 @@ describe('generateStoryMarkdown', () => {
 		).match(IMAGE_PATTERN);
 
 		expect(parameterized?.[1]).toBe(plain?.[1]);
+	});
+
+	it('publishes the images nao read as PNGs, inline or by reference, and keeps the others as written', async () => {
+		const jpeg = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#fff' } })
+			.jpeg()
+			.toBuffer();
+		const story = {
+			title: '',
+			code: `![Photo](attachment://${IMAGE_ID})\n\n![Logo][logo]\n\n[logo]: <gs://bucket/logo.png>\n\n![Gone](gs://bucket/gone.png)`,
+			images: {
+				[`attachment://${IMAGE_ID}`]: `data:image/jpeg;base64,${jpeg.toString('base64')}`,
+				'gs://bucket/logo.png': `data:image/jpeg;base64,${jpeg.toString('base64')}`,
+			},
+		};
+
+		const markdown = await generateStoryMarkdown(story, null);
+		const photoUrl = markdown.match(/!\[Photo\]\((\S+\/c\/story\/([\w-]+)\.png)\)/);
+
+		expect(markdown).toContain(`[logo]: <${photoUrl?.[1]}>`);
+		expect(markdown).toContain('![Gone](gs://bucket/gone.png)');
+		expect(markdown).not.toContain('attachment://');
+		const stored = Buffer.from(await getChartById(photoUrl![2]), 'base64');
+		expect((await sharp(stored).metadata()).format).toBe('png');
 	});
 
 	it('writes KPI cards as text', async () => {

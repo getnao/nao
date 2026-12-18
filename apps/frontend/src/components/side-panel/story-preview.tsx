@@ -225,6 +225,7 @@ export const StoryPreview = memo(function StoryPreview({
 					)}
 					<SegmentList
 						segments={segments}
+						storyId={storyId}
 						versionKey={versionKey}
 						isStreaming={isStreaming}
 						renderChart={renderChart}

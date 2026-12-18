@@ -1,4 +1,5 @@
 import type { DateFormatSettings } from '@nao/shared/date';
+import type { StoryImageResult } from '@nao/shared/story-image';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restrictions';
 
@@ -7,6 +8,7 @@ import * as storyQueries from '../queries/story.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
 import { getActiveThemeForProject } from '../services/custom-story';
 import { getStandaloneStoryLiveQueryData, getStoryQueryData } from '../services/live-story';
+import { readClassicStoryImages } from '../services/story-image';
 import { hasEffectiveWarehouseRestrictions } from '../services/user-group-context-access.service';
 import { assertProjectMcpEnabled, verifyEmbedToken } from './embed-token';
 import { HandlerError } from './error';
@@ -29,36 +31,8 @@ export async function loadEmbedStoryContent(
 	token: string,
 	sessionViewerId?: string,
 ): Promise<EmbedStoryContent> {
-	const payload = verifyEmbedToken(token);
-	if (!payload || payload.type !== 'story' || payload.resourceId !== storyId) {
-		throw new HandlerError('UNAUTHORIZED', 'Invalid or expired embed token.');
-	}
-	const viewerId = payload.viewerId ?? sessionViewerId;
-
-	const projectId = await storyQueries.getStoryProjectId(storyId);
-	if (!projectId) {
-		throw new HandlerError('NOT_FOUND', 'Story not found.');
-	}
-	if (projectId !== payload.projectId) {
-		throw new HandlerError('UNAUTHORIZED', 'Embed token does not match this story.');
-	}
-
-	const hasRls = (await userGroupQueries.getProjectRowSecurity(projectId)).tables.length > 0;
-	const viewerRole = viewerId ? await projectQueries.getUserRoleInProject(projectId, viewerId) : null;
-	if (hasRls && !viewerId) {
-		throw new HandlerError('UNAUTHORIZED', 'Sign in to view this story.');
-	}
-	if (hasRls && !viewerRole) {
-		throw new HandlerError('FORBIDDEN', 'You do not have access to this project.');
-	}
-	const scopedViewerId = viewerRole ? viewerId : undefined;
-
-	await assertProjectMcpEnabled(projectId);
-
-	const version = await storyQueries.getLatestVersionByStoryId(storyId);
-	if (!version) {
-		throw new HandlerError('NOT_FOUND', 'Story not found.');
-	}
+	const { projectId, viewerId: scopedViewerId } = await authorizeEmbedStory(storyId, token, sessionViewerId);
+	const version = await getLatestStoryVersion(storyId);
 
 	const ownerId = await storyQueries.getStoryOwnerId(version.storyId);
 	if (!ownerId) {
@@ -82,6 +56,56 @@ export async function loadEmbedStoryContent(
 		dateFormat: displaySettings.dateFormat ?? null,
 		theme,
 	};
+}
+
+export async function readEmbedStoryImages(
+	storyId: string,
+	token: string,
+	sources: string[],
+	sessionViewerId?: string,
+): Promise<Record<string, StoryImageResult>> {
+	const { projectId } = await authorizeEmbedStory(storyId, token, sessionViewerId);
+	const version = await getLatestStoryVersion(storyId);
+	return readClassicStoryImages({ id: storyId, projectId, code: version.code }, sources);
+}
+
+async function authorizeEmbedStory(
+	storyId: string,
+	token: string,
+	sessionViewerId?: string,
+): Promise<{ projectId: string; viewerId: string | undefined }> {
+	const payload = verifyEmbedToken(token);
+	if (!payload || payload.type !== 'story' || payload.resourceId !== storyId) {
+		throw new HandlerError('UNAUTHORIZED', 'Invalid or expired embed token.');
+	}
+	const viewerId = payload.viewerId ?? sessionViewerId;
+
+	const projectId = await storyQueries.getStoryProjectId(storyId);
+	if (!projectId) {
+		throw new HandlerError('NOT_FOUND', 'Story not found.');
+	}
+	if (projectId !== payload.projectId) {
+		throw new HandlerError('UNAUTHORIZED', 'Embed token does not match this story.');
+	}
+
+	const hasRls = (await userGroupQueries.getProjectRowSecurity(projectId)).tables.length > 0;
+	const viewerRole = viewerId ? await projectQueries.getUserRoleInProject(projectId, viewerId) : null;
+	if (hasRls && !viewerId) {
+		throw new HandlerError('UNAUTHORIZED', 'Sign in to view this story.');
+	}
+	if (hasRls && !viewerRole) {
+		throw new HandlerError('FORBIDDEN', 'You do not have access to this project.');
+	}
+	await assertProjectMcpEnabled(projectId);
+	return { projectId, viewerId: viewerRole ? viewerId : undefined };
+}
+
+async function getLatestStoryVersion(storyId: string) {
+	const version = await storyQueries.getLatestVersionByStoryId(storyId);
+	if (!version) {
+		throw new HandlerError('NOT_FOUND', 'Story not found.');
+	}
+	return version;
 }
 
 async function loadEmbedStoryData(
