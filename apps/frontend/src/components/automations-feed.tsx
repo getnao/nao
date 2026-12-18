@@ -1340,10 +1340,18 @@ function RequestPaneSentence({ payload }: { payload: RowSecurityReviewNotificati
 		return <>Waiting for an admin to approve sharing with your row-level data rights.</>;
 	}
 	const possessive = dataRightsPossessive(payload);
+	const requester = <span className='font-medium text-foreground'>{payload.requesterName}</span>;
+	if (payload.status !== 'pending') {
+		return (
+			<>
+				{requester} asked to share this story with {possessive} data rights.
+			</>
+		);
+	}
 	return (
 		<>
-			<span className='font-medium text-foreground'>{payload.requesterName}</span> asks to share this story with{' '}
-			{possessive} data rights. Viewers would see {possessive} rows instead of their own.
+			{requester} asks to share this story with {possessive} data rights. Viewers would see {possessive} rows
+			instead of their own.
 		</>
 	);
 }
