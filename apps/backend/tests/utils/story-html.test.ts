@@ -50,6 +50,26 @@ describe('generateStoryHtml incomplete maps', () => {
 	});
 });
 
+describe('generateStoryHtml empty blocks', () => {
+	it.each([
+		{ block: CHART_ONE, title: 'Revenue' },
+		{ block: '<table query_id="q1" title="Details" />', title: 'Details' },
+		{
+			block: '<map query_id="q1" map_type="points" latitude_key="lat" longitude_key="lng" title="Stores" />',
+			title: 'Stores',
+		},
+	])('tells a query without rows apart from a missing one in $title', async ({ block, title }) => {
+		const missing = await generateStoryHtml({ title: 'Story', code: block }, null);
+		const empty = await generateStoryHtml({ title: 'Story', code: block }, { q1: { columns: ['x'], data: [] } });
+
+		expect(missing).toContain(title);
+		expect(missing).toContain('Data unavailable');
+		expect(missing).not.toContain('No data to display');
+		expect(empty).toContain('No data to display');
+		expect(empty).not.toContain('Data unavailable');
+	});
+});
+
 describe('generateStoryHtml lines maps', () => {
 	const LINES_BLOCK =
 		'<map query_id="q1" map_type="lines" origin_latitude_key="from_lat" origin_longitude_key="from_lng" destination_latitude_key="to_lat" destination_longitude_key="to_lng" width_key="trips" label_key="route" title="Flows" />';

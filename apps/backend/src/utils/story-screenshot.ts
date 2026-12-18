@@ -22,6 +22,15 @@ const BLOCK_ERROR_SELECTOR = '.nao-block__state--error';
 const STORY_FRAME_SELECTOR = '#root, .nao-canvas, .nao-canvas__viewport, .nao-canvas__surface, .nao-slide';
 const STORY_ERRORS_GLOBAL = '__naoStoryErrors';
 const BORNA_WEIGHTS = { Regular: '400', Medium: '500', SemiBold: '600', Bold: '700' };
+const DECK_SLOT_ATTRIBUTE = 'data-nao-slide-index';
+const SLIDE_FRAME_SELECTOR = '.nao-slide';
+const SLIDE_TITLE_SELECTOR = '.nao-slide__title';
+const BLOCK_CARD_SELECTOR = '.nao-block';
+const MAX_INSPECTED_SLIDES = 30;
+const DECK_INSPECTION_BUDGET_MS = 20_000;
+const SLIDE_SHOWN_TIMEOUT_MS = 5_000;
+const SLIDE_SETTLE_MS = 300;
+const CUT_OFF_TOLERANCE_PX = 2;
 let bornaFonts: ReturnType<typeof loadBornaFonts> | undefined;
 
 export interface StoryScreenshot {
@@ -32,6 +41,7 @@ export interface StoryScreenshot {
 	contentHeight: number;
 	/** The page at each of the capture's `measuredWidths`. */
 	measures: PageMeasure[];
+	deck: DeckSlide[];
 	image: Buffer;
 }
 
@@ -43,14 +53,29 @@ export interface PageMeasure {
 	overflows: boolean;
 }
 
-/** `maxHeight` captures the whole page, past the viewport, up to that height. */
+/**
+ * `maxHeight` captures the whole page, past the viewport, up to that height. `inspectDeck` then pages through a slide
+ * deck to report how each slide is built and what it cuts off.
+ */
 export interface StoryScreenshotCapture {
-	type: 'png' | 'jpeg';
+	type?: 'png' | 'jpeg';
 	quality?: number;
 	/** Device pixels per CSS pixel, 2 for an image that stays sharp in print. */
 	scale?: number;
 	maxHeight?: number;
 	measuredWidths?: number[];
+	inspectDeck?: boolean;
+}
+
+/** What one slide of the deck shows: the Slide frames it holds, a single one when the deck is well formed. */
+export interface DeckSlide {
+	frames: SlideFrame[];
+}
+
+export interface SlideFrame {
+	title: string;
+	cutOffPx: number;
+	cutOffText: string;
 }
 
 interface PageContent {
@@ -60,12 +85,15 @@ interface PageContent {
 	contentHeight: number;
 }
 
-/** Renders a self-contained story document and captures its first screen, with what went wrong while it rendered. */
+/**
+ * Renders a self-contained story document and captures its first screen, with what went wrong while it rendered.
+ * With `inspectDeck`, it then pages through a slide deck to report how each slide is built and what it cuts off.
+ */
 export async function renderStoryScreenshot(
 	html: string,
 	viewport: { width: number; height: number },
 	fontStylesheets: string[],
-	capture: StoryScreenshotCapture = { type: 'png' },
+	capture: StoryScreenshotCapture = {},
 ): Promise<StoryScreenshot> {
 	const browser = await getBrowser();
 	const page = await browser.newPage();
@@ -90,6 +118,7 @@ export async function renderStoryScreenshot(
 		const image = Buffer.from(
 			await page.screenshot(screenshotOptions(capture, viewport.width, content.contentHeight)),
 		);
+		const deck = ready && capture.inspectDeck ? await inspectDeck(page) : [];
 		return {
 			ready,
 			blank: content.blank,
@@ -97,6 +126,7 @@ export async function renderStoryScreenshot(
 			blockErrors: content.blockErrors,
 			contentHeight: content.contentHeight,
 			measures: await measureAtWidths(page, capture.measuredWidths ?? [], viewport.height),
+			deck,
 			image,
 		};
 	} finally {
@@ -144,10 +174,11 @@ export function describeBrokenRender(screenshot: StoryRenderHealth): string[] {
 }
 
 function screenshotOptions(
-	{ maxHeight, ...format }: StoryScreenshotCapture,
+	{ type = 'png', quality, maxHeight }: StoryScreenshotCapture,
 	width: number,
 	contentHeight: number,
 ): ScreenshotOptions {
+	const format = { type, quality };
 	if (!maxHeight) {
 		return format;
 	}
@@ -158,6 +189,56 @@ function screenshotOptions(
 function compactErrors(errors: string[]): string[] {
 	const unique = [...new Set(errors)];
 	return unique.filter((error) => !unique.some((other) => other !== error && other.startsWith(`${error}\n`)));
+}
+
+/** Only the slide on screen is laid out, so the deck is paged through with the arrow key, as a viewer would. */
+async function inspectDeck(page: Page): Promise<DeckSlide[]> {
+	const slideCount = await page.evaluate(
+		(selector) => document.querySelectorAll(selector).length,
+		`[${DECK_SLOT_ATTRIBUTE}]`,
+	);
+	const slides: DeckSlide[] = [];
+	const deadline = Date.now() + DECK_INSPECTION_BUDGET_MS;
+	for (let index = 0; index < Math.min(slideCount, MAX_INSPECTED_SLIDES) && Date.now() < deadline; index++) {
+		if (index > 0) {
+			await page.keyboard.press('ArrowRight');
+			if (!(await waitForSlideShown(page, index))) {
+				break;
+			}
+			await delay(SLIDE_SETTLE_MS);
+			await waitForChartsDrawn(page, Math.max(deadline - Date.now(), 1));
+		}
+		slides.push(
+			await page.evaluate(inspectSlide, {
+				slotSelector: deckSlotSelector(index),
+				frameSelector: SLIDE_FRAME_SELECTOR,
+				titleSelector: SLIDE_TITLE_SELECTOR,
+				blockSelector: BLOCK_CARD_SELECTOR,
+				tolerancePx: CUT_OFF_TOLERANCE_PX,
+			}),
+		);
+	}
+	return slides;
+}
+
+async function waitForSlideShown(page: Page, index: number): Promise<boolean> {
+	return page
+		.waitForFunction(
+			(selector: string) => {
+				const slot = document.querySelector(selector);
+				return slot !== null && getComputedStyle(slot).display !== 'none';
+			},
+			{ timeout: SLIDE_SHOWN_TIMEOUT_MS },
+			deckSlotSelector(index),
+		)
+		.then(
+			() => true,
+			() => false,
+		);
+}
+
+function deckSlotSelector(index: number): string {
+	return `[${DECK_SLOT_ATTRIBUTE}="${index}"]`;
 }
 
 /** Headless Chrome on macOS can resolve the system copy of Borna to LastResort instead of using the CSS fallbacks. */
@@ -267,5 +348,90 @@ function inspectContent({
 		blockErrors: [...new Set(blockErrors)],
 		storyErrors: ((globalThis as Record<string, unknown>)[errorsGlobal] as string[] | undefined) ?? [],
 		contentHeight: Math.ceil(document.documentElement.getBoundingClientRect().height),
+	};
+}
+
+/**
+ * Runs inside the page, serialized by puppeteer: it must stay self-contained, without named inner functions.
+ * Content is cut off past its Slide frame, a clipping ancestor or its block's card, which it spills over when squeezed.
+ * Text ending in an ellipsis is shortened on purpose, so only its height counts.
+ */
+function inspectSlide({
+	slotSelector,
+	frameSelector,
+	titleSelector,
+	blockSelector,
+	tolerancePx,
+}: {
+	slotSelector: string;
+	frameSelector: string;
+	titleSelector: string;
+	blockSelector: string;
+	tolerancePx: number;
+}): DeckSlide {
+	const frames = Array.from(
+		document.querySelector(slotSelector)?.querySelectorAll<HTMLElement>(frameSelector) ?? [],
+	).filter((frame) => !frame.parentElement?.closest(frameSelector));
+	return {
+		frames: frames.map((frame) => {
+			const frameRect = frame.getBoundingClientRect();
+			const scale = frameRect.width / frame.offsetWidth || 1;
+			const contents: { clipFrom: Element | null; rect: DOMRect; text: string }[] = [];
+			for (const graphic of Array.from(frame.querySelectorAll('canvas, svg, img, video'))) {
+				if (!graphic.parentElement?.closest('svg') && getComputedStyle(graphic).visibility === 'visible') {
+					contents.push({ clipFrom: graphic.parentElement, rect: graphic.getBoundingClientRect(), text: '' });
+				}
+			}
+			const texts = document.createTreeWalker(frame, NodeFilter.SHOW_TEXT);
+			while (texts.nextNode()) {
+				const parent = texts.currentNode.parentElement;
+				const text = texts.currentNode.textContent?.trim() ?? '';
+				if (!parent || !text || parent.closest('svg') || getComputedStyle(parent).visibility !== 'visible') {
+					continue;
+				}
+				const range = document.createRange();
+				range.selectNodeContents(texts.currentNode);
+				for (const rect of Array.from(range.getClientRects())) {
+					contents.push({ clipFrom: parent, rect, text });
+				}
+			}
+			let cutOffPx = 0;
+			let cutOffText = '';
+			for (const { clipFrom, rect, text } of contents) {
+				if (rect.width === 0 || rect.height === 0) {
+					continue;
+				}
+				let { top, right, bottom, left } = frameRect;
+				let isEllipsis = false;
+				for (let ancestor = clipFrom; ancestor && ancestor !== frame; ancestor = ancestor.parentElement) {
+					const style = getComputedStyle(ancestor);
+					const isBoundary =
+						style.overflowX !== 'visible' ||
+						style.overflowY !== 'visible' ||
+						ancestor.matches(blockSelector);
+					if (!isBoundary) {
+						continue;
+					}
+					const clip = ancestor.getBoundingClientRect();
+					top = Math.max(top, clip.top);
+					right = Math.min(right, clip.right);
+					bottom = Math.min(bottom, clip.bottom);
+					left = Math.max(left, clip.left);
+					isEllipsis ||= style.textOverflow === 'ellipsis';
+				}
+				const vertical = Math.max(top - rect.top, rect.bottom - bottom);
+				const horizontal = isEllipsis ? 0 : Math.max(left - rect.left, rect.right - right);
+				const hiddenPx = Math.max(vertical, horizontal) / scale;
+				if (hiddenPx > tolerancePx && hiddenPx > cutOffPx) {
+					cutOffPx = hiddenPx;
+					cutOffText = text;
+				}
+			}
+			return {
+				title: frame.querySelector(titleSelector)?.textContent?.trim() ?? '',
+				cutOffPx: Math.round(cutOffPx),
+				cutOffText,
+			};
+		}),
 	};
 }

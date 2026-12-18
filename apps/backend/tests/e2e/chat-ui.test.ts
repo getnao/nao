@@ -152,14 +152,14 @@ describe('sharing', () => {
 	});
 });
 
-describe('overview', () => {
+describe('chat details', () => {
 	it('moves its section menu to a right-click made while the menu is open', async () => {
 		const { page } = browser;
 		await openNewChat(page);
-		const overview = await page.$('[aria-label^="Overview"]');
-		const box = await overview?.boundingBox();
+		const chatDetails = await page.$('[aria-label^="Chat details"]');
+		const box = await chatDetails?.boundingBox();
 		if (!box) {
-			throw new Error('Overview pill did not render');
+			throw new Error('Chat details pill did not render');
 		}
 
 		const y = box.y + box.height / 2;
@@ -175,7 +175,7 @@ async function openNewChat(page: Page): Promise<string> {
 	await signInThroughLoginPage(page, stack.server.baseUrl, owner);
 	await page.goto(`${stack.server.baseUrl}/${chatId}`);
 	await page.waitForSelector(`input[value="${GENERATED_TITLE}"]`);
-	await page.waitForSelector('[aria-label^="Overview"]');
+	await page.waitForSelector('[aria-label^="Chat details"]');
 	return chatId;
 }
 

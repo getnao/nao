@@ -230,10 +230,10 @@ export const DEFAULT_SEMANTIC_LAYER_MODE: SemanticLayerMode = 'prioritized';
 export const SIDEBAR_MODES = ['classic', 'tasks'] as const;
 export type SidebarMode = (typeof SIDEBAR_MODES)[number];
 
-export const CHAT_PANEL_SECTIONS = ['stories', 'queries', 'files', 'contextWindow', 'budget'] as const;
+export const CHAT_PANEL_SECTIONS = ['queries', 'files', 'stories', 'contextWindow', 'budget'] as const;
 export type ChatPanelSection = (typeof CHAT_PANEL_SECTIONS)[number];
 
-export const DEFAULT_CHAT_PANEL_SECTIONS: ChatPanelSection[] = ['stories', 'queries', 'contextWindow', 'budget'];
+export const DEFAULT_CHAT_PANEL_SECTIONS: ChatPanelSection[] = [...CHAT_PANEL_SECTIONS];
 
 export interface UserPreferences {
 	toolCallDensity?: ToolCallDensity;
@@ -765,6 +765,7 @@ export type EmbedTokenPayload = {
 	type: McpEmbedKind;
 	resourceId: string;
 	projectId: string;
+	viewerId?: string;
 	exp: number;
 };
 

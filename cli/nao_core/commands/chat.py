@@ -317,6 +317,7 @@ def chat(
         if native_path:
             env["NODE_PATH"] = native_path
 
+        native.ensure_group(bin_dir, "duckdb")
         if sandbox:
             native.ensure_group(bin_dir, "sandbox")
 

@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { labelize } from '../src/chart-builder';
-import { formatDateValue, isIsoDateLike, resolveDateFormatPattern } from '../src/date';
+import { formatDateValue, getPeriodElapsedRatio, isIsoDateLike, resolveDateFormatPattern } from '../src/date';
 import { formatCellValue } from '../src/story-table-utils';
 
 describe('isIsoDateLike', () => {
@@ -127,5 +127,23 @@ describe('formatCellValue', () => {
 		expect(formatCellValue(42)).toBe('42');
 		expect(formatCellValue(true)).toBe('TRUE');
 		expect(formatCellValue(null)).toBe('NULL');
+	});
+});
+
+describe('getPeriodElapsedRatio', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it.each([
+		['day', '2026-12-15T18:00:00.000Z', 0.75],
+		['week', '2026-12-17T12:00:00.000Z', 0.5],
+		['month', '2026-02-01T00:00:00.000Z', 0],
+		['year', '2026-07-02T12:00:00.000Z', 0.5],
+	] as const)('measures how much of the %s has gone by', (period, now, expected) => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(now));
+
+		expect(getPeriodElapsedRatio(period)).toBeCloseTo(expected, 5);
 	});
 });

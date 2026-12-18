@@ -2,7 +2,18 @@ import { joinClassNames } from '@nao/shared/class-names';
 import { STORY_PRINT_SLIDES_ATTRIBUTE, STORY_SLIDE_SIZE } from '@nao/shared/story-app';
 import { StoryBrandMark } from '@nao/shared/story-brand-mark';
 import { ChevronLeftIcon, ChevronRightIcon, MaximizeIcon, MinimizeIcon } from 'lucide-react';
-import { Activity, Children, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+	Activity,
+	Children,
+	Fragment,
+	isValidElement,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { STORY_REVEAL_EVENT } from '../story-highlight';
 import { isPrintMode } from '../story-host';
@@ -51,11 +62,20 @@ interface Fullscreen {
 /** A deck: one slide at a time on screen, one slide per page once printed. */
 export function Slides({ children, title, eyebrow, className }: SlidesProps) {
 	useFrameRelativeStoryStyles();
-	const slides = Children.toArray(children);
+	const slides = flattenFragments(children);
 	if (isPrintMode()) {
 		return <PrintedSlides slides={slides} />;
 	}
 	return <SlideDeck slides={slides} title={title} eyebrow={eyebrow} className={className} />;
+}
+
+/** A fragment only groups slides, e.g. `{showAppendix && <>…</>}`: each slide inside it is a slide of the deck. */
+function flattenFragments(children: ReactNode): ReactNode[] {
+	return Children.toArray(children).flatMap((child) =>
+		isValidElement<{ children?: ReactNode }>(child) && child.type === Fragment
+			? flattenFragments(child.props.children)
+			: [child],
+	);
 }
 
 function DeckBrandMark() {
@@ -175,7 +195,14 @@ function PrintedSlides({ slides }: { slides: ReactNode[] }) {
 		document.documentElement.setAttribute(STORY_PRINT_SLIDES_ATTRIBUTE, '');
 		return () => document.documentElement.removeAttribute(STORY_PRINT_SLIDES_ATTRIBUTE);
 	}, []);
-	return createPortal(<div className='nao-slides nao-slides--print'>{slides}</div>, document.body);
+	return createPortal(
+		<div className='nao-slides nao-slides--print'>
+			{slides.map((slide, slideIndex) => (
+				<Fragment key={slideIndex}>{slide}</Fragment>
+			))}
+		</div>,
+		document.body,
+	);
 }
 
 /**
