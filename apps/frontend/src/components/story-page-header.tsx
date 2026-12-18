@@ -1,5 +1,6 @@
 import { redactSecrets } from '@nao/shared/secret-redaction';
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouterState } from '@tanstack/react-router';
 import {
 	Activity,
 	CircleAlert,
@@ -31,6 +32,7 @@ import {
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
+import { InboxBreadcrumb } from '@/components/inbox-breadcrumb';
 import { StoryChatButton } from '@/components/story-chat-button';
 import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
@@ -260,11 +262,13 @@ function StoryTitleRow({
 }) {
 	const [hiddenOrigin, setHiddenOrigin] = useState<string | null>(null);
 	const [isTooltipOpen, setIsTooltipOpen] = useState(false);
+	const isFromInbox = useRouterState({ select: (state) => state.location.state.fromInbox === true });
 
 	return (
 		<Tooltip open={isTooltipOpen && !!hiddenOrigin} onOpenChange={setIsTooltipOpen}>
 			<TooltipTrigger asChild>
 				<div className='-ml-1 flex h-6 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden pl-1'>
+					{isFromInbox && <InboxBreadcrumb />}
 					<EditableStoryTitle
 						storyId={storyId}
 						title={title}

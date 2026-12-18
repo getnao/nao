@@ -86,7 +86,7 @@ function InboxPage() {
 	function handleOpenNotification(notificationId: string, linkUrl: string | null) {
 		markRead.mutate({ notificationId });
 		if (linkUrl) {
-			navigate({ to: linkUrl });
+			navigate({ to: linkUrl, state: { fromInbox: true } });
 		}
 	}
 

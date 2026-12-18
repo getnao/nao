@@ -34,6 +34,7 @@ declare module '@tanstack/react-router' {
 	}
 	interface HistoryState {
 		fromMessageSend?: boolean;
+		fromInbox?: boolean;
 		openStorySlug?: string;
 	}
 }
