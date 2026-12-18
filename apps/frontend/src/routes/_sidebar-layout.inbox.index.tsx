@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
+import { CatchBoundary, createFileRoute, Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { ArrowUpRight, CheckCheck, Columns2, Rows3 } from 'lucide-react';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -12,6 +12,7 @@ import { MobileHeader } from '@/components/mobile-header';
 import { SidePanel } from '@/components/side-panel/side-panel';
 import { SidePanelHeader } from '@/components/side-panel/side-panel-header';
 import { StoryContentLoading } from '@/components/side-panel/story-content-loading';
+import { StoryRouteError } from '@/components/story-access-error';
 import { StoryById } from '@/components/story-by-id';
 import { SidePanelProvider } from '@/contexts/side-panel';
 import { useSidePanel } from '@/hooks/use-side-panel';
@@ -396,6 +397,7 @@ function InboxPage() {
 }
 
 function ReviewStoryPanel({ storyId }: { storyId: string }) {
+	const loadedAt = useRouterState({ select: (state) => state.loadedAt });
 	return (
 		<div className='flex h-full flex-col'>
 			<SidePanelHeader
@@ -410,9 +412,11 @@ function ReviewStoryPanel({ storyId }: { storyId: string }) {
 				}
 			/>
 			<div className='flex min-h-0 flex-1'>
-				<Suspense fallback={<StoryContentLoading />}>
-					<StoryById storyId={storyId} />
-				</Suspense>
+				<CatchBoundary getResetKey={() => `${storyId}:${loadedAt}`} errorComponent={StoryRouteError}>
+					<Suspense fallback={<StoryContentLoading />}>
+						<StoryById storyId={storyId} />
+					</Suspense>
+				</CatchBoundary>
 			</div>
 		</div>
 	);
