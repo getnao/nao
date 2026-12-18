@@ -231,6 +231,7 @@ export type StoryTransferNotificationPayload = {
 };
 
 export const ROW_SECURITY_REVIEW_ROLES = ['approver', 'requester'] as const;
+export const ROW_SECURITY_REVIEW_NOTE_MAX_LENGTH = 2000;
 export type RowSecurityReviewRole = (typeof ROW_SECURITY_REVIEW_ROLES)[number];
 
 export type RowSecurityReviewNotificationPayload = {
