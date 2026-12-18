@@ -27,7 +27,8 @@ describe('TableFormatEditDialog', () => {
 
 		expect(screen.getAllByText('Customer Id').length).toBeGreaterThan(0);
 		expect(screen.getByText('customer_id')).toBeTruthy();
-		fireEvent.click(screen.getByRole('button', { name: 'Rename customer_id' }));
+		expect(screen.queryByLabelText('Display label for customer_id')).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Edit customer_id' }));
 		fireEvent.change(screen.getByLabelText('Display label for customer_id'), {
 			target: { value: 'Customer ID' },
 		});
@@ -83,10 +84,9 @@ describe('TableFormatEditDialog', () => {
 		fireEvent.keyDown(document, { key: 'ArrowLeft', code: 'ArrowLeft' });
 		fireEvent.keyDown(document, { key: ' ', code: 'Space' });
 		await waitFor(() =>
-			expect(screen.getAllByLabelText(/^Rename /).map((button) => button.getAttribute('aria-label'))).toEqual([
-				'Rename revenue',
-				'Rename customer_id',
-			]),
+			expect(
+				screen.getAllByRole('button', { name: /^Edit / }).map((button) => button.getAttribute('aria-label')),
+			).toEqual(['Edit revenue', 'Edit customer_id']),
 		);
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -94,10 +94,9 @@ describe('TableFormatEditDialog', () => {
 
 		view.unmount();
 		render(<TableFormatEditDialog {...props} editableColumns={savedColumns} />);
-		expect(screen.getAllByLabelText(/^Rename /).map((button) => button.getAttribute('aria-label'))).toEqual([
-			'Rename revenue',
-			'Rename customer_id',
-		]);
+		expect(
+			screen.getAllByRole('button', { name: /^Edit / }).map((button) => button.getAttribute('aria-label')),
+		).toEqual(['Edit revenue', 'Edit customer_id']);
 	});
 
 	it('previews conditional formatting on sample rows', () => {
@@ -116,5 +115,27 @@ describe('TableFormatEditDialog', () => {
 		);
 
 		expect(screen.getByText('10').style.backgroundColor).toBe('rgb(1, 2, 3)');
+	});
+
+	it('shows the resolved gradient beside a color-scale picker', () => {
+		stubResizeObserver();
+
+		render(
+			<TableFormatEditDialog
+				open
+				onOpenChange={vi.fn()}
+				columns={['revenue']}
+				editableColumns={[{ key: 'revenue', label: 'Revenue' }]}
+				data={[{ revenue: 10 }]}
+				formats={{ revenue: { type: 'color-scale', color: '#ff0000' } }}
+				onSave={vi.fn().mockResolvedValue(undefined)}
+			/>,
+		);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Edit revenue' }));
+		const gradient = screen.getByRole('img', { name: 'Color scale preview for Revenue' });
+
+		expect(gradient.style.backgroundImage).toContain('linear-gradient');
+		expect(gradient.style.backgroundImage).toContain('rgba(255, 0, 0, 0.55)');
 	});
 });
