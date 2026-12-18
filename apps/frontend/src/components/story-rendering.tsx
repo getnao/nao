@@ -35,16 +35,21 @@ const storyImageMarkdown = {
 	urlTransform: keepHostReadImageSources,
 };
 
-/** A story opened through its share reads its images through the share, which a viewer outside the project holds. */
+/**
+ * A story opened through its share or its embed reads its images through that share or embed token,
+ * which a viewer outside the project holds.
+ */
 interface StoryImagesSource {
 	storyId: string | null;
 	isSharedStory: boolean;
+	embedToken?: string;
 }
 
 interface SegmentRendererProps {
 	segments: Segment[];
 	storyId?: string | null;
 	isSharedStory?: boolean;
+	embedToken?: string;
 	versionKey?: string | number;
 	isStreaming?: boolean;
 	renderChart: (chart: ParsedChartBlock, key: number) => React.ReactNode;
@@ -56,6 +61,7 @@ export const SegmentList = memo(function SegmentList({
 	segments,
 	storyId = null,
 	isSharedStory = false,
+	embedToken,
 	versionKey,
 	isStreaming = false,
 	renderChart,
@@ -63,7 +69,7 @@ export const SegmentList = memo(function SegmentList({
 	renderMap,
 }: SegmentRendererProps) {
 	const blockOccurrences = new Map<string, number>();
-	const images = useMemo(() => ({ storyId, isSharedStory }), [storyId, isSharedStory]);
+	const images = useMemo(() => ({ storyId, isSharedStory, embedToken }), [storyId, isSharedStory, embedToken]);
 
 	return (
 		<StoryImagesContext.Provider value={images}>
@@ -162,8 +168,11 @@ function StoryMarkdownImage({ src, alt }: React.ComponentProps<'img'>) {
 	);
 }
 
-function storyImageOptions({ storyId, isSharedStory }: StoryImagesSource, source: string) {
+function storyImageOptions({ storyId, isSharedStory, embedToken }: StoryImagesSource, source: string) {
 	const input = { storyId: storyId ?? '', sources: [source] };
+	if (embedToken) {
+		return trpc.embed.getStoryImages.queryOptions({ ...input, token: embedToken });
+	}
 	return isSharedStory
 		? trpc.storyShare.getCustomStoryImages.queryOptions(input)
 		: trpc.story.getStoryImages.queryOptions(input);
