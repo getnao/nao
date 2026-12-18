@@ -322,12 +322,19 @@ describe('appendChatArtifacts', () => {
 });
 
 describe('describeChartAndQueryMentions', () => {
-	it('tells the model which chart, map or query result the user mentioned', () => {
+	it('tells the model which chart, table, map or query result the user mentioned', () => {
 		const chart = {
 			type: 'tool-display_chart',
 			toolCallId: 'call_chart',
 			state: 'output-available',
 			input: { query_id: 'query_aaaa1111', chart_type: 'line', title: 'Monthly "churn"' },
+			output: { success: true },
+		} as unknown as UIMessagePart;
+		const table = {
+			type: 'tool-display_chart',
+			toolCallId: 'call_table',
+			state: 'output-available',
+			input: { query_id: 'query_aaaa1111', chart_type: 'table' },
 			output: { success: true },
 		} as unknown as UIMessagePart;
 		const map = {
@@ -338,10 +345,10 @@ describe('describeChartAndQueryMentions', () => {
 			output: { success: true },
 		} as unknown as UIMessagePart;
 		const messages = [
-			assistant('a1', chart, map),
+			assistant('a1', chart, table, map),
 			user(
 				'u1',
-				'Compare @[chart:call_chart] with @[chart:call_map], @[query:query_aaaa1111] and @[chart:call_gone]',
+				'Compare @[chart:call_chart] and @[chart:call_table] with @[chart:call_map], @[query:query_aaaa1111] and @[chart:call_gone]',
 			),
 		];
 
@@ -349,7 +356,7 @@ describe('describeChartAndQueryMentions', () => {
 
 		expect(described.parts[0]).toEqual({
 			type: 'text',
-			text: 'Compare @(chart "Monthly \\"churn\\"" drawn from query result query_aaaa1111) with @(map "untitled" drawn from query result query_bbbb2222), @(query result query_aaaa1111) and @(a chart that is no longer in this conversation)',
+			text: 'Compare @(chart "Monthly \\"churn\\"" of tool call call_chart, drawn from query result query_aaaa1111) and @(table "untitled" of tool call call_table, drawn from query result query_aaaa1111) with @(map "untitled" of tool call call_map, drawn from query result query_bbbb2222), @(query result query_aaaa1111) and @(a chart that is no longer in this conversation)',
 		});
 		expect(
 			describeChartAndQueryMentions([assistant('a2', { type: 'text', text: '@[chart:call_chart]' })])[0].parts[0],
