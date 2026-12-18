@@ -49,8 +49,8 @@ export function Switch({
 		<button
 			id={id}
 			type='button'
-			role='switch'
-			aria-checked={checked}
+			role={mixed ? 'checkbox' : 'switch'}
+			aria-checked={mixed ? 'mixed' : checked}
 			aria-label={ariaLabel}
 			aria-labelledby={ariaLabelledby}
 			disabled={disabled}
