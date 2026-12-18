@@ -9,7 +9,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { ImageMediaType, ImageUploadData } from '@nao/shared/attachments';
 
 import type { DocumentAttachment } from '@/lib/attachments';
-import { uploadAttachment } from '@/lib/attachments';
+import { fetchFileFromUrl, uploadAttachment } from '@/lib/attachments';
 
 export type AttachmentKind = 'image' | 'document';
 
@@ -138,6 +138,23 @@ export function useAttachmentUpload({
 		[attachments, disabled, restoreDocuments],
 	);
 
+	/** A sent image picked again stays pending while it downloads, so the message cannot leave without it. */
+	const attachImageFromUrl = useCallback(
+		async (url: string, name: string) => {
+			if (disabled) {
+				return;
+			}
+			if (attachments.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+				setRejection(TOO_MANY_ATTACHMENTS);
+				return;
+			}
+			const attachment: Attachment = { id: randomUUID(), kind: 'image', name, mediaType: '' };
+			setAttachments((previous) => [...previous, attachment]);
+			await prepare(attachment, fetchFileFromUrl(url, name), setAttachments);
+		},
+		[attachments.length, disabled],
+	);
+
 	const openFilePicker = useCallback(() => {
 		if (disabled) {
 			return;
@@ -203,6 +220,7 @@ export function useAttachmentUpload({
 		clearAttachments,
 		restoreDocuments,
 		attachStoredDocuments,
+		attachImageFromUrl,
 		openFilePicker,
 		handleFileInputChange,
 		handlePaste,
@@ -232,7 +250,7 @@ const toPendingAttachment = (file: File): Attachment => ({
  */
 const prepare = async (
 	attachment: Attachment,
-	file: File,
+	file: File | Promise<File>,
 	setAttachments: React.Dispatch<React.SetStateAction<Attachment[]>>,
 ): Promise<void> => {
 	const update = (changes: Partial<Attachment>) => {
@@ -242,11 +260,12 @@ const prepare = async (
 	};
 
 	try {
+		const loadedFile = await file;
 		if (attachment.kind === 'image') {
-			update({ dataUrl: await readFileAsDataUrl(file) });
+			update({ mediaType: loadedFile.type, dataUrl: await readFileAsDataUrl(loadedFile) });
 			return;
 		}
-		const { path, filename } = await uploadAttachment(file);
+		const { path, filename } = await uploadAttachment(loadedFile);
 		update({ path, name: filename });
 	} catch (error) {
 		update({ error: error instanceof Error ? error.message : 'Upload failed' });

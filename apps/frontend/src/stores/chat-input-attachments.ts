@@ -52,7 +52,11 @@ export function useChatInputAttachRequest(enabled: boolean): ChatInputAttachRequ
 export const useCanAttachToChatInput = () => useSyncExternalStore(chatInputReceiverCountStore.subscribe, hasReceiver);
 
 function changeReceiverCount(change: number): void {
-	chatInputReceiverCountStore.set(chatInputReceiverCountStore.getSnapshot() + change);
+	const receiverCount = chatInputReceiverCountStore.getSnapshot() + change;
+	chatInputReceiverCountStore.set(receiverCount);
+	if (receiverCount === 0) {
+		chatInputAttachStore.set(null);
+	}
 }
 
 function hasReceiver(): boolean {

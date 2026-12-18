@@ -88,7 +88,7 @@ import {
 } from '@/lib/reference-mention-menu';
 import { hasAnyStoryReference, mayCarryStories, readDroppedReferences } from '@/lib/story-reference';
 import { takePendingStoryReferences, usePendingStoryReferences } from '@/stores/story-references';
-import { isStoredFilePath } from '@/lib/attachments';
+import { fetchFileFromUrl, isStoredFilePath } from '@/lib/attachments';
 import { messageQueueStore } from '@/stores/chat-message-queue';
 import {
 	takeChatInputAttachRequest,
@@ -308,7 +308,6 @@ function ChatInputBase({
 		maxDocumentSizeMb: uploadLimits.data?.maxFileSizeMb ?? 0,
 	});
 	const chatInputRestore = useChatInputRestore(!!allowQueueing);
-	const attachRequest = useChatInputAttachRequest(!!allowQueueing);
 
 	const agentSettings = useQuery({
 		...trpc.project.getAgentSettings.queryOptions(),
@@ -350,6 +349,7 @@ function ChatInputBase({
 	const allowanceExhaustedScope = usesChatAllowance(hasProject, mode)
 		? parseChatAllowanceExhaustedError(error)
 		: null;
+	const attachRequest = useChatInputAttachRequest(!!allowQueueing && !allowanceExhaustedScope);
 	const isSendBlocked =
 		!!parseBudgetError(error) ||
 		!!allowanceExhaustedScope ||
@@ -524,7 +524,7 @@ function ChatInputBase({
 
 		const restoreImages = async () => {
 			const files = await Promise.all(
-				chatInputRestore.images.map(({ url }, index) => urlToFile(url, `image-${index + 1}`)),
+				chatInputRestore.images.map(({ url }, index) => fetchFileFromUrl(url, `image-${index + 1}`)),
 			);
 			await attachmentUpload.addFiles(files);
 			requestAnimationFrame(() => promptRef.current?.focus());
@@ -544,16 +544,16 @@ function ChatInputBase({
 		requestAnimationFrame(() => promptRef.current?.focus());
 	}, [attachRequest]); // eslint-disable-line react-hooks/exhaustive-deps
 
-	const { attachStoredDocuments, addFiles } = attachmentUpload;
+	const { attachStoredDocuments, attachImageFromUrl } = attachmentUpload;
 	const attachMentionedFile = useCallback(
 		(file: { path: string; filename: string }) => {
 			if (isStoredFilePath(file.path)) {
 				attachStoredDocuments([toStoredDocument(file)]);
 				return;
 			}
-			urlToFile(file.path, file.filename).then((image) => addFiles([image]));
+			attachImageFromUrl(file.path, file.filename);
 		},
-		[attachStoredDocuments, addFiles],
+		[attachStoredDocuments, attachImageFromUrl],
 	);
 
 	useEffect(() => {
@@ -1067,13 +1067,6 @@ function ChatAllowanceExhausted({ scope }: { scope: ChatAllowanceExhaustedScope 
 			<ContactSupportButton>Contact support</ContactSupportButton>
 		</Callout>
 	);
-}
-
-/** Works for a `data:` URL and for a sent image served by the backend, which both carry their media type. */
-async function urlToFile(url: string, name: string): Promise<File> {
-	const response = await fetch(url);
-	const blob = await response.blob();
-	return new File([blob], name, { type: blob.type });
 }
 
 function ChatInputAdminBadge() {
