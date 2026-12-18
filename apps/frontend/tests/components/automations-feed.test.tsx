@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { rowSecurityRequestItem } from '../helpers/notification-feed-item';
 import { AutomationsFeed } from '@/components/automations-feed';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
@@ -17,7 +18,18 @@ vi.mock('@/components/story-embeds', () => ({
 vi.mock('@/components/story-rendering', () => ({
 	SegmentList: () => null,
 }));
-vi.mock('@/main', () => ({ trpc: {} }));
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+	const actual = await importOriginal<object>();
+	return {
+		...actual,
+		useQuery: () => ({ data: undefined, isLoading: false }),
+	};
+});
+vi.mock('@/main', () => ({
+	trpc: {
+		storyShare: { get: { queryOptions: () => ({ queryKey: ['storyShare.get'] }) } },
+	},
+}));
 
 describe('AutomationsFeed', () => {
 	afterEach(cleanup);
@@ -68,6 +80,46 @@ describe('AutomationsFeed', () => {
 		fireEvent.keyDown(window, { key: 'u' });
 
 		expect(onSetRead).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'notification-1' }), read);
+	});
+
+	it('shows Decline, Approve and Open story on a waiting request, and the approve icon on the row only opens it', () => {
+		const onReviewRequest = vi.fn();
+		const onOpenNotification = vi.fn();
+		render(
+			<TooltipProvider>
+				<AutomationsFeed
+					layout='rows'
+					items={[
+						rowSecurityRequestItem(
+							'notification-1',
+							{ audienceLabel: '2 people' },
+							{ title: 'Pricing', linkUrl: '/stories/story-1' },
+						),
+					]}
+					onReviewRequest={onReviewRequest}
+					onOpenNotification={onOpenNotification}
+					isLoading={false}
+					hasAutomations={false}
+					canCreateAutomation={false}
+				/>
+			</TooltipProvider>,
+		);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Open to approve' }));
+
+		expect(onReviewRequest).not.toHaveBeenCalled();
+		expect(screen.getByText('2 people')).toBeDefined();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Open story' }));
+
+		expect(onOpenNotification).toHaveBeenCalledExactlyOnceWith('notification-1', '/stories/story-1');
+
+		fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+		expect(onReviewRequest).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ id: 'notification-1' }),
+			true,
+		);
 	});
 });
 

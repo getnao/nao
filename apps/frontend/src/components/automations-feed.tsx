@@ -5,7 +5,6 @@ import {
 	ArrowRightLeft,
 	CircleDollarSign,
 	Send,
-	ArrowUpRight,
 	Bell,
 	BellPlus,
 	BotIcon,
@@ -43,6 +42,7 @@ import type {
 	StoryRefreshNotificationPayload,
 	StorySubscriptionNotificationPayload,
 	StoryTransferNotificationPayload,
+	RowSecurityReviewNotificationPayload,
 } from '@nao/shared/types';
 import type { ComponentType, ReactNode } from 'react';
 
@@ -62,6 +62,12 @@ import { createLocalStorage } from '@/lib/local-storage';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 import { markdownLinkSafety } from '@/components/external-link-dialog';
+import { InboxRequestDetailActions, InboxRequestRowActions, InboxOpenButton } from '@/components/inbox-request-actions';
+import {
+	getRowSecurityReview,
+	getRowSecurityReviewFromNotification,
+	isPendingApproverRequest,
+} from '@/lib/inbox-actions';
 
 export type AutomationFeedRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -143,6 +149,11 @@ type FeedActions = {
 	onCancelRun?: (runId: string) => void;
 	cancellingRunId?: string | null;
 	onOpenNotification?: (notificationId: string, linkUrl: string | null) => void;
+	onReviewRequest?: (item: NotificationFeedItem, isApproved: boolean, note?: string) => void;
+	reviewingRequestId?: string | null;
+	reviewError?: { itemId: string; message: string } | null;
+	upcomingItems?: AutomationFeedItem[];
+	listHeader?: ReactNode;
 };
 
 type FeedShortcut = 'next' | 'previous' | 'open' | 'toggleRead';
@@ -160,6 +171,7 @@ const FEED_SHORTCUTS: Record<string, FeedShortcut> = {
 export function AutomationsFeed({
 	items,
 	layout = 'split',
+	mode = 'feed',
 	isLoading,
 	hasAutomations,
 	canCreateAutomation,
@@ -167,22 +179,90 @@ export function AutomationsFeed({
 }: FeedActions & {
 	items: AutomationFeedItem[];
 	layout?: InboxLayout;
+	mode?: 'feed' | 'review';
 	isLoading: boolean;
 	hasAutomations: boolean;
 	canCreateAutomation: boolean;
 }) {
 	if (isLoading && items.length === 0) {
-		return <FeedSkeleton />;
+		return (
+			<div className='flex min-h-0 flex-1 flex-col'>
+				{actions.listHeader}
+				<FeedSkeleton />
+			</div>
+		);
 	}
 
 	if (items.length === 0) {
-		return <FeedEmptyState hasAutomations={hasAutomations} canCreateAutomation={canCreateAutomation} />;
+		return (
+			<div className='flex min-h-0 flex-1 flex-col'>
+				{actions.listHeader}
+				<FeedEmptyState hasAutomations={hasAutomations} canCreateAutomation={canCreateAutomation} />
+			</div>
+		);
+	}
+
+	if (mode === 'review') {
+		return <ReviewInbox items={items} upcomingItems={actions.upcomingItems ?? []} actions={actions} />;
 	}
 
 	return layout === 'split' ? (
 		<SplitInbox items={items} actions={actions} />
 	) : (
 		<RowsInbox items={items} actions={actions} />
+	);
+}
+
+function ReviewInbox({
+	items,
+	upcomingItems,
+	actions,
+}: {
+	items: AutomationFeedItem[];
+	upcomingItems: AutomationFeedItem[];
+	actions: FeedActions;
+}) {
+	const item = items[0];
+	if (!item) {
+		return null;
+	}
+	return (
+		<div className='min-h-0 flex-1 overflow-y-auto bg-muted/20'>
+			<div className='mx-auto flex max-w-2xl flex-col gap-10 px-4 py-8 md:px-10 md:py-10'>
+				<div className='relative'>
+					{upcomingItems.length > 1 && (
+						<div className='absolute inset-x-8 -bottom-5 h-full rounded-2xl border bg-background/60' />
+					)}
+					{upcomingItems.length > 0 && (
+						<div className='absolute inset-x-4 -bottom-2.5 h-full rounded-2xl border bg-background/85' />
+					)}
+					<div className='relative rounded-2xl border bg-background p-8 shadow-md md:p-8'>
+						<ItemDetail item={item} actions={actions} layout='review' />
+					</div>
+				</div>
+				{upcomingItems.length > 0 && (
+					<section className='flex flex-col gap-1.5 px-1'>
+						<h2 className='text-xs font-medium tracking-wide text-muted-foreground uppercase'>
+							Next in the pile
+						</h2>
+						<ul className='flex flex-col gap-1.5'>
+							{upcomingItems.map((upcoming) => {
+								const summary = getItemSummary(upcoming);
+								return (
+									<li
+										key={upcoming.id}
+										className='flex items-center gap-2 truncate text-sm text-muted-foreground'
+									>
+										{summary.avatar}
+										<span className='truncate'>{summary.title}</span>
+									</li>
+								);
+							})}
+						</ul>
+					</section>
+				)}
+			</div>
+		</div>
 	);
 }
 
@@ -202,10 +282,11 @@ function SplitInbox({ items, actions }: { items: AutomationFeedItem[]; actions: 
 		<div className='flex min-h-0 flex-1'>
 			<div
 				className={cn(
-					'w-full shrink-0 overflow-y-auto border-r md:w-[360px] lg:w-[420px]',
+					'isolate w-full shrink-0 overflow-y-auto border-r md:w-[360px] lg:w-[420px]',
 					selectedId && 'hidden md:block',
 				)}
 			>
+				{actions.listHeader}
 				<DayGroups items={items}>
 					{(item) => (
 						<ItemSummary
@@ -215,6 +296,9 @@ function SplitInbox({ items, actions }: { items: AutomationFeedItem[]; actions: 
 							isSelected={item.id === selectedItem.id}
 							onSelect={() => select(item)}
 							onToggleRead={() => toggleRead(item)}
+							onOpenRequest={() => select(item)}
+							onReviewRequest={actions.onReviewRequest}
+							reviewing={actions.reviewingRequestId === item.id}
 						/>
 					)}
 				</DayGroups>
@@ -257,7 +341,8 @@ function RowsInbox({ items, actions }: { items: AutomationFeedItem[]; actions: F
 	});
 
 	return (
-		<div className='min-h-0 flex-1 overflow-y-auto'>
+		<div className='@container isolate min-h-0 flex-1 overflow-y-auto'>
+			{actions.listHeader}
 			<DayGroups items={items}>
 				{(item) => (
 					<div key={item.id}>
@@ -267,6 +352,9 @@ function RowsInbox({ items, actions }: { items: AutomationFeedItem[]; actions: F
 							isSelected={item.id === activeId}
 							onSelect={() => toggleExpanded(item)}
 							onToggleRead={() => toggleRead(item)}
+							onOpenRequest={() => toggleExpanded(item)}
+							onReviewRequest={actions.onReviewRequest}
+							reviewing={actions.reviewingRequestId === item.id}
 						/>
 						{item.id === expandedId && (
 							<div className='relative border-b bg-muted/20 py-6 pr-14 pl-4 md:pl-[4.75rem]'>
@@ -333,7 +421,7 @@ function useFeedKeyboard({
 	}, [items, activeId]);
 }
 
-function isTypingTarget(target: EventTarget | null): boolean {
+export function isTypingTarget(target: EventTarget | null): boolean {
 	return (
 		target instanceof HTMLElement &&
 		(target.isContentEditable || Boolean(target.closest('input, textarea, select, [role="dialog"], [role="menu"]')))
@@ -368,20 +456,30 @@ function ItemSummary({
 	isSelected,
 	onSelect,
 	onToggleRead,
+	onOpenRequest,
+	onReviewRequest,
+	reviewing,
 }: {
 	item: AutomationFeedItem;
 	variant: 'stacked' | 'inline';
 	isSelected: boolean;
 	onSelect: () => void;
 	onToggleRead: () => void;
+	onOpenRequest?: () => void;
+	onReviewRequest?: FeedActions['onReviewRequest'];
+	reviewing?: boolean;
 }) {
 	const { avatar, title, preview, chart } = getItemSummary(item);
 	const isUnread = isFeedItemUnread(item);
+	const pendingRequest = isPendingApproverRequest(item);
 	const startedAt = new Date(item.startedAt);
 	const timeAgo = useTimeAgo(startedAt.getTime());
 	const time = (
 		<time
-			className='shrink-0 text-xs text-muted-foreground tabular-nums group-hover:invisible group-has-focus-visible:invisible'
+			className={cn(
+				'shrink-0 text-xs text-muted-foreground tabular-nums',
+				!pendingRequest && 'group-hover:invisible group-has-focus-visible:invisible',
+			)}
 			title={startedAt.toLocaleString()}
 		>
 			{timeAgo.humanReadable}
@@ -390,24 +488,39 @@ function ItemSummary({
 	const thumbnail = chart && <ChartThumbnail chart={chart} />;
 	const titleClassName = cn('truncate text-sm', isUnread ? 'font-semibold text-foreground' : 'text-foreground/80');
 	const previewClassName = 'min-w-0 flex-1 truncate text-sm text-muted-foreground [&_p]:inline';
+	const requestActions =
+		pendingRequest && onReviewRequest && onOpenRequest ? (
+			<InboxRequestRowActions
+				item={item}
+				disabled={reviewing}
+				onOpen={() => onOpenRequest()}
+				onDecline={(current, note) => onReviewRequest(current, false, note)}
+			/>
+		) : null;
+	const isStackedRequest = variant === 'stacked' && requestActions;
 
 	return (
 		<div
 			data-feed-item={item.id}
-			className={cn('group relative border-b transition-colors', isSelected ? 'bg-accent' : 'hover:bg-accent/50')}
+			className={cn(
+				'group relative border-b transition-colors',
+				variant === 'inline' && 'flex flex-wrap items-center',
+				isSelected ? 'bg-accent' : 'hover:bg-accent/50',
+			)}
 		>
 			<button
 				type='button'
 				onClick={onSelect}
 				aria-current={isSelected}
 				className={cn(
-					'flex w-full cursor-pointer items-center gap-3 px-4 text-left outline-none md:px-6',
-					variant === 'stacked' ? 'py-3' : 'py-2.5',
+					'relative flex w-full min-w-0 flex-1 cursor-pointer items-center gap-3 px-4 text-left outline-none md:px-6',
+					isStackedRequest ? 'items-start pt-3 pb-1.5' : variant === 'stacked' ? 'py-3' : 'py-2.5',
 				)}
 			>
 				<span
 					className={cn(
 						'absolute left-1.5 size-1.5 rounded-full md:left-2.5',
+						isStackedRequest ? 'top-5' : 'top-1/2 -translate-y-1/2',
 						isUnread ? 'bg-primary' : 'bg-transparent',
 					)}
 				/>
@@ -425,21 +538,34 @@ function ItemSummary({
 					</div>
 				) : (
 					<div className='flex min-w-0 flex-1 items-center gap-4'>
-						<span className={cn(titleClassName, 'w-40 shrink-0 md:w-64')}>{title}</span>
-						<div className={previewClassName}>{preview}</div>
+						<span className={cn(titleClassName, 'min-w-0 flex-1 @xl:w-40 @xl:flex-none @3xl:w-64')}>
+							{title}
+						</span>
+						<div className={cn(previewClassName, 'hidden @xl:block')}>{preview}</div>
 						{thumbnail}
-						{time}
+						{!requestActions && time}
 					</div>
 				)}
 			</button>
-			<div
-				className={cn(
-					'absolute right-3 hidden group-hover:flex group-has-focus-visible:flex md:right-5',
-					variant === 'stacked' ? 'top-2' : 'top-1/2 -translate-y-1/2',
-				)}
-			>
-				<ReadToggleButton isUnread={isUnread} onToggle={onToggleRead} />
-			</div>
+			{variant === 'inline' && requestActions ? (
+				<>
+					<div className='order-last flex basis-full pr-4 pb-3 pl-14 md:pl-16 @2xl:order-none @2xl:basis-auto @2xl:pr-3 @2xl:pb-0 @2xl:pl-0'>
+						{requestActions}
+					</div>
+					<div className='flex shrink-0 items-center pr-4 md:pr-6'>{time}</div>
+				</>
+			) : isStackedRequest ? (
+				<div className='flex justify-end pr-4 pb-3 pl-14 md:pr-6 md:pl-16'>{requestActions}</div>
+			) : (
+				<div
+					className={cn(
+						'absolute right-3 hidden group-hover:flex group-has-focus-visible:flex md:right-5',
+						variant === 'stacked' ? 'top-2' : 'top-1/2 -translate-y-1/2',
+					)}
+				>
+					<ReadToggleButton isUnread={isUnread} onToggle={onToggleRead} />
+				</div>
+			)}
 		</div>
 	);
 }
@@ -481,7 +607,6 @@ function ItemAvatar({
 			<span
 				className={cn(
 					'absolute -right-1.5 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-background ring-1 ring-border',
-					tone === 'destructive' ? 'text-destructive' : 'text-muted-foreground',
 				)}
 			>
 				<Icon className='size-2' />
@@ -551,10 +676,12 @@ function ItemDetail({
 	item,
 	actions,
 	hideHeader = false,
+	layout = 'pane',
 }: {
 	item: AutomationFeedItem;
 	actions: FeedActions;
 	hideHeader?: boolean;
+	layout?: 'pane' | 'review';
 }) {
 	const isUnread = isFeedItemUnread(item);
 	const readToggle = <ReadToggleButton isUnread={isUnread} onToggle={() => actions.onSetRead?.(item, isUnread)} />;
@@ -566,6 +693,10 @@ function ItemDetail({
 				onOpen={actions.onOpenNotification}
 				hideHeader={hideHeader}
 				readToggle={readToggle}
+				onReviewRequest={actions.onReviewRequest}
+				reviewing={actions.reviewingRequestId === item.id}
+				reviewError={actions.reviewError?.itemId === item.id ? actions.reviewError.message : undefined}
+				layout={layout}
 			/>
 		);
 	}
@@ -585,18 +716,42 @@ function NotificationDetail({
 	onOpen,
 	hideHeader,
 	readToggle,
+	onReviewRequest,
+	reviewing,
+	reviewError,
+	layout,
 }: {
 	item: NotificationFeedItem;
 	onOpen?: (notificationId: string, linkUrl: string | null) => void;
 	hideHeader: boolean;
 	readToggle: ReactNode;
+	onReviewRequest?: FeedActions['onReviewRequest'];
+	reviewing?: boolean;
+	reviewError?: string;
+	layout: 'pane' | 'review';
 }) {
 	const { notification } = item;
 	const open = () => onOpen?.(notification.id, notification.linkUrl);
+	const review = getRowSecurityReview(item);
+	if (review) {
+		return (
+			<RequestReadingPane
+				item={item}
+				payload={review}
+				hideHeader={hideHeader}
+				readToggle={readToggle}
+				onOpen={notification.linkUrl ? open : undefined}
+				onReviewRequest={onReviewRequest}
+				reviewing={reviewing}
+				reviewError={reviewError}
+				layout={layout}
+			/>
+		);
+	}
 	const { Icon, tone, title, description, preview } = getNotificationPresentation(notification, open);
 
 	return (
-		<article className='flex flex-col gap-4'>
+		<article className='flex flex-col gap-6'>
 			{!hideHeader && (
 				<DetailHeader
 					icon={<FeedIcon Icon={Icon} tone={tone} label={getCategoryLabel(notification.category)} />}
@@ -608,13 +763,111 @@ function NotificationDetail({
 			<div className='text-sm text-muted-foreground'>{description}</div>
 			{preview}
 			{notification.linkUrl && (
-				<Button variant='outline' size='sm' className='self-start' onClick={open}>
-					{getOpenLabel(notification.linkUrl)}
-					<ArrowUpRight className='size-3.5' />
-				</Button>
+				<InboxOpenButton
+					label={getOpenLabel(notification.linkUrl)}
+					size='default'
+					className='self-start'
+					onClick={open}
+				/>
 			)}
 		</article>
 	);
+}
+
+function RequestReadingPane({
+	item,
+	payload,
+	hideHeader,
+	readToggle,
+	onOpen,
+	onReviewRequest,
+	reviewing,
+	reviewError,
+	layout,
+}: {
+	item: NotificationFeedItem;
+	payload: RowSecurityReviewNotificationPayload;
+	hideHeader: boolean;
+	readToggle: ReactNode;
+	onOpen?: () => void;
+	onReviewRequest?: FeedActions['onReviewRequest'];
+	reviewing?: boolean;
+	reviewError?: string;
+	layout: 'pane' | 'review';
+}) {
+	const pending = payload.role === 'approver' && payload.status === 'pending';
+	const startedAt = new Date(item.startedAt);
+
+	return (
+		<article className='flex flex-col gap-6'>
+			{!hideHeader && (
+				<header className='flex items-start gap-3'>
+					<ItemAvatar actorName={payload.requesterName || null} Icon={Hand} label='Request' />
+					<div className='flex min-w-0 flex-1 flex-col'>
+						<h2
+							className={cn(
+								'tracking-tight',
+								layout === 'review' ? 'text-xl font-semibold' : 'text-lg leading-7 font-semibold',
+							)}
+						>
+							{payload.storyTitle}
+						</h2>
+						<p className={cn('text-muted-foreground', layout === 'review' ? 'text-sm' : 'text-xs')}>
+							{formatRequestWhen(startedAt)}
+						</p>
+					</div>
+					{layout !== 'review' && readToggle}
+				</header>
+			)}
+			<p className={cn('text-muted-foreground', layout === 'review' ? 'text-base' : 'text-sm')}>
+				<RequestPaneSentence payload={payload} />
+			</p>
+			{payload.audienceLabel && (
+				<div className='flex items-center gap-2 rounded-lg border px-4 py-3 text-sm'>
+					<Users className='size-4 text-muted-foreground' />
+					{payload.audienceLabel}
+				</div>
+			)}
+			{onReviewRequest && pending && (
+				<InboxRequestDetailActions
+					item={item}
+					disabled={reviewing}
+					layout={layout}
+					onReview={onReviewRequest}
+					onOpenStory={onOpen}
+				/>
+			)}
+			{reviewError && <p className='text-xs text-destructive'>{reviewError}</p>}
+			{!pending && payload.decidedByName && (
+				<p className='text-sm'>
+					{payload.status === 'approved' ? 'Approved' : 'Declined'} by{' '}
+					<span className='font-medium text-foreground'>{payload.decidedByName}</span>
+					{payload.note ? <>: “{payload.note}”</> : '.'}
+				</p>
+			)}
+			{!pending && item.notification.linkUrl && onOpen && (
+				<InboxOpenButton
+					label={payload.role === 'requester' ? 'Edit sharing' : getOpenLabel(item.notification.linkUrl)}
+					size='default'
+					className='self-start'
+					onClick={onOpen}
+				/>
+			)}
+		</article>
+	);
+}
+
+function formatRequestWhen(startedAt: Date): string {
+	const now = new Date();
+	const sameDay =
+		startedAt.getFullYear() === now.getFullYear() &&
+		startedAt.getMonth() === now.getMonth() &&
+		startedAt.getDate() === now.getDate();
+	const time = startedAt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+	if (sameDay) {
+		return `Today, ${time}`;
+	}
+	return `${startedAt.toLocaleDateString(undefined, { dateStyle: 'medium' })}, ${time}`;
 }
 
 function AutomationRunDetail({
@@ -1012,6 +1265,16 @@ function getNotificationPresentation(
 		}
 	}
 
+	const review = getRowSecurityReviewFromNotification(notification);
+	if (review) {
+		return {
+			Icon: Hand,
+			title: review.storyTitle,
+			description: <RequestSentence payload={review} />,
+			preview: undefined,
+		};
+	}
+
 	if (notification.category === 'shared') {
 		const payload = notification.payload as SharedNotificationPayload | StoryTransferNotificationPayload | null;
 		if (payload?.kind === 'story_transfer') {
@@ -1043,6 +1306,50 @@ function getNotificationPresentation(
 		title: notification.title,
 		description: notification.body,
 	};
+}
+
+function RequestSentence({ payload }: { payload: RowSecurityReviewNotificationPayload }) {
+	if (payload.role === 'requester' && payload.status === 'pending') {
+		return <p>Waiting for an admin to approve sharing with your row-level data rights.</p>;
+	}
+	if (payload.status === 'approved' && payload.decidedByName) {
+		return (
+			<p>
+				Approved by <span className='font-medium text-foreground'>{payload.decidedByName}</span>.
+			</p>
+		);
+	}
+	if (payload.status === 'declined' && payload.decidedByName) {
+		return (
+			<p>
+				Declined by <span className='font-medium text-foreground'>{payload.decidedByName}</span>
+				{payload.note ? <>: “{payload.note}”</> : '.'}
+			</p>
+		);
+	}
+	return (
+		<p>
+			<span className='font-medium text-foreground'>{payload.requesterName}</span> asks to share it with{' '}
+			{dataRightsPossessive(payload)} data rights.
+		</p>
+	);
+}
+
+function RequestPaneSentence({ payload }: { payload: RowSecurityReviewNotificationPayload }) {
+	if (payload.role === 'requester' && payload.status === 'pending') {
+		return <>Waiting for an admin to approve sharing with your row-level data rights.</>;
+	}
+	const possessive = dataRightsPossessive(payload);
+	return (
+		<>
+			<span className='font-medium text-foreground'>{payload.requesterName}</span> asks to share this story with{' '}
+			{possessive} data rights. Viewers would see {possessive} rows instead of their own.
+		</>
+	);
+}
+
+function dataRightsPossessive(payload: RowSecurityReviewNotificationPayload): string {
+	return payload.ownerName === payload.requesterName ? 'their' : `${payload.ownerName}'s`;
 }
 
 function StoryTransferSentence({ payload }: { payload: StoryTransferNotificationPayload }) {
