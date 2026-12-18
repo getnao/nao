@@ -5,8 +5,10 @@ import { getMcpChartEmbedById, getMcpMapEmbedById } from '../queries/mcp-embed.q
 import { getMcpQueryData } from '../queries/mcp-query-data.queries';
 import { getCustomBoundaries } from '../queries/project.queries';
 import { getActiveThemeForProject } from '../services/custom-story';
+import { readStoryImages } from '../services/story-image';
 import { logAnalyticsEvent } from '../utils/analytics-event';
-import { loadEmbedStoryContent } from '../utils/embed-story';
+import { requestedStoryImages } from '../utils/custom-story-trpc';
+import { authorizeEmbedStory, loadEmbedStoryContent } from '../utils/embed-story';
 import { assertProjectMcpEnabled, verifyEmbedToken } from '../utils/embed-token';
 import { buildDownloadResponse } from '../utils/story-download';
 import { storyPath } from '../utils/story-links';
@@ -51,6 +53,13 @@ export const embedRoutes = router({
 			openInNaoPath: storyPath(story.storyId),
 		};
 	}),
+
+	getStoryImages: publicProcedure
+		.input(tokenInput.extend({ storyId: z.string(), sources: requestedStoryImages }))
+		.query(async ({ input, ctx }) => {
+			const { projectId } = await authorizeEmbedStory(input.storyId, input.token, ctx.session?.user?.id);
+			return readStoryImages({ id: input.storyId, projectId }, input.sources);
+		}),
 
 	getChart: publicProcedure.input(tokenInput.extend({ chartEmbedId: z.string() })).query(async ({ input }) => {
 		const payload = resolveChartToken(input.token, input.chartEmbedId);

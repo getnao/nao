@@ -29,31 +29,7 @@ export async function loadEmbedStoryContent(
 	token: string,
 	sessionViewerId?: string,
 ): Promise<EmbedStoryContent> {
-	const payload = verifyEmbedToken(token);
-	if (!payload || payload.type !== 'story' || payload.resourceId !== storyId) {
-		throw new HandlerError('UNAUTHORIZED', 'Invalid or expired embed token.');
-	}
-	const viewerId = payload.viewerId ?? sessionViewerId;
-
-	const projectId = await storyQueries.getStoryProjectId(storyId);
-	if (!projectId) {
-		throw new HandlerError('NOT_FOUND', 'Story not found.');
-	}
-	if (projectId !== payload.projectId) {
-		throw new HandlerError('UNAUTHORIZED', 'Embed token does not match this story.');
-	}
-
-	const hasRls = (await userGroupQueries.getProjectRowSecurity(projectId)).tables.length > 0;
-	const viewerRole = viewerId ? await projectQueries.getUserRoleInProject(projectId, viewerId) : null;
-	if (hasRls && !viewerId) {
-		throw new HandlerError('UNAUTHORIZED', 'Sign in to view this story.');
-	}
-	if (hasRls && !viewerRole) {
-		throw new HandlerError('FORBIDDEN', 'You do not have access to this project.');
-	}
-	const scopedViewerId = viewerRole ? viewerId : undefined;
-
-	await assertProjectMcpEnabled(projectId);
+	const { projectId, viewerId: scopedViewerId } = await authorizeEmbedStory(storyId, token, sessionViewerId);
 
 	const version = await storyQueries.getLatestVersionByStoryId(storyId);
 	if (!version) {
@@ -82,6 +58,37 @@ export async function loadEmbedStoryContent(
 		dateFormat: displaySettings.dateFormat ?? null,
 		theme,
 	};
+}
+
+export async function authorizeEmbedStory(
+	storyId: string,
+	token: string,
+	sessionViewerId?: string,
+): Promise<{ projectId: string; viewerId: string | undefined }> {
+	const payload = verifyEmbedToken(token);
+	if (!payload || payload.type !== 'story' || payload.resourceId !== storyId) {
+		throw new HandlerError('UNAUTHORIZED', 'Invalid or expired embed token.');
+	}
+	const viewerId = payload.viewerId ?? sessionViewerId;
+
+	const projectId = await storyQueries.getStoryProjectId(storyId);
+	if (!projectId) {
+		throw new HandlerError('NOT_FOUND', 'Story not found.');
+	}
+	if (projectId !== payload.projectId) {
+		throw new HandlerError('UNAUTHORIZED', 'Embed token does not match this story.');
+	}
+
+	const hasRls = (await userGroupQueries.getProjectRowSecurity(projectId)).tables.length > 0;
+	const viewerRole = viewerId ? await projectQueries.getUserRoleInProject(projectId, viewerId) : null;
+	if (hasRls && !viewerId) {
+		throw new HandlerError('UNAUTHORIZED', 'Sign in to view this story.');
+	}
+	if (hasRls && !viewerRole) {
+		throw new HandlerError('FORBIDDEN', 'You do not have access to this project.');
+	}
+	await assertProjectMcpEnabled(projectId);
+	return { projectId, viewerId: viewerRole ? viewerId : undefined };
 }
 
 async function loadEmbedStoryData(
