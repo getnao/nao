@@ -45,6 +45,8 @@ function StoryEmbedPage() {
 		const naoUrl = `${window.location.origin}${story.openInNaoPath}`;
 		inner = (
 			<StoryAppView
+				storyId={storyId}
+				embedToken={token}
 				title={story.title}
 				code={story.code}
 				queryData={story.queryData as QueryDataMap | null}
