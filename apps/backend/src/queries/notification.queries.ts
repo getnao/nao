@@ -1,9 +1,9 @@
 import type { StoryHealthNotificationPayload } from '@nao/shared/types';
-import { isWaitingNotification } from '@nao/shared/types';
-import { and, count, desc, eq, gte, inArray, isNull, or } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import s, { DBNotification, NewNotification } from '../db/abstractSchema';
 import { db } from '../db/db';
+import dbConfig, { Dialect } from '../db/dbConfig';
 
 export const createNotification = async (notification: NewNotification): Promise<DBNotification> => {
 	const [created] = await db.insert(s.notification).values(notification).returning().execute();
@@ -16,15 +16,12 @@ export const listNotifications = async (
 	projectId: string,
 	limit: number,
 ): Promise<DBNotification[]> => {
-	const [newest, candidates] = await Promise.all([
+	const [newest, waiting] = await Promise.all([
 		listNewestNotifications(userId, projectId, limit),
-		listWaitingCandidates(userId, projectId),
+		listWaitingNotifications(userId, projectId),
 	]);
 	const newestIds = new Set(newest.map((notification) => notification.id));
-	const olderWaiting = candidates.filter(
-		(notification) => !newestIds.has(notification.id) && isWaitingNotification(notification),
-	);
-	return [...newest, ...olderWaiting];
+	return [...newest, ...waiting.filter((notification) => !newestIds.has(notification.id))];
 };
 
 const listNewestNotifications = (userId: string, projectId: string, limit: number) =>
@@ -36,7 +33,8 @@ const listNewestNotifications = (userId: string, projectId: string, limit: numbe
 		.limit(limit)
 		.execute();
 
-const listWaitingCandidates = (userId: string, projectId: string) =>
+/** Mirrors `isWaitingNotification` in SQL, so finished requests and successful refreshes are never loaded. */
+const listWaitingNotifications = (userId: string, projectId: string) =>
 	db
 		.select()
 		.from(s.notification)
@@ -45,9 +43,16 @@ const listWaitingCandidates = (userId: string, projectId: string) =>
 				eq(s.notification.userId, userId),
 				eq(s.notification.projectId, projectId),
 				or(
-					eq(s.notification.category, 'request'),
 					and(
-						inArray(s.notification.category, ['story_health', 'story_refresh']),
+						eq(s.notification.category, 'request'),
+						eq(payloadField('kind'), 'row_security_review'),
+						eq(payloadField('role'), 'approver'),
+						eq(payloadField('status'), 'pending'),
+					),
+					and(eq(s.notification.category, 'story_health'), isNull(s.notification.readAt)),
+					and(
+						eq(s.notification.category, 'story_refresh'),
+						eq(payloadField('status'), 'failed'),
 						isNull(s.notification.readAt),
 					),
 				),
@@ -144,3 +149,9 @@ export const hasStoryHealthAlert = async (
 		return health?.storyId === storyId && health.reason === reason && alertDay === day;
 	});
 };
+
+function payloadField(field: 'kind' | 'role' | 'status') {
+	return dbConfig.dialect === Dialect.Postgres
+		? sql<string | null>`${s.notification.payload}->>${field}`
+		: sql<string | null>`json_extract(${s.notification.payload}, ${`$.${field}`})`;
+}
