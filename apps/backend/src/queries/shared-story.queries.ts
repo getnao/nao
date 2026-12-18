@@ -21,7 +21,7 @@ import {
 import s, { type DBSharedStory } from '../db/abstractSchema';
 import { db, type DBExecutor, type DBTransaction } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
-import { lockForUpdate } from '../db/lock-for-update';
+import { lockForNoKeyUpdate } from '../db/lock-for-update';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIds, listLockedUserGroupIdsOfMember } from './locked-user-groups';
 
@@ -496,7 +496,7 @@ export async function resetApprovedRowSecurityBypass(
 	if (storyIds.length === 0 || actor.isAdmin) {
 		return [];
 	}
-	await lockForUpdate(selectSharesOfStories(storyIds, projectId, executor)).execute();
+	await lockForNoKeyUpdate(selectSharesOfStories(storyIds, projectId, executor)).execute();
 	const reset = await resetApprovedRowSecurityBypassQuery(storyIds, projectId, executor).execute();
 	return reset.map((row) => row.storyId);
 }
@@ -519,7 +519,8 @@ function selectSharesOfStories(storyIds: string[], projectId: string, executor: 
 	return executor
 		.select({ id: s.sharedStory.id })
 		.from(s.sharedStory)
-		.where(and(inArray(s.sharedStory.storyId, storyIds), eq(s.sharedStory.projectId, projectId)));
+		.where(and(inArray(s.sharedStory.storyId, storyIds), eq(s.sharedStory.projectId, projectId)))
+		.orderBy(s.sharedStory.id);
 }
 
 function resetApprovedRowSecurityBypassQuery(storyIds: string[], projectId: string, executor: DBExecutor) {
