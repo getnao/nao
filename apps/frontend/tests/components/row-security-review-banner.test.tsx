@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RowSecurityBypassStatus } from '@nao/shared/types';
 import { RowSecurityReviewBanner } from '@/components/row-security-review-banner';
@@ -62,6 +62,23 @@ describe('RowSecurityReviewBanner', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
 
 		expect(mocks.review).toHaveBeenCalledWith({ storyId: 'story-1', isApproved: true });
+	});
+
+	it('sends the optional note to the owner when an admin declines from the story', () => {
+		renderBanner();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+		const dialog = within(screen.getByRole('dialog', { name: 'Decline this request?' }));
+		fireEvent.change(dialog.getByPlaceholderText('Note to the requester'), {
+			target: { value: '  Not for this audience  ' },
+		});
+		fireEvent.click(dialog.getByRole('button', { name: 'Decline' }));
+
+		expect(mocks.review).toHaveBeenCalledWith({
+			storyId: 'story-1',
+			isApproved: false,
+			note: 'Not for this audience',
+		});
 	});
 
 	it("refreshes the displayed story once a decline stops lending the owner's rows", async () => {
