@@ -19,12 +19,14 @@ TOKEN_URL = "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
 MAX_POLLS = 60
 DEFAULT_RETRY_AFTER_SECONDS = 5
 
-PROTECTED_LABEL_ERROR = "ItemHasProtectedLabel"
-PROTECTED_LABEL_MESSAGE = (
-    "The semantic model has an encrypted sensitivity label. Fabric only exports it for a service principal with "
-    "the label's OWNER, EXPORT, or EDIT and EDITRIGHTSDATA usage rights in Microsoft Purview: ask your security "
-    "admin to grant them, or apply a label without encryption."
-)
+# Fabric error codes whose own message doesn't tell the user how to fix them.
+ACTIONABLE_ERRORS = {
+    "ItemHasProtectedLabel": (
+        "The semantic model has an encrypted sensitivity label. Fabric only exports it for a service principal "
+        "with the label's OWNER, EXPORT, or EDIT and EDITRIGHTSDATA usage rights in Microsoft Purview: ask your "
+        "security admin to grant them, or apply a label without encryption."
+    ),
+}
 
 
 class PowerBIError(Exception):
@@ -99,10 +101,8 @@ class PowerBIClient:
                 return result
             if status == "Failed":
                 error = state.json().get("error") or {}
-                if error.get("errorCode") == PROTECTED_LABEL_ERROR:
-                    raise PowerBIError(PROTECTED_LABEL_MESSAGE)
                 detail = error.get("message") or error.get("errorCode") or "unknown error"
-                raise PowerBIError(f"Fabric could not export the semantic model: {detail}")
+                raise _fabric_error([error.get("errorCode")], f"Fabric could not export the semantic model: {detail}")
             retry_after = state.headers.get("Retry-After")
 
         raise PowerBIError(f"Fabric did not finish exporting the semantic model after {MAX_POLLS} status checks.")
@@ -111,10 +111,13 @@ class PowerBIClient:
 def _raise_for_error(response: httpx.Response) -> None:
     if response.is_success:
         return
-    error_codes = (_json_body(response).get("errorCode"), response.headers.get("x-ms-public-api-error-code"))
-    if PROTECTED_LABEL_ERROR in error_codes:
-        raise PowerBIError(PROTECTED_LABEL_MESSAGE)
-    raise PowerBIError(f"Fabric API returned {response.status_code}: {_error_detail(response)}")
+    error_codes = [_json_body(response).get("errorCode"), response.headers.get("x-ms-public-api-error-code")]
+    raise _fabric_error(error_codes, f"Fabric API returned {response.status_code}: {_error_detail(response)}")
+
+
+def _fabric_error(error_codes: list[str | None], fallback: str) -> PowerBIError:
+    message = next((ACTIONABLE_ERRORS[code] for code in error_codes if code in ACTIONABLE_ERRORS), fallback)
+    return PowerBIError(message)
 
 
 def _error_detail(response: httpx.Response) -> str:

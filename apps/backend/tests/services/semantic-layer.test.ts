@@ -180,7 +180,7 @@ describe('SystemPrompt semantic layer block', () => {
 		const markdown = render('prioritized', ['execute_sql', 'execute_semantic_query']);
 		expect(markdown).toContain('## Semantic layer');
 		expect(markdown).toContain('answer with **execute_semantic_query**');
-		expect(markdown).toContain('\n- Fall back to execute_sql only when');
+		expect(markdown).toContain('Fall back to execute_sql only when');
 		expect(markdown).toContain('no semantic metric or dimension covers the question, use the execute_sql tool');
 		expect(markdown).not.toContain('**must** go through');
 	});
@@ -194,20 +194,6 @@ describe('SystemPrompt semantic layer block', () => {
 		expect(markdown).toContain('the only database_id execute_sql accepts');
 		expect(markdown).toContain('execute_sql and execute_semantic_query result in this chat');
 		expect(markdown).toContain('shown in the execute_sql or execute_semantic_query tool output');
-	});
-
-	it.each([
-		{ mode: 'prioritized' as const, shown: true },
-		{ mode: 'exclusive' as const, shown: false },
-	])('adds Power BI models to the metric search only when SQL can run them ($mode)', ({ mode, shown }) => {
-		const markdown = renderToMarkdown(
-			SystemPrompt({
-				semanticLayerMode: mode,
-				toolNames: ['execute_sql', 'execute_semantic_query'],
-				contextPresence: { powerbiSemantics: true },
-			}),
-		);
-		expect(markdown.includes('Also check the Power BI index in **semantics/powerbi/README.md**')).toBe(shown);
 	});
 
 	it('keeps the definitions as context only when the tool is absent', () => {

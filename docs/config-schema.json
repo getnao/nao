@@ -2825,6 +2825,62 @@
 			"title": "PostgresConfig",
 			"type": "object"
 		},
+		"PowerBIConfig": {
+			"description": "Power BI semantic models read through the Fabric REST API with a service principal.",
+			"properties": {
+				"tenant_id": {
+					"description": "Microsoft Entra (Azure AD) tenant ID",
+					"title": "Tenant Id",
+					"type": "string"
+				},
+				"client_id": {
+					"description": "Application (client) ID of the service principal",
+					"title": "Client Id",
+					"type": "string"
+				},
+				"client_secret": {
+					"description": "Client secret of the service principal",
+					"title": "Client Secret",
+					"type": "string"
+				},
+				"semantic_models": {
+					"description": "The semantic models to sync",
+					"items": {
+						"$ref": "#/$defs/PowerBISemanticModel"
+					},
+					"minItems": 1,
+					"title": "Semantic Models",
+					"type": "array"
+				}
+			},
+			"required": ["tenant_id", "client_id", "client_secret", "semantic_models"],
+			"title": "PowerBIConfig",
+			"type": "object"
+		},
+		"PowerBISemanticModel": {
+			"description": "A Power BI semantic model whose definition is synced as agent context.",
+			"properties": {
+				"name": {
+					"description": "Folder name of the model under semantics/powerbi/ (letters, digits, '_' and '-')",
+					"pattern": "^[A-Za-z0-9_-]+$",
+					"title": "Name",
+					"type": "string"
+				},
+				"workspace_id": {
+					"description": "ID of the Power BI / Fabric workspace that holds the semantic model",
+					"title": "Workspace Id",
+					"type": "string"
+				},
+				"semantic_model_id": {
+					"description": "ID of the semantic model (called dataset in older Power BI screens)",
+					"title": "Semantic Model Id",
+					"type": "string"
+				}
+			},
+			"required": ["name", "workspace_id", "semantic_model_id"],
+			"title": "PowerBISemanticModel",
+			"type": "object"
+		},
 		"ProfilingConfig": {
 			"description": "Configuration for profiling refresh policy.",
 			"properties": {
@@ -4884,6 +4940,18 @@
 			],
 			"default": null,
 			"description": "The Tableau connection"
+		},
+		"powerbi": {
+			"anyOf": [
+				{
+					"$ref": "#/$defs/PowerBIConfig"
+				},
+				{
+					"type": "null"
+				}
+			],
+			"default": null,
+			"description": "The Power BI semantic models synced as business definitions"
 		},
 		"query_tag": {
 			"anyOf": [

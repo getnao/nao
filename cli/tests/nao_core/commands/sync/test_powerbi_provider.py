@@ -89,26 +89,37 @@ def test_sync_follows_the_export_operation_and_writes_the_tmdl_files(tmp_path: P
     ) in readme
 
 
+def failed_export(request: httpx.Request) -> httpx.Response:
+    if request.url.path == DEFINITION_URL:
+        return httpx.Response(202, headers={"x-ms-operation-id": "op-1"})
+    return httpx.Response(200, json={"status": "Failed", "error": {"errorCode": "ItemHasProtectedLabel"}})
+
+
 @pytest.mark.parametrize(
-    "response, expected_error",
+    "respond, expected_error",
     [
-        (httpx.Response(200, json=definition({"definition.pbism": "{}"})), "no TMDL definition"),
+        (lambda _: httpx.Response(200, json=definition({"definition.pbism": "{}"})), "no TMDL definition"),
         (
-            httpx.Response(403, json={"errorCode": "InsufficientPrivileges", "message": "No access to the item"}),
+            lambda _: httpx.Response(
+                403, json={"errorCode": "InsufficientPrivileges", "message": "No access to the item"}
+            ),
             "InsufficientPrivileges - No access to the item",
         ),
         (
-            httpx.Response(403, json={"errorCode": "ItemHasProtectedLabel", "message": "Item has a protected label"}),
+            lambda _: httpx.Response(
+                403, json={"errorCode": "ItemHasProtectedLabel", "message": "Item has a protected label"}
+            ),
             "encrypted sensitivity label",
         ),
+        (failed_export, "encrypted sensitivity label"),
     ],
 )
-def test_sync_keeps_the_previous_files_when_the_export_fails(tmp_path: Path, response, expected_error):
+def test_sync_keeps_the_previous_files_when_the_export_fails(tmp_path: Path, respond, expected_error):
     previous = tmp_path / "sales" / "tables" / "Sales.md"
     previous.parent.mkdir(parents=True)
     previous.write_text(SALES_TMDL)
 
-    result = sync_against(tmp_path, lambda _: response)
+    result = sync_against(tmp_path, respond)
 
     assert result.error and expected_error in result.error
     assert previous.read_text() == SALES_TMDL
