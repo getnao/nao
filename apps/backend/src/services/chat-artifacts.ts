@@ -91,7 +91,7 @@ export function describeChartAndQueryMentions<T extends MessageLike>(messages: T
 		chart: (toolCallId: string) => {
 			const chart = charts.get(toolCallId);
 			return chart
-				? `@(${chart.kind} ${JSON.stringify(chart.title ?? 'untitled')} drawn from query result ${chart.queryId})`
+				? `@(${chart.kind} ${JSON.stringify(chart.title ?? 'untitled')} of tool call ${toolCallId}, drawn from query result ${chart.queryId})`
 				: '@(a chart that is no longer in this conversation)';
 		},
 		query: (queryId: string) => `@(query result ${queryId})`,
@@ -110,7 +110,7 @@ export function describeChartAndQueryMentions<T extends MessageLike>(messages: T
 	);
 }
 
-type DisplayedChart = { kind: 'chart' | 'map'; title?: string; queryId: string };
+type DisplayedChart = { kind: 'chart' | 'table' | 'map'; title?: string; queryId: string };
 
 function collectDisplayedCharts(messages: MessageLike[]): Map<string, DisplayedChart> {
 	const charts = new Map<string, DisplayedChart>();
@@ -118,7 +118,12 @@ function collectDisplayedCharts(messages: MessageLike[]): Map<string, DisplayedC
 		for (const part of message.parts) {
 			if ((part.type === 'tool-display_chart' || part.type === 'tool-display_map') && part.input?.query_id) {
 				charts.set(part.toolCallId, {
-					kind: part.type === 'tool-display_map' ? 'map' : 'chart',
+					kind:
+						part.type === 'tool-display_map'
+							? 'map'
+							: part.input.chart_type === 'table'
+								? 'table'
+								: 'chart',
 					title: part.input.title,
 					queryId: part.input.query_id,
 				});
