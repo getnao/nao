@@ -16,7 +16,7 @@ import { type Skill, skillService } from '../../services/skill';
 import type { McpToolContext } from '../../types/tools';
 import { logger } from '../../utils/logger';
 import type { McpContext } from '../logging';
-import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
 
 const LIST_NAO_SKILLS_DESCRIPTION =
 	'List the project skills you can use in nao: instructions the team wrote for recurring data questions, ' +
@@ -48,7 +48,7 @@ export function registerProjectSkillTools(server: McpServer, ctx: McpContext): v
 function registerListNaoSkills(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'list_nao_skills',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		title: 'List Project Skills',
 		description: LIST_NAO_SKILLS_DESCRIPTION,
 		inputSchema: {},
@@ -63,7 +63,7 @@ function registerListNaoSkills(server: McpServer, ctx: McpContext): void {
 function registerGetNaoSkill(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'get_nao_skill',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		title: 'Get Project Skill',
 		description: GET_NAO_SKILL_DESCRIPTION,
 		inputSchema: { name: z.string().trim().min(1).max(200).describe('A skill name from `list_nao_skills`.') },

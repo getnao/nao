@@ -8,7 +8,7 @@ vi.mock('../../../src/queries/mcp-endpoint.queries', () => ({
 	insertMcpCallLog: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from '../../../src/mcp/tools/register-mcp-tool';
+import { jsonToolResult, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from '../../../src/mcp/tools/register-mcp-tool';
 import { createMcpContext } from '../../helpers/fake-mcp-server';
 
 const DRAFT_2020_12 = 'https://json-schema.org/draft/2020-12/schema';
@@ -31,9 +31,11 @@ describe('registerMcpTool', () => {
 		const server = new McpServer({ name: 'test', version: '0.0.0' });
 		registerMcpTool(server, createMcpContext(), {
 			name: 'count_rows',
+			title: 'Count Rows',
 			description: 'Counts rows.',
 			inputSchema,
 			outputSchema: { limit: zodV3.number() },
+			annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 			handler,
 		});
 		await connect(server);
@@ -52,7 +54,13 @@ describe('registerMcpTool', () => {
 	it('passes the arguments, not the request context, to a tool without an input schema', async () => {
 		const handler = vi.fn(async () => jsonToolResult({}));
 		const server = new McpServer({ name: 'test', version: '0.0.0' });
-		registerMcpTool(server, createMcpContext(), { name: 'ping', description: 'Pings.', handler });
+		registerMcpTool(server, createMcpContext(), {
+			name: 'ping',
+			title: 'Ping',
+			description: 'Pings.',
+			annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+			handler,
+		});
 		await connect(server);
 
 		await client!.callTool({ name: 'ping', arguments: {} });
@@ -60,22 +68,20 @@ describe('registerMcpTool', () => {
 		expect(handler).toHaveBeenCalledWith({}, expect.anything(), expect.any(String));
 	});
 
-	it.each([
-		{ label: 'its annotations', annotations: READ_ONLY_TOOL, expected: { readOnlyHint: true } },
-		{ label: 'no annotations', annotations: undefined, expected: undefined },
-	])('lists a tool with $label', async ({ annotations, expected }) => {
+	it('lists a tool with its annotations', async () => {
 		const server = new McpServer({ name: 'test', version: '0.0.0' });
 		registerMcpTool(server, createMcpContext(), {
 			name: 'ping',
+			title: 'Ping',
 			description: 'Pings.',
-			annotations,
+			annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 			handler: async () => jsonToolResult({}),
 		});
 		await connect(server);
 
 		const [tool] = (await client!.listTools()).tools;
 
-		expect(tool.annotations).toEqual(expected);
+		expect(tool.annotations).toEqual(READ_ONLY_CLOSED_WORLD_TOOL);
 	});
 });
 
