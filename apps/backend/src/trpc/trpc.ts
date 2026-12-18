@@ -2,7 +2,7 @@ import { initTRPC, TRPCError } from '@trpc/server';
 import type { CreateFastifyContextOptions } from '@trpc/server/adapters/fastify';
 import superjson from 'superjson';
 
-import { getSession } from '../auth';
+import { getMcpAppSession, getSession } from '../auth';
 import { traceProcedure } from '../middleware/request-tracing';
 import { getOrganizationBilling } from '../queries/billing.queries';
 import * as orgQueries from '../queries/organization.queries';
@@ -26,35 +26,46 @@ export type MiddlewareFunction = Parameters<typeof t.procedure.use>[0];
 export const createContext = async (opts: CreateFastifyContextOptions) => {
 	const headers = convertHeaders(opts.req.headers);
 	const session = await getSession(headers);
-	opts.req.actorUserId = session?.user.id;
+	const mcpAppSession = session ? null : await getMcpAppSession(headers);
+	opts.req.actorUserId = session?.user.id ?? mcpAppSession?.user.id;
 	return {
 		session,
-		selectedProjectId: headers.get('x-nao-project-id'),
-		selectedOrganizationId: headers.get('x-nao-organization-id'),
+		mcpAppSession,
+		selectedProjectId: mcpAppSession ? mcpAppSession.projectId : headers.get('x-nao-project-id'),
+		selectedOrganizationId: mcpAppSession ? null : headers.get('x-nao-organization-id'),
 		requestSpan: opts.req.requestSpan,
 		clientIp: opts.req.ip,
 	};
 };
 
 /**
+ * What the MCP app session may call, because displaying a story needs it: `readsInMcpApp` opens the queries of a
+ * procedure or builder, `viewsInMcpApp` a mutation. Everything else refuses the session.
+ */
+type TrpcMeta = { readsInMcpApp?: boolean; viewsInMcpApp?: boolean };
+
+/**
  * Initialization of tRPC backend
  * Should be done only once per backend!
  */
-const t = initTRPC.context<Context>().create({
-	transformer: superjson,
-	errorFormatter({ shape, error }) {
-		const cause = error.cause as (Error & Record<string, unknown>) | undefined;
-		const conflictingProjectName =
-			typeof cause?.conflictingProjectName === 'string' ? cause.conflictingProjectName : undefined;
-		return {
-			...shape,
-			data: {
-				...shape.data,
-				...(conflictingProjectName ? { conflictingProjectName } : {}),
-			},
-		};
-	},
-});
+const t = initTRPC
+	.context<Context>()
+	.meta<TrpcMeta>()
+	.create({
+		transformer: superjson,
+		errorFormatter({ shape, error }) {
+			const cause = error.cause as (Error & Record<string, unknown>) | undefined;
+			const conflictingProjectName =
+				typeof cause?.conflictingProjectName === 'string' ? cause.conflictingProjectName : undefined;
+			return {
+				...shape,
+				data: {
+					...shape.data,
+					...(conflictingProjectName ? { conflictingProjectName } : {}),
+				},
+			};
+		},
+	});
 
 export const router = t.router;
 
@@ -71,7 +82,7 @@ export function cloudBillingMiddleware<TContext, TInput = unknown>(
 		if (!scope) {
 			return next();
 		}
-		const userId = (ctx as Partial<Context>).session?.user.id;
+		const userId = callerUserId(ctx as Context);
 		if (scope.organizationId) {
 			await assertOrganizationCloudBillingAccess(scope.organizationId, userId);
 		} else if (scope.projectId) {
@@ -99,7 +110,7 @@ const withProcedureSpan = t.middleware(async ({ ctx, path, next }) => {
 
 /** Every call counts, signed in or not, so a script cannot sweep the API anonymously either. */
 const withCallRateLimit = t.middleware(async ({ ctx, next }) => {
-	const userId = ctx.session?.user.id;
+	const userId = callerUserId(ctx);
 	consumeTrpcRateLimit('trpc', userId ?? `ip:${ctx.clientIp}`, userId);
 	return next();
 });
@@ -109,9 +120,13 @@ export const publicProcedure = t.procedure.use(withProcedureSpan).use(withHandle
 /** Limits a procedure further, on the key it names: the caller, their organization or the project. */
 export function rateLimitedBy<TContext>(bucket: RateLimitBucket, keyOf: (ctx: TContext) => string) {
 	return t.middleware(async ({ ctx, next }) => {
-		consumeTrpcRateLimit(bucket, keyOf(ctx as TContext), ctx.session?.user.id);
+		consumeTrpcRateLimit(bucket, keyOf(ctx as TContext), callerUserId(ctx));
 		return next();
 	});
+}
+
+function callerUserId(ctx: Pick<Context, 'session' | 'mcpAppSession'>): string | undefined {
+	return ctx.session?.user.id ?? ctx.mcpAppSession?.user.id;
 }
 
 /** Thrown as a TRPCError, since `next()` hands a failure back as a result that withHandlerErrors never catches. */
@@ -171,7 +186,40 @@ export async function resolveOrganizationMembership(
 	return membership;
 }
 
-export const projectProtectedProcedure = protectedProcedure.use(async ({ ctx, type, next }) => {
+const MCP_APP_READ_ONLY_MESSAGE = 'nao opened from a conversation can only show this story. Open nao to change it.';
+
+/**
+ * Accepts the MCP app session too, for the procedures marked `readsInMcpApp` or `viewsInMcpApp`. A procedure built on it
+ * must call `assertInMcpAppProject` with the project of what it returns, since the app session reaches only the project
+ * it was opened for.
+ */
+export const projectMemberProcedure = publicProcedure.use(async ({ ctx, type, meta, next }) => {
+	const user = ctx.session?.user ?? ctx.mcpAppSession?.user;
+	if (!user) {
+		throw new TRPCError({ code: 'UNAUTHORIZED' });
+	}
+	if (ctx.session?.twoFactorSetupRequired ?? ctx.mcpAppSession?.twoFactorSetupRequired) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'Set up two-factor authentication to continue.' });
+	}
+	if (ctx.mcpAppSession && !isOpenToMcpApp(type, meta)) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: MCP_APP_READ_ONLY_MESSAGE });
+	}
+
+	return next({ ctx: { user } });
+});
+
+function isOpenToMcpApp(type: string, meta: TrpcMeta | undefined): boolean {
+	return type === 'mutation' ? meta?.viewsInMcpApp === true : meta?.readsInMcpApp === true;
+}
+
+/** Answers "not found" for anything outside the MCP app session's project, so its ids do not leak either. */
+export function assertInMcpAppProject(ctx: Pick<Context, 'mcpAppSession'>, projectId: string | null, label: string) {
+	if (ctx.mcpAppSession && projectId !== ctx.mcpAppSession.projectId) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: `${label} not found.` });
+	}
+}
+
+export const projectProtectedProcedure = projectMemberProcedure.use(async ({ ctx, type, next }) => {
 	const isWrite = type === 'mutation';
 	const project = await projectQueries.getProjectByUserId(ctx.user.id, ctx.selectedProjectId, {
 		fallbackWhenInaccessible: !isWrite,
@@ -185,6 +233,9 @@ export const projectProtectedProcedure = protectedProcedure.use(async ({ ctx, ty
 					: 'No project configured',
 		});
 	}
+	if (ctx.mcpAppSession && project.id !== ctx.mcpAppSession.projectId) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'This session only reaches the project it was opened for.' });
+	}
 	const userRole = await resolveSeatedProjectRole(
 		project,
 		ctx.user.id,
@@ -193,6 +244,10 @@ export const projectProtectedProcedure = protectedProcedure.use(async ({ ctx, ty
 
 	return next({ ctx: { project, userRole } });
 });
+
+/** Builders whose queries the MCP app session may run, because displaying a story needs them. */
+export const storyViewMemberProcedure = projectMemberProcedure.meta({ readsInMcpApp: true });
+export const storyViewProjectProcedure = projectProtectedProcedure.meta({ readsInMcpApp: true });
 
 const selectedProjectBillingMiddleware = cloudBillingMiddleware<{
 	project: { id: string; orgId: string | null };
@@ -227,7 +282,7 @@ export function resourceProjectProcedure<T extends { projectId: string }>(
 	label: string,
 	checkAccess?: (resource: T, userId: string) => Promise<boolean>,
 ) {
-	return protectedProcedure.use(async ({ ctx, getRawInput, next }) => {
+	return projectMemberProcedure.use(async ({ ctx, getRawInput, next }) => {
 		const rawInput = (await getRawInput()) as Record<string, unknown>;
 		const resourceId = rawInput[inputField];
 		if (typeof resourceId !== 'string') {
@@ -236,6 +291,9 @@ export function resourceProjectProcedure<T extends { projectId: string }>(
 
 		const resource = await fetch(resourceId);
 		if (!resource) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: `${label} not found.` });
+		}
+		if (ctx.mcpAppSession && resource.projectId !== ctx.mcpAppSession.projectId) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: `${label} not found.` });
 		}
 
@@ -353,23 +411,37 @@ export function ownedResourceProcedure(
 	resourceName: string,
 ) {
 	return protectedProcedure.use(async ({ ctx, getRawInput, next }) => {
-		const rawInput = (await getRawInput()) as Record<string, unknown>;
-		const resourceId = rawInput[`${resourceName}Id`];
-		if (typeof resourceId !== 'string') {
-			throw new TRPCError({ code: 'BAD_REQUEST', message: `${resourceName}Id is required.` });
-		}
-
-		const ownerId = await getOwnerId(resourceId);
-		if (!ownerId) {
-			throw new TRPCError({ code: 'NOT_FOUND', message: `${resourceName} not found.` });
-		}
-		if (ownerId !== ctx.user.id) {
-			throw new TRPCError({
-				code: 'FORBIDDEN',
-				message: `You are not authorized to modify this ${resourceName}.`,
-			});
-		}
-
+		await assertOwnsResource(getOwnerId, resourceName, await getRawInput(), ctx.user.id);
 		return next({ ctx });
 	});
+}
+
+/** Like `ownedResourceProcedure`, and open to the MCP app session, so it must check the resource's project too. */
+export function memberOwnedResourceProcedure(
+	getOwnerId: (resourceId: string) => Promise<string | undefined>,
+	resourceName: string,
+) {
+	return projectMemberProcedure.use(async ({ ctx, getRawInput, next }) => {
+		await assertOwnsResource(getOwnerId, resourceName, await getRawInput(), ctx.user.id);
+		return next({ ctx });
+	});
+}
+
+async function assertOwnsResource(
+	getOwnerId: (resourceId: string) => Promise<string | undefined>,
+	resourceName: string,
+	rawInput: unknown,
+	userId: string,
+) {
+	const resourceId = (rawInput as Record<string, unknown>)[`${resourceName}Id`];
+	if (typeof resourceId !== 'string') {
+		throw new TRPCError({ code: 'BAD_REQUEST', message: `${resourceName}Id is required.` });
+	}
+	const ownerId = await getOwnerId(resourceId);
+	if (!ownerId) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: `${resourceName} not found.` });
+	}
+	if (ownerId !== userId) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: `You are not authorized to modify this ${resourceName}.` });
+	}
 }

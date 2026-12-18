@@ -98,7 +98,7 @@ import {
 import { logger, serializeError } from '../utils/logger';
 import { assertMemberBudgetLicensed } from '../utils/member-budget';
 import { parseEntraGroupNaoGroupMapping, parseOidcGroupNaoGroupMapping } from '../utils/sso-group-mapping';
-import { adminProtectedProcedure, projectProtectedProcedure } from './trpc';
+import { adminProtectedProcedure, projectProtectedProcedure, storyViewProjectProcedure } from './trpc';
 
 const MAX_BULK_MEMBERSHIP_USERS = 1_000;
 const groupsLockedAdminProcedure = adminProtectedProcedure.use(({ ctx, next }) =>
@@ -151,11 +151,11 @@ async function validateLlmAccess(
 }
 
 export const userGroupRoutes = {
-	effectiveAccess: projectProtectedProcedure.query(async ({ ctx }) => {
+	effectiveAccess: storyViewProjectProcedure.query(async ({ ctx }) => {
 		return getEffectiveUserGroupAccess(ctx.project.id, ctx.user.id, ctx.userRole);
 	}),
 
-	projectSharingAccess: projectProtectedProcedure.query(async ({ ctx }) => {
+	projectSharingAccess: storyViewProjectProcedure.query(async ({ ctx }) => {
 		const audience = await getShareAudience(ctx.project.id, ctx.user.id);
 		return { canShareToProject: audience.canShareToProject };
 	}),

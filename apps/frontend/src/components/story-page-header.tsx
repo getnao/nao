@@ -31,6 +31,8 @@ import {
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
+import { HostStoryMenuItems } from '@/components/mcp-app/host-story-menu-items';
+import { FolderPickerDialog } from '@/components/stories-folder-picker-dialog';
 import { StoryChatButton } from '@/components/story-chat-button';
 import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
@@ -57,9 +59,10 @@ import { SwitchIndicator } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useMovableStory } from '@/hooks/use-movable-story';
 import { useTimeAgo } from '@/hooks/use-time-ago';
+import { useMcpAppHost } from '@/lib/mcp-app-session';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
-import { requestAsk } from '@/stores/ask-bar';
+import { requestAsk, requestAskWithText } from '@/stores/ask-bar';
 
 const AUTO_FIX_POLL_INTERVAL_MS = 5_000;
 const FAILED_STORY_POLL_INTERVAL_MS = 30_000;
@@ -133,7 +136,22 @@ export interface StoryPageHeaderProps {
 	elementSelection?: CustomStoryElementSelection;
 }
 
-export function StoryPageHeader({
+export function StoryPageHeader(props: StoryPageHeaderProps) {
+	const host = useMcpAppHost();
+	if (!host) {
+		return <StoryPageHeaderContent {...props} />;
+	}
+	const ownedStoryId = props.storyChat?.isOwner ? (props.storyId ?? props.storyChat.storyId) : null;
+	return (
+		<StoryPageHeaderContent
+			{...withoutChanges(props, host.canAsk)}
+			isViewOnly
+			hostActionsStoryId={host.canAsk ? ownedStoryId : null}
+		/>
+	);
+}
+
+function StoryPageHeaderContent({
 	title,
 	authorName,
 	storyChat,
@@ -149,12 +167,21 @@ export function StoryPageHeader({
 	viewModeControls,
 	versionControls,
 	elementSelection,
-}: StoryPageHeaderProps) {
+	isViewOnly = false,
+	hostActionsStoryId,
+}: StoryPageHeaderProps & { isViewOnly?: boolean; hostActionsStoryId?: string | null }) {
+	const pendingHostRequest = useRef<string | null>(null);
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
-	const movableStory = useMovableStory(storyId);
+	const movableStory = useMovableStory(isViewOnly ? null : storyId);
 	const liveMenu = live?.isLive && live.isInActionsMenu ? live : undefined;
 	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
-	const showActionsMenu = (download && canDownloadStory(download)) || !!storyId || !!onOpenAnalytics || !!liveMenu;
+	const managedStoryId = isViewOnly ? null : storyId;
+	const showActionsMenu =
+		(download && canDownloadStory(download)) ||
+		!!managedStoryId ||
+		!!onOpenAnalytics ||
+		!!liveMenu ||
+		!!hostActionsStoryId;
 
 	return (
 		<div className='shrink-0'>
@@ -184,9 +211,9 @@ export function StoryPageHeader({
 					{live && !live.isInActionsMenu && <LiveStoryControls live={live} />}
 					{liveMenu?.cachedAt && <LiveStoryTimestamp cachedAt={liveMenu.cachedAt} />}
 
-					{storyId && <StoryFeedbackButtons storyId={storyId} />}
+					{managedStoryId && <StoryFeedbackButtons storyId={managedStoryId} />}
 
-					{storyId && <StoryFavoritedButton storyId={storyId} />}
+					{managedStoryId && <StoryFavoritedButton storyId={managedStoryId} />}
 
 					{onShare && <ShareButton isShared={isShared} onShare={onShare} />}
 
@@ -204,11 +231,21 @@ export function StoryPageHeader({
 									<Ellipsis className='size-3.5' strokeWidth={2.25} />
 								</Button>
 							</DropdownMenuTrigger>
-							<DropdownMenuContent align='end' className='w-auto min-w-20'>
+							<DropdownMenuContent
+								align='end'
+								className='w-auto min-w-20'
+								onCloseAutoFocus={(event) => {
+									if (pendingHostRequest.current !== null) {
+										event.preventDefault();
+										requestAskWithText(pendingHostRequest.current);
+										pendingHostRequest.current = null;
+									}
+								}}
+							>
 								{download && <StoryDownloadMenu {...download} />}
-								{storyId && <StoryCertifyMenuItem storyId={storyId} />}
-								{storyId && <StoryFavoriteMenuItem storyId={storyId} />}
-								{movableStory && (
+								{managedStoryId && <StoryCertifyMenuItem storyId={managedStoryId} />}
+								{managedStoryId && <StoryFavoriteMenuItem storyId={managedStoryId} />}
+								{(movableStory || hostActionsStoryId) && (
 									<StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />
 								)}
 								{onOpenAnalytics && (
@@ -218,7 +255,14 @@ export function StoryPageHeader({
 								{canDuplicate && storyId && (
 									<StoryDuplicateMenuItem storyId={storyId} versionNumber={viewedVersionNumber} />
 								)}
-								{storyId && <StoryArchiveMenuItem storyId={storyId} />}
+								{managedStoryId && <StoryArchiveMenuItem storyId={managedStoryId} />}
+								{hostActionsStoryId && (
+									<HostStoryMenuItems
+										startRequest={(text) => {
+											pendingHostRequest.current = text;
+										}}
+									/>
+								)}
 							</DropdownMenuContent>
 						</DropdownMenu>
 					)}
@@ -237,8 +281,41 @@ export function StoryPageHeader({
 			{movableStory && isFolderPickerOpen && (
 				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
 			)}
+			{hostActionsStoryId && isFolderPickerOpen && (
+				<FolderPickerDialog
+					open
+					onOpenChange={setIsFolderPickerOpen}
+					target={{ type: 'story', storyId: hostActionsStoryId }}
+					isOwner
+				/>
+			)}
 		</div>
 	);
+}
+
+/** Picking blocks stays when the conversation takes questions, since they are asked there. */
+function withoutChanges(props: StoryPageHeaderProps, canAskHost: boolean): StoryPageHeaderProps {
+	const { viewModeControls, versionControls } = props;
+	const elementSelection = canAskHost ? props.elementSelection : undefined;
+	return {
+		...props,
+		storyChat: undefined,
+		canDuplicate: false,
+		canRename: false,
+		live: canAskHost && props.live ? { ...props.live, onRefresh: undefined } : undefined,
+		onShare: undefined,
+		onOpenAnalytics: undefined,
+		elementSelection,
+		viewModeControls:
+			viewModeControls && isCustomStoryViewModeControls(viewModeControls)
+				? {
+						...viewModeControls,
+						elementSelection: canAskHost ? viewModeControls.elementSelection : undefined,
+						unsavedFiles: undefined,
+					}
+				: viewModeControls && { ...viewModeControls, canEdit: false, onSave: undefined },
+		versionControls: versionControls && { ...versionControls, onRestore: undefined },
+	};
 }
 
 /**

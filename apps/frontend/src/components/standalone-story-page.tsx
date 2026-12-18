@@ -22,13 +22,14 @@ import { StoryAskBar } from '@/components/story-ask-bar';
 import { StoryPageHeader } from '@/components/story-page-header';
 import { Spinner } from '@/components/ui/spinner';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
+import { StoryBlockEditProviders } from '@/contexts/story-block-edit-providers';
 import { SelectionProvider } from '@/contexts/text-selection';
 import { requestAskAboutCode, requestAskAboutElement, requestAskAboutSelection } from '@/stores/ask-bar';
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
 import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
 import { useOnAskRequest } from '@/hooks/use-on-ask-request';
 import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh';
-import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
+import { useCloseViewsWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { useStoryPageEditor } from '@/hooks/use-story-page-editor';
 import { useStoryVersionQueryData } from '@/hooks/use-story-version-query-data';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
@@ -108,7 +109,7 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 		isEditing: editor.viewMode !== 'preview' || editor.isCodeDirty,
 		conversationChatId: questionChatId,
 	});
-	useCloseWhenUneditable(presence.canEdit || editor.isCodeDirty, () => {
+	useCloseViewsWhenUneditable(presence.canEdit || editor.isCodeDirty, () => {
 		if (editor.viewMode !== 'preview') {
 			editor.setViewMode('preview');
 		}
@@ -197,18 +198,35 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 									storySlug={story.slug}
 									onPick={(ask) => requestAskAboutElement(ask, story.slug)}
 								>
-									<StandaloneStoryContent
-										code={editor.codeDraft}
-										queryData={queryData}
-										theme={storyTheme}
+									<StoryBlockEditProviders
+										enabled={
+											!isArchived &&
+											editor.versionNav.isViewingLatest &&
+											editor.versionNav.storedVersionNumber > 0 &&
+											presence.canEditBlocks &&
+											!editor.isCodeDirty
+										}
 										storyId={storyId}
-										chatId={story.chatId}
+										standaloneStoryId={storyId}
+										chatId=''
 										storySlug={story.slug}
-										cacheSchedule={live.isLive ? live.cacheSchedule : null}
-										isViewingLatest={editor.versionNav.isViewingLatest}
-										filtersEnabled={editor.versionNav.isViewingLatest && !editor.isCodeDirty}
-										isDataPending={isQueryDataPending}
-									/>
+										storyTitle={story.title}
+										storyCode={editor.code}
+										storyVersion={editor.versionNav.storedVersionNumber}
+									>
+										<StandaloneStoryContent
+											code={editor.codeDraft}
+											queryData={queryData}
+											theme={storyTheme}
+											storyId={storyId}
+											chatId={story.chatId}
+											storySlug={story.slug}
+											cacheSchedule={live.isLive ? live.cacheSchedule : null}
+											isViewingLatest={editor.versionNav.isViewingLatest}
+											filtersEnabled={editor.versionNav.isViewingLatest && !editor.isCodeDirty}
+											isDataPending={isQueryDataPending}
+										/>
+									</StoryBlockEditProviders>
 								</StoryElementPicker>
 							</>
 						}

@@ -46,7 +46,7 @@ import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { selectStoryEditorCode, useStoryEditBuffer } from '@/hooks/use-story-edit-buffer';
 import { useStoryEditTransitions } from '@/hooks/use-story-edit-transitions';
 import { useStoryExitGuard } from '@/hooks/use-story-exit-guard';
-import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
+import { useCloseViewsWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
 import { StoryElementPicker } from '@/components/story-element-picker';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
@@ -330,7 +330,7 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 		isEditing: viewMode !== 'preview' || isCodeDirty,
 		conversationChatId: citingChatId,
 	});
-	useCloseWhenUneditable(presence.canEdit || isDirty, () => {
+	useCloseViewsWhenUneditable(presence.canEdit || isDirty, () => {
 		if (viewMode !== 'preview') {
 			setViewMode('preview');
 		}
@@ -550,7 +550,7 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 
 			<StoryEditPresenceBanner presence={presence} />
 			{saveError && <ActionErrorBanner message={saveError} />}
-			{Boolean(archivedAt) && <ArchivedBanner chatId={chatId} storySlug={resolvedStorySlug} />}
+			{Boolean(archivedAt) && <ArchivedBanner chatId={chatId} storySlug={resolvedStorySlug} storyId={storyId} />}
 
 			{viewMode === 'preview' && isTabbedStory && tabs && (
 				<StoryThemeProvider theme={storyTheme} className='h-auto'>

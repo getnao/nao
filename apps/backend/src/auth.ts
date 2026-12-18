@@ -54,6 +54,7 @@ import { augmentPluginsWithGithubEnterprise } from './services/github-enterprise
 import * as gitlabService from './services/gitlab';
 import { tryReconcileGroupsMembershipsForUser } from './services/groups-config-apply.service';
 import { hasFeature, LICENSE_FEATURES } from './services/license.service';
+import { resolveMcpAppSession } from './services/mcp-app-session.service';
 import { addOrganizationMemberIfMissing } from './services/membership.service';
 import {
 	augmentSocialProvidersWithMicrosoft,
@@ -106,6 +107,15 @@ export const getSession = async (headers: Headers) => {
 		return null;
 	}
 
+	return { ...session, twoFactorSetupRequired: await isTwoFactorSetupRequired(session.user) };
+};
+
+/** The MCP app session the request names: limited to one project, and never matched by nao's own sign-in. */
+export const getMcpAppSession = async (headers: Headers) => {
+	const session = await resolveMcpAppSession(headers.get('authorization'));
+	if (!session) {
+		return null;
+	}
 	return { ...session, twoFactorSetupRequired: await isTwoFactorSetupRequired(session.user) };
 };
 

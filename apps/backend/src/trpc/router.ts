@@ -26,6 +26,7 @@ import { licenseRoutes } from './license.routes';
 import { logRoutes } from './log.routes';
 import { mapRoutes } from './map.routes';
 import { mcpRoutes } from './mcp.routes';
+import { mcpAppRoutes } from './mcp-app.routes';
 import { mcpEndpointRoutes } from './mcp-endpoint.routes';
 import { mcpOAuthClientsRoutes } from './mcp-oauth-clients.routes';
 import { memberBudgetRoutes } from './member-budget.routes';
@@ -106,6 +107,7 @@ export const trpcRouter = router({
 	account: accountRoutes,
 	apiKey: apiKeyRoutes,
 	mcp: mcpRoutes,
+	mcpApp: mcpAppRoutes,
 	mcpEndpoint: mcpEndpointRoutes,
 	mcpOAuthClients: mcpOAuthClientsRoutes,
 	sandboxSecret: sandboxSecretRoutes,

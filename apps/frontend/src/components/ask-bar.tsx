@@ -52,6 +52,14 @@ export interface AskMessage {
 	images?: ImageUploadData[];
 }
 
+type AskTarget =
+	| {
+			/** Creates the chat of a new question and returns its id. */
+			onAsk: (citations: CitationData[]) => Promise<string>;
+			onSend?: never;
+	  }
+	| { onSend: (message: AskMessage) => void; onAsk?: never };
+
 const NO_SESSION: AskSession = { chatId: null, citations: [], isPanelOpen: false };
 const ASK_ERROR_MESSAGE = "Couldn't ask this question. Try again.";
 const DOCUMENTS_DISABLED_REASON = 'Quick questions only take images.';
@@ -69,10 +77,13 @@ export function AskBar({
 	resumedQuestion,
 	getRequestBody,
 	onAsk,
+	onSend,
+	submitLabel,
+	canAttachImages,
 	onEnd,
 	onChatChange,
 	children,
-}: {
+}: AskTarget & {
 	placeholder: string;
 	isInputHidden?: boolean;
 	isAsking: boolean;
@@ -81,8 +92,8 @@ export function AskBar({
 	resumedQuestion?: AskQuestion;
 	/** What the page adds to each message, read as it is sent. */
 	getRequestBody?: AgentRequestBodyGetter;
-	/** Creates the chat of a new question and returns its id. */
-	onAsk: (citations: CitationData[]) => Promise<string>;
+	submitLabel?: string;
+	canAttachImages?: boolean;
 	onEnd?: () => void;
 	/** Told the chat of the open question, or null once there is none. */
 	onChatChange?: (chatId: string | null) => void;
@@ -104,7 +115,11 @@ export function AskBar({
 			setSession((current) => ({ ...current, pendingMessage: message, isPanelOpen: true }));
 			return;
 		}
-		if (isAsking) {
+		if (onSend) {
+			onSend(message);
+			return;
+		}
+		if (isAsking || !onAsk) {
 			return;
 		}
 		onAsk([]).then(
@@ -149,6 +164,14 @@ export function AskBar({
 	}, [request, isInputHidden]);
 
 	const startSession = async (message: AskMessage) => {
+		if (onSend) {
+			onSend(message);
+			setSession((current) => ({ ...current, citations: [] }));
+			return;
+		}
+		if (!onAsk) {
+			return;
+		}
 		const submittedCitations = session.citations;
 		const chatId = await onAsk(message.citations);
 		setSession((current) => ({
@@ -186,6 +209,13 @@ export function AskBar({
 					isSending={isAsking}
 					highlightId={highlightId}
 					error={hasAskFailed ? ASK_ERROR_MESSAGE : undefined}
+					submitLabel={submitLabel}
+					canAttachImages={canAttachImages}
+					prefill={
+						request?.prefill && request.id !== requestIdAtMount.current
+							? { id: request.id, text: request.prefill }
+							: undefined
+					}
 					onRemoveCitation={removeCitation}
 					onSubmit={startSession}
 				/>
@@ -495,6 +525,9 @@ export function AskInput({
 	highlightId,
 	fillsFromFollowUps = false,
 	error,
+	submitLabel,
+	canAttachImages = true,
+	prefill,
 	onRemoveCitation,
 	onSubmit,
 	onStop,
@@ -508,6 +541,9 @@ export function AskInput({
 	/** Follow-up suggestions of the conversation fill the input, as they do in a chat. */
 	fillsFromFollowUps?: boolean;
 	error?: string;
+	submitLabel?: string;
+	canAttachImages?: boolean;
+	prefill?: { id: number; text: string };
 	onRemoveCitation: (id: string) => void;
 	/** The input keeps the text when the submit fails, so the question can be sent again. */
 	onSubmit: (message: AskMessage) => void | Promise<void>;
@@ -562,6 +598,13 @@ export function AskInput({
 		},
 		[promptRef, citationPills.options],
 	);
+	const filledPrefillId = useRef<number>(undefined);
+	useEffect(() => {
+		if (prefill && prefill.id !== filledPrefillId.current) {
+			filledPrefillId.current = prefill.id;
+			fill(prefill.text);
+		}
+	}, [prefill, fill]);
 	const chatId = useContext(ChatIdContext);
 	const selectFollowUp = useFollowUpNavigation({
 		chatId,
@@ -575,7 +618,7 @@ export function AskInput({
 			ref={formRef}
 			onSubmit={submit}
 			onKeyDown={selectFollowUp}
-			onPaste={(event) => attachmentUpload.handlePaste(event.nativeEvent)}
+			onPaste={canAttachImages ? (event) => attachmentUpload.handlePaste(event.nativeEvent) : undefined}
 			className={cn(
 				'relative flex w-full flex-col bg-background p-2 pl-3 shadow-lg',
 				citations.length > 0 ||
@@ -614,16 +657,18 @@ export function AskInput({
 					className='hidden'
 					onChange={attachmentUpload.handleFileInputChange}
 				/>
-				<Button
-					type='button'
-					variant='ghost'
-					size='icon-sm'
-					className='mb-0.75 shrink-0 rounded-full text-muted-foreground hover:text-foreground'
-					onClick={attachmentUpload.openFilePicker}
-					aria-label='Attach images'
-				>
-					<Paperclip />
-				</Button>
+				{canAttachImages && (
+					<Button
+						type='button'
+						variant='ghost'
+						size='icon-sm'
+						className='mb-0.75 shrink-0 rounded-full text-muted-foreground hover:text-foreground'
+						onClick={attachmentUpload.openFilePicker}
+						aria-label='Attach images'
+					>
+						<Paperclip />
+					</Button>
+				)}
 				{isSending && onStop ? (
 					<Button
 						type='button'
@@ -637,12 +682,13 @@ export function AskInput({
 				) : (
 					<Button
 						type='submit'
-						size='icon-sm'
+						size={submitLabel ? 'sm' : 'icon-sm'}
 						className={cn('mb-0.75 shrink-0 rounded-full', !canSend && 'opacity-50')}
 						disabled={!canSend || isSending}
-						aria-label='Send'
+						aria-label={submitLabel ?? 'Send'}
 					>
 						{isSending ? <Loader2 className='animate-spin' /> : <ArrowUp />}
+						{submitLabel}
 					</Button>
 				)}
 			</div>

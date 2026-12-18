@@ -4,6 +4,7 @@ import { TRPCClientError } from '@trpc/client';
 import { randomUUID } from '@nao/shared/utils';
 
 import { useSession } from '@/lib/auth-client';
+import { useMcpAppHost, useMcpAppViewer } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 const EDIT_STATE_POLL_MS = 5_000;
@@ -32,6 +33,8 @@ export interface StoryEditPresence {
 	isLockedByOthers: boolean;
 	/** False while someone else holds the lock, or once the server refuses this person the right to edit. */
 	canEdit: boolean;
+	/** Whether charts, tables and maps can be edited: saved here, or in a conversation sent to it to save. */
+	canEditBlocks: boolean;
 	updatedByName: string | null;
 }
 
@@ -58,18 +61,22 @@ export function useStoryEditSession({
 	});
 	const refetchEditState = editState.refetch;
 	const isLockAvailable = editState.data !== undefined && (editState.data.lock?.isMine ?? true);
-	const heldLock = useHeldEditLock(storyId, isEditing, isLockAvailable, () => {
+	const isInConversation = !!useMcpAppViewer();
+	const canAskConversation = useMcpAppHost()?.canAsk === true;
+	const heldLock = useHeldEditLock(storyId, isEditing && !isInConversation, isLockAvailable, () => {
 		void refetchEditState();
 	});
 	const updatedByName = useReloadOnNewVersion(target, editState.data, isEditing);
 
 	const lock = editState.data?.lock ?? null;
 	const isLockedByOthers = lock !== null && !lock.isMine;
+	const canEdit = !isInConversation && !isLockedByOthers && !heldLock.isRefused && !heldLock.isForbidden;
 	return {
 		otherEditorName: isLockedByOthers && !lock.isYou ? lock.holderName : null,
 		ownEdit: isLockedByOthers && lock.isYou ? describeOwnEdit(lock, conversationChatId) : null,
 		isLockedByOthers,
-		canEdit: !isLockedByOthers && !heldLock.isRefused && !heldLock.isForbidden,
+		canEdit,
+		canEditBlocks: canEdit || (isInConversation && canAskConversation && !isLockedByOthers),
 		updatedByName,
 	};
 }
@@ -260,4 +267,10 @@ export function useCloseWhenUneditable(canEdit: boolean, close: () => void): voi
 			closeRef.current();
 		}
 	}, [canEdit]);
+}
+
+/** Like `useCloseWhenUneditable`, for the code and edit views of a story, which stay open read-only in a conversation. */
+export function useCloseViewsWhenUneditable(canEdit: boolean, close: () => void): void {
+	const isInConversation = !!useMcpAppViewer();
+	useCloseWhenUneditable(canEdit || isInConversation, close);
 }

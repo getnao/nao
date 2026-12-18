@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDropdownMenu } from '../helpers/dropdown-menu';
 import type { ComponentProps } from 'react';
 
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { setMcpAppSession } from '@/lib/mcp-app-session';
+import { useAskRequest } from '@/stores/ask-bar';
 
 const {
 	favoritesQuery,
@@ -308,6 +310,47 @@ describe('StoryPageHeader actions', () => {
 		);
 
 		expect(screen.queryByRole('button', { name: 'Good story' })).toBeNull();
+	});
+});
+
+describe('StoryPageHeader in a conversation', () => {
+	const viewer = { id: 'user-1', name: 'User', email: 'user@example.com' };
+	const storyChat = { storyId: 'story-1', isOwner: true, canChat: true };
+
+	afterEach(() => {
+		cleanup();
+		setMcpAppSession(null);
+		vi.restoreAllMocks();
+	});
+
+	it('only shows the story, without the actions that change or share it', () => {
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer,
+			projectId: 'project-1',
+			host: { canAsk: false, canDownload: false },
+		});
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1', onShare: vi.fn() });
+
+		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Good story' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Edit story' })).toBeNull();
+	});
+
+	it('starts the request of a story action in the ask bar, for the conversation to run with nao tools', async () => {
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer,
+			projectId: 'project-1',
+			host: { canAsk: true, canDownload: false },
+		});
+		const askRequest = renderHook(() => useAskRequest());
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1', storyChat });
+
+		openDropdownMenu('More actions');
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+
+		await waitFor(() => expect(askRequest.result.current?.prefill).toBe('Rename this story to '));
 	});
 });
 
