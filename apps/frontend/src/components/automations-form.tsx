@@ -116,6 +116,7 @@ export type AutomationFormValue = {
 	prompt: string;
 	cron: string;
 	scheduleDescription?: string;
+	adminMode: boolean;
 	modelProvider?: LlmProvider;
 	modelId?: string;
 	llmConfigId?: string;
@@ -147,6 +148,7 @@ type AutomationFormProps = {
 	saveShortcut?: boolean;
 	/** Shows the automation without letting the user change it; the sidebar stays interactive. */
 	readOnly?: boolean;
+	onAdminModeChange?: (adminMode: boolean) => void;
 	onDirtyChange?: (isDirty: boolean) => void;
 	onSubmit: (value: AutomationFormValue) => Promise<void>;
 };
@@ -185,12 +187,17 @@ const MODE_MENTION_TRIGGER = '#';
 const DEFAULT_SCHEDULE_CRON = '0 9 * * 1';
 const DEFAULT_SCHEDULE_DESCRIPTION = 'Every Monday at 9am';
 const CUSTOM_SCHEDULE_DESCRIPTION = 'Custom schedule';
+const AUTOMATION_DATA_SOURCES = [
+	{ value: 'project', label: 'Project data' },
+	{ value: 'nao', label: 'nao data (Admin)' },
+] as const;
 
 const defaultValue: AutomationFormValue = {
 	title: '',
 	prompt: '',
 	cron: '',
 	scheduleDescription: undefined,
+	adminMode: false,
 	modelProvider: undefined,
 	modelId: undefined,
 	enabled: true,
@@ -222,6 +229,7 @@ export function AutomationForm({
 	autoSaveControls = false,
 	saveShortcut = false,
 	readOnly = false,
+	onAdminModeChange,
 	onDirtyChange,
 	onSubmit,
 }: AutomationFormProps) {
@@ -232,6 +240,7 @@ export function AutomationForm({
 		isPending,
 		autoSaveControls,
 		saveShortcut,
+		onAdminModeChange,
 		onDirtyChange,
 		onSubmit,
 	});
@@ -276,6 +285,14 @@ export function AutomationForm({
 						hasError={form.triggerError}
 						disabled={form.controlsDisabled}
 					/>
+
+					{form.canUseAdminMode && !readOnly && (
+						<AutomationDataSourceSection
+							adminMode={form.value.adminMode}
+							disabled={form.controlsDisabled}
+							onChange={form.handleAdminModeChange}
+						/>
+					)}
 
 					<AgentInstructionsSection
 						promptRef={form.promptRef}
@@ -350,11 +367,19 @@ function useAutomationFormController({
 	isPending,
 	autoSaveControls,
 	saveShortcut,
+	onAdminModeChange,
 	onDirtyChange,
 	onSubmit,
 }: Pick<
 	AutomationFormProps,
-	'handleRef' | 'initialValue' | 'isPending' | 'autoSaveControls' | 'saveShortcut' | 'onDirtyChange' | 'onSubmit'
+	| 'handleRef'
+	| 'initialValue'
+	| 'isPending'
+	| 'autoSaveControls'
+	| 'saveShortcut'
+	| 'onAdminModeChange'
+	| 'onDirtyChange'
+	| 'onSubmit'
 >) {
 	const initialValueSnapshot = serializeAutomationValue(mergeValue(initialValue));
 	const [savedValue, setSavedValue] = useState<AutomationFormValue>(() =>
@@ -374,7 +399,7 @@ function useAutomationFormController({
 	const promptRef = useRef<PromptHandle>(null);
 	const autoSaveInFlightRef = useRef(false);
 	const { data: session } = useSession();
-	const { canViewChatReplay: canUseChatFeedback } = usePermissions();
+	const { canViewChatReplay: canUseChatFeedback, canChatWithNaoData: canUseAdminMode } = usePermissions();
 	const availableModels = useQuery(trpc.project.listAvailableTranscribeModels.queryOptions());
 	const mcpServersQuery = useQuery(trpc.mcp.getUsableServers.queryOptions());
 	const isDirty = !areAutomationValuesEqual(value, savedValue);
@@ -651,8 +676,14 @@ function useAutomationFormController({
 		}
 	}
 
+	function handleAdminModeChange(adminMode: boolean) {
+		handleControlValueChange({ ...value, adminMode });
+		onAdminModeChange?.(adminMode);
+	}
+
 	return {
 		availableModels: availableModels.data,
+		canUseAdminMode,
 		canUseChatFeedback,
 		clearEmailRecipientsError,
 		clearSlackChannelsError,
@@ -662,6 +693,7 @@ function useAutomationFormController({
 		handleAddEventTrigger,
 		handleAddSchedule,
 		handleAddWebhook,
+		handleAdminModeChange,
 		handleControlValueChange,
 		handleEventTriggersChange,
 		handleInsertPromptTrigger,
@@ -1010,6 +1042,51 @@ function AddTriggerMenu({
 				/>
 			</DropdownMenuContent>
 		</DropdownMenu>
+	);
+}
+
+function AutomationDataSourceSection({
+	adminMode,
+	disabled,
+	onChange,
+}: {
+	adminMode: boolean;
+	disabled: boolean;
+	onChange: (adminMode: boolean) => void;
+}) {
+	return (
+		<section className='flex flex-wrap items-center justify-between gap-3'>
+			<div className='grid gap-0.5'>
+				<h2 className='text-sm font-medium'>Data source</h2>
+				<p className='text-xs text-muted-foreground'>Choose which database to use for the automation.</p>
+			</div>
+			<div role='group' aria-label='Automation data source' className='flex gap-1'>
+				{AUTOMATION_DATA_SOURCES.map((source) => {
+					const isSelected = adminMode === (source.value === 'nao');
+					return (
+						<Button
+							key={source.value}
+							type='button'
+							variant={isSelected ? 'ghost' : 'ghost-muted'}
+							size='sm'
+							disabled={disabled}
+							onClick={() => {
+								onChange(source.value === 'nao');
+							}}
+							aria-pressed={isSelected}
+							className={cn(
+								'rounded-full px-2.5',
+								isSelected
+									? 'bg-accent text-foreground'
+									: 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+							)}
+						>
+							{source.label}
+						</Button>
+					);
+				})}
+			</div>
+		</section>
 	);
 }
 

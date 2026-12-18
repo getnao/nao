@@ -1,7 +1,7 @@
 import { isQueryResultPartType } from '@nao/shared/execute-sql-parts';
 import { displayChart, executeSql } from '@nao/shared/tools';
 import type { NaoEventType } from '@nao/shared/types';
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, max, ne, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, max, ne, or, type SQL } from 'drizzle-orm';
 
 import s, {
 	type DBAutomation,
@@ -253,6 +253,7 @@ export const updateAutomation = async (
 			| 'prompt'
 			| 'scheduleDescription'
 			| 'timezone'
+			| 'adminMode'
 			| 'modelProvider'
 			| 'modelId'
 			| 'llmConfigId'
@@ -284,6 +285,24 @@ export const setAutomationEventTriggers = async (
 export const setAutomationPaused = async (id: string, paused: boolean): Promise<void> => {
 	await db.update(s.automation).set({ paused }).where(eq(s.automation.id, id)).execute();
 };
+
+export function automationHasAdminModeHistory(id: string): Promise<boolean> {
+	return hasAdminModeHistory(eq(s.automation.id, id));
+}
+export function userHasAdminModeAutomationHistory(projectId: string, userId: string): Promise<boolean> {
+	return hasAdminModeHistory(and(eq(s.automation.projectId, projectId), eq(s.automation.userId, userId)));
+}
+
+async function hasAdminModeHistory(scope: SQL | undefined): Promise<boolean> {
+	const [row] = await db
+		.select({ id: s.automation.id })
+		.from(s.automation)
+		.leftJoin(s.automationRun, eq(s.automationRun.automationId, s.automation.id))
+		.where(and(scope, or(eq(s.automation.adminMode, true), eq(s.automationRun.adminMode, true))))
+		.limit(1)
+		.execute();
+	return Boolean(row);
+}
 
 /** Also hands over the chats of past runs so the new owner can open the run history. */
 export const transferAutomationOwnership = async (id: string, newOwnerId: string): Promise<void> => {
@@ -396,7 +415,7 @@ export const getAutomationRunByChatId = async (
 	chatId: string,
 ): Promise<Pick<
 	DBAutomationRun,
-	'id' | 'automationId' | 'status' | 'startedAt' | 'completedAt' | 'errorMessage'
+	'id' | 'automationId' | 'status' | 'startedAt' | 'completedAt' | 'errorMessage' | 'adminMode'
 > | null> => {
 	await failStaleAutomationRuns();
 	const [run] = await db
@@ -407,12 +426,23 @@ export const getAutomationRunByChatId = async (
 			startedAt: s.automationRun.startedAt,
 			completedAt: s.automationRun.completedAt,
 			errorMessage: s.automationRun.errorMessage,
+			adminMode: s.automationRun.adminMode,
 		})
 		.from(s.automationRun)
 		.where(eq(s.automationRun.chatId, chatId))
 		.limit(1)
 		.execute();
 	return run ?? null;
+};
+
+export const getAutomationRunAdminModeByChatId = async (chatId: string): Promise<boolean | null> => {
+	const [run] = await db
+		.select({ adminMode: s.automationRun.adminMode })
+		.from(s.automationRun)
+		.where(eq(s.automationRun.chatId, chatId))
+		.limit(1)
+		.execute();
+	return run?.adminMode ?? null;
 };
 
 /** Read-only, unlike `getAutomationRunByChatId`, so access checks never write. */

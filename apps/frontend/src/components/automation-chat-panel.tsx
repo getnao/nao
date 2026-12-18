@@ -1,8 +1,8 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { RefObject } from 'react';
-import type { AutomationFormHandle } from '@/components/automations-form';
 
+import type { AutomationFormHandle } from '@/components/automations-form';
 import type { EditorChatCopy, EditorChatSession } from '@/components/editor-chat-panel';
 import type { HandledDraftUpdates } from '@/hooks/use-automation-draft-updates';
 import { EditorChatPanel, toPromptSuggestions, useEditorChatSession } from '@/components/editor-chat-panel';
@@ -55,6 +55,7 @@ export function useAutomationChatPanelOpen() {
 export function AutomationChatPanel({
 	automationId,
 	formHandleRef,
+	adminMode,
 	isOpen,
 	onOpenChange,
 	onChatStarted,
@@ -62,12 +63,25 @@ export function AutomationChatPanel({
 	/** Absent while the automation is being created. */
 	automationId?: string;
 	formHandleRef: RefObject<AutomationFormHandle | null>;
+	adminMode: boolean;
 	isOpen: boolean;
 	onOpenChange: (isOpen: boolean) => void;
 	onChatStarted?: (chatId: string) => void;
 }) {
 	const queryClient = useQueryClient();
 	const session = useAutomationChatSession(automationId);
+	const [modeSnapshot, setModeSnapshot] = useState<{
+		chatId: string;
+		adminMode: boolean;
+	}>();
+	const chatId = session.current?.chatId;
+	const chatAdminMode = chatId && modeSnapshot?.chatId === chatId ? modeSnapshot.adminMode : adminMode;
+
+	useLayoutEffect(() => {
+		if (chatId && modeSnapshot?.chatId !== chatId) {
+			setModeSnapshot({ chatId, adminMode });
+		}
+	}, [chatId, adminMode, modeSnapshot?.chatId]);
 	const handledUpdatesRef = useRef<HandledDraftUpdates>({ updates: new Map(), saves: new Map() });
 	const refreshSavedAutomation = useCallback(async () => {
 		if (!automationId) {
@@ -87,6 +101,7 @@ export function AutomationChatPanel({
 			isOpen={isOpen}
 			onOpenChange={onOpenChange}
 			getRequestBody={getRequestBody}
+			adminMode={chatAdminMode}
 			sessionEffects={(current: EditorChatSession) => (
 				<FormUpdater
 					isResumed={current.isResumed}

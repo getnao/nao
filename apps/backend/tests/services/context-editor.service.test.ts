@@ -4,6 +4,7 @@ import type * as ChatQueriesModule from '../../src/queries/chat.queries';
 
 const mocks = vi.hoisted(() => ({
 	assertProjectCloudBillingAccess: vi.fn(),
+	getAutomationRunAdminModeByChatId: vi.fn(),
 	getChatProjectId: vi.fn(),
 	getForkMetadata: vi.fn(),
 	getUser: vi.fn(),
@@ -11,6 +12,9 @@ const mocks = vi.hoisted(() => ({
 	isOnboardingChat: vi.fn(),
 }));
 
+vi.mock('../../src/queries/automation.queries', () => ({
+	getAutomationRunAdminModeByChatId: mocks.getAutomationRunAdminModeByChatId,
+}));
 vi.mock('../../src/queries/project.queries', () => ({ getUserRoleInProject: mocks.getUserRoleInProject }));
 vi.mock('../../src/queries/user.queries', () => ({ getUser: mocks.getUser }));
 vi.mock('../../src/services/cloud-billing-access.service', () => ({
@@ -31,6 +35,7 @@ const CONTEXT_EDIT_CHAT = { type: 'context_edit', id: 'project-1', title: 'Conte
 describe('Context Hub chat runs', () => {
 	beforeEach(() => {
 		mocks.assertProjectCloudBillingAccess.mockReset().mockResolvedValue(undefined);
+		mocks.getAutomationRunAdminModeByChatId.mockReset().mockResolvedValue(null);
 		mocks.getChatProjectId.mockReset().mockResolvedValue('project-1');
 		mocks.getForkMetadata.mockReset().mockResolvedValue(CONTEXT_EDIT_CHAT);
 		mocks.getUser.mockReset().mockResolvedValue({ id: 'user-1', name: 'Ada', email: 'ada@example.com' });

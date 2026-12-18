@@ -27,6 +27,7 @@ export const automationDraftSchema = z.object({
 			recommendation_run: runOutcomeTriggerSchema.optional(),
 		})
 		.default({}),
+	adminMode: z.boolean(),
 	modelProvider: z.string().max(100).optional(),
 	modelId: z.string().max(255).optional(),
 	llmConfigId: z.string().max(255).optional(),

@@ -932,6 +932,27 @@
       "when": 1797339674507,
       "tag": "0132_story_auto_fix",
       "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1797419206768,
+      "tag": "0133_automation_admin_mode",
+      "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "7",
+      "when": 1797419211902,
+      "tag": "0134_automation_run_admin_mode",
+      "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "7",
+      "when": 1797432384163,
+      "tag": "0135_chat_message_admin_mode",
+      "breakpoints": true
     }
   ]
 }

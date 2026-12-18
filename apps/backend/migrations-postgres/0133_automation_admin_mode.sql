@@ -1,0 +1,1 @@
+ALTER TABLE "automation" ADD COLUMN "admin_mode" boolean DEFAULT false NOT NULL;

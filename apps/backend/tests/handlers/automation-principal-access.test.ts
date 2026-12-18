@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	getChat: vi.fn(),
 	getUser: vi.fn(),
 	getGithubToken: vi.fn(),
+	getUserRoleInProject: vi.fn(),
 	createAgent: vi.fn(),
 	initializeSkills: vi.fn(),
 }));
@@ -26,6 +27,9 @@ vi.mock('../../src/queries/chat.queries', () => ({
 vi.mock('../../src/queries/user.queries', () => ({
 	getUser: mocks.getUser,
 	getGithubToken: mocks.getGithubToken,
+}));
+vi.mock('../../src/queries/project.queries', () => ({
+	getUserRoleInProject: mocks.getUserRoleInProject,
 }));
 vi.mock('../../src/services/agent', () => ({
 	agentService: { create: mocks.createAgent },
@@ -70,6 +74,7 @@ describe('automation owner project access', () => {
 			modelId: null,
 			timezone: null,
 			enabled: true,
+			adminMode: false,
 		});
 		mocks.createAutomationRun.mockResolvedValue({
 			id: 'run-1',
@@ -89,6 +94,9 @@ describe('automation owner project access', () => {
 
 	it('fails the run instead of changing principals after owner access is revoked', async () => {
 		await expect(runAutomation('automation-1', { trigger: 'manual' })).rejects.toThrow('access to this project');
+		expect(mocks.createAutomationRun).toHaveBeenCalledWith(
+			expect.objectContaining({ automationId: 'automation-1', adminMode: false }),
+		);
 		expect(mocks.createAgent).toHaveBeenCalledWith(
 			expect.objectContaining({ userId: 'removed-owner', projectId: 'project-1' }),
 			undefined,
@@ -106,6 +114,31 @@ describe('automation owner project access', () => {
 		expect(mocks.createAgent).toHaveBeenCalledWith(expect.any(Object), undefined, expect.any(Object), {
 			billingAccessVerifiedProjectId: 'project-1',
 		});
+	});
+
+	it('fails an admin-mode run when its owner no longer has an admin role', async () => {
+		mocks.getAutomationById.mockResolvedValue({
+			id: 'automation-1',
+			projectId: 'project-1',
+			userId: 'removed-owner',
+			adminMode: true,
+			enabled: true,
+		});
+		mocks.getUserRoleInProject.mockResolvedValue('user');
+
+		await expect(runAutomation('automation-1', { trigger: 'schedule' })).rejects.toThrow(
+			'The automation owner can no longer use admin mode.',
+		);
+
+		expect(mocks.createAutomationRun).toHaveBeenCalledWith(
+			expect.objectContaining({ automationId: 'automation-1', adminMode: true }),
+		);
+		expect(mocks.failAutomationRun).toHaveBeenCalledWith(
+			'run-1',
+			'The automation owner can no longer use admin mode.',
+		);
+		expect(mocks.createChat).not.toHaveBeenCalled();
+		expect(mocks.createAgent).not.toHaveBeenCalled();
 	});
 
 	it('skips a paused automation without starting a run', async () => {

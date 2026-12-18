@@ -477,6 +477,30 @@ describe('automation editor runs', () => {
 		expect(run.profile.promptAppendix).toContain('editing one of their automations');
 	});
 
+	it.each([
+		{ chatAdminMode: false, draftAdminMode: true, queriesAppDatabase: undefined },
+		{ chatAdminMode: true, draftAdminMode: false, queriesAppDatabase: true },
+	])(
+		'keeps the chat data source at $chatAdminMode when the draft data source is $draftAdminMode',
+		async ({ chatAdminMode, draftAdminMode, queriesAppDatabase }) => {
+			mocks.getForkMetadata.mockResolvedValue({
+				type: 'automation_edit',
+				id: 'automation-1',
+				title: '',
+				authorName: '',
+			});
+			mocks.getUserRoleInProject.mockResolvedValue('admin');
+
+			const run = await authorize({
+				...requestWithDraft,
+				adminMode: chatAdminMode,
+				automationDraft: { ...DRAFT, adminMode: draftAdminMode },
+			});
+
+			expect(run.profile.queriesAppDatabase).toBe(queriesAppDatabase);
+		},
+	);
+
 	it('needs the automation creation feature to draft a new automation', async () => {
 		mocks.getForkMetadata.mockResolvedValue({ type: 'automation_edit', id: '', title: '', authorName: '' });
 

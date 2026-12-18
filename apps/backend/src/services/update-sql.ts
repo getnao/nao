@@ -2,12 +2,14 @@ import { stripSqlFilterBlocks } from '@nao/shared/sql-template';
 import type { executeSql } from '@nao/shared/tools';
 import { TRPCError } from '@trpc/server';
 
+import { canUseAdminAgent } from '../agents/profiles/admin-access';
 import { executeQuery } from '../agents/tools/execute-sql';
 import {
 	EXECUTE_SEMANTIC_QUERY_TOOL_NAME,
 	type LatestExecuteSqlRow,
 	updateExecuteSqlPart,
 } from '../queries/execute-sql.queries';
+import * as projectQueries from '../queries/project.queries';
 import { buildToolContext } from './agent';
 
 type SqlEditOptions = {
@@ -44,6 +46,7 @@ async function prepareSqlEditContext(opts: SqlEditOptions) {
 	if (existing.userId !== opts.userId) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'You are not authorized to edit this query.' });
 	}
+	await assertCanEditAdminModeQuery(existing, opts.userId);
 	if (existing.toolName === EXECUTE_SEMANTIC_QUERY_TOOL_NAME) {
 		throw new TRPCError({
 			code: 'BAD_REQUEST',
@@ -66,6 +69,22 @@ async function prepareSqlEditContext(opts: SqlEditOptions) {
 	};
 
 	return { existing, context, input };
+}
+
+export async function assertCanEditAdminModeQuery(
+	query: Pick<LatestExecuteSqlRow, 'adminMode' | 'projectId'>,
+	userId: string,
+): Promise<void> {
+	if (!query.adminMode) {
+		return;
+	}
+	const role = await projectQueries.getUserRoleInProject(query.projectId, userId);
+	if (!canUseAdminAgent(role)) {
+		throw new TRPCError({
+			code: 'FORBIDDEN',
+			message: 'Only admins and context admins can edit admin-mode queries.',
+		});
+	}
 }
 
 export function assertSqlQueryEditable(sqlQuery: string): void {

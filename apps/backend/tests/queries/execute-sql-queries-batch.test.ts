@@ -5,7 +5,14 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { getLatestSqlQueriesByChats, updateExecuteSqlPart } from '../../src/queries/execute-sql.queries';
+import { createForkedChat, getChatMessages } from '../../src/queries/chat.queries';
+import {
+	getExecuteSqlPartByQueryIdInChat,
+	getLatestExecuteSqlByQueryId,
+	getLatestSqlQueriesByChats,
+	getLatestSqlQueriesByIds,
+	updateExecuteSqlPart,
+} from '../../src/queries/execute-sql.queries';
 import { QUERY_RESULT_PREVIEW_ROWS } from '../../src/utils/query-result-preview';
 
 vi.mock('../../src/db/db', async () => {
@@ -48,6 +55,48 @@ describe('getLatestSqlQueriesByChats', () => {
 		expect(Object.keys(queriesByChat.get('batch-chat-a') ?? {})).toEqual(['batch-chat-a-q1']);
 		expect(Object.keys(queriesByChat.get('batch-chat-b') ?? {})).toEqual(['batch-chat-b-q2']);
 	});
+
+	it('reads admin mode from an automation run snapshot', async () => {
+		const chatId = 'batch-chat-c';
+		const queryId = 'query_admin_automation';
+
+		await expect(getLatestExecuteSqlByQueryId(queryId)).resolves.toMatchObject({ adminMode: true });
+		await expect(getExecuteSqlPartByQueryIdInChat(chatId, queryId)).resolves.toMatchObject({ adminMode: true });
+		await expect(getLatestSqlQueriesByIds(chatId, new Set([queryId]))).resolves.toMatchObject({
+			[queryId]: { adminMode: true },
+		});
+	});
+
+	it('reads admin mode persisted on an automation editor message', async () => {
+		const chatId = 'batch-chat-a';
+		const queryId = 'query_admin_automation_editor';
+
+		await expect(getLatestExecuteSqlByQueryId(queryId)).resolves.toMatchObject({ adminMode: true });
+		await expect(getExecuteSqlPartByQueryIdInChat(chatId, queryId)).resolves.toMatchObject({ adminMode: true });
+		await expect(getLatestSqlQueriesByIds(chatId, new Set([queryId]))).resolves.toMatchObject({
+			[queryId]: { adminMode: true },
+		});
+	});
+
+	it('preserves the stored admin mode when forking query history', async () => {
+		const messages = await getChatMessages('batch-chat-a');
+		const fork = await createForkedChat(
+			{
+				id: 'batch-chat-admin-fork',
+				userId: 'batch-user',
+				projectId: 'batch-project',
+				title: 'Admin query fork',
+			},
+			messages,
+		);
+
+		expect(messages[0]?.adminMode).toBe(true);
+		await expect(
+			getLatestSqlQueriesByIds(fork.id, new Set(['query_admin_automation_editor'])),
+		).resolves.toMatchObject({
+			query_admin_automation_editor: { adminMode: true },
+		});
+	});
 });
 
 describe('updateExecuteSqlPart', () => {
@@ -83,7 +132,13 @@ async function seedQueries() {
 	for (const chatId of CHAT_IDS) {
 		await db.insert(s.chat).values({ id: chatId, userId: 'batch-user', projectId: 'batch-project' });
 		const messageId = `${chatId}-message`;
-		await db.insert(s.chatMessage).values({ id: messageId, chatId, role: 'assistant' });
+		await db.insert(s.chatMessage).values({
+			id: messageId,
+			chatId,
+			role: 'assistant',
+			source: chatId === 'batch-chat-c' ? 'automation' : 'automationEditor',
+			adminMode: chatId === 'batch-chat-a',
+		});
 		await db.insert(s.messagePart).values(
 			queryIdsOf(chatId).map(
 				(queryId, index) =>
@@ -101,4 +156,61 @@ async function seedQueries() {
 			),
 		);
 	}
+	await db.insert(s.messagePart).values([
+		{
+			messageId: 'batch-chat-c-message',
+			order: QUERIES_PER_CHAT,
+			type: 'tool-execute_sql',
+			toolName: 'execute_sql',
+			toolCallId: 'admin-automation-call',
+			toolState: 'output-available',
+			toolInput: { sql_query: 'select count(*) from v_messages' },
+			toolOutput: {
+				_version: '1',
+				id: 'query_admin_automation',
+				columns: ['count'],
+				data: [{ count: 1 }],
+				row_count: 1,
+			},
+			queryId: 'query_admin_automation',
+		},
+		{
+			messageId: 'batch-chat-a-message',
+			order: QUERIES_PER_CHAT,
+			type: 'tool-execute_sql',
+			toolName: 'execute_sql',
+			toolCallId: 'admin-automation-editor-call',
+			toolState: 'output-available',
+			toolInput: { sql_query: 'select count(*) from v_messages' },
+			toolOutput: {
+				_version: '1',
+				id: 'query_admin_automation_editor',
+				columns: ['count'],
+				data: [{ count: 1 }],
+				row_count: 1,
+			},
+			queryId: 'query_admin_automation_editor',
+		},
+	] as (typeof s.messagePart.$inferInsert)[]);
+	await db.insert(s.automation).values([
+		{
+			id: 'batch-regular-automation',
+			projectId: 'batch-project',
+			userId: 'batch-user',
+			title: 'Regular',
+			prompt: 'Run',
+		},
+		{
+			id: 'batch-admin-automation',
+			projectId: 'batch-project',
+			userId: 'batch-user',
+			title: 'Admin',
+			prompt: 'Run',
+			adminMode: true,
+		},
+	]);
+	await db.insert(s.automationRun).values([
+		{ automationId: 'batch-regular-automation', chatId: 'batch-chat-b', adminMode: false },
+		{ automationId: 'batch-admin-automation', chatId: 'batch-chat-c', adminMode: true },
+	]);
 }
