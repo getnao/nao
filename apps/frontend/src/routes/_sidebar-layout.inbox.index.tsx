@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { CheckCheck, Columns2, Rows3 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
+import { ArrowUpRight, CheckCheck, Columns2, Rows3 } from 'lucide-react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AutomationFeedItem, InboxLayout, NotificationFeedItem } from '@/components/automations-feed';
 import type { FeedReadStatus } from '@/components/feed-filter-bar';
@@ -9,6 +9,12 @@ import { AutomationsFeed, inboxLayoutStorage, isTypingTarget } from '@/component
 import { applyFeedFilters, FeedFilterBar, useFeedFilters } from '@/components/feed-filter-bar';
 import { InboxActionsBar, InboxReviewHeader, remainingReviewItems } from '@/components/inbox-actions-bar';
 import { MobileHeader } from '@/components/mobile-header';
+import { SidePanel } from '@/components/side-panel/side-panel';
+import { SidePanelHeader } from '@/components/side-panel/side-panel-header';
+import { StoryContentLoading } from '@/components/side-panel/story-content-loading';
+import { StoryRouteContent } from '@/components/story-route-content';
+import { SidePanelProvider } from '@/contexts/side-panel';
+import { useSidePanel } from '@/hooks/use-side-panel';
 import { getRowSecurityReview, isPendingApproverRequest, waitingActionItems } from '@/lib/inbox-actions';
 import { Button } from '@/components/ui/button';
 import { IconSegmentedToggle } from '@/components/ui/icon-segmented-toggle';
@@ -243,11 +249,34 @@ function InboxPage() {
 		<InboxActionsBar count={waitingItems.length} onReview={() => setReviewId(waitingItems[0]?.id ?? null)} />
 	);
 
+	const reviewContainerRef = useRef<HTMLDivElement>(null);
+	const storyPanelRef = useRef<HTMLDivElement>(null);
+	const storyPanel = useSidePanel({ containerRef: reviewContainerRef, sidePanelRef: storyPanelRef });
+	const reviewStoryId = reviewItem ? (getRowSecurityReview(reviewItem)?.storyId ?? null) : null;
+
+	function handleOpenReviewItem(notificationId: string, linkUrl: string | null) {
+		if (!reviewStoryId) {
+			handleOpenNotification(notificationId, linkUrl);
+			return;
+		}
+		markRead.mutate({ notificationId });
+		storyPanel.open(null);
+	}
+
 	return (
 		<div className='flex h-full flex-1 flex-col overflow-hidden bg-background'>
 			<MobileHeader />
 			{reviewItem ? (
-				<>
+				<SidePanelProvider
+					isVisible={storyPanel.isVisible}
+					currentStorySlug={storyPanel.currentStorySlug}
+					setCurrentStorySlug={storyPanel.setCurrentStorySlug}
+					currentStoryTabIndex={storyPanel.currentStoryTabIndex}
+					setCurrentStoryTabIndex={storyPanel.setCurrentStoryTabIndex}
+					chatId={null}
+					open={storyPanel.open}
+					close={storyPanel.close}
+				>
 					<InboxReviewHeader
 						index={reviewIndex}
 						total={waitingItems.length}
@@ -258,20 +287,35 @@ function InboxPage() {
 						onSkip={skipReview}
 						onClose={() => setReviewId(null)}
 					/>
-					<AutomationsFeed
-						items={[reviewItem]}
-						mode='review'
-						isLoading={false}
-						hasAutomations={false}
-						canCreateAutomation={false}
-						onSetRead={handleSetRead}
-						onOpenNotification={handleOpenNotification}
-						onReviewRequest={handleReviewRequest}
-						reviewingRequestId={reviewingFeedId}
-						reviewError={reviewError}
-						upcomingItems={remainingReviewItems(waitingItems, reviewItem.id)}
-					/>
-				</>
+					<div ref={reviewContainerRef} className='flex min-h-0 flex-1'>
+						<div className='flex min-w-0 flex-1 flex-col'>
+							<AutomationsFeed
+								items={[reviewItem]}
+								mode='review'
+								isLoading={false}
+								hasAutomations={false}
+								canCreateAutomation={false}
+								onSetRead={handleSetRead}
+								onOpenNotification={handleOpenReviewItem}
+								onReviewRequest={handleReviewRequest}
+								reviewingRequestId={reviewingFeedId}
+								reviewError={reviewError}
+								upcomingItems={remainingReviewItems(waitingItems, reviewItem.id)}
+							/>
+						</div>
+						{storyPanel.content && (
+							<SidePanel
+								containerRef={reviewContainerRef}
+								sidePanelRef={storyPanelRef}
+								resizeHandleRef={storyPanel.resizeHandleRef}
+								isAnimating={storyPanel.isAnimating}
+								className='bg-muted/20'
+							>
+								{reviewStoryId && <ReviewStoryPanel key={reviewStoryId} storyId={reviewStoryId} />}
+							</SidePanel>
+						)}
+					</div>
+				</SidePanelProvider>
 			) : (
 				<>
 					<header className='flex items-center justify-between gap-3 border-b px-4 py-2 md:px-6'>
@@ -336,6 +380,29 @@ function InboxPage() {
 					)}
 				</>
 			)}
+		</div>
+	);
+}
+
+function ReviewStoryPanel({ storyId }: { storyId: string }) {
+	return (
+		<div className='flex h-full flex-col'>
+			<SidePanelHeader
+				title='Story preview'
+				actions={
+					<Button variant='ghost' size='sm' className='rounded-full' asChild>
+						<Link to='/stories/$storyId' params={{ storyId }} state={{ fromInbox: true }}>
+							Open page
+							<ArrowUpRight />
+						</Link>
+					</Button>
+				}
+			/>
+			<div className='flex min-h-0 flex-1'>
+				<Suspense fallback={<StoryContentLoading />}>
+					<StoryRouteContent storyId={storyId} />
+				</Suspense>
+			</div>
 		</div>
 	);
 }
