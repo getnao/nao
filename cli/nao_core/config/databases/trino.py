@@ -46,7 +46,7 @@ class TrinoDatabaseContext(DatabaseContext):
     def _trino_catalog(self) -> str:
         return str(cast(Any, self._conn).current_catalog)
 
-    def description(self) -> str | None:
+    def _fetch_description(self) -> str | None:
         catalog = self._trino_catalog()
         query = f"""
             SELECT comment
@@ -65,8 +65,8 @@ class TrinoDatabaseContext(DatabaseContext):
             pass
         return None
 
-    def columns(self) -> list[dict[str, Any]]:
-        cols = super().columns()
+    def _load_columns(self) -> list[dict[str, Any]]:
+        cols = self._load_base_columns()
         try:
             table_qualified = f"{self._quote(self._schema)}.{self._quote(self._table_name)}"
             query = f"DESCRIBE {table_qualified}"
@@ -116,7 +116,7 @@ class TrinoDatabaseContext(DatabaseContext):
     def _build_top_values_query(self, col: dict) -> str:
         col_sql = self._quote(col["name"])
         table_sql = f"{self._quote(self._schema)}.{self._quote(self._table_name)}"
-        partition_filter = self._partition_filter()
+        partition_filter = self._cached_partition_filter()
         where_clause = f"WHERE {partition_filter}" if partition_filter else ""
         return f"""
             SELECT {col_sql} AS value, COUNT(*) AS cnt

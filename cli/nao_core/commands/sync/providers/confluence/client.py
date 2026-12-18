@@ -158,6 +158,48 @@ class ConfluenceClient:
             raise LookupError(f"Confluence page {page_id} was not found, or the credentials cannot read it.")
         return self._to_page(result, site_base=(payload.get("_links") or {}).get("base"))
 
+    def get_pages(self, page_ids: list[str]) -> dict[str, ConfluencePage]:
+        """Fetch multiple pages with rendered bodies in chunked CQL `id in (...)` requests."""
+        unique_ids = list(dict.fromkeys(page_ids))
+        for page_id in unique_ids:
+            if not BARE_PAGE_ID.match(page_id):
+                raise ValueError(f"'{page_id}' is not a Confluence page ID.")
+
+        pages: dict[str, ConfluencePage] = {}
+        for offset in range(0, len(unique_ids), PAGE_SIZE):
+            pages.update(self._fetch_pages_batch(unique_ids[offset : offset + PAGE_SIZE]))
+        return pages
+
+    def _fetch_pages_batch(self, page_ids: list[str]) -> dict[str, ConfluencePage]:
+        if not page_ids:
+            return {}
+
+        wanted = set(page_ids)
+        cql = f"id in ({','.join(page_ids)})"
+        pages: dict[str, ConfluencePage] = {}
+        start = 0
+
+        for _ in range(MAX_PAGES):
+            response = self._client.get(
+                f"{self._base}/rest/api/content/search",
+                params={"cql": cql, "start": start, "limit": PAGE_SIZE, "expand": BODY_EXPANSION},
+            )
+            response.raise_for_status()
+            payload = response.json()
+
+            site_base = (payload.get("_links") or {}).get("base")
+            results = payload.get("results") or []
+            for result in results:
+                page_id = str(result.get("id", ""))
+                if page_id in wanted:
+                    pages[page_id] = self._to_page(result, site_base=site_base)
+
+            if len(pages) == len(wanted) or not (payload.get("_links") or {}).get("next") or not results:
+                break
+            start += len(results)
+
+        return pages
+
     def search_refs(self, cql: str) -> Iterator[PageRef]:
         """Yield a reference and version for every item a CQL search selects.
 

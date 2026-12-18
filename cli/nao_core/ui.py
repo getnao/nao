@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-import questionary
-from prompt_toolkit.formatted_text import FormattedText
-from prompt_toolkit.key_binding import KeyBindings
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
 if TYPE_CHECKING:
     import pandas as pd
+    import questionary
+
+
+def __getattr__(name: str) -> Any:
+    if name == "questionary":
+        import questionary
+
+        return questionary
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 console = Console()
 
@@ -122,13 +129,19 @@ def ask_text(
     submit_default: str | None = None,
 ) -> str | None:
     """Ask for text input. Loops until filled if required_field=True."""
+    import questionary
+
     prompt_fn = questionary.password if password else questionary.text
-    prompt_kwargs = {}
+    prompt_kwargs: dict[str, Any] = {}
 
     if placeholder is not None:
+        from prompt_toolkit.formatted_text import FormattedText
+
         prompt_kwargs["placeholder"] = FormattedText([("fg:ansibrightblack", placeholder)])
 
     if submit_default is not None:
+        from prompt_toolkit.key_binding import KeyBindings
+
         bindings = KeyBindings()
 
         @bindings.add("enter")
@@ -158,6 +171,8 @@ def ask_text(
 
 def ask_confirm(message: str, default: bool = True) -> bool:
     """Ask for confirmation."""
+    import questionary
+
     result = questionary.confirm(message, default=default).ask()
     if result is None:
         raise KeyboardInterrupt
@@ -170,6 +185,8 @@ def ask_select(
     default: str | None = None,
 ) -> str:
     """Ask user to select from choices."""
+    import questionary
+
     result = questionary.select(message, choices=choices, default=default).ask()
     if result is None:
         raise KeyboardInterrupt

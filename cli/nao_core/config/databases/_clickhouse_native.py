@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 def _quote_identifier(value: str) -> str:
     """Quote a ClickHouse identifier, escaping embedded backticks by doubling."""
-    escaped = value.replace("`", "``")
+    escaped = value.replace("\\", "\\\\").replace("`", "``")
     return f"`{escaped}`"
 
 
