@@ -730,9 +730,12 @@ async function replaceRowSecurityReviewNotifications(params: {
 	linkUrl: string;
 	payload: Omit<RowSecurityReviewNotificationPayload, 'role'>;
 }): Promise<void> {
+	if (!(await isWaitingForRowSecurityReview(params.projectId, params.storyId))) {
+		return;
+	}
 	const earlier = await listRowSecurityReviews(params.projectId, [params.storyId]);
 	await notificationQueries.deleteNotifications(earlier.map((review) => review.id));
-	await notifyUsers(params.adminIds, {
+	const approverItem: Omit<NotifyInput, 'userId'> = {
 		category: 'request',
 		title: params.title,
 		body: params.body,
@@ -740,8 +743,8 @@ async function replaceRowSecurityReviewNotifications(params: {
 		ctaLabel: 'Review sharing',
 		projectId: params.projectId,
 		payload: { ...params.payload, role: 'approver' } satisfies RowSecurityReviewNotificationPayload,
-		channels: ['in_app', 'email'],
-	});
+	};
+	await notifyUsers(params.adminIds, { ...approverItem, channels: ['in_app'] });
 	await notify({
 		userId: params.requesterId,
 		projectId: params.projectId,
@@ -753,6 +756,16 @@ async function replaceRowSecurityReviewNotifications(params: {
 		payload: { ...params.payload, role: 'requester' } satisfies RowSecurityReviewNotificationPayload,
 		channels: ['in_app'],
 	});
+	if (!(await isWaitingForRowSecurityReview(params.projectId, params.storyId))) {
+		await withdrawRowSecurityReviews(params.projectId, [params.storyId]);
+		return;
+	}
+	await notifyUsers(params.adminIds, { ...approverItem, channels: ['email'] });
+}
+
+async function isWaitingForRowSecurityReview(projectId: string, storyId: string): Promise<boolean> {
+	const share = await sharedStoryQueries.getSharedStoryInfo(storyId, projectId);
+	return share?.rowSecurityBypass === 'pending';
 }
 
 type RowSecurityReview = DBNotification & { payload: RowSecurityReviewNotificationPayload };

@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
 	deleteNotifications: vi.fn(),
 	deliver: vi.fn(),
+	deliverEmail: vi.fn(),
+	getSharedStoryInfo: vi.fn(),
 	getStoryById: vi.fn(),
 	getStoryOwner: vi.fn(),
 	getStoryShareAccess: vi.fn(),
@@ -22,6 +24,7 @@ vi.mock('../../src/queries/user.queries', () => ({
 vi.mock('../../src/queries/project.queries', () => ({ listUsersWithProjectAccess: mocks.listUsersWithProjectAccess }));
 vi.mock('../../src/queries/shared-chat.queries', () => ({}));
 vi.mock('../../src/queries/shared-story.queries', () => ({
+	getSharedStoryInfo: mocks.getSharedStoryInfo,
 	getStoryShareAccess: mocks.getStoryShareAccess,
 }));
 vi.mock('../../src/queries/notification.queries', () => ({
@@ -35,7 +38,10 @@ vi.mock('../../src/queries/story.queries', () => ({
 }));
 vi.mock('../../src/services/story-recipients', () => ({}));
 vi.mock('../../src/services/notification-channels', () => ({
-	notificationChannels: [{ id: 'in_app', isEnabled: () => true, deliver: mocks.deliver }],
+	notificationChannels: [
+		{ id: 'in_app', isEnabled: () => true, deliver: mocks.deliver },
+		{ id: 'email', isEnabled: () => true, deliver: mocks.deliverEmail },
+	],
 }));
 
 import {
@@ -206,6 +212,7 @@ describe('notifyRowSecurityBypassRequested', () => {
 			allowedGroupIds: [],
 		});
 		mocks.listByProjectAndCategory.mockResolvedValue([]);
+		mocks.getSharedStoryInfo.mockResolvedValue({ id: 'share-1', rowSecurityBypass: 'pending' });
 		mocks.getUser.mockImplementation(async ({ id }: { id: string }) => ({
 			id,
 			name: id,
@@ -246,8 +253,31 @@ describe('notifyRowSecurityBypassRequested', () => {
 				expect.objectContaining({ title: 'Waiting for an admin · Revenue' }),
 				expect.anything(),
 			);
+			expect(mocks.deliverEmail.mock.calls.map(([recipient]) => recipient.id)).toEqual(adminIds);
 		},
 	);
+
+	it('removes the Inbox copies instead of emailing a request decided while they were written', async () => {
+		mocks.getUserName.mockResolvedValue('Ada');
+		mocks.getSharedStoryInfo
+			.mockResolvedValueOnce({ id: 'share-1', rowSecurityBypass: 'pending' })
+			.mockResolvedValueOnce({ id: 'share-1', rowSecurityBypass: 'approved' });
+		mocks.listByProjectAndCategory
+			.mockResolvedValueOnce([])
+			.mockResolvedValueOnce([
+				review('pending-admin', 'admin-1', { role: 'approver', status: 'pending' }),
+				review('approved-admin', 'admin-2', { role: 'approver', status: 'approved' }),
+			]);
+
+		await notifyRowSecurityBypassRequested({
+			projectId: 'project-1',
+			requesterId: 'owner-1',
+			storyIds: ['story-1'],
+		});
+
+		expect(mocks.deleteNotifications).toHaveBeenLastCalledWith(['pending-admin']);
+		expect(mocks.deliverEmail).not.toHaveBeenCalled();
+	});
 
 	it("replaces the story's earlier items when the owner asks again", async () => {
 		mocks.getUserName.mockResolvedValue('Ada');
