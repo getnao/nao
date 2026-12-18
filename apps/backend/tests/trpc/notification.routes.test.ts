@@ -81,13 +81,15 @@ describe('notification preferences', () => {
 		expect(mocks.addUnsubscribe).toHaveBeenCalledWith('user-id', 'in_app:category:shared');
 	});
 
-	it('leaves the budget alerts hidden from a non-admin alone when they turn a channel off for all', async () => {
+	it('lets a non-admin turn off their own budget, seat and scheduled test alerts', async () => {
 		mocks.getUserRoleInProject.mockResolvedValue('user');
 
-		await caller.setAllForChannel({ channel: 'email', enabled: false });
+		const preferences = await caller.getPreferences();
+		await caller.setChannel({ kindId: 'budgets', channel: 'in_app', enabled: false });
 
-		expect(mocks.addUnsubscribe).toHaveBeenCalledWith('user-id', 'email:category:shared');
-		expect(mocks.addUnsubscribe).not.toHaveBeenCalledWith('user-id', 'email:category:budget');
-		expect(mocks.addUnsubscribe).not.toHaveBeenCalledWith('user-id', 'email:category:seats');
+		expect(preferences.kinds.map((kind) => kind.id)).toContain('budgets');
+		expect(mocks.addUnsubscribe).toHaveBeenCalledWith('user-id', 'in_app:category:budget');
+		expect(mocks.addUnsubscribe).toHaveBeenCalledWith('user-id', 'in_app:category:seats');
+		expect(mocks.addUnsubscribe).toHaveBeenCalledWith('user-id', 'in_app:category:test_run');
 	});
 });
