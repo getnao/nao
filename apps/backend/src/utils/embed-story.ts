@@ -1,4 +1,5 @@
 import type { DateFormatSettings } from '@nao/shared/date';
+import type { StoryImageResult } from '@nao/shared/story-image';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restrictions';
 
@@ -7,6 +8,7 @@ import * as storyQueries from '../queries/story.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
 import { getActiveThemeForProject } from '../services/custom-story';
 import { getStandaloneStoryLiveQueryData, getStoryQueryData } from '../services/live-story';
+import { readClassicStoryImages } from '../services/story-image';
 import { hasEffectiveWarehouseRestrictions } from '../services/user-group-context-access.service';
 import { assertProjectMcpEnabled, verifyEmbedToken } from './embed-token';
 import { HandlerError } from './error';
@@ -30,11 +32,7 @@ export async function loadEmbedStoryContent(
 	sessionViewerId?: string,
 ): Promise<EmbedStoryContent> {
 	const { projectId, viewerId: scopedViewerId } = await authorizeEmbedStory(storyId, token, sessionViewerId);
-
-	const version = await storyQueries.getLatestVersionByStoryId(storyId);
-	if (!version) {
-		throw new HandlerError('NOT_FOUND', 'Story not found.');
-	}
+	const version = await getLatestStoryVersion(storyId);
 
 	const ownerId = await storyQueries.getStoryOwnerId(version.storyId);
 	if (!ownerId) {
@@ -60,7 +58,18 @@ export async function loadEmbedStoryContent(
 	};
 }
 
-export async function authorizeEmbedStory(
+export async function readEmbedStoryImages(
+	storyId: string,
+	token: string,
+	sources: string[],
+	sessionViewerId?: string,
+): Promise<Record<string, StoryImageResult>> {
+	const { projectId } = await authorizeEmbedStory(storyId, token, sessionViewerId);
+	const version = await getLatestStoryVersion(storyId);
+	return readClassicStoryImages({ id: storyId, projectId, code: version.code }, sources);
+}
+
+async function authorizeEmbedStory(
 	storyId: string,
 	token: string,
 	sessionViewerId?: string,
@@ -89,6 +98,14 @@ export async function authorizeEmbedStory(
 	}
 	await assertProjectMcpEnabled(projectId);
 	return { projectId, viewerId: viewerRole ? viewerId : undefined };
+}
+
+async function getLatestStoryVersion(storyId: string) {
+	const version = await storyQueries.getLatestVersionByStoryId(storyId);
+	if (!version) {
+		throw new HandlerError('NOT_FOUND', 'Story not found.');
+	}
+	return version;
 }
 
 async function loadEmbedStoryData(
