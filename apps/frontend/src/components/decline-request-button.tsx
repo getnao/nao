@@ -39,8 +39,14 @@ export function DeclineRequestButton({
 	function submit(event: FormEvent) {
 		event.preventDefault();
 		onDecline(note.trim() || undefined);
-		setOpen(false);
-		setNote('');
+		handleOpenChange(false);
+	}
+
+	function handleOpenChange(isOpen: boolean) {
+		setOpen(isOpen);
+		if (!isOpen) {
+			setNote('');
+		}
 	}
 
 	return (
@@ -69,7 +75,7 @@ export function DeclineRequestButton({
 					Decline
 				</Button>
 			)}
-			<Dialog open={open} onOpenChange={setOpen}>
+			<Dialog open={open} onOpenChange={handleOpenChange}>
 				<DialogContent>
 					<form onSubmit={submit} className='flex flex-col gap-4'>
 						<DialogHeader>
@@ -88,7 +94,7 @@ export function DeclineRequestButton({
 								type='button'
 								variant='outline'
 								className='rounded-full border'
-								onClick={() => setOpen(false)}
+								onClick={() => handleOpenChange(false)}
 							>
 								Cancel
 							</Button>
