@@ -525,9 +525,10 @@ function ChatInputBase({
 		attachmentUpload.restoreDocuments(chatInputRestore.documents);
 
 		const restoreImages = async () => {
-			const files = await Promise.all(
+			const downloads = await Promise.allSettled(
 				chatInputRestore.images.map(({ url }, index) => fetchFileFromUrl(url, `image-${index + 1}`)),
 			);
+			const files = downloads.flatMap((download) => (download.status === 'fulfilled' ? [download.value] : []));
 			await attachmentUpload.addFiles(files);
 			requestAnimationFrame(() => promptRef.current?.focus());
 		};
