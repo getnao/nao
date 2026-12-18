@@ -251,9 +251,10 @@ export async function notifyRowSecurityBypassDecided(params: {
 
 	for (const review of reviews.filter((candidate) => !toldUserIds.has(candidate.userId))) {
 		const payload: RowSecurityReviewNotificationPayload = { ...review.payload, ...decision };
+		const rows = rowsOwnerFor(review.userId, params.ownerId, payload.ownerName);
 		await notificationQueries.updateNotification(review.id, {
-			title: decidedRowSecurityTitle(payload, params.reviewerName, params.isApproved),
-			body: decidedRowSecurityBody(payload, params.storyTitle, params.isApproved),
+			title: decidedRowSecurityTitle(payload, params.reviewerName, params.isApproved, rows),
+			body: decidedRowSecurityBody(payload, params.storyTitle, params.isApproved, rows),
 			payload,
 		});
 	}
@@ -273,15 +274,21 @@ export async function notifyRowSecurityBypassDecided(params: {
 		role: 'requester',
 		...decision,
 	};
-	await notifyUsers([...toldUserIds], {
-		category: 'request',
-		title: decidedRowSecurityTitle(payload, params.reviewerName, params.isApproved),
-		body: decidedRowSecurityBody(payload, params.storyTitle, params.isApproved),
-		linkUrl: storyPath(params.storyId),
-		ctaLabel: 'Open story',
-		projectId: params.projectId,
-		payload,
-	});
+	await Promise.all(
+		[...toldUserIds].map((userId) => {
+			const rows = rowsOwnerFor(userId, params.ownerId, payload.ownerName);
+			return notify({
+				userId,
+				category: 'request',
+				title: decidedRowSecurityTitle(payload, params.reviewerName, params.isApproved, rows),
+				body: decidedRowSecurityBody(payload, params.storyTitle, params.isApproved, rows),
+				linkUrl: storyPath(params.storyId),
+				ctaLabel: 'Open story',
+				projectId: params.projectId,
+				payload,
+			});
+		}),
+	);
 }
 
 /**
@@ -797,15 +804,21 @@ function requesterPendingTitle(storyTitle: string): string {
 	return `Waiting for an admin · ${storyTitle}`;
 }
 
+/** The owner reads about their own rows, anyone else about the owner's. */
+function rowsOwnerFor(userId: string, ownerId: string | undefined, ownerName: string): string {
+	return userId === ownerId ? 'your' : `${ownerName}'s`;
+}
+
 function decidedRowSecurityTitle(
 	payload: Pick<RowSecurityReviewNotificationPayload, 'role'>,
 	reviewerName: string,
 	isApproved: boolean,
+	rows: string,
 ): string {
 	if (payload.role === 'requester') {
 		return isApproved
-			? `${reviewerName} approved sharing a story with your row-level data rights`
-			: `${reviewerName} declined sharing a story with your row-level data rights`;
+			? `${reviewerName} approved sharing a story with ${rows} row-level data rights`
+			: `${reviewerName} declined sharing a story with ${rows} row-level data rights`;
 	}
 	return isApproved ? `Approved by ${reviewerName}` : `Declined by ${reviewerName}`;
 }
@@ -814,18 +827,14 @@ function decidedRowSecurityBody(
 	payload: RowSecurityReviewNotificationPayload,
 	storyTitle: string,
 	isApproved: boolean,
+	rows: string,
 ): string {
-	if (payload.role === 'requester') {
-		const note = payload.note?.trim();
-		if (!isApproved && note) {
-			return `Viewers of "${storyTitle}" keep seeing their own rows. ${payload.decidedByName}: ${note}`;
-		}
-		return isApproved
-			? `Viewers of "${storyTitle}" now see your rows.`
-			: `Viewers of "${storyTitle}" keep seeing their own rows.`;
+	const note = payload.note?.trim();
+	if (payload.role === 'requester' && !isApproved && note) {
+		return `Viewers of "${storyTitle}" keep seeing their own rows. ${payload.decidedByName}: ${note}`;
 	}
 	return isApproved
-		? `Viewers of "${storyTitle}" now see ${payload.ownerName}'s rows.`
+		? `Viewers of "${storyTitle}" now see ${rows} rows.`
 		: `Viewers of "${storyTitle}" keep seeing their own rows.`;
 }
 
