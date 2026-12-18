@@ -1,13 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { CheckCheck, Columns2, Rows3 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AutomationFeedItem, InboxLayout, NotificationFeedItem } from '@/components/automations-feed';
 import type { FeedReadStatus } from '@/components/feed-filter-bar';
-import { AutomationsFeed, inboxLayoutStorage } from '@/components/automations-feed';
+import { AutomationsFeed, inboxLayoutStorage, isTypingTarget } from '@/components/automations-feed';
 import { applyFeedFilters, FeedFilterBar, useFeedFilters } from '@/components/feed-filter-bar';
+import { InboxActionsBar, InboxReviewHeader, remainingReviewItems } from '@/components/inbox-actions-bar';
 import { MobileHeader } from '@/components/mobile-header';
+import { getRowSecurityReview, isPendingApproverRequest, waitingActionItems } from '@/lib/inbox-actions';
 import { Button } from '@/components/ui/button';
 import { IconSegmentedToggle } from '@/components/ui/icon-segmented-toggle';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -128,6 +130,30 @@ function InboxPage() {
 		}
 	}
 
+	function invalidateRequestCaches() {
+		return Promise.all([
+			queryClient.invalidateQueries({
+				queryKey: trpc.notification.list.queryKey({ limit: NOTIFICATION_LIST_LIMIT }),
+			}),
+			queryClient.invalidateQueries({ queryKey: trpc.notification.unreadCount.queryKey() }),
+		]);
+	}
+	const reviewRequest = useMutation(
+		trpc.storyShare.reviewRowSecurityBypass.mutationOptions({ onSettled: invalidateRequestCaches }),
+	);
+	const { mutate: mutateReview, isPending: isReviewPending } = reviewRequest;
+
+	const handleReviewRequest = useCallback(
+		(item: NotificationFeedItem, isApproved: boolean, note?: string) => {
+			const review = getRowSecurityReview(item);
+			if (!review || isReviewPending) {
+				return;
+			}
+			mutateReview({ storyId: review.storyId, isApproved, note });
+		},
+		[isReviewPending, mutateReview],
+	);
+
 	const automationItems = automations.data ?? [];
 	const notificationItems = useMemo(
 		() => (notifications.data ?? []).map(toNotificationFeedItem),
@@ -140,68 +166,175 @@ function InboxPage() {
 	const [filters, setFilters] = useFeedFilters();
 	const [readThisVisitIds, setReadThisVisitIds] = useState<ReadonlySet<string>>(() => new Set());
 	const [layout, setLayout] = useLocalStorage(inboxLayoutStorage);
+	const [reviewId, setReviewId] = useState<string | null>(null);
 	const displayedItems = useMemo(
 		() => applyFeedFilters(feedItems, filters, currentUserName, readThisVisitIds),
 		[feedItems, filters, currentUserName, readThisVisitIds],
 	);
+	const waitingItems = useMemo(() => waitingActionItems(feedItems), [feedItems]);
+	const reviewItem = waitingItems.find((item) => item.id === reviewId) ?? null;
+	const reviewIndex = reviewItem ? waitingItems.findIndex((item) => item.id === reviewItem.id) : -1;
+	const reviewedFeedId =
+		feedItems.find((item) => getRowSecurityReview(item)?.storyId === reviewRequest.variables?.storyId)?.id ?? null;
+	const reviewingFeedId = isReviewPending ? reviewedFeedId : null;
+	const reviewError =
+		reviewRequest.error && reviewedFeedId ? { itemId: reviewedFeedId, message: reviewRequest.error.message } : null;
 	const isLoading = notifications.isLoading || (automationsEnabled && feed.isLoading);
+	const reviewCursorRef = useRef(0);
+	if (reviewIndex >= 0) {
+		reviewCursorRef.current = reviewIndex;
+	}
+
+	const skipReview = useCallback(() => {
+		setReviewId(waitingItems[reviewIndex + 1]?.id ?? null);
+	}, [reviewIndex, waitingItems]);
+
+	const goPreviousReview = useCallback(() => {
+		if (reviewIndex <= 0) {
+			return;
+		}
+		setReviewId(waitingItems[reviewIndex - 1]?.id ?? null);
+	}, [reviewIndex, waitingItems]);
+
+	useEffect(() => {
+		if (!reviewId || reviewItem) {
+			return;
+		}
+		const nextId = waitingItems[Math.min(reviewCursorRef.current, waitingItems.length - 1)]?.id ?? null;
+		if (nextId !== reviewId) {
+			setReviewId(nextId);
+		}
+	}, [reviewId, reviewItem, waitingItems]);
+
+	useEffect(() => {
+		if (!reviewItem) {
+			return undefined;
+		}
+		const current = reviewItem;
+		function handleKeyDown(event: KeyboardEvent) {
+			if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || isTypingTarget(event.target)) {
+				return;
+			}
+			if ((event.key === 'a' || event.key === 'A') && isPendingApproverRequest(current)) {
+				event.preventDefault();
+				handleReviewRequest(current, true);
+				return;
+			}
+			if ((event.key === 'd' || event.key === 'D') && isPendingApproverRequest(current)) {
+				event.preventDefault();
+				handleReviewRequest(current, false);
+				return;
+			}
+			if (event.key === 'ArrowRight') {
+				event.preventDefault();
+				skipReview();
+				return;
+			}
+			if (event.key === 'ArrowLeft') {
+				event.preventDefault();
+				goPreviousReview();
+			}
+		}
+		window.addEventListener('keydown', handleKeyDown);
+		return () => window.removeEventListener('keydown', handleKeyDown);
+	}, [goPreviousReview, handleReviewRequest, reviewItem, skipReview]);
+
+	const actionsBar = (
+		<InboxActionsBar count={waitingItems.length} onReview={() => setReviewId(waitingItems[0]?.id ?? null)} />
+	);
 
 	return (
 		<div className='flex h-full flex-1 flex-col overflow-hidden bg-background'>
 			<MobileHeader />
-			<header className='flex items-center justify-between gap-3 border-b px-4 py-3 md:px-6'>
-				<h1 className='text-lg font-semibold tracking-tight'>Inbox</h1>
-				<div className='flex items-center gap-1'>
-					<IconSegmentedToggle
-						options={LAYOUT_OPTIONS}
-						value={layout}
-						onValueChange={setLayout}
-						className='mr-2 hidden md:flex'
+			{reviewItem ? (
+				<>
+					<InboxReviewHeader
+						index={reviewIndex}
+						total={waitingItems.length}
+						canDecide={isPendingApproverRequest(reviewItem) && !isReviewPending}
+						onApprove={() => handleReviewRequest(reviewItem, true)}
+						onDecline={() => handleReviewRequest(reviewItem, false)}
+						onPrevious={goPreviousReview}
+						onSkip={skipReview}
+						onClose={() => setReviewId(null)}
 					/>
-					<SegmentedControl
-						label='Show'
-						options={READ_STATUS_OPTIONS}
-						value={filters.readStatus}
-						onChange={handleReadStatusChange}
-						className='mr-1'
+					<AutomationsFeed
+						items={[reviewItem]}
+						mode='review'
+						isLoading={false}
+						hasAutomations={false}
+						canCreateAutomation={false}
+						onSetRead={handleSetRead}
+						onOpenNotification={handleOpenNotification}
+						onReviewRequest={handleReviewRequest}
+						reviewingRequestId={reviewingFeedId}
+						reviewError={reviewError}
+						upcomingItems={remainingReviewItems(waitingItems, reviewItem.id)}
 					/>
-					{!isLoading && feedItems.length > 0 && (
-						<FeedFilterBar
-							filters={filters}
-							onChange={setFilters}
-							items={feedItems}
-							showAutomations={automationsEnabled}
-							currentUserName={currentUserName}
+				</>
+			) : (
+				<>
+					<header className='flex items-center justify-between gap-3 border-b px-4 py-2 md:px-6'>
+						<h1 className='text-foreground font-medium'>Inbox</h1>
+						<div className='flex items-center gap-1'>
+							<IconSegmentedToggle
+								options={LAYOUT_OPTIONS}
+								value={layout}
+								onValueChange={setLayout}
+								className='mr-2 hidden md:flex'
+							/>
+							<SegmentedControl
+								label='Show'
+								options={READ_STATUS_OPTIONS}
+								value={filters.readStatus}
+								onChange={handleReadStatusChange}
+								className='mr-1'
+							/>
+							{!isLoading && feedItems.length > 0 && (
+								<FeedFilterBar
+									filters={filters}
+									onChange={setFilters}
+									items={feedItems}
+									showAutomations={automationsEnabled}
+									currentUserName={currentUserName}
+								/>
+							)}
+							<SimpleTooltip content='Mark all as read'>
+								<Button
+									variant='ghost'
+									className='h-8 px-2 text-muted-foreground'
+									aria-label='Mark all as read'
+									onClick={handleMarkAllRead}
+									disabled={!hasUnread || markAllRead.isPending || markAllRunsRead.isPending}
+								>
+									<CheckCheck className='size-4' />
+								</Button>
+							</SimpleTooltip>
+						</div>
+					</header>
+					{!isLoading && feedItems.length > 0 && displayedItems.length === 0 ? (
+						<div className='flex min-h-0 flex-1 flex-col'>
+							{actionsBar}
+							<FeedNoMatches isUnreadOnly={filters.readStatus === 'unread'} />
+						</div>
+					) : (
+						<AutomationsFeed
+							items={displayedItems}
+							layout={layout}
+							isLoading={isLoading}
+							hasAutomations={automationItems.length > 0}
+							canCreateAutomation={canCreateAutomation}
+							onSetRead={handleSetRead}
+							onCancelRun={handleCancelRun}
+							cancellingRunId={cancelRun.isPending ? (cancelRun.variables?.runId ?? null) : null}
+							onOpenNotification={handleOpenNotification}
+							onReviewRequest={handleReviewRequest}
+							reviewingRequestId={reviewingFeedId}
+							reviewError={reviewError}
+							listHeader={actionsBar}
 						/>
 					)}
-					<SimpleTooltip content='Mark all as read'>
-						<Button
-							variant='ghost'
-							className='h-8 px-2 text-muted-foreground'
-							aria-label='Mark all as read'
-							onClick={handleMarkAllRead}
-							disabled={!hasUnread || markAllRead.isPending || markAllRunsRead.isPending}
-						>
-							<CheckCheck className='size-4' />
-						</Button>
-					</SimpleTooltip>
-				</div>
-			</header>
-
-			{!isLoading && feedItems.length > 0 && displayedItems.length === 0 ? (
-				<FeedNoMatches isUnreadOnly={filters.readStatus === 'unread'} />
-			) : (
-				<AutomationsFeed
-					items={displayedItems}
-					layout={layout}
-					isLoading={isLoading}
-					hasAutomations={automationItems.length > 0}
-					canCreateAutomation={canCreateAutomation}
-					onSetRead={handleSetRead}
-					onCancelRun={handleCancelRun}
-					cancellingRunId={cancelRun.isPending ? (cancelRun.variables?.runId ?? null) : null}
-					onOpenNotification={handleOpenNotification}
-				/>
+				</>
 			)}
 		</div>
 	);
