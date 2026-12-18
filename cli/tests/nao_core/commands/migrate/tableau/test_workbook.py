@@ -1,5 +1,7 @@
+from io import BytesIO
 from pathlib import Path
 from typing import cast
+from zipfile import ZipFile
 
 import pytest
 
@@ -9,6 +11,7 @@ from nao_core.commands.migrate.tableau.workbook import (
     parse_workbook,
     select_dashboards,
     source_chart_type,
+    unhide_worksheets,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -18,6 +21,7 @@ def test_parse_workbook_reads_dashboard_layout_and_visualizations() -> None:
     workbook = parse_workbook(FIXTURES / "dashboard.twb")
 
     assert workbook["worksheets"] == ["Sales Trend", "Sales by Region"]
+    assert workbook["hidden_worksheets"] == []
     assert workbook["skipped_worksheets"] == []
     assert workbook["warnings"] == []
     assert workbook["dashboards"] == [
@@ -87,6 +91,54 @@ def test_parse_workbook_reads_dashboard_layout_and_visualizations() -> None:
     assert visualizations["Sales Trend"]["source_chart_type"] == "line"
     assert visualizations["Sales by Region"]["source_chart_type"] == "bar"
     assert visualizations["Sales by Region"]["orientation"] == "vertical"
+
+
+def test_parse_workbook_identifies_hidden_worksheet_windows() -> None:
+    workbook = parse_workbook(
+        b"""
+        <workbook>
+          <worksheets>
+            <worksheet name="Hidden" />
+            <worksheet name="Visible" />
+          </worksheets>
+          <windows>
+            <window class="worksheet" name="Hidden" hidden="true" />
+            <window class="worksheet" name="Visible" />
+            <window class="dashboard" name="Dashboard" hidden="true" />
+            <window class="worksheet" name="Unknown" hidden="true" />
+          </windows>
+        </workbook>
+        """
+    )
+
+    assert workbook["hidden_worksheets"] == ["Hidden"]
+
+
+def test_unhide_worksheets_rewrites_packaged_definition_and_preserves_extract() -> None:
+    package = BytesIO()
+    with ZipFile(package, "w") as archive:
+        archive.writestr(
+            "workbook.twb",
+            """
+            <workbook>
+              <worksheets>
+                <worksheet name="Export Me" />
+                <worksheet name="Keep Hidden" />
+              </worksheets>
+              <windows>
+                <window class="worksheet" name="Export Me" hidden="true" />
+                <window class="worksheet" name="Keep Hidden" hidden="true" />
+              </windows>
+            </workbook>
+            """,
+        )
+        archive.writestr("Data/extract.hyper", b"extract-data")
+
+    updated = unhide_worksheets(package.getvalue(), ["Export Me"])
+
+    assert parse_workbook(updated)["hidden_worksheets"] == ["Keep Hidden"]
+    with ZipFile(BytesIO(updated)) as archive:
+        assert archive.read("Data/extract.hyper") == b"extract-data"
 
 
 def test_select_dashboards_prefers_an_exact_name() -> None:

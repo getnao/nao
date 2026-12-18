@@ -55,7 +55,15 @@ The CLI returns workbook composition, worksheet visualization metadata, filter d
 nao migrate tableau "<workbook-name>" --output "<temporary-migration-json-path>"
 ```
 
-The CLI writes assets to `<temporary-migration-json-stem>-assets` beside the JSON file by default. Pass `--assets-dir "<temporary-assets-path>"` to override that location.
+The CLI writes assets to `<temporary-migration-json-stem>-assets` beside the JSON file by default. Pass `--assets-dir "<temporary-assets-path>"` to override that location. Hidden worksheets are exported automatically through a temporary visible copy in the authenticated Tableau user's Personal Space.
+
+If the result has `error_code: "original_project_confirmation_required"`, stop and use its `confirmation` fields to tell the user:
+
+> Tableau Personal Space is unavailable. To export the hidden worksheets accurately, nao can publish a temporary visible copy in the workbook's original Tableau project. People who can access that project may briefly see or export the copy. The original workbook will not be changed or overwritten. nao will delete the copy after export and report its name and ID if cleanup fails. Do you want to continue?
+
+Only after the user explicitly agrees, rerun the same command with `--yes`. Never add `--yes` before receiving approval.
+
+If the result has `error_code: "personal_space_unavailable"`, no standard original project is available. Stop, report the exact error, and ask the user to unhide and republish the worksheets.
 
 2. If the CLI reports duplicate workbook names, rerun it with the exact Tableau project:
 
