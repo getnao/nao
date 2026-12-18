@@ -19,6 +19,12 @@ import {
 	storyImageMediaTypeFromPath,
 	type StoryImageResult,
 } from '@nao/shared/story-image';
+import { type ResolvedStoryParameter, substituteStoryParameters } from '@nao/shared/story-parameter-template';
+import {
+	getStoryParametersFromCode,
+	type ParsedParameterBlock,
+	resolveStoryParameters,
+} from '@nao/shared/story-segments';
 
 import * as imageQueries from '../queries/image.queries';
 import * as storyQueries from '../queries/story.queries';
@@ -34,6 +40,8 @@ const REQUEST_BUDGET_MESSAGE = 'Too many large images were asked for at once.';
 const NOT_READABLE_MESSAGE = `nao cannot read this image source. Ask an admin to add it in ${READABLE_SOURCES_SETTINGS}.`;
 const NOT_IN_STORY_MESSAGE = 'This attached image is not part of this story.';
 const NOT_SHOWN_MESSAGE = 'This story does not show this image.';
+const PARAMETER_MARKER_PREFIX = 'nao-story-parameter-';
+const MAX_PARAMETER_IMAGE_SOURCES = 200;
 const LARGE_IMAGE_BYTES = 512 * 1024;
 const MAX_IMAGE_SIDE = 2000;
 const JPEG_QUALITY = 85;
@@ -53,7 +61,7 @@ export async function readClassicStoryImages(
 	story: { id: string; projectId: string; code: string },
 	sources: string[],
 ): Promise<Record<string, StoryImageResult>> {
-	const shown = new Set(findMarkdownImageSources(story.code));
+	const shown = new Set(findClassicStoryImageSources(story.code));
 	const readableSources = await getReadableSources(story.projectId);
 	return readStoryImageBatch(sources, async (src) =>
 		shown.has(src) ? readStoryImage(story.id, src, readableSources) : { error: NOT_SHOWN_MESSAGE },
@@ -73,7 +81,7 @@ export async function readStoryImagesForExport(
 }
 
 export async function readClassicStoryImagesForExport(storyId: string, code: string): Promise<Record<string, string>> {
-	const sources = findMarkdownImageSources(code).filter(isHostReadStoryImage);
+	const sources = findDefaultClassicStoryImageSources(code).filter(isHostReadStoryImage);
 	if (sources.length === 0) {
 		return {};
 	}
@@ -100,7 +108,7 @@ export async function findBlockedStoryImageSources(
 }
 
 export async function findBlockedMarkdownImageSources(projectId: string, code: string): Promise<string[]> {
-	const sourceImages = findMarkdownImageSources(code).filter(
+	const sourceImages = findClassicStoryImageSources(code).filter(
 		(src) => isHostReadStoryImage(src) && storyAttachmentId(src) === null,
 	);
 	if (sourceImages.length === 0) {
@@ -150,6 +158,42 @@ export function describeUnknownStoryAttachments(sources: string[]): string {
 
 export function describeUnknownStoryAttachmentsToEditor(sources: string[]): string {
 	return `This story shows attached images that are not part of it (${sources.join(', ')}). Remove them, or add the image from the chat it was attached in.`;
+}
+
+/** A reader can pick any option of a parameter, so a link with `{{ params.<id> }}` names one image per option. */
+function findClassicStoryImageSources(code: string): string[] {
+	const parameters = getStoryParametersFromCode(code);
+	const markers = Object.fromEntries(parameters.map((parameter, index) => [parameter.id, parameterMarker(index)]));
+	const sources = findMarkdownImageSources(substituteStoryParameters(code, markers));
+	return [...new Set(sources.flatMap((src) => fillParameterMarkers(src, parameters)))];
+}
+
+/** A downloaded or emailed story renders each parameter with its default. */
+function findDefaultClassicStoryImageSources(code: string): string[] {
+	const defaults = resolveStoryParameters(getStoryParametersFromCode(code));
+	return findMarkdownImageSources(substituteStoryParameters(code, defaults));
+}
+
+function parameterMarker(index: number): ResolvedStoryParameter {
+	return { value: `${PARAMETER_MARKER_PREFIX}${index}-value`, label: `${PARAMETER_MARKER_PREFIX}${index}-label` };
+}
+
+function fillParameterMarkers(src: string, parameters: ParsedParameterBlock[]): string[] {
+	return parameters.reduce(
+		(sources, parameter, index) => {
+			const { value, label } = parameterMarker(index);
+			return sources
+				.flatMap((source) =>
+					source.includes(value) || source.includes(label)
+						? parameter.options.map((option) =>
+								source.replaceAll(value, option.value).replaceAll(label, option.label),
+							)
+						: [source],
+				)
+				.slice(0, MAX_PARAMETER_IMAGE_SOURCES);
+		},
+		[src],
+	);
 }
 
 async function getStoryReadableSources(storyId: string): Promise<string[]> {

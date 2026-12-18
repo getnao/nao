@@ -153,18 +153,24 @@ describe('readClassicStoryImages', () => {
 		vi.mocked(safeFetchModule.safeFetchBytes).mockClear();
 	});
 
-	it('reads only the images the story shows, not other files of a readable source', async () => {
-		const shown = 'https://cdn.acme.com/brand/logo.png';
+	it('reads only the images the story shows, for every parameter option, not other files of a readable source', async () => {
+		const code = [
+			`<parameter id="metric" options='["revenue","margin"]' />`,
+			'![Logo](https://cdn.acme.com/brand/logo.png)',
+			'![Chart](https://cdn.acme.com/brand/{{ params.metric }}.png)',
+		].join('\n\n');
+		const shown = ['logo', 'revenue', 'margin'].map((name) => `https://cdn.acme.com/brand/${name}.png`);
 		const hidden = 'https://cdn.acme.com/brand/payroll.png';
-		const story = { ...STORY, code: `# Brand\n\n![Logo](${shown})` };
 
-		const results = await readClassicStoryImages(story, [shown, hidden]);
+		const results = await readClassicStoryImages({ ...STORY, code }, [...shown, hidden]);
 
 		expect(results).toEqual({
-			[shown]: { dataUri: `data:image/png;base64,${PNG_BYTES.toString('base64')}` },
+			...Object.fromEntries(
+				shown.map((src) => [src, { dataUri: `data:image/png;base64,${PNG_BYTES.toString('base64')}` }]),
+			),
 			[hidden]: { error: expect.stringContaining('does not show this image') },
 		});
-		expect(safeFetchModule.safeFetchBytes).toHaveBeenCalledTimes(1);
+		expect(safeFetchModule.safeFetchBytes).toHaveBeenCalledTimes(3);
 	});
 });
 
