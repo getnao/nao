@@ -13,9 +13,12 @@ class PowerBISemanticModel(BaseModel):
 
 
 class PowerBIConfig(BaseModel):
-    """Power BI semantic models read through the Fabric REST API with a service principal."""
+    """Power BI access through the Fabric and Power BI REST APIs with a service principal."""
 
     tenant_id: str = Field(description="Microsoft Entra (Azure AD) tenant ID")
     client_id: str = Field(description="Application (client) ID of the service principal")
     client_secret: str = Field(description="Client secret of the service principal")
-    semantic_models: list[PowerBISemanticModel] = Field(min_length=1, description="The semantic models to sync")
+    semantic_models: list[PowerBISemanticModel] = Field(
+        default_factory=list,
+        description="The semantic models to sync. Leave empty to only migrate reports with `nao migrate powerbi`",
+    )
