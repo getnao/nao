@@ -61,14 +61,24 @@ If the result has `error_code: "original_project_confirmation_required"`, stop a
 
 > Tableau Personal Space is unavailable. To export the hidden worksheets accurately, nao can publish a temporary visible copy in the workbook's original Tableau project. People who can access that project may briefly see or export the copy. The original workbook will not be changed or overwritten. nao will delete the copy after export and report its name and ID if cleanup fails. Do you want to continue?
 
-Only after the user explicitly agrees, rerun the same command with `--yes`. Never add `--yes` before receiving approval.
+Only after the user explicitly agrees, rerun the exact same command. Preserve `--project`, `--dashboard`, `--assets-dir`, and every other existing flag; add `--yes` and replace only the `--output` value with a new unique temporary JSON path. For example, if the original command included project and dashboard selection, rerun:
+
+```sh
+nao migrate tableau "<workbook-name>" \
+  --project "<same-project-name>" \
+  --dashboard "<same-dashboard-name>" \
+  --yes \
+  --output "<new-temporary-migration-json-path>"
+```
+
+Never add `--yes` before receiving approval, and never reuse an existing output path.
 
 If the result has `error_code: "personal_space_unavailable"`, no standard original project is available. Stop, report the exact error, and ask the user to unhide and republish the worksheets.
 
-2. If the CLI reports duplicate workbook names, rerun it with the exact Tableau project:
+2. If the CLI reports duplicate workbook names, choose a new unique temporary JSON path and rerun it with the exact Tableau project:
 
 ```sh
-nao migrate tableau "<workbook-name>" --project "<project-name>" --output "<temporary-migration-json-path>"
+nao migrate tableau "<workbook-name>" --project "<project-name>" --output "<new-temporary-migration-json-path>"
 ```
 
 3. If the user requested one dashboard, add `--dashboard "<dashboard-name>"`. The CLI then exports assets, controls, and mappings only for that dashboard.
@@ -108,6 +118,7 @@ Prepare the requested worksheet for chart delivery, or each unique worksheet sel
 - `display_chart` does not currently accept chart `tooltip_label_key` or `tooltip_keys` inputs. Keep Tableau Detail, Color, and tooltip fields in the query output, but report that they cannot be exposed in the scatter tooltip. Do not pass unsupported attributes or claim that the interaction matches Tableau.
 - After completing the visual preflight, read each worksheet's exported CSV from `data_path` and require non-empty data. Use it as the Tableau result to match when validating database queries.
 - Require a configured nao database that contains the same source data Tableau used. Query that database directly with its real `database_id` for both chart and story delivery. A CLI temporary file is not available in nao storage merely by assigning it a `/home` path.
+- If the exact Tableau source table is missing from nao context, skip every affected worksheet and continue with unaffected worksheets. Name the missing table and tell the user to add its database to `nao_config.yaml` or adjust its include/exclude filters, run `nao sync` from the project root, and refresh the deployed context when applicable before retrying. For an extract-only source, ask the user to expose the same data through a queryable table or view and sync it. If the user requested one worksheet or no selected worksheets remain, stop without creating a chart or story. Never substitute another table or the exported Tableau CSV.
 - Alias every chart-ready SQL output column to a machine-safe lowercase snake-case identifier. Use human-readable labels in chart configuration instead of spaces or punctuation in `data_key`; unsafe keys can break series colors.
 - Preserve explicit Tableau palette assignments from `workbook.worksheet_visualizations[].colors` whenever nao supports per-series colors. Never replace a readable Tableau color with black merely because a color could not be resolved.
 - Build each query and chart from the recorded rendered presentation, not from an inference based on the exported data. Preserve a Tableau chart as a chart; use a table only when the verified source worksheet is a text table/crosstab or the user explicitly requested a table.
