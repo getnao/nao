@@ -349,7 +349,9 @@ function ChatInputBase({
 	const allowanceExhaustedScope = usesChatAllowance(hasProject, mode)
 		? parseChatAllowanceExhaustedError(error)
 		: null;
-	const attachRequest = useChatInputAttachRequest(!!allowQueueing && !allowanceExhaustedScope);
+	const attachRequest = useChatInputAttachRequest(
+		!!allowQueueing && !allowanceExhaustedScope && !isManagedCreditsBlocked,
+	);
 	const isSendBlocked =
 		!!parseBudgetError(error) ||
 		!!allowanceExhaustedScope ||
