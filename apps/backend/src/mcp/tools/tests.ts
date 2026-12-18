@@ -5,6 +5,7 @@ import type { DBTestRun } from '../../db/abstractSchema';
 import * as projectQueries from '../../queries/project.queries';
 import * as testRunQueries from '../../queries/test-run.queries';
 import * as userQueries from '../../queries/user.queries';
+import { runModelsSchema, runThreadsSchema } from '../../schemas/test-run-input';
 import { getLatestOutcomesByTest, listRunsWithTestTotals } from '../../services/test-history.service';
 import { startRunInMode, type TestRunMode } from '../../services/test-run-start.service';
 import { cancelTestRun } from '../../services/test-runner.service';
@@ -31,6 +32,10 @@ const RUN_TESTS_DESCRIPTION =
 	'with the changes.\n' +
 	'The run waits in the project queue while other runs use the threads `test.max_concurrent_threads` allows, then ' +
 	'goes on in the background: poll `get_test_run` with the returned `runId`.';
+
+const RUN_TESTS_DESCRIPTION_WITH_SETTINGS =
+	RUN_TESTS_DESCRIPTION +
+	' You can set `models` to selected models (each with `provider` and `modelId`, and optionally `llmConfigId` and `reasoningEfforts`) and `threads` to the number of attempts to run at once. When omitted, nao uses the project test settings.';
 
 const LIST_TEST_RUNS_DESCRIPTION =
 	'List the latest test runs of this nao project, newest first, with how many tests passed on each side ' +
@@ -131,7 +136,7 @@ function registerRunTests(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'run_tests',
 		title: 'Run Tests',
-		description: RUN_TESTS_DESCRIPTION,
+		description: RUN_TESTS_DESCRIPTION_WITH_SETTINGS,
 		inputSchema: {
 			mode: z.enum(TEST_RUN_MODES).default('production'),
 			paths: z
@@ -150,13 +155,17 @@ function registerRunTests(server: McpServer, ctx: McpContext): void {
 				.object({ repo: z.string().min(1), branch: z.string().min(1) })
 				.optional()
 				.describe('Branch of a repository synced into the context whose changes to test.'),
+			models: runModelsSchema.optional().describe('Models to run. Defaults to the project test settings.'),
+			threads: runThreadsSchema
+				.optional()
+				.describe('Concurrent attempts. Defaults to the project test settings.'),
 		},
 		outputSchema: { runId: z.string(), run: RUN_SUMMARY_SCHEMA },
 		errorMessage: errorMessageOf('run_tests'),
-		handler: async ({ mode, paths, tags, attempts, upstream }) => {
+		handler: async ({ mode, paths, tags, attempts, upstream, models, threads }) => {
 			const run = await startRunInMode({
 				mode,
-				run: { projectId: ctx.projectId, userId: ctx.userId, paths, tags, attempts },
+				run: { projectId: ctx.projectId, userId: ctx.userId, paths, tags, attempts, models, threads },
 				upstream,
 				reader: {
 					projectId: ctx.projectId,
