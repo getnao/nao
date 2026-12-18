@@ -225,7 +225,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	}
 
 	if (isLoadingRows) {
-		return <VisualizationSkeleton label='Loading chart data' />;
+		return <VisualizationSkeleton label='Loading chart data' revealTargetId={toolCallId} />;
 	}
 
 	if (!sourceData) {
