@@ -56,6 +56,24 @@ describe('slack notification channel', () => {
 			].join('\n'),
 		);
 	});
+
+	it.each([
+		{ status: 'failed', mutedScope: 'slack:category:story_health', isSent: false },
+		{ status: 'failed', mutedScope: 'slack:category:story_refresh', isSent: true },
+		{ status: 'refreshed', mutedScope: 'slack:category:story_health', isSent: true },
+		{ status: 'refreshed', mutedScope: 'slack:category:story_refresh', isSent: false },
+	])('sends a $status refresh with $mutedScope muted: $isSent', async ({ status, mutedScope, isSent }) => {
+		mocks.unsubscribed.add(mutedScope);
+
+		await slackChannel.deliver(RECIPIENT, {
+			category: 'story_refresh',
+			projectId: 'project-1',
+			title: 'Orders',
+			payload: { kind: 'story_refresh', storyId: 'story-1', status },
+		});
+
+		expect(mocks.sendDirectMessageByEmail).toHaveBeenCalledTimes(isSent ? 1 : 0);
+	});
 });
 
 describe('in-app notification channel', () => {
