@@ -13,7 +13,7 @@ vi.mock('../../src/utils/safe-fetch', () => ({ safeFetchBytes: vi.fn() }));
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import * as projectQueries from '../../src/queries/project.queries';
-import { copyStoryAttachments, readStoryImages } from '../../src/services/story-image';
+import { copyStoryAttachments, readClassicStoryImages, readStoryImages } from '../../src/services/story-image';
 import * as safeFetchModule from '../../src/utils/safe-fetch';
 
 const PNG_BYTES = Buffer.from('png');
@@ -143,6 +143,28 @@ describe('readStoryImages', () => {
 		const results = await readStoryImages(STORY, sources);
 		expect(safeFetchModule.safeFetchBytes).toHaveBeenCalledTimes(6);
 		expect(results[sources[8]]).toEqual({ error: expect.stringContaining('Too many large images') });
+	});
+});
+
+describe('readClassicStoryImages', () => {
+	beforeEach(() => {
+		allowSources('https://cdn.acme.com/brand');
+		servesImage('image/png');
+		vi.mocked(safeFetchModule.safeFetchBytes).mockClear();
+	});
+
+	it('reads only the images the story shows, not other files of a readable source', async () => {
+		const shown = 'https://cdn.acme.com/brand/logo.png';
+		const hidden = 'https://cdn.acme.com/brand/payroll.png';
+		const story = { ...STORY, code: `# Brand\n\n![Logo](${shown})` };
+
+		const results = await readClassicStoryImages(story, [shown, hidden]);
+
+		expect(results).toEqual({
+			[shown]: { dataUri: `data:image/png;base64,${PNG_BYTES.toString('base64')}` },
+			[hidden]: { error: expect.stringContaining('does not show this image') },
+		});
+		expect(safeFetchModule.safeFetchBytes).toHaveBeenCalledTimes(1);
 	});
 });
 

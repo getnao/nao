@@ -33,6 +33,7 @@ const MAX_STORY_IMAGE_CHARS_PER_REQUEST = 20 * 1024 * 1024;
 const REQUEST_BUDGET_MESSAGE = 'Too many large images were asked for at once.';
 const NOT_READABLE_MESSAGE = `nao cannot read this image source. Ask an admin to add it in ${READABLE_SOURCES_SETTINGS}.`;
 const NOT_IN_STORY_MESSAGE = 'This attached image is not part of this story.';
+const NOT_SHOWN_MESSAGE = 'This story does not show this image.';
 const LARGE_IMAGE_BYTES = 512 * 1024;
 const MAX_IMAGE_SIDE = 2000;
 const JPEG_QUALITY = 85;
@@ -45,6 +46,18 @@ export async function readStoryImages(
 ): Promise<Record<string, StoryImageResult>> {
 	const readableSources = await getReadableSources(story.projectId);
 	return readStoryImageBatch(sources, (src) => readStoryImage(story.id, src, readableSources));
+}
+
+/** A reader outside the project gets only the images the story's markdown shows, not any file of a readable source. */
+export async function readClassicStoryImages(
+	story: { id: string; projectId: string; code: string },
+	sources: string[],
+): Promise<Record<string, StoryImageResult>> {
+	const shown = new Set(findMarkdownImageSources(story.code));
+	const readableSources = await getReadableSources(story.projectId);
+	return readStoryImageBatch(sources, async (src) =>
+		shown.has(src) ? readStoryImage(story.id, src, readableSources) : { error: NOT_SHOWN_MESSAGE },
+	);
 }
 
 /** The images a printed, emailed or thumbnailed story embeds, since that page cannot ask nao for them. */
