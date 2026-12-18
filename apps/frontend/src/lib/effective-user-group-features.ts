@@ -14,6 +14,7 @@ const DENIED_FEATURES: EffectiveUserGroupFeatures = {
 	automationCreation: false,
 	personalSkills: false,
 	sqlEditor: false,
+	storyGuestSharing: false,
 };
 
 const LOADING_ACCESS: EffectiveUserGroupAccess = {
@@ -31,6 +32,7 @@ const EXAMPLE_PROJECT_ACCESS: EffectiveUserGroupAccess = {
 		automationCreation: false,
 		personalSkills: false,
 		sqlEditor: false,
+		storyGuestSharing: false,
 	},
 	toolCallDensityPolicy: {
 		defaultDensity: 'detailed',

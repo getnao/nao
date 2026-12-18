@@ -23,6 +23,7 @@ const GRACE = { id: 'grace', name: 'Grace', email: 'grace@example.com' };
 const mocks = vi.hoisted(() => ({
 	model: undefined as ShareModel | undefined,
 	save: vi.fn(),
+	setPublicLink: vi.fn(),
 	transfer: vi.fn(),
 	editDraft: undefined as ((draft: ShareDraft) => void) | undefined,
 	changeOwner: undefined as ((owner: ShareOwner) => void) | undefined,
@@ -64,7 +65,7 @@ vi.mock('@/hooks/use-share-target', () => ({
 		isLoading: false,
 		model: mocks.model,
 		refetch: vi.fn(),
-		commands: { save: mocks.save, invalidate: async () => undefined },
+		commands: { save: mocks.save, setPublicLink: mocks.setPublicLink, invalidate: async () => undefined },
 	}),
 }));
 vi.mock('@/hooks/use-share-dialog', async (importOriginal) => ({
@@ -105,6 +106,62 @@ describe('ShareDialog', () => {
 	});
 
 	afterEach(cleanup);
+
+	it.each([
+		{
+			case: 'an admin turns on a link that is off',
+			isShared: true,
+			publicLink: { url: null, canEnable: true },
+			switchDisabled: false,
+			label: 'Public link: anyone can view, no sign-in',
+			copyButtons: ['Copy link'],
+		},
+		{
+			case: 'an owner who is not an admin cannot turn it on',
+			isShared: true,
+			publicLink: { url: null, canEnable: false },
+			switchDisabled: true,
+			label: 'Public link: only an admin can turn it on',
+			copyButtons: ['Copy link'],
+		},
+		{
+			case: 'an owner who is not an admin can copy and turn off a link that is on',
+			isShared: true,
+			publicLink: { url: 'https://nao.test/shared-story/public/token', canEnable: false },
+			switchDisabled: false,
+			label: 'Public link: anyone can view, no sign-in',
+			copyButtons: ['Copy link', 'Copy public link'],
+		},
+		{
+			case: 'a story shared with nobody only offers its public link',
+			isShared: false,
+			publicLink: { url: 'https://nao.test/shared-story/public/token', canEnable: true },
+			switchDisabled: false,
+			label: 'Public link: anyone can view, no sign-in',
+			copyButtons: ['Copy public link'],
+		},
+	])('public link: $case', ({ isShared, publicLink, switchDisabled, label, copyButtons }) => {
+		mocks.model = storyModel({ isShared, grants: isShared ? [ADA_GRANT] : [], publicLink });
+		renderDialog();
+
+		expect(screen.getByRole('switch', { name: 'Public link' })).toHaveProperty('disabled', switchDisabled);
+		expect(screen.getByText(label)).toBeTruthy();
+		expect(screen.queryAllByRole('button', { name: /^Copy/ }).map((button) => button.textContent)).toEqual(
+			copyButtons,
+		);
+	});
+
+	it('turns the public link off from its switch', async () => {
+		mocks.setPublicLink.mockResolvedValue(undefined);
+		mocks.model = storyModel({
+			publicLink: { url: 'https://nao.test/shared-story/public/token', canEnable: true },
+		});
+		renderDialog();
+
+		await act(async () => fireEvent.click(screen.getByRole('switch', { name: 'Public link' })));
+
+		expect(mocks.setPublicLink).toHaveBeenCalledWith(false);
+	});
 
 	it('cannot share a story with nobody', () => {
 		renderDialog();
@@ -271,6 +328,9 @@ function storyModel(model: Partial<ShareModel>): ShareModel {
 		withGroups: true,
 		shareUrl: 'https://nao.test/stories/story-1',
 		placement: null,
+		canInviteGuests: false,
+		knownGuestEmails: [],
+		publicLink: null,
 		...model,
 	};
 }

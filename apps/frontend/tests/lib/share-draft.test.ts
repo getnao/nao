@@ -6,13 +6,16 @@ import type { FolderItem } from '@/lib/stories-page';
 import {
 	createShareDraft,
 	fitDraftToFolder,
+	initialGuestGrantsByVisibility,
 	isProjectOverride,
 	isShareDraftChanged,
 	isShareDraftEmpty,
 	projectMemberRole,
+	rememberGuestGrants,
 	setGrantRole,
 	setProjectMemberRole,
 	setRoleForWholeProject,
+	switchShareVisibility,
 	toggleGrant,
 	toSavedGrants,
 } from '@/lib/share-draft';
@@ -55,6 +58,17 @@ describe('share draft', () => {
 		expect(isShareDraftChanged(createShareDraft(NOT_SHARED, true), NOT_SHARED)).toBe(true);
 	});
 
+	it('counts an invited email as someone with access', () => {
+		const guest = {
+			key: 'guest:ada@example.com',
+			kind: 'guest' as const,
+			id: 'ada@example.com',
+			name: 'ada@example.com',
+			detail: 'External',
+		};
+		expect(isShareDraftEmpty(toggleGrant(createShareDraft(NOT_SHARED, false), guest))).toBe(false);
+	});
+
 	it('gives access as a viewer when a row is checked and takes it back when unchecked', () => {
 		const draft = toggleGrant(createShareDraft(shared({}), true), ANALYSTS);
 
@@ -95,13 +109,127 @@ describe('share draft', () => {
 		expect(isProjectOverride({ ...draft, grants: [grant(ADA, 'editor')] }, ADA.key)).toBe(true);
 	});
 
+	it('leaves everyone unselected when switching a project-wide share to specific people', () => {
+		const guest = grant(
+			{
+				key: 'guest:client@example.com',
+				kind: 'guest',
+				id: 'client@example.com',
+				name: 'client@example.com',
+				detail: 'External',
+			},
+			'viewer',
+		);
+		const draft: ShareDraft = {
+			visibility: 'project',
+			projectRole: 'editor',
+			grants: [grant(ADA, 'viewer'), guest],
+		};
+
+		expect(switchShareVisibility(draft, 'specific', initialGuestGrantsByVisibility(draft)).draft).toEqual({
+			visibility: 'specific',
+			projectRole: 'editor',
+			grants: [],
+		});
+	});
+
+	it('selects a guest again when switching back to specific people if they were already on that share', () => {
+		const guest = grant(
+			{
+				key: 'guest:client@example.com',
+				kind: 'guest',
+				id: 'client@example.com',
+				name: 'client@example.com',
+				detail: 'External',
+			},
+			'viewer',
+		);
+		const draft: ShareDraft = {
+			visibility: 'specific',
+			projectRole: 'viewer',
+			grants: [guest],
+		};
+		const snapshots = initialGuestGrantsByVisibility(draft);
+		const toProject = switchShareVisibility(draft, 'project', snapshots);
+
+		expect(switchShareVisibility(toProject.draft, 'specific', toProject.snapshots).draft.grants).toEqual([guest]);
+	});
+
+	it('selects a project guest again when switching back to the whole project', () => {
+		const guest = grant(
+			{
+				key: 'guest:client@example.com',
+				kind: 'guest',
+				id: 'client@example.com',
+				name: 'client@example.com',
+				detail: 'External',
+			},
+			'viewer',
+		);
+		const draft: ShareDraft = {
+			visibility: 'project',
+			projectRole: 'viewer',
+			grants: [guest],
+		};
+		const snapshots = initialGuestGrantsByVisibility(draft);
+		const toSpecific = switchShareVisibility(draft, 'specific', snapshots);
+
+		expect(switchShareVisibility(toSpecific.draft, 'project', toSpecific.snapshots).draft.grants).toEqual([guest]);
+	});
+
+	it('does not bring back a guest removed in specific people after a folder moved the share to the project', () => {
+		const guest = grant(
+			{
+				key: 'guest:client@example.com',
+				kind: 'guest',
+				id: 'client@example.com',
+				name: 'client@example.com',
+				detail: 'External',
+			},
+			'viewer',
+		);
+		const draft: ShareDraft = { visibility: 'specific', projectRole: 'viewer', grants: [guest] };
+		const withoutGuest = toggleGrant(draft, guest);
+		const inOpenFolder = fitDraftToFolder(withoutGuest, null, []);
+		const snapshots = rememberGuestGrants(
+			rememberGuestGrants(initialGuestGrantsByVisibility(draft), withoutGuest),
+			inOpenFolder,
+		);
+
+		expect(switchShareVisibility(inOpenFolder, 'specific', snapshots).draft.grants).toEqual([]);
+	});
+
+	it('leaves the chosen people in place when switching back to the whole project', () => {
+		const draft: ShareDraft = {
+			visibility: 'specific',
+			projectRole: 'viewer',
+			grants: [grant(ADA, 'viewer')],
+		};
+
+		expect(switchShareVisibility(draft, 'project', initialGuestGrantsByVisibility(draft)).draft).toEqual({
+			visibility: 'project',
+			projectRole: 'viewer',
+			grants: [grant(ADA, 'viewer')],
+		});
+	});
+
 	it('gives the whole project one role and drops the per-person ones', () => {
+		const guest = grant(
+			{
+				key: 'guest:client@example.com',
+				kind: 'guest',
+				id: 'client@example.com',
+				name: 'client@example.com',
+				detail: 'External',
+			},
+			'viewer',
+		);
 		const draft = setRoleForWholeProject(
-			{ visibility: 'project', projectRole: 'viewer', grants: [grant(ADA, 'editor')] },
+			{ visibility: 'project', projectRole: 'viewer', grants: [grant(ADA, 'editor'), guest] },
 			'editor',
 		);
 
-		expect(draft).toMatchObject({ projectRole: 'editor', grants: [] });
+		expect(draft).toMatchObject({ projectRole: 'editor', grants: [guest] });
 	});
 
 	it('treats a draft naming nobody, outside project mode, as sharing with no one', () => {
@@ -112,14 +240,24 @@ describe('share draft', () => {
 		).toBe(false);
 	});
 
-	it('saves only the per-person roles that differ from the project role', () => {
+	it('saves guest invites and the per-person roles that differ from the project role', () => {
+		const guest = grant(
+			{
+				key: 'guest:client@example.com',
+				kind: 'guest',
+				id: 'client@example.com',
+				name: 'client@example.com',
+				detail: 'External',
+			},
+			'viewer',
+		);
 		const draft = {
 			visibility: 'project' as const,
 			projectRole: 'editor' as const,
-			grants: [grant(ADA, 'viewer'), grant(BOB, 'editor'), grant(ANALYSTS, 'viewer')],
+			grants: [grant(ADA, 'viewer'), grant(BOB, 'editor'), grant(ANALYSTS, 'viewer'), guest],
 		};
 
-		expect(toSavedGrants(draft)).toEqual([grant(ADA, 'viewer')]);
+		expect(toSavedGrants(draft)).toEqual([grant(ADA, 'viewer'), guest]);
 	});
 
 	it.each<[string, Pick<FolderItem, 'visibility' | 'teamGroupIds'> | null, ShareDraft['visibility'], ShareGrant[]]>([

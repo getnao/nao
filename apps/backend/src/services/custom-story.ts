@@ -460,6 +460,20 @@ export async function getStoredCustomStoryQueryDataByStoryId(
 	);
 }
 
+/** The saved rows of one query the story's latest version uses, without running or refreshing anything. */
+export async function getStoredCustomStoryQueryData(storyId: string, queryId: string): Promise<StoryQueryResult> {
+	const version = await storyQueries.getLatestVersionByStoryId(storyId);
+	if (!version) {
+		throw new CustomStoryNotFoundError();
+	}
+	await assertQueryReferencedByVersion(version.id, queryId);
+	const { [queryId]: result } = await getStoredCustomStoryQueryDataByStoryId(storyId, [queryId]);
+	if (!result) {
+		throw new CustomStoryQueryNotFoundError(queryId);
+	}
+	return result;
+}
+
 /** The narratives already saved for the story, without refreshing it. */
 export async function getStoredCustomStoryNarrativesByStoryId(storyId: string): Promise<StoryNarratives> {
 	const story = await getCustomStoryById(storyId);

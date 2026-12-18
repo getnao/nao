@@ -4,6 +4,7 @@ import {
 	findDirectStoryImageSources,
 	findStoryImageSources,
 	findStoryImageTemplates,
+	isStoryImageFilledFromRows,
 	isStoryImageMediaType,
 	isStoryImageTemplateBlocked,
 	MAX_STORY_IMAGE_BYTES,
@@ -22,10 +23,25 @@ const CONCURRENT_IMAGE_READS = 3;
 const MAX_STORY_IMAGE_CHARS_PER_REQUEST = 20 * 1024 * 1024;
 const REQUEST_BUDGET_MESSAGE = 'Too many large images were asked for at once.';
 const NOT_READABLE_MESSAGE = `nao cannot read this image source. Ask an admin to add it in ${READABLE_SOURCES_SETTINGS}.`;
+const NOT_SHOWN_MESSAGE = 'This story does not show this image.';
 
 /** nao reads each image with its own credentials and hands it back as a `data:` URL, as the frame reaches no host. */
 export async function readStoryImages(projectId: string, sources: string[]): Promise<Record<string, StoryImageResult>> {
 	return readStoryImageBatch(await getReadableSources(projectId), sources);
+}
+
+/**
+ * Someone outside the project only gets the images the story shows, not every image the project can read. Rows are
+ * only loaded when the code alone does not name every image asked for.
+ */
+export async function readStoryImagesShownByStory(
+	projectId: string,
+	story: { app: StoryApp | null; loadQueries: () => Promise<Record<string, StoryQueryResult>> },
+	sources: string[],
+): Promise<Record<string, StoryImageResult>> {
+	const shown = story.app ? await findShownStoryImages(storyAppCode(story.app), story.loadQueries, sources) : [];
+	const images = shown.length > 0 ? await readStoryImages(projectId, shown) : {};
+	return Object.fromEntries(sources.map((src) => [src, images[src] ?? { error: NOT_SHOWN_MESSAGE }]));
 }
 
 /** The images a printed, emailed or thumbnailed story embeds, since that page cannot ask nao for them. */
@@ -69,6 +85,26 @@ export function describeBlockedStoryImages(sources: string[]): string {
 
 export function describeBlockedStoryImagesToEditor(sources: string[]): string {
 	return `This story shows images from sources nao cannot read in this project (${sources.join(', ')}). Remove them, or ask an admin to add them in ${READABLE_SOURCES_SETTINGS}.`;
+}
+
+async function findShownStoryImages(
+	code: string[],
+	loadQueries: () => Promise<Record<string, StoryQueryResult>>,
+	sources: string[],
+): Promise<string[]> {
+	const requested = new Set(sources);
+	const isWanted = (src: string) => requested.has(src);
+	const shownByCode = findStoryImageSources(code, {}, { isWanted });
+	if (shownByCode.length === requested.size) {
+		return shownByCode;
+	}
+	const queries = await loadQueries();
+	const shownByRows = new Set(findStoryImageSources(code, queries, { isWanted }));
+	const templates = findStoryImageTemplates(code);
+	const computed = [...requested].filter(
+		(src) => !shownByRows.has(src) && isStoryImageFilledFromRows(src, templates, queries),
+	);
+	return [...shownByRows, ...computed];
 }
 
 /** A few images load at a time and the request stops once its budget is spent, so one call cannot fill the server's memory. */

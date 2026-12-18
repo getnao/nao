@@ -18,6 +18,8 @@ export const storyAdminActionSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('restore') }),
 	z.object({ type: z.literal('set_schedule'), settings: storyLiveSettingsSchema }),
 	z.object({ type: z.literal('set_cost_limit'), limitUsd: z.number().positive().max(10_000).nullable() }),
+	z.object({ type: z.literal('enable_public_link') }),
+	z.object({ type: z.literal('disable_public_link') }),
 ]);
 export type StoryAdminAction = z.infer<typeof storyAdminActionSchema>;
 
@@ -135,6 +137,7 @@ export interface StoryMonitoringRow {
 	owner: string;
 	status: StoryMonitoringStatus;
 	schedule: string;
+	hasPublicLink: boolean;
 	views: number;
 	readers: number;
 	lastReadAt: Date | null;

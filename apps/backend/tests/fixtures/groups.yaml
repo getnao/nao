@@ -3,7 +3,7 @@ groups:
     # It has no members and is never shown as a group in the UI.
     - id: default
       capabilities:
-          features: [] # story_creation | custom_story_creation | automation_creation | personal_skills
+          features: [] # story_creation | custom_story_creation | automation_creation | personal_skills | story_guest_sharing
           tool_call_density:
               default_density: detailed # compact | detailed
               can_change: true
