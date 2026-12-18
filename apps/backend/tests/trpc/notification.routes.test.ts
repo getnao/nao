@@ -6,13 +6,14 @@ const mocks = vi.hoisted(() => ({
 	listScopes: vi.fn(),
 	addUnsubscribe: vi.fn(),
 	removeUnsubscribe: vi.fn(),
+	getUserRoleInProject: vi.fn(),
 	emailEnabled: true,
 }));
 
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
 vi.mock('../../src/queries/project.queries', () => ({
 	getProjectByUserId: vi.fn(async () => ({ id: 'project-id', orgId: 'org-id', name: 'Project', path: null })),
-	getUserRoleInProject: vi.fn(async () => 'admin'),
+	getUserRoleInProject: mocks.getUserRoleInProject,
 }));
 vi.mock('../../src/queries/story.queries', () => ({}));
 vi.mock('../../src/queries/story-delivery.queries', () => ({}));
@@ -35,6 +36,7 @@ describe('notification preferences', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mocks.emailEnabled = true;
+		mocks.getUserRoleInProject.mockResolvedValue('admin');
 		mocks.listScopes.mockResolvedValue([]);
 		mocks.addUnsubscribe.mockResolvedValue(undefined);
 		mocks.removeUnsubscribe.mockResolvedValue(undefined);
@@ -77,5 +79,15 @@ describe('notification preferences', () => {
 		expect(mocks.addUnsubscribe).not.toHaveBeenCalledWith('user-id', 'in_app:category:request');
 		expect(mocks.addUnsubscribe).not.toHaveBeenCalledWith('user-id', 'in_app:category:story_health');
 		expect(mocks.addUnsubscribe).toHaveBeenCalledWith('user-id', 'in_app:category:shared');
+	});
+
+	it('leaves the budget alerts hidden from a non-admin alone when they turn a channel off for all', async () => {
+		mocks.getUserRoleInProject.mockResolvedValue('user');
+
+		await caller.setAllForChannel({ channel: 'email', enabled: false });
+
+		expect(mocks.addUnsubscribe).toHaveBeenCalledWith('user-id', 'email:category:shared');
+		expect(mocks.addUnsubscribe).not.toHaveBeenCalledWith('user-id', 'email:category:budget');
+		expect(mocks.addUnsubscribe).not.toHaveBeenCalledWith('user-id', 'email:category:seats');
 	});
 });

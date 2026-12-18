@@ -1,4 +1,9 @@
-import { NOTIFICATION_SETTING_KINDS, type NotificationCategory, type NotificationChannel } from '@nao/shared/types';
+import {
+	NOTIFICATION_SETTING_KINDS,
+	type NotificationCategory,
+	type NotificationChannel,
+	type UserRole,
+} from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
@@ -85,7 +90,7 @@ export const notificationRoutes = {
 		const scopes = new Set(await notificationUnsubscribeQueries.listScopes(ctx.user.id));
 		return {
 			emailAvailable: emailService.isEnabled(),
-			kinds: NOTIFICATION_SETTING_KINDS.map((kind) => ({
+			kinds: listSettingKinds(ctx.userRole).map((kind) => ({
 				id: kind.id,
 				label: kind.label,
 				description: kind.description,
@@ -108,7 +113,7 @@ export const notificationRoutes = {
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
-			const kind = NOTIFICATION_SETTING_KINDS.find((candidate) => candidate.id === input.kindId);
+			const kind = listSettingKinds(ctx.userRole).find((candidate) => candidate.id === input.kindId);
 			if (!kind) {
 				throw new TRPCError({ code: 'BAD_REQUEST', message: 'Unknown notification kind.' });
 			}
@@ -135,7 +140,7 @@ export const notificationRoutes = {
 		)
 		.mutation(async ({ ctx, input }) => {
 			await Promise.all(
-				NOTIFICATION_SETTING_KINDS.flatMap((kind) => {
+				listSettingKinds(ctx.userRole).flatMap((kind) => {
 					if (kind.inboxLocked && input.channel === 'in_app') {
 						return [];
 					}
@@ -150,6 +155,11 @@ export const notificationRoutes = {
 			return { success: true };
 		}),
 };
+
+/** A kind hidden from a member, like budgets for non-admins, is neither listed nor muted for them. */
+function listSettingKinds(userRole: UserRole | null) {
+	return NOTIFICATION_SETTING_KINDS.filter((kind) => !kind.adminOnly || userRole === 'admin');
+}
 
 function isKindEnabled(
 	scopes: Set<string>,
