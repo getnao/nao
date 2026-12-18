@@ -188,6 +188,11 @@ function runtimeEnvReferences(headerValue: string): string[] {
 	return [...headerValue.matchAll(RUNTIME_ENV_PLACEHOLDER)].map((match) => match[1]);
 }
 
+/** The servers declared in `mcp.json`, with their variables resolved. Throws when the file is invalid. */
+export function parseMcpServers(fileContent: string, envVars: Record<string, string>): Record<string, McpServerConfig> {
+	return mcpJsonSchema.parse(resolveConfigEnvVars(JSON.parse(fileContent), envVars)).mcpServers;
+}
+
 function resolveConfigEnvVars(value: unknown, envVars: Record<string, string>): unknown {
 	if (typeof value === 'string') {
 		return replaceEnvVars(value, envVars);
@@ -457,6 +462,11 @@ export class McpService {
 		return state ? this._configuredServerNames(state) : [];
 	}
 
+	/** Cloud only runs HTTP servers: a stdio server would spawn a command on the shared host. */
+	public isTransportAllowed(config: McpServerConfig): boolean {
+		return !isCloud || this._transportOf(config) === 'http';
+	}
+
 	public async getConfigError(projectId: string): Promise<string | null> {
 		return (await this._initializedState(projectId)).configError;
 	}
@@ -517,7 +527,7 @@ export class McpService {
 
 		return Promise.all(
 			grantedServers.map(async ([name, config]) => {
-				if (!this._isTransportAllowed(config)) {
+				if (!this.isTransportAllowed(config)) {
 					return this._blockedServerStatus(name, config, disabled);
 				}
 				const tools = (await this._serverToolSummaries(name, disabled, state)).filter((tool) =>
@@ -778,7 +788,7 @@ export class McpService {
 
 	private _configuredServerNames(state: ProjectMcpState): string[] {
 		return Object.entries(state.mcpServers)
-			.filter(([, config]) => this._isTransportAllowed(config))
+			.filter(([, config]) => this.isTransportAllowed(config))
 			.map(([name]) => name);
 	}
 
@@ -1055,9 +1065,7 @@ export class McpService {
 		try {
 			const fileContent = await readFile(state.mcpJsonFilePath, 'utf8');
 			const envVars = state.projectId ? await getEnvVars(state.projectId) : {};
-			const resolved = resolveConfigEnvVars(JSON.parse(fileContent), envVars);
-			const parsed = mcpJsonSchema.parse(resolved);
-			state.mcpServers = parsed.mcpServers;
+			state.mcpServers = parseMcpServers(fileContent, envVars);
 			state.configError = null;
 		} catch (error) {
 			state.configError = this._formatConfigError(error);
@@ -1619,12 +1627,8 @@ export class McpService {
 		return isHttp ? 'http' : 'stdio';
 	}
 
-	private _isTransportAllowed(config: McpServerConfig): boolean {
-		return !isCloud || this._transportOf(config) === 'http';
-	}
-
 	private _assertTransportAllowed(name: string, config: McpServerConfig): void {
-		if (!this._isTransportAllowed(config)) {
+		if (!this.isTransportAllowed(config)) {
 			throw new McpTransportNotAllowedError(name);
 		}
 	}

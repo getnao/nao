@@ -41,6 +41,8 @@ export const TOOL_MODE_MAP: Record<string, (keyof McpEndpointSettings)[]> = {
 	read_nao_context: ['contextLayerModeEnabled'],
 	list_nao_skills: ['contextLayerModeEnabled'],
 	get_nao_skill: ['contextLayerModeEnabled'],
+	call_nao_mcp_tool: ['contextLayerModeEnabled'],
+	connect_nao_mcp_server: ['contextLayerModeEnabled'],
 	create_story: ['contextLayerModeEnabled'],
 	update_story: ['contextLayerModeEnabled'],
 	validate_story: ['contextLayerModeEnabled'],
