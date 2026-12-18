@@ -27,6 +27,7 @@ vi.mock('@/components/highlight-bubble', () => ({
 vi.mock('@/components/story-ask-bar', () => ({
 	StoryAskBar: () => <div>Ask bar</div>,
 }));
+vi.mock('@/components/row-security-review-banner', () => ({ RowSecurityReviewBanner: () => null }));
 vi.mock('@/components/side-panel/side-panel', () => ({ SidePanel: () => null }));
 vi.mock('@/components/side-panel/story-subscription-dialog', () => ({ StorySubscriptionDialog: () => null }));
 vi.mock('@/components/story-embeds', () => ({

@@ -1,0 +1,1 @@
+ALTER TABLE "shared_story" ADD COLUMN "row_security_bypass" text;

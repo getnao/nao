@@ -22,6 +22,14 @@ export interface StoryQuery {
 	queryId: string;
 	databaseId?: string;
 	sql: string;
+	output?: StoryQueryOutput;
+}
+
+/** The rows the user sees in a story shared with its owner's row-level data rights, which its SQL run by them would not return. */
+export interface StoryQueryOutput {
+	columns: string[];
+	rows: unknown[];
+	rowCount: number;
 }
 
 /** A story with its content: the markdown of a classic story, or the published files of a custom one. */

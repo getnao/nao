@@ -78,6 +78,7 @@ describe('storyFolder.bulkMove', () => {
 			async (_userId, _projectId, _items, _targetId, assertAllowed: () => Promise<void>) => {
 				await assertAllowed();
 				mocks.writeMove();
+				return [];
 			},
 		);
 	});
@@ -91,7 +92,7 @@ describe('storyFolder.bulkMove', () => {
 
 		expect(mocks.moveItemsToFolder).toHaveBeenCalledTimes(1);
 		expect(mocks.moveItemsToFolder).toHaveBeenCalledWith(
-			'user-id',
+			{ id: 'user-id', isAdmin: false },
 			'project-id',
 			{
 				folderIds: ['folder-a'],

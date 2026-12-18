@@ -16,6 +16,9 @@ import {
 	getSharedStoryInfoSqlite,
 	listAdminsSeeingSharedStory,
 	listAdminsSeeingSharedStorySqlite,
+	resetApprovedRowSecurityBypass,
+	resetApprovedRowSecurityBypassSqlite,
+	type ShareChangeActor,
 	sharedStoryGrantsUser,
 } from './shared-story.queries';
 import { getStoryOwnerId, getStoryOwnerIdSqlite } from './story.queries';
@@ -673,48 +676,58 @@ function* detachFolder(folderId: string, parentId: string | null): Steps<void> {
 }
 
 export async function moveFolder(
-	userId: string,
+	actor: ShareChangeActor,
 	projectId: string,
 	id: string,
 	newParentId: string | null,
 	assertAllowed?: FolderChangeCheck,
-): Promise<void> {
-	await inProjectFolderTransaction(
+): Promise<string[]> {
+	return inProjectFolderTransaction(
 		projectId,
 		function* () {
 			yield* assertNotSystemFolder(id);
-			yield* relocateFolder(userId, projectId, id, newParentId);
+			return yield* relocateFolder(actor, projectId, id, newParentId);
 		},
 		assertAllowed,
 	);
 }
 
-/** All-or-nothing, so a failing item never leaves part of the selection moved. */
+/**
+ * All-or-nothing, so a failing item never leaves part of the selection moved.
+ */
 export async function moveItemsToFolder(
-	userId: string,
+	actor: ShareChangeActor,
 	projectId: string,
 	items: { folderIds: string[]; stories: { storyId: string; storyOwnerId: string }[] },
 	targetFolderId: string | null,
 	assertAllowed?: FolderChangeCheck,
-): Promise<void> {
-	await inProjectFolderTransaction(
+): Promise<string[]> {
+	return inProjectFolderTransaction(
 		projectId,
 		function* () {
 			for (const folderId of items.folderIds) {
 				yield* assertNotSystemFolder(folderId);
 			}
+			const pendingReviewStoryIds: string[] = [];
 			for (const folderId of items.folderIds) {
-				yield* relocateFolder(userId, projectId, folderId, targetFolderId);
+				pendingReviewStoryIds.push(...(yield* relocateFolder(actor, projectId, folderId, targetFolderId)));
 			}
 			for (const { storyId, storyOwnerId } of items.stories) {
-				yield* placeStoryInFolder(storyId, targetFolderId, { storyOwnerId, projectId });
+				const options = { storyOwnerId, projectId, actor };
+				pendingReviewStoryIds.push(...(yield* placeStoryInFolder(storyId, targetFolderId, options)));
 			}
+			return pendingReviewStoryIds;
 		},
 		assertAllowed,
 	);
 }
 
-function* relocateFolder(userId: string, projectId: string, id: string, newParentId: string | null): Steps<void> {
+function* relocateFolder(
+	actor: ShareChangeActor,
+	projectId: string,
+	id: string,
+	newParentId: string | null,
+): Steps<string[]> {
 	if (newParentId !== null && (yield* proposedParentChainContainsSteps(newParentId, id))) {
 		throw new MoveFolderCycleError();
 	}
@@ -754,7 +767,7 @@ function* relocateFolder(userId: string, projectId: string, id: string, newParen
 		);
 	}
 
-	yield* propagateFolderAudienceChanges(oldAudiences, projectId, userId);
+	return yield* propagateFolderAudienceChanges(oldAudiences, projectId, actor);
 }
 
 /** Team folders cannot nest, so a folder's audience comes from at most one folder in its parent chain. */
@@ -769,15 +782,19 @@ function* resolveFolderAudiences(folderIds: string[]): Steps<Map<string, FolderA
 function* propagateFolderAudienceChanges(
 	previousAudiences: Map<string, FolderAudience>,
 	projectId: string,
-	userId: string,
-): Steps<void> {
+	actor: ShareChangeActor,
+): Steps<string[]> {
+	const pendingReviewStoryIds: string[] = [];
 	for (const [folderId, previousAudience] of previousAudiences) {
 		const audience = yield* resolveFolderAudienceSteps(folderId);
 		if (!isSameAudience(previousAudience, audience)) {
 			const storyIds = yield* getStoryIdsInFolders([folderId]);
-			yield* propagateShareChange(storyIds, projectId, userId, { from: previousAudience, to: audience });
+			const change = { from: previousAudience, to: audience };
+			const people = { ownerId: actor.id, actor };
+			pendingReviewStoryIds.push(...(yield* propagateShareChange(storyIds, projectId, people, change)));
 		}
 	}
+	return pendingReviewStoryIds;
 }
 
 export async function ensureStoryPrivate(
@@ -798,30 +815,35 @@ export async function ensureStoryPrivate(
 export async function moveStoryToFolder(
 	storyId: string,
 	folderId: string | null,
-	options: { storyOwnerId: string; projectId: string; assertAllowed?: FolderChangeCheck },
-): Promise<void> {
-	await inProjectFolderTransaction(
+	options: StoryPlacementOptions & { assertAllowed?: FolderChangeCheck },
+): Promise<string[]> {
+	return inProjectFolderTransaction(
 		options.projectId,
 		() => placeStoryInFolder(storyId, folderId, options),
 		options.assertAllowed,
 	);
 }
 
+/** `actor` is who moves the story, its owner without admin rights when left out. */
+type StoryPlacementOptions = { storyOwnerId: string; projectId: string; actor?: ShareChangeActor };
+
 /** Folder placement and share visibility must change together, otherwise a story can sit in a public folder unshared. */
 export function* placeStoryInFolder(
 	storyId: string,
 	folderId: string | null,
-	options: { storyOwnerId: string; projectId: string },
-): Steps<void> {
+	options: StoryPlacementOptions,
+): Steps<string[]> {
 	const previous = yield* getStoryFolderItemSteps(storyId);
 	const previousAudience = yield* resolveFolderAudienceSteps(previous?.folderId ?? null);
 	yield* setStoryFolderSteps(storyId, folderId);
 
 	const audience = yield* resolveFolderAudienceSteps(folderId);
-	yield* propagateShareChange([storyId], options.projectId, options.storyOwnerId, {
-		from: previousAudience,
-		to: audience,
-	});
+	return yield* propagateShareChange(
+		[storyId],
+		options.projectId,
+		{ ownerId: options.storyOwnerId, actor: options.actor ?? { id: options.storyOwnerId, isAdmin: false } },
+		{ from: previousAudience, to: audience },
+	);
 }
 
 /** Files the story without touching who it is shared with, for callers that already set that access. */
@@ -850,18 +872,25 @@ function insertStoryFolderItem(storyId: string, folderId: string, executor: DBEx
 
 /**
  * A story losing its share also loses its delivery, which would otherwise reach every project member. A narrower
- * share keeps the delivery for the recipients it still reaches.
+ * share keeps the delivery for the recipients it still reaches. A folder reaching new people sends a story shared
+ * with its owner's row-level data rights back to the admins, like the share dialog, unless an admin moved it.
  */
 function* propagateShareChange(
 	storyIds: string[],
 	projectId: string,
-	ownerId: string,
+	{ ownerId, actor }: { ownerId: string; actor: ShareChangeActor },
 	change: { from: FolderAudience; to: FolderAudience },
-): Steps<void> {
+): Steps<string[]> {
 	if (storyIds.length === 0) {
-		return;
+		return [];
 	}
 
+	const pendingReviewStoryIds = reachesNewAudience(change)
+		? yield* call({
+				sync: (transaction) => resetApprovedRowSecurityBypassSqlite(storyIds, projectId, actor, transaction),
+				promise: (executor) => resetApprovedRowSecurityBypass(storyIds, projectId, actor, executor),
+			})
+		: [];
 	const groupIds = audienceGroupIds(change.to);
 	const removedGroupIds = audienceGroupIds(change.from).filter((groupId) => !groupIds.includes(groupId));
 	if (change.to.kind === 'groups') {
@@ -869,7 +898,7 @@ function* propagateShareChange(
 		if (change.from.kind === 'project' || removedGroupIds.length > 0) {
 			yield* keepDeliveryRecipientsWithinShareSteps(storyIds, projectId);
 		}
-		return;
+		return pendingReviewStoryIds;
 	}
 
 	if (change.to.kind === 'project') {
@@ -906,6 +935,18 @@ function* propagateShareChange(
 		});
 		yield* keepDeliveryRecipientsWithinShareSteps(storyIds, projectId);
 	}
+	return pendingReviewStoryIds;
+}
+
+function reachesNewAudience(change: { from: FolderAudience; to: FolderAudience }): boolean {
+	if (change.from.kind === 'project') {
+		return false;
+	}
+	if (change.to.kind === 'project') {
+		return true;
+	}
+	const previousGroupIds = audienceGroupIds(change.from);
+	return audienceGroupIds(change.to).some((groupId) => !previousGroupIds.includes(groupId));
 }
 
 /**
@@ -1192,9 +1233,9 @@ export async function setGroupTeamFolders(
 	projectId: string,
 	groupId: string,
 	folderIds: string[],
-	actorId: string,
-): Promise<void> {
-	await inProjectFolderTransaction(projectId, function* () {
+	actor: ShareChangeActor,
+): Promise<string[]> {
+	return inProjectFolderTransaction(projectId, function* () {
 		const currentFolderIds = yield* listGroupFolderIdsSteps(groupId);
 		const wantedFolderIds = [...new Set(folderIds)];
 		const addedFolderIds = wantedFolderIds.filter((folderId) => !currentFolderIds.includes(folderId));
@@ -1222,7 +1263,7 @@ export async function setGroupTeamFolders(
 			yield* insertFolderGroups(folderId, [groupId]);
 		}
 
-		yield* propagateFolderAudienceChanges(previousAudiences, projectId, actorId);
+		return yield* propagateFolderAudienceChanges(previousAudiences, projectId, actor);
 	});
 }
 

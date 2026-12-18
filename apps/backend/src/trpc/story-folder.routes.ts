@@ -6,6 +6,7 @@ import { z } from 'zod/v4';
 import type { DBStoryFolder } from '../db/abstractSchema';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import { hasFeature, LICENSE_FEATURES } from '../services/license.service';
+import { askAdminsToReviewRowSecurity } from '../services/notification.service';
 import { assertCanShareWith } from '../services/project-sharing.service';
 import { assertShareableUserGroupIds } from '../services/shareable-user-groups.service';
 import { getFolderAccess } from '../services/story-folder-access.service';
@@ -16,6 +17,7 @@ import {
 	assertCanShareWithAudience,
 	assertFolderInProject,
 	type FolderContext,
+	getShareChangeActor,
 	getViewer,
 	moveStoryForUser,
 	resolveMoveTarget,
@@ -231,13 +233,24 @@ export const storyFolderRoutes = {
 	move: canSendProcedure
 		.input(z.object({ id: z.string(), newParentId: z.string().nullable() }))
 		.mutation(async ({ input, ctx }) => {
-			await runFolderMove(() =>
-				storyFolderQueries.moveFolder(ctx.user.id, ctx.project.id, input.id, input.newParentId, async () => {
-					const target = await resolveMoveTarget(input.newParentId, ctx);
-					await assertCanMoveFolder(input.id, target, ctx);
-					await assertCanShareMovedFolder(input.id, input.newParentId, ctx);
-				}),
+			const pendingReviewStoryIds = await runFolderMove(() =>
+				storyFolderQueries.moveFolder(
+					getShareChangeActor(ctx),
+					ctx.project.id,
+					input.id,
+					input.newParentId,
+					async () => {
+						const target = await resolveMoveTarget(input.newParentId, ctx);
+						await assertCanMoveFolder(input.id, target, ctx);
+						await assertCanShareMovedFolder(input.id, input.newParentId, ctx);
+					},
+				),
 			);
+			askAdminsToReviewRowSecurity({
+				projectId: ctx.project.id,
+				requesterId: ctx.user.id,
+				storyIds: pendingReviewStoryIds,
+			});
 		}),
 
 	moveStory: canSendProcedure
@@ -261,14 +274,19 @@ export const storyFolderRoutes = {
 		.mutation(async ({ input, ctx }) => {
 			const storyOwnerIds = await Promise.all(input.storyIds.map((id) => assertCanMoveStory(id, ctx)));
 			const stories = input.storyIds.map((storyId, index) => ({ storyId, storyOwnerId: storyOwnerIds[index] }));
-			await runFolderMove(() =>
+			const pendingReviewStoryIds = await runFolderMove(() =>
 				storyFolderQueries.moveItemsToFolder(
-					ctx.user.id,
+					getShareChangeActor(ctx),
 					ctx.project.id,
 					{ folderIds: input.folderIds, stories },
 					input.targetFolderId,
 					() => assertCanBulkMove(input, ctx),
 				),
 			);
+			askAdminsToReviewRowSecurity({
+				projectId: ctx.project.id,
+				requesterId: ctx.user.id,
+				storyIds: pendingReviewStoryIds,
+			});
 		}),
 };
