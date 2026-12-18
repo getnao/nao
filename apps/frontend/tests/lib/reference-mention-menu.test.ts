@@ -6,6 +6,7 @@ import {
 	buildReferenceMentionMenu,
 	CHARTS_ROOT_ID,
 	FILES_ROOT_ID,
+	QUERIES_ROOT_ID,
 	STORIES_ROOT_ID,
 	TABLES_ROOT_ID,
 } from '@/lib/reference-mention-menu';
@@ -100,7 +101,9 @@ describe('buildReferenceMentionMenu', () => {
 					{ toolCallId: 'call_chart', title: 'Revenue', kind: 'bar' },
 					{ toolCallId: 'call_map', kind: 'map' },
 				],
-				queries: [],
+				queries: [
+					{ id: 'query_a', title: 'Monthly revenue', columns: ['month'], rowCount: 12, toolCallId: 'call_q' },
+				],
 				files: [
 					{
 						path: '/home/churn.xlsx',
@@ -120,24 +123,28 @@ describe('buildReferenceMentionMenu', () => {
 			},
 		});
 
-		expect(menu.browseOptions.slice(-3).map((option) => option.id)).toEqual([
+		expect(menu.browseOptions.slice(-4).map((option) => option.id)).toEqual([
 			TABLES_ROOT_ID,
 			CHARTS_ROOT_ID,
+			QUERIES_ROOT_ID,
 			FILES_ROOT_ID,
 		]);
 		expect(tree(rootOf(menu, CHARTS_ROOT_ID).children)).toEqual([
 			{ id: 'chart:call_chart' },
 			{ id: 'chart:call_map' },
 		]);
-		expect(menu.searchOptions.slice(-4).map((option) => [option.id, option.label])).toEqual([
+		expect(menu.searchOptions.slice(-5).map((option) => [option.id, option.label])).toEqual([
 			['chart:call_chart', 'Revenue'],
 			['chart:call_map', 'Untitled map'],
+			['query:query_a', 'Monthly revenue'],
 			['file:/home/churn.xlsx', 'churn.xlsx'],
 			['file:/i/logo', 'image-1.png'],
 		]);
-		expect(menu.origins.get('file:/home/churn.xlsx')?.map((node) => node.label)).toEqual([
-			'This chat',
-			'churn.xlsx',
+		expect(
+			['query:query_a', 'file:/home/churn.xlsx'].map((id) => menu.origins.get(id)?.map((node) => node.label)),
+		).toEqual([
+			['This chat', 'Monthly revenue'],
+			['This chat', 'churn.xlsx'],
 		]);
 	});
 });
