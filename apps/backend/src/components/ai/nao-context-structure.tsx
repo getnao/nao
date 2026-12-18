@@ -45,9 +45,7 @@ export function NaoContextStructure({
 									<Code>semantics/powerbi/</Code> holds Power BI semantic models: the DAX measures and
 									calculated columns behind Power BI reports. <Code>semantics/powerbi/README.md</Code>{' '}
 									lists every one of them by file: look up any metric or category the user names
-									there, then translate its definition to SQL and run it with execute_sql. When
-									several models define the same name, ask the user which one they mean, or say which
-									one you used.
+									there, then translate its definition to SQL and run it with execute_sql.
 								</>
 							)}
 						</ListItem>
