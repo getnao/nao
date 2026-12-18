@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
 import threading
@@ -21,6 +22,16 @@ from .base import DatabaseConfig
 from .context import DatabaseContext
 
 logger = logging.getLogger(__name__)
+
+
+def _has_bigquery_storage() -> bool:
+    try:
+        return importlib.util.find_spec("google.cloud.bigquery_storage") is not None
+    except ModuleNotFoundError:
+        return False
+
+
+_HAS_BQSTORAGE = _has_bigquery_storage()
 
 
 class BigQueryServiceAccountRequired(PermissionError):
@@ -556,11 +567,22 @@ class BigQueryConfig(DatabaseConfig):
         try:
             if self.max_query_size and self.max_query_size > 0:
                 self._check_max_query_size(sql, conn)
-            cursor = conn.raw_sql(sql, query_job_config=self._default_dataset_job_config())  # type: ignore[union-attr]
-            return cursor.to_dataframe(create_bqstorage_client=False)
+            rows = conn.raw_sql(sql, query_job_config=self._default_dataset_job_config())  # type: ignore[union-attr]
+            if _HAS_BQSTORAGE:
+                from google.api_core.exceptions import Forbidden
+
+                try:
+                    return rows.to_dataframe(create_bqstorage_client=True)
+                except Forbidden as error:
+                    logger.warning("BigQuery Storage Read API unavailable, falling back to REST pagination: %s", error)
+                    rows = _reread_query_results(conn, rows)
+            return rows.to_dataframe(create_bqstorage_client=False)
         finally:
             if owns_connection:
                 conn.disconnect()
+
+    def execute_sql_tabular(self, sql: str, conn: BaseBackend | None = None) -> pd.DataFrame:
+        return self.execute_sql(sql, conn=conn)
 
     def _default_dataset_job_config(self) -> Any:
         if not self.dataset_id:
@@ -621,7 +643,7 @@ class BigQueryConfig(DatabaseConfig):
             from google.oauth2 import service_account
 
             credentials = service_account.Credentials.from_service_account_file(
-                self.credentials_path,
+                self._resolve_project_relative_path(self.credentials_path),
                 scopes=["https://www.googleapis.com/auth/bigquery"],
             )
             kwargs["credentials"] = credentials
@@ -721,6 +743,16 @@ class BigQueryConfig(DatabaseConfig):
         finally:
             if conn is not None:
                 conn.disconnect()
+
+
+def _reread_query_results(conn: BaseBackend, rows: Any) -> Any:
+    """Fetch the finished job's results again without rerunning the query.
+
+    A failed Storage Read attempt leaves the original iterator started. Storage Read is only
+    attempted on multi-page results, which always come from a job with an ID.
+    """
+    job = conn.client.get_job(rows.job_id, project=rows.project, location=rows.location)  # type: ignore[attr-defined]
+    return job.result()
 
 
 def _fetch_schema_partition_metadata(

@@ -6,8 +6,13 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { registerAssetTools } from '../../src/mcp/tools/asset-tools';
 import { registerContextLayerTools } from '../../src/mcp/tools/context-layer';
+import * as chatQueries from '../../src/queries/chat.queries';
 import * as storyFileQueries from '../../src/queries/story-file.queries';
+import { listStoryQueries } from '../../src/queries/story-query.queries';
+import { getCustomStoryQueryData, getStandaloneCustomStoryQueryData } from '../../src/services/custom-story';
+import { CustomStoryQueryNotAllowedError } from '../../src/services/custom-story-query-access';
 import { acquireStoryEditLock } from '../../src/services/story-edit-lock.service';
+import { buildQueryPart } from '../../src/utils/chat-message-story';
 import { createMcpContext, FakeMcpServer } from '../helpers/fake-mcp-server';
 
 vi.mock('../../src/db/db', async () => {
@@ -23,10 +28,32 @@ vi.mock('../../src/services/story-app-build', () => ({
 			: { ok: true, app: { kind: 'react', bundle: 'bundle' }, entry: 'app.jsx' },
 }));
 
+const checkCustomStoryRender = vi.hoisted(() => vi.fn<() => Promise<string[]>>());
+vi.mock('../../src/services/story-errors', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/story-errors')>()),
+	checkCustomStoryRender,
+}));
+
 const APP_FILES = [
 	{ path: 'nao.json', content: '{ "entry": "app.jsx" }' },
 	{ path: 'app.jsx', content: 'export default function App() { return null; }' },
 ];
+
+const UNTRACED_APP_FILES = [
+	{ path: 'nao.json', content: '{ "entry": "app.jsx" }' },
+	{
+		path: 'app.jsx',
+		content: [
+			'import { BarChart } from "@nao/story-kit";',
+			'export default function App() {',
+			'  return <BarChart title="Revenue" data={[]} />;',
+			'}',
+		].join('\n'),
+	},
+];
+
+const LATER_ROWS = { columns: ['value'], data: [{ value: 2 }] };
+const LOGO_ROWS = { columns: ['logo'], data: [{ logo: 'https://elsewhere.example/logo.png' }] };
 
 const server = new FakeMcpServer();
 const context = createMcpContext({ storyCreationEnabled: true, customStoryCreationEnabled: true });
@@ -43,12 +70,69 @@ describe('MCP custom stories through create_story and update_story', () => {
 		await db.insert(s.chat).values([
 			{ id: 'chat-1', projectId: 'project-1', userId: 'user-1', title: 'Chat' },
 			{ id: 'chat-2', projectId: 'project-1', userId: 'user-2', title: 'Other chat' },
+			{ id: 'chat-3', projectId: 'project-1', userId: 'user-1', title: 'Later question' },
 		]);
+		await chatQueries.upsertMessage({
+			chatId: 'chat-3',
+			role: 'assistant',
+			parts: [
+				buildQueryPart('query_later', { sqlQuery: 'SELECT 2 AS value' }, LATER_ROWS),
+				buildQueryPart('query_logo', { sqlQuery: 'SELECT logo' }, LOGO_ROWS),
+			],
+		});
 	});
 
 	beforeEach(async () => {
 		buildErrors.current = [];
+		checkCustomStoryRender.mockResolvedValue([]);
 		await db.delete(s.story);
+	});
+
+	it('returns the errors readers will see in a published custom story', async () => {
+		checkCustomStoryRender.mockResolvedValue([
+			"Runtime error: Cannot read properties of undefined (reading 'map')",
+		]);
+
+		const result = await server.call('create_story', {
+			format: 'custom',
+			chat_id: 'chat-1',
+			title: 'Crashing App',
+			files: APP_FILES,
+		});
+
+		expect(result.structuredContent).toMatchObject({
+			version: 1,
+			renderErrors: ["Runtime error: Cannot read properties of undefined (reading 'map')"],
+		});
+	});
+
+	it('returns the columns a classic story chart uses that its query does not return', async () => {
+		const result = await server.call('create_story', {
+			chat_id: 'chat-1',
+			title: 'Classic Revenue',
+			content:
+				'<chart query_id="query_rev" chart_type="bar" x_axis_key="month" data_key="revnue" title="Revenue" />',
+			query_data: { query_rev: { columns: ['month', 'revenue'], data: [{ month: 'Jan', revenue: 10 }] } },
+		});
+
+		expect(result.structuredContent).toMatchObject({
+			renderErrors: [
+				'Chart "Revenue" uses "revnue", which query "query_rev" does not return. Its columns: month, revenue.',
+			],
+		});
+	});
+
+	it('returns the query ids of a standalone classic story that no query returned', async () => {
+		const result = await server.call('create_story', {
+			title: 'Standalone Revenue',
+			content: '<chart query_id="query_unknown" chart_type="bar" x_axis_key="month" data_key="revenue" />',
+		});
+
+		expect(result.structuredContent).toMatchObject({
+			templateWarnings: [
+				'Story references query_id "query_unknown", which is not the query_id of any execute_sql or ask_nao result. Use the exact query_id one of them returned; a chart/table/map block with an unknown query_id renders empty.',
+			],
+		});
 	});
 
 	it('creates and publishes a custom story, returning only its link', async () => {
@@ -149,6 +233,14 @@ describe('MCP custom stories through create_story and update_story', () => {
 			.values({ id: 'story-2', chatId: 'chat-2', slug: 'theirs', title: 'Theirs', format: 'custom' });
 		const updated = await server.call('update_story', { story_id: 'story-2', files: APP_FILES });
 		expect(updated.isError).toBe(true);
+
+		const own = await server.call('create_story', { format: 'custom', title: 'Mine', files: APP_FILES });
+		const fromTheirChat = await server.call('update_story', {
+			story_id: own.structuredContent?.id as string,
+			chat_id: 'chat-2',
+			files: [{ path: 'data.js', content: 'export const id = "query_later";' }],
+		});
+		expect(fromTheirChat.isError).toBe(true);
 	});
 
 	it('refuses a title already used in the chat', async () => {
@@ -227,6 +319,185 @@ describe('MCP custom stories through create_story and update_story', () => {
 		expect(await db.select({ title: s.story.title }).from(s.story)).toEqual([{ title: 'Classic' }]);
 	});
 
+	it('keeps the SQL of an MCP query read by a custom story attached to a chat', async () => {
+		await seedMcpQuery('query_mcp_attached', { sql_query: 'SELECT 1 AS value', database_id: 'warehouse' });
+		const created = await server.call('create_story', {
+			format: 'custom',
+			chat_id: 'chat-1',
+			title: 'Attached',
+			files: APP_FILES,
+		});
+		const storyId = (created.structuredContent as { id: string }).id;
+
+		const result = await server.call('update_story', {
+			story_id: storyId,
+			files: [{ path: 'data.js', content: 'export const id = "query_mcp_attached";' }],
+		});
+
+		expect(result.isError).toBeUndefined();
+		expect(await listStoryQueries(storyId)).toEqual({
+			query_mcp_attached: { sqlQuery: 'SELECT 1 AS value', databaseId: 'warehouse', adminMode: false },
+		});
+	});
+
+	it('warns on publish about a chart no query is tied to', async () => {
+		const result = await server.call('create_story', {
+			format: 'custom',
+			chat_id: 'chat-1',
+			title: 'Untraced',
+			files: UNTRACED_APP_FILES,
+		});
+
+		expect(result.structuredContent).toMatchObject({ version: 1 });
+		expect(result.structuredContent?.queryIdWarnings).toEqual([expect.stringContaining('app.jsx:3: <BarChart>')]);
+	});
+
+	it('validates a new story without saving it', async () => {
+		buildErrors.current = ['app.jsx: Unexpected token'];
+
+		const result = await server.call('validate_story', { files: UNTRACED_APP_FILES });
+
+		expect(result.isError).toBeUndefined();
+		expect(result.structuredContent).toEqual({
+			buildErrors: ['app.jsx: Unexpected token'],
+			queryIdWarnings: [expect.stringContaining('<BarChart>')],
+		});
+		expect(await db.select().from(s.story)).toHaveLength(0);
+	});
+
+	it('validates changes to a draft without writing them', async () => {
+		const created = await server.call('create_story', {
+			format: 'custom',
+			chat_id: 'chat-1',
+			title: 'Checked',
+			files: [...UNTRACED_APP_FILES, { path: 'data.js', content: 'export const id = 1;' }],
+		});
+		const storyId = created.structuredContent?.id as string;
+		const draftBefore = await storyFileQueries.listDraftFiles(storyId);
+
+		const result = await server.call('validate_story', { story_id: storyId, delete_paths: ['data.js'] });
+
+		expect(result.structuredContent).toEqual({
+			buildErrors: [],
+			queryIdWarnings: [expect.stringContaining('app.jsx:3: <BarChart>')],
+		});
+		expect(await storyFileQueries.listDraftFiles(storyId)).toEqual(draftBefore);
+		expect(await db.select().from(s.storyVersion)).toHaveLength(1);
+	});
+
+	it('validates the images named by the rows a new standalone story would save', async () => {
+		const result = await server.call('validate_story', {
+			files: [
+				{ path: 'nao.json', content: '{ "entry": "app.jsx" }' },
+				{
+					path: 'app.jsx',
+					content: [
+						'import { Image, useQueryData } from "@nao/story-kit";',
+						'export default function App() {',
+						'  const { data } = useQueryData("query_logos");',
+						'  return data && <Image src={data[0].logo} />;',
+						'}',
+					].join('\n'),
+				},
+			],
+			query_data: { query_logos: { columns: ['logo'], data: [{ logo: 'https://elsewhere.example/logo.png' }] } },
+		});
+
+		expect(result.structuredContent?.buildErrors).toEqual([
+			expect.stringContaining('(https://elsewhere.example/logo.png)'),
+		]);
+	});
+
+	it.each([
+		{ kind: 'attached to a chat', chatId: 'chat-1' },
+		{ kind: 'standalone', chatId: undefined },
+	])('validates the images named by the rows another chat would add to a story $kind', async ({ chatId }) => {
+		const created = await server.call('create_story', {
+			format: 'custom',
+			chat_id: chatId,
+			title: 'Logos',
+			files: APP_FILES,
+		});
+
+		const result = await server.call('validate_story', {
+			story_id: created.structuredContent?.id,
+			chat_id: 'chat-3',
+			files: [
+				{
+					path: 'app.jsx',
+					content: [
+						'import { Image, useQueryData } from "@nao/story-kit";',
+						'export default function App() {',
+						'  const { data } = useQueryData("query_logo");',
+						'  return data && <Image src={data[0].logo} />;',
+						'}',
+					].join('\n'),
+				},
+			],
+		});
+
+		expect(result.structuredContent?.buildErrors).toEqual([
+			expect.stringContaining('(https://elsewhere.example/logo.png)'),
+		]);
+	});
+
+	it.each([
+		{ name: 'story', input: { story_id: 'story-2', files: APP_FILES } },
+		{ name: 'chat', input: { chat_id: 'chat-2', files: APP_FILES } },
+	])("refuses to validate with another user's $name", async ({ input }) => {
+		await db
+			.insert(s.story)
+			.values({ id: 'story-2', chatId: 'chat-2', slug: 'theirs', title: 'Theirs', format: 'custom' });
+
+		const result = await server.call('validate_story', input);
+
+		expect(result.isError).toBe(true);
+	});
+
+	it('adds a query another chat ran to a custom story attached to a chat', async () => {
+		const created = await server.call('create_story', {
+			format: 'custom',
+			chat_id: 'chat-1',
+			title: 'Grows',
+			files: APP_FILES,
+		});
+		const storyId = created.structuredContent?.id as string;
+
+		const result = await server.call('update_story', {
+			story_id: storyId,
+			chat_id: 'chat-3',
+			files: [{ path: 'data.js', content: 'export const id = "query_later";' }],
+		});
+
+		expect(result.structuredContent).toMatchObject({ id: storyId, version: 2 });
+		expect(await getCustomStoryQueryData('chat-1', 'grows', 'query_later')).toEqual(LATER_ROWS);
+	});
+
+	it('adds a query another chat ran to a standalone custom story and drops the one it no longer reads', async () => {
+		const created = await server.call('create_story', {
+			format: 'custom',
+			title: 'Standalone grows',
+			files: [...APP_FILES, { path: 'data.js', content: 'export const id = "query_first";' }],
+			query_data: { query_first: { columns: ['value'], data: [{ value: 1 }] } },
+		});
+		const storyId = created.structuredContent?.id as string;
+
+		const result = await server.call('update_story', {
+			story_id: storyId,
+			chat_id: 'chat-3',
+			files: [{ path: 'data.js', content: 'export const id = "query_later";' }],
+		});
+
+		expect(result.structuredContent).toMatchObject({ id: storyId, version: 2 });
+		expect(await getStandaloneCustomStoryQueryData(storyId, 'query_later')).toEqual(LATER_ROWS);
+		expect(await listStoryQueries(storyId)).toEqual({
+			query_later: { sqlQuery: 'SELECT 2 AS value', adminMode: false },
+		});
+		await expect(getStandaloneCustomStoryQueryData(storyId, 'query_first')).rejects.toThrow(
+			CustomStoryQueryNotAllowedError,
+		);
+	});
+
 	it('refuses `query_data` for a custom story attached to a chat', async () => {
 		const result = await server.call('create_story', {
 			format: 'custom',
@@ -240,3 +511,23 @@ describe('MCP custom stories through create_story and update_story', () => {
 		expect(await db.select().from(s.story)).toHaveLength(0);
 	});
 });
+
+async function seedMcpQuery(queryId: string, toolInput: Record<string, unknown>) {
+	const callLogId = `${queryId}-call`;
+	await db.insert(s.mcpCallLog).values({
+		id: callLogId,
+		projectId: 'project-1',
+		userId: 'user-1',
+		toolName: 'execute_sql',
+		success: true,
+		toolInput,
+	});
+	await db.insert(s.mcpQueryData).values({
+		queryId,
+		callLogId,
+		projectId: 'project-1',
+		columns: ['value'],
+		data: [{ value: 1 }],
+		expiresAt: new Date(Date.now() + 60_000),
+	});
+}

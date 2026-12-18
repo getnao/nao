@@ -1,4 +1,4 @@
-import { hasToolCall, stepCountIs, type StepResult, type StopCondition } from 'ai';
+import { stepCountIs, type StepResult, type StopCondition } from 'ai';
 
 import type { AgentTools } from '../types/chat';
 
@@ -34,6 +34,16 @@ export const hasFollowUpsWithText: StopCondition<AgentTools> = ({ steps }) => {
 	const hasVisibleText = lastStep.text.trim().length > 0;
 	const alreadyRetried = steps.slice(0, -1).some(callsFollowUps);
 	return hasVisibleText || alreadyRetried;
+};
+
+/**
+ * Ends the turn once a clarifying question reaches the user. An invalid call shows nothing (Claude
+ * Sonnet 5 sometimes breaks the JSON of `options`), so the loop runs on and the model sees the
+ * validation error and asks again; `hasRepeatedInvalidToolCalls` stops it if it keeps failing.
+ */
+export const hasValidClarification: StopCondition<AgentTools> = ({ steps }) => {
+	const lastStep = steps.at(-1);
+	return lastStep?.toolCalls.some((toolCall) => toolCall?.toolName === 'clarification' && !toolCall.invalid) ?? false;
 };
 
 /**
@@ -88,7 +98,7 @@ export const hasRepeatedSteps: StopCondition<AgentTools> = ({ steps }) => {
 
 export const interactiveStopConditions: StopCondition<AgentTools>[] = [
 	hasFollowUpsWithText,
-	hasToolCall('clarification'),
+	hasValidClarification,
 	hasRepeatedInvalidToolCalls,
 	hasRepeatedToolErrors,
 	hasRepeatedIdenticalToolCalls,

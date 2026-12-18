@@ -1,0 +1,5 @@
+description: A plain text answer, for tests that only need a chat to exist.
+messages:
+    - user: A private question
+      turns:
+          - text: Private answer.

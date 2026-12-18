@@ -51,6 +51,7 @@ const DATABASE_HOST_FIELDS: Record<string, string> = {
 	mysql: 'host',
 	postgres: 'host',
 	redshift: 'host',
+	starburst: 'host',
 	starrocks: 'host',
 	trino: 'host',
 };

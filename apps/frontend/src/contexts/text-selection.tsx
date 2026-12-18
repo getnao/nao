@@ -11,14 +11,18 @@ export interface SelectionState {
 	range: Range;
 }
 
-interface SelectionContextValue {
-	selection: SelectionState | null;
-	clearSelection: () => void;
+interface SelectionContainersValue {
 	containerRef: React.RefObject<HTMLDivElement | null>;
 	pageContainerRef: React.RefObject<HTMLDivElement | null>;
 }
 
+interface SelectionContextValue extends SelectionContainersValue {
+	selection: SelectionState | null;
+	clearSelection: () => void;
+}
+
 const SelectionContext = createContext<SelectionContextValue | null>(null);
+const SelectionContainersContext = createContext<SelectionContainersValue | null>(null);
 
 export const useSelection = (): SelectionContextValue => {
 	const ctx = useContext(SelectionContext);
@@ -30,11 +34,14 @@ export const useSelection = (): SelectionContextValue => {
 
 export const useOptionalSelection = () => useContext(SelectionContext);
 
+/** Stable container refs that do not re-render consumers when the user highlights or clears text. */
+export const useOptionalSelectionContainers = () => useContext(SelectionContainersContext);
+
 export const SelectionProvider = ({ children, resetKey }: { children: React.ReactNode; resetKey?: string }) => {
 	const [selection, setSelection] = useState<SelectionState | null>(null);
 	const [prevResetKey, setPrevResetKey] = useState(resetKey);
 	const containerRef = useRef<HTMLDivElement>(null);
-	const pageContainerRef = useContext(SelectionContext)?.pageContainerRef ?? containerRef;
+	const pageContainerRef = useContext(SelectionContainersContext)?.pageContainerRef ?? containerRef;
 
 	if (resetKey !== prevResetKey) {
 		setPrevResetKey(resetKey);
@@ -83,6 +90,11 @@ export const SelectionProvider = ({ children, resetKey }: { children: React.Reac
 
 	const clearSelection = useCallback(() => setSelection(null), []);
 
+	const containers = useMemoObject({
+		containerRef,
+		pageContainerRef,
+	});
+
 	const value = useMemoObject({
 		selection,
 		clearSelection,
@@ -91,10 +103,12 @@ export const SelectionProvider = ({ children, resetKey }: { children: React.Reac
 	});
 
 	return (
-		<SelectionContext.Provider value={value}>
-			<div ref={containerRef} onMouseUp={handleMouseUp} style={{ display: 'contents' }}>
-				{children}
-			</div>
-		</SelectionContext.Provider>
+		<SelectionContainersContext.Provider value={containers}>
+			<SelectionContext.Provider value={value}>
+				<div ref={containerRef} onMouseUp={handleMouseUp} style={{ display: 'contents' }}>
+					{children}
+				</div>
+			</SelectionContext.Provider>
+		</SelectionContainersContext.Provider>
 	);
 };

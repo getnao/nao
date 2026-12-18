@@ -90,7 +90,7 @@ nao init
 
 This will create a new nao project in the current directory. It will prompt you for a project name and ask you to configure:
 
-- **Database connections** (BigQuery, DuckDB, MotherDuck, DuckLake, Databricks, Snowflake, PostgreSQL, Oracle, Redshift, MSSQL, Trino, StarRocks)
+- **Database connections** (BigQuery, DuckDB, MotherDuck, DuckLake, Databricks, Snowflake, PostgreSQL, Oracle, Redshift, MSSQL, Trino, Starburst, StarRocks)
 - **Git repositories** to sync
 - **LLM provider** (OpenAI, Anthropic, Mistral, Gemini, OpenRouter, Requesty, Ollama)
 - **`ai_summary` template + model** (prompted only when you enable `ai_summary` for databases)
@@ -221,6 +221,7 @@ Optional `ai_summary` generation:
 
 - Add `ai_summary` to a database connection `templates` list to render `ai_summary.md`.
 - AI summaries use profiling statistics for data-quality and distribution observations. The row preview is a tiny, non-representative shape sample.
+- When they exist, the project `RULES.md` (without its `{% if group(...) %}` blocks) and the table `annotations.md` are passed to the default prompt as `project_rules` and `table_annotations`, and the summary is told never to contradict them. Group blocks are removed with the backend's own parser (`nao-chat-server render-rules`); when that command is missing or rejects the file, `RULES.md` is left out with a warning. Each is capped (20,000 and 10,000 characters) with a warning when truncated. Summaries are not regenerated when these files change until their refresh policy is due.
 - Use `prompt("...")` inside Jinja templates to generate `ai_summary` content.
 - `prompt(...)` requires an `llm.providers` entry with an `api_key` (except for ollama), plus `llm.annotation_model`.
 - Configure `profiling` and `ai_summary` refreshes independently with `refresh_policy: always`, `once`, or `interval`. Interval policies also accept `interval_days` (default: `7`):

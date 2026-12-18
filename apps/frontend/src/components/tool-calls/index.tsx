@@ -1,6 +1,11 @@
 import { memo } from 'react';
 import { StoryToolCall } from './story';
-import { AutomationRunHistoryToolCall, GetAutomationToolCall, UpdateAutomationToolCall } from './automation-editor';
+import {
+	AutomationRunHistoryToolCall,
+	GetAutomationToolCall,
+	SaveAutomationToolCall,
+	UpdateAutomationToolCall,
+} from './automation-editor';
 import { ClarificationToolCall } from './clarification';
 import { GetGraphNodeToolCall, ListGraphNodesToolCall, ShowInGraphToolCall } from './context-graph';
 import { CodemodeToolCall } from './codemode';
@@ -71,6 +76,7 @@ export const dynamicToolComponents = {
 	mcp_connect: McpToolCall,
 	get_automation: GetAutomationToolCall,
 	update_automation: UpdateAutomationToolCall,
+	save_automation: SaveAutomationToolCall,
 	get_automation_run_history: AutomationRunHistoryToolCall,
 	list_recommendations: ListRecommendationsToolCall,
 	get_recommendation: GetRecommendationToolCall,

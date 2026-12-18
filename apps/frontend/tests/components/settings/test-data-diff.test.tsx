@@ -21,6 +21,7 @@ const DIFF: TestDataDiff = {
 		{ expected: ['mar', 300], actual: null, statuses: null },
 		{ expected: null, actual: ['may', 500], statuses: null },
 	],
+	tolerances: { decimals: 2, rtol: 0.001, atol: 0 },
 };
 
 describe('TestDataDiffView', () => {
@@ -60,6 +61,27 @@ describe('TestDataDiffView', () => {
 
 		expect(screen.getByText('200').closest('td')?.textContent).toBe('200main 210');
 		expect(readColumn(2)).toEqual(['', '', 'missing from improve-revenue', 'not in main']);
+	});
+
+	it('says how numbers were compared and links to the comparison settings when a number differs', () => {
+		const ratio = { expected: ['jan', 0.0036], actual: ['jan', 0.36], statuses: ['match', 'differ'] };
+		render(<TestDataDiffView diff={{ ...DIFF, extraColumns: [], rows: [ratio] } as TestDataDiff} sides={SIDES} />);
+
+		const cell = screen.getByText('0.36').closest('td');
+		expect(cell?.textContent).toBe('0.36main 0.0036');
+		expect(cell?.firstElementChild?.getAttribute('title')).toContain('rounded to 2 decimals');
+		expect(screen.getByText(/^Floats rounded/).textContent).toBe(
+			'Floats rounded to 2 decimals (at least 2 significant digits), then numbers compared with rtol 0.001 and atol 0. Set in test.comparison',
+		);
+		expect(screen.getByRole('link', { name: 'Set in test.comparison' }).getAttribute('href')).toContain(
+			'#comparison-tolerances',
+		);
+	});
+
+	it('leaves the comparison settings out when no number differs', () => {
+		render(<TestDataDiffView diff={{ ...DIFF, extraColumns: [], rows: [DIFF.rows[1]] }} sides={SIDES} />);
+
+		expect(screen.queryByText(/^Floats rounded/)).toBeNull();
 	});
 
 	it('numbers every row, like a spreadsheet', () => {

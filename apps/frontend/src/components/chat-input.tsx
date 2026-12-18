@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -14,7 +14,7 @@ import {
 	LockKeyhole,
 	SquarePlus,
 } from 'lucide-react';
-import { ALLOWED_IMAGE_MEDIA_TYPES, ATTACHMENT_ACCEPT } from '@nao/shared/attachments';
+import { ATTACHMENT_ACCEPT, IMAGE_ATTACHMENT_ACCEPT } from '@nao/shared/attachments';
 import { toStoryReferenceMentionId } from '@nao/shared';
 import { story } from '@nao/shared/tools';
 import { isModifierPressed } from '@nao/shared/keyboard-shortcut';
@@ -31,6 +31,7 @@ import {
 	useStoryReferenceOptions,
 } from './chat-input-prompt';
 import { ChatInputAnimatedBorder } from './chat-input-animated-border';
+import { ConversationCostWarning } from './chat-input-conversation-cost-warning';
 import { ChatInputModelSelect } from './chat-input-model-select';
 import { ChatInputMessageQueue, SteerOrQueueButton, steerOnEnterStorage } from './chat-input-message-queue';
 import { ChatInputAttachmentPreview } from './chat-input-attachment-preview';
@@ -73,6 +74,8 @@ import { useChatId } from '@/hooks/use-chat-id';
 import { useChatDraft } from '@/hooks/use-chat-draft';
 import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { useModelSelection } from '@/hooks/use-model-selection';
+import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
+import { syncFollowUpPrompt, useFollowUpNavigation } from '@/hooks/use-follow-up-navigation';
 import { usePermissions } from '@/hooks/use-permissions';
 import { getShortcut } from '@/lib/keyboard-shortcuts';
 import { matchesShortcut } from '@/lib/platform';
@@ -108,7 +111,6 @@ import { useIsCloud } from '@/hooks/use-nao-mode';
 
 const cycleModelShortcut = getShortcut('cycle-model').shortcut;
 const swapSteerQueueShortcut = getShortcut('swap-steer-queue').shortcut;
-const TRIAL_ATTACHMENT_ACCEPT = ALLOWED_IMAGE_MEDIA_TYPES.join(',');
 const TRIAL_DOCUMENTS_DISABLED_REASON = 'Documents can be attached once your project is set up. Images work now.';
 
 type ChatInputVariant = 'default' | 'onboarding';
@@ -128,6 +130,8 @@ type ChatInputBaseProps = {
 	fillsFromFollowUps?: boolean;
 	acceptsPendingStoryReferences?: boolean;
 	adminModeAvailable?: boolean;
+	/** Shown in place of the budget banner when no budget limit is near. */
+	conversationCostWarning?: React.ReactNode;
 	showsContextWindow?: boolean;
 };
 
@@ -145,7 +149,9 @@ export function ChatInput({
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
 	showsContextWindow = true,
+	showsConversationCostWarning = true,
 	onSubmitMessage,
+	onNewConversation,
 }: {
 	variant?: ChatInputVariant;
 	placeholder?: string;
@@ -154,11 +160,16 @@ export function ChatInput({
 	adminModeAvailable?: boolean;
 	/** False when the chat overview already shows the context window usage. */
 	showsContextWindow?: boolean;
+	/** False when the docked chat overview already shows the conversation cost warning. */
+	showsConversationCostWarning?: boolean;
 	/** Takes the message in place of the agent, for a conversation that has to be created first. */
 	onSubmitMessage?: SubmitChatMessage;
+	/** Starts over a conversation that lives outside the chat routes, such as an editor panel. */
+	onNewConversation?: () => void;
 }) {
 	const promptRef = useRef<PromptHandle>(null);
 	const { queueOrSendMessage } = useAgentContext();
+	useKeyboardShortcuts({ 'focus-chat-input': () => promptRef.current?.focus() });
 
 	return (
 		<ChatInputBase
@@ -170,6 +181,9 @@ export function ChatInput({
 			fillsFromFollowUps
 			acceptsPendingStoryReferences={acceptsPendingStoryReferences}
 			adminModeAvailable={adminModeAvailable}
+			conversationCostWarning={
+				showsConversationCostWarning ? <ConversationCostWarning onNewConversation={onNewConversation} /> : null
+			}
 			showsContextWindow={showsContextWindow}
 		/>
 	);
@@ -209,13 +223,20 @@ function ChatInputBase({
 	fillsFromFollowUps = false,
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
+	conversationCostWarning,
 	showsContextWindow = true,
 }: ChatInputBaseProps) {
-	const [inputText, setInputText] = useState('');
+	const inputTextRef = useRef('');
+	const [hasInputText, setHasInputText] = useState(false);
+	const [mentionsActivated, setMentionsActivated] = useState(() => Boolean(initialText));
 	const [managedCreditDialogOpen, setManagedCreditDialogOpen] = useState(false);
 	const [verifiedManagedCreditError, setVerifiedManagedCreditError] = useState<Error>();
 	const [ownCitationStore] = useState(() => new ChatPendingCitationStore());
 	const citationStore = allowQueueing ? chatPendingCitationStore : ownCitationStore;
+	const activateMentions = useCallback(() => {
+		setMentionsActivated(true);
+	}, []);
+	useEffect(() => runWhenIdle(activateMentions), [activateMentions]);
 	const {
 		isRunning,
 		cancelAgent,
@@ -236,10 +257,22 @@ function ChatInputBase({
 	const { canChatWithNaoData, isAdmin, isOrgAdmin } = usePermissions();
 	const { storyCreationEnabled } = useEffectiveUserGroupFeatures();
 	const storyMentionOptions = useStoryMentionOptions(storyCreationEnabled);
+	const pendingStoryReferences = usePendingStoryReferences();
+	const [isDragging, setIsDragging] = useState(false);
+	const mentionsEnabled = mentionsActivated || hasAnyStoryReference(pendingStoryReferences) || isDragging;
 	const { options: storyReferenceOptions, isLoaded: areReferenceableStoriesLoaded } = useStoryReferenceOptions({
 		excludeCurrentChat: true,
+		enabled: mentionsEnabled,
 	});
 	const chatId = useChatId();
+	const updateInputText = useCallback(
+		(value: string) => {
+			inputTextRef.current = value;
+			setHasInputText(value.trim().length > 0);
+			syncFollowUpPrompt(chatId, value, fillsFromFollowUps);
+		},
+		[chatId, fillsFromFollowUps],
+	);
 	const citationScope = chatId ?? NEW_CHAT_ID;
 	const storyBeforeAgentSend = useStoryBeforeAgentSend();
 
@@ -356,7 +389,6 @@ function ChatInputBase({
 	const [micWarning, setMicWarning] = useState(false);
 	const micWarningTimer = useRef(0);
 	const dropZoneRef = useRef<HTMLDivElement>(null);
-	const [isDragging, setIsDragging] = useState(false);
 
 	const focusRequest = useChatInputFocusRequest();
 	useEffect(() => promptRef.current?.focus(), [chatId, promptRef, focusRequest]);
@@ -379,18 +411,29 @@ function ChatInputBase({
 		enabled: !!allowQueueing && variant === 'default',
 		onRestore: (draft) => {
 			if (draft) {
-				setInputText(fillPrompt(draft.text, draft.citations, draft.mentions));
+				if (draft.mentions.length > 0) {
+					setMentionsActivated(true);
+				}
+				updateInputText(fillPrompt(draft.text, draft.citations, draft.mentions));
 				return;
 			}
 			promptRef.current?.clear();
-			setInputText('');
+			updateInputText('');
 		},
 	});
-	const saveDraftOf = (text: string) => {
-		const snapshot = citationStore.getSnapshot();
-		const pendingCitations = snapshot?.chatId === citationScope ? snapshot.citations : [];
-		saveDraft({ ...toMessageCitations(pendingCitations, text), mentions: promptRef.current?.getMentions() ?? [] });
-	};
+	const saveDraftRef = useRef(saveDraft);
+	saveDraftRef.current = saveDraft;
+	const saveDraftOf = useCallback(
+		(text: string) => {
+			const snapshot = citationStore.getSnapshot();
+			const pendingCitations = snapshot?.chatId === citationScope ? snapshot.citations : [];
+			saveDraftRef.current({
+				...toMessageCitations(pendingCitations, text),
+				mentions: promptRef.current?.getMentions() ?? [],
+			});
+		},
+		[citationStore, citationScope, promptRef],
+	);
 
 	const queryClient = useQueryClient();
 	const currentProjectId = project.data?.id;
@@ -417,20 +460,30 @@ function ChatInputBase({
 		[storyReferenceOptions, queryClient, chatId, currentProjectId],
 	);
 
-	const storyFolders = useQuery(trpc.storyFolder.listTree.queryOptions({ archived: false }));
+	const storyFolders = useQuery({
+		...trpc.storyFolder.listTree.queryOptions({ archived: false }),
+		enabled: hasProject && mentionsEnabled,
+	});
 
+	/** A drop can land before the folder tree has loaded, so the tree is awaited rather than read from the query. */
 	const findFolderReferenceOption = useCallback(
-		(folderId: string): MentionOption | null => {
-			const folder = storyFolders.data?.find((storyFolder) => storyFolder.id === folderId);
+		async (folderId: string): Promise<MentionOption | null> => {
+			const folders = await queryClient
+				.ensureQueryData(trpc.storyFolder.listTree.queryOptions({ archived: false }))
+				.catch(() => []);
+			const folder = folders.find((storyFolder) => storyFolder.id === folderId);
 			return folder ? toStoryFolderReferenceOption(folder) : null;
 		},
-		[storyFolders.data],
+		[queryClient],
 	);
 
 	const addStoryReferences = useCallback(
 		async ({ storyIds, folderIds }: StoryReferences) => {
-			const storyOptions = await Promise.all(storyIds.map(findStoryReferenceOption));
-			for (const option of [...storyOptions, ...folderIds.map(findFolderReferenceOption)]) {
+			const options = await Promise.all([
+				...storyIds.map(findStoryReferenceOption),
+				...folderIds.map(findFolderReferenceOption),
+			]);
+			for (const option of options) {
 				if (option) {
 					promptRef.current?.appendMention(option, STORY_REFERENCE_MENTION_TRIGGER);
 				}
@@ -439,8 +492,6 @@ function ChatInputBase({
 		},
 		[findStoryReferenceOption, findFolderReferenceOption, promptRef],
 	);
-
-	const pendingStoryReferences = usePendingStoryReferences();
 
 	const areReferencesLoaded = areReferenceableStoriesLoaded && storyFolders.isSuccess;
 
@@ -460,7 +511,7 @@ function ChatInputBase({
 		}
 
 		chatInputRestoreStore.clear();
-		setInputText(fillPrompt(chatInputRestore.text, chatInputRestore.citations, chatInputRestore.mentions));
+		updateInputText(fillPrompt(chatInputRestore.text, chatInputRestore.citations, chatInputRestore.mentions));
 		attachmentUpload.clearAttachments();
 		attachmentUpload.restoreDocuments(chatInputRestore.documents);
 
@@ -599,7 +650,7 @@ function ChatInputBase({
 				const mentions = toContextMentions(currentMentions);
 				setMentions(mentions);
 				promptRef.current?.clear();
-				setInputText('');
+				updateInputText('');
 				saveDraft(EMPTY_CHAT_DRAFT);
 
 				const { images, documents } = attachmentUpload.getPayload();
@@ -624,6 +675,7 @@ function ChatInputBase({
 			runGuardedAgentSend,
 			submitQueuedMessageWithGuard,
 			steerOnEnter,
+			updateInputText,
 			saveDraft,
 		],
 	);
@@ -645,14 +697,14 @@ function ChatInputBase({
 		if (typeof initialText !== 'string') {
 			return;
 		}
-		setInputText(fillPrompt(initialText, initialCitations));
+		updateInputText(fillPrompt(initialText, initialCitations));
 		promptRef.current?.focus();
-	}, [initialText, initialCitations, fillPrompt, promptRef]);
+	}, [initialText, initialCitations, fillPrompt, promptRef, updateInputText]);
 
 	const handleSubmitMessage = async (e: FormEvent) => {
 		e.preventDefault();
 		const mentions = promptRef.current?.getMentions() ?? [];
-		await submitMessage(inputText, mentions);
+		await submitMessage(promptRef.current?.getValue() ?? inputTextRef.current, mentions);
 	};
 	const pendingCitations = useChatPendingCitations(citationStore, citationScope);
 	const removePendingCitation = useCallback(
@@ -680,11 +732,14 @@ function ChatInputBase({
 		[pendingCitations],
 	);
 	const openCitation = useOpenCitation();
-	const isInputEmpty = !inputText.trim() && !attachmentUpload.hasAttachments;
+	const isInputEmpty = !hasInputText && !attachmentUpload.hasAttachments;
 
-	const skills = useQuery({ ...trpc.skill.list.queryOptions(), enabled: hasProject });
+	const skills = useQuery({ ...trpc.skill.list.queryOptions(), enabled: hasProject && mentionsEnabled });
 	const canManagePersonalSkills = useCanManagePersonalSkills();
-	const databaseObjects = useQuery({ ...trpc.project.getDatabaseObjects.queryOptions(), enabled: hasProject });
+	const databaseObjects = useQuery({
+		...trpc.project.getDatabaseObjects.queryOptions(),
+		enabled: hasProject && mentionsEnabled,
+	});
 	const hasSkills = hasProject && Boolean(skills.data?.length);
 	const canCreateSkill = hasProject && canManagePersonalSkills;
 	const [isNewSkillOpen, setIsNewSkillOpen] = useState(false);
@@ -703,28 +758,46 @@ function ChatInputBase({
 
 	const handleEditQueuedMessage = useCallback(
 		({ text, citations }: QueuedMessage) => {
-			setInputText(fillPrompt(text, citations));
+			updateInputText(fillPrompt(text, citations));
 			promptRef.current?.focus();
 		},
-		[fillPrompt, promptRef],
+		[fillPrompt, promptRef, updateInputText],
 	);
 
 	const openMentionMenu = useCallback(
 		(trigger: string) => {
+			activateMentions();
 			if (promptRef.current) {
 				openMentionMenuAtEnd(promptRef.current, trigger);
 			}
 		},
-		[promptRef],
+		[promptRef, activateMentions],
 	);
 
 	const openReferenceMenu = useCallback(
 		(rootId: string) => {
+			activateMentions();
 			if (promptRef.current) {
 				openReferenceMenuAtEnd(promptRef.current, rootId);
 			}
 		},
-		[promptRef],
+		[promptRef, activateMentions],
+	);
+
+	const handlePromptChange = useCallback(
+		(value: string) => {
+			if (value.length > 0) {
+				setMentionsActivated(true);
+			}
+			updateInputText(value);
+			saveDraftOf(value);
+		},
+		[updateInputText, saveDraftOf],
+	);
+
+	const newSkillDialog = useMemo(
+		() => ({ isOpen: isNewSkillOpen, onOpenChange: setIsNewSkillOpen }),
+		[isNewSkillOpen],
 	);
 
 	const sendWithClickModifier = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -736,16 +809,27 @@ function ChatInputBase({
 		isSwapShortcutRef.current = matchesShortcut(event.nativeEvent, swapSteerQueueShortcut);
 	};
 
+	const selectFollowUp = useFollowUpNavigation({
+		chatId,
+		promptRef: inputTextRef,
+		enabled: fillsFromFollowUps,
+		onSelect: fillFromFollowUp,
+	});
+
 	const handleKeyDown = useCallback(
 		(event: React.KeyboardEvent) => {
 			const isTypingInPrompt = event.target instanceof HTMLElement && event.target.isContentEditable;
-			if (!isTypingInPrompt || !canCycleModels || !matchesShortcut(event.nativeEvent, cycleModelShortcut)) {
+			if (!isTypingInPrompt) {
 				return;
 			}
-			event.preventDefault();
-			cycleModel();
+			if (canCycleModels && matchesShortcut(event.nativeEvent, cycleModelShortcut)) {
+				event.preventDefault();
+				cycleModel();
+				return;
+			}
+			selectFollowUp(event);
 		},
-		[canCycleModels, cycleModel],
+		[canCycleModels, cycleModel, selectFollowUp],
 	);
 
 	return (
@@ -759,12 +843,9 @@ function ChatInputBase({
 						onSubmitNow={submitQueuedMessageWithGuard}
 						onSteer={steerQueuedMessage}
 					/>
-					<BudgetBanner />
+					<BudgetBanner fallback={conversationCostWarning} />
 					{allowQueueing && !isAdminMode && (
-						<ChatInputSuggestions
-							storyCreationEnabled={storyCreationEnabled}
-							isHidden={inputText.trim().length > 0}
-						/>
+						<ChatInputSuggestions storyCreationEnabled={storyCreationEnabled} isHidden={hasInputText} />
 					)}
 				</>
 			)}
@@ -814,20 +895,18 @@ function ChatInputBase({
 						promptRef={promptRef}
 						placeholder={effectivePlaceholder}
 						storyCreationEnabled={storyCreationEnabled}
+						mentionsEnabled={mentionsEnabled}
 						citationOptions={citationPills.options}
-						onChange={(value) => {
-							setInputText(value);
-							saveDraftOf(value);
-						}}
-						onEnter={(value, mentions) => submitMessage(value, mentions)}
+						onChange={handlePromptChange}
+						onEnter={submitMessage}
 						onMentionDeleted={citationPills.handleMentionDeleted}
-						newSkillDialog={{ isOpen: isNewSkillOpen, onOpenChange: setIsNewSkillOpen }}
+						newSkillDialog={newSkillDialog}
 					/>
 
 					<input
 						ref={attachmentUpload.fileInputRef}
 						type='file'
-						accept={isTrial ? TRIAL_ATTACHMENT_ACCEPT : ATTACHMENT_ACCEPT}
+						accept={isTrial ? IMAGE_ATTACHMENT_ACCEPT : ATTACHMENT_ACCEPT}
 						multiple
 						className='hidden'
 						onChange={attachmentUpload.handleFileInputChange}
@@ -863,6 +942,7 @@ function ChatInputBase({
 									onOpenMentionMenu={openMentionMenu}
 									onOpenReferenceMenu={openReferenceMenu}
 									onFocusPrompt={() => promptRef.current?.focus()}
+									onMenuOpen={activateMentions}
 								/>
 							)}
 
@@ -989,7 +1069,7 @@ function ChatInputAdminBadge() {
 	);
 }
 
-function BudgetBanner() {
+export function BudgetBanner({ fallback }: { fallback?: React.ReactNode }) {
 	const { error, clearError, selectedModel } = useAgentContext();
 	const project = useQuery(trpc.project.getCurrent.queryOptions());
 	const hasProject = project.data != null;
@@ -1016,7 +1096,7 @@ function BudgetBanner() {
 	const budgetMessage = budgetError ?? (budgetLevel !== 'ok' ? budgetStatus.data?.message : null);
 
 	if (!budgetMessage) {
-		return null;
+		return fallback ?? null;
 	}
 
 	const isExceeded = budgetLevel === 'exceeded';
@@ -1045,6 +1125,7 @@ function ChatInputPlusMenu({
 	onOpenMentionMenu,
 	onOpenReferenceMenu,
 	onFocusPrompt,
+	onMenuOpen,
 }: {
 	hasDatabases: boolean;
 	hasStoryReferences: boolean;
@@ -1062,6 +1143,7 @@ function ChatInputPlusMenu({
 	onOpenMentionMenu: (trigger: string) => void;
 	onOpenReferenceMenu: (rootId: string) => void;
 	onFocusPrompt: () => void;
+	onMenuOpen: () => void;
 }) {
 	const pendingActionRef = useRef<(() => void) | null>(null);
 
@@ -1081,7 +1163,13 @@ function ChatInputPlusMenu({
 	};
 
 	return (
-		<DropdownMenu>
+		<DropdownMenu
+			onOpenChange={(open) => {
+				if (open) {
+					onMenuOpen();
+				}
+			}}
+		>
 			<DropdownMenuTrigger asChild>
 				<button
 					type='button'
@@ -1170,6 +1258,16 @@ function buildShortcutPlaceholder({
 	].filter(Boolean);
 	const base = 'Ask anything about your data';
 	return shortcuts.length > 0 ? `${base}, ${shortcuts.join(', ')}` : `${base}...`;
+}
+
+/** Loads the mention data once the composer has rendered, so its hints show without delaying the first paint. */
+function runWhenIdle(callback: () => void): () => void {
+	if (typeof window.requestIdleCallback === 'function') {
+		const handle = window.requestIdleCallback(callback, { timeout: 2_000 });
+		return () => window.cancelIdleCallback(handle);
+	}
+	const handle = window.setTimeout(callback, 500);
+	return () => window.clearTimeout(handle);
 }
 
 function RecordingTimer() {

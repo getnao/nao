@@ -1,5 +1,6 @@
 import os
 import warnings
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -572,6 +573,22 @@ def test_postgres_prepare_sync_metadata_preloads_schema_in_bulk():
     assert conn.raw_sql.call_count == 2
     assert users_ctx.row_count() == 5000
     conn.table.return_value.count.return_value.execute.assert_called_once()
+
+
+def test_try_load_does_not_mutate_cwd_and_resolves_relative_duckdb_path(tmp_path: Path):
+    db_file = tmp_path / "data" / "local.duckdb"
+    db_file.parent.mkdir(parents=True)
+    (tmp_path / "nao_config.yaml").write_text(
+        "project_name: relative-test\ndatabases:\n  - name: local\n    type: duckdb\n    path: data/local.duckdb\n"
+    )
+    cwd_before = os.getcwd()
+
+    config = NaoConfig.try_load(tmp_path, exit_on_error=False)
+
+    assert os.getcwd() == cwd_before
+    assert config is not None
+    assert len(config.databases) == 1
+    assert config.databases[0]._resolve_project_relative_path("data/local.duckdb") == str(db_file.resolve())
 
 
 def _duckdb(**fields) -> DuckDBConfig:

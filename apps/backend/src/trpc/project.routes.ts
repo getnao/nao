@@ -15,6 +15,7 @@ import {
 	LLM_ACCESS_MODES,
 	type LlmProvider,
 	type LlmSelectedModel,
+	MAX_BUDGET_LIMIT_USD,
 	providerLabel,
 	SEMANTIC_LAYER_MODES,
 } from '@nao/shared/types';
@@ -120,6 +121,7 @@ import {
 	getProjectConfigLlm,
 	getProjectModelNameResolver,
 	hasEnvApiKey,
+	isServerApiKey,
 	projectEndpointSettings,
 	resolveProviderSettings,
 } from '../utils/llm';
@@ -215,6 +217,16 @@ function toDiscordConfigResponse(config: discordConfigQueries.DiscordConfig) {
 		fallbackUserEmail: config.fallbackUserEmail ?? '',
 		hideAnswerLink: config.hideAnswerLink ?? false,
 	};
+}
+
+/** The server's own API key only ever goes to the server's own endpoint. */
+function assertEnvKeyKeepsEnvBaseUrl(provider: LlmProvider, baseUrl: string | undefined): void {
+	if (baseUrl && baseUrl !== getEnvBaseUrl(provider)) {
+		throw new TRPCError({
+			code: 'BAD_REQUEST',
+			message: 'Enter an API key to use a custom base URL. The server key only goes to its own endpoint.',
+		});
+	}
 }
 
 /** Refused up front so the admin hears why, before a chat would fail on the same check. */
@@ -645,6 +657,10 @@ export const projectRoutes = {
 				);
 			}
 
+			if (credentialSource === 'env' || isServerApiKey(input.provider, apiKey ?? existingConfig?.apiKey)) {
+				assertEnvKeyKeepsEnvBaseUrl(input.provider, input.baseUrl);
+			}
+
 			const enabledModels = input.enabledModels ?? [];
 			const customModels = (input.customModels ?? []).filter((m) => enabledModels.includes(m.id));
 			const modelSettings = input.modelSettings
@@ -663,10 +679,7 @@ export const projectRoutes = {
 				enabledModels,
 				customModels,
 				modelSettings,
-				baseUrl:
-					credentialSource === 'env' && input.baseUrl === getEnvBaseUrl(input.provider)
-						? null
-						: input.baseUrl || null,
+				baseUrl: credentialSource === 'env' ? null : input.baseUrl || null,
 			};
 			const config = await handleLlmConfigQuery(values.name, () =>
 				input.configId || input.name
@@ -1509,6 +1522,11 @@ export const projectRoutes = {
 						model: llmSelectedModelSchema.nullable().optional(),
 					})
 					.optional(),
+				conversationCost: z
+					.object({
+						warningUsd: z.number().positive().max(MAX_BUDGET_LIMIT_USD).nullable(),
+					})
+					.optional(),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
@@ -1525,6 +1543,7 @@ export const projectRoutes = {
 				webSearch: { ...existing.webSearch, ...input.webSearch },
 				semanticLayer: { ...existing.semanticLayer, ...input.semanticLayer },
 				subagent: { ...existing.subagent, ...input.subagent },
+				conversationCost: { ...existing.conversationCost, ...input.conversationCost },
 			};
 			posthog.capture(ctx.user.id, PostHogEvent.ProjectAgentSettingsUpdated, {
 				project_id: ctx.project.id,
@@ -1729,6 +1748,7 @@ export const projectRoutes = {
 				userId: ownerId ?? ctx.user.id,
 				model: model ?? undefined,
 				projectId,
+				showCostWithoutWarning: true,
 			});
 
 			if (!usage) {

@@ -10,7 +10,7 @@ import { SidebarBackToApp } from './sidebar-back-to-app';
 import { SidebarCommunity } from './sidebar-community';
 import { SidebarMenuNav } from './sidebar-menu-nav';
 import { SidebarSettingsNav } from './sidebar-settings-nav';
-import { SidebarTasks } from './sidebar-tasks';
+import { SidebarTasks, SidebarTasksShortcut } from './sidebar-tasks';
 import { SidebarUserMenu } from './sidebar-user-menu';
 import { SidebarVersionNotice } from './sidebar-version-notice';
 import { Spinner } from './ui/spinner';
@@ -322,6 +322,9 @@ export function Sidebar() {
 						/>
 						<div className='relative z-50 animate-in slide-in-from-left duration-200'>{sidebarContent}</div>
 					</div>
+				)}
+				{!isMobileOpen && !isInSettings && sidebarMode === 'tasks' && (
+					<SidebarTasksShortcut resumeOnboarding={(project.isSuccess && project.data === null) || limbo} />
 				)}
 			</>
 		);

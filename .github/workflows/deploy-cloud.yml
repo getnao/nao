@@ -1,0 +1,184 @@
+name: Deploy Cloud
+
+# Cloud (app.getnao.io) serves clients, so it only gets an image on a v* tag or when someone
+# promotes one by hand. moon deploys every main commit; promoting reuses the image moon runs.
+on:
+    workflow_call:
+        inputs:
+            image-tag:
+                description: getnao/nao image tag to deploy
+                required: true
+                type: string
+    workflow_dispatch:
+        inputs:
+            image-tag:
+                description: getnao/nao image tag to deploy (defaults to the short sha of the selected branch)
+                required: false
+                type: string
+
+permissions:
+    contents: read
+
+env:
+    CLOUD_CONTAINER_NAME: nao-cloud
+    CLOUD_DOMAIN: app.getnao.io
+    CLOUD_BLUE_PORT: 5050
+    CLOUD_GREEN_PORT: 5051
+    DRONE_SSH_VERSION: '1.8.4'
+
+jobs:
+    deploy-cloud:
+        name: Deploy Cloud
+        runs-on: ubuntu-latest
+        environment:
+            name: cloud
+            url: https://app.getnao.io
+        concurrency:
+            group: deploy-cloud
+            cancel-in-progress: false
+
+        steps:
+            - name: Resolve image tag
+              id: image
+              env:
+                  REQUESTED_TAG: ${{ inputs.image-tag }}
+              run: |
+                  TAG="${REQUESTED_TAG:-${GITHUB_SHA::7}}"
+                  if ! docker manifest inspect "getnao/nao:$TAG" >/dev/null 2>&1; then
+                      echo "::error::getnao/nao:$TAG does not exist, wait for the Docker Build & Deploy run of that commit"
+                      exit 1
+                  fi
+                  echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+                  echo "Deploying getnao/nao:$TAG to Cloud" >> "$GITHUB_STEP_SUMMARY"
+
+            - name: Require hybrid key exchange in drone-ssh
+              run: |
+                  set -euo pipefail
+                  version="${DRONE_SSH_VERSION}"
+                  case "$(uname -m)" in
+                      x86_64 | amd64) arch=amd64 ;;
+                      aarch64 | arm64) arch=arm64 ;;
+                      *)
+                          echo "unsupported architecture: $(uname -m)" >&2
+                          exit 1
+                          ;;
+                  esac
+                  bin="drone-ssh-${version}-linux-${arch}"
+                  url="https://github.com/appleboy/drone-ssh/releases/download/v${version}"
+                  curl -fsSL --retry 5 -o "${bin}" "${url}/${bin}"
+                  curl -fsSL --retry 5 -o checksums.txt "${url}/checksums.txt"
+                  expected="$(awk -v bin="${bin}" '$2 == bin { print $1 }' checksums.txt)"
+                  if [[ -z "${expected}" ]]; then
+                      echo "no checksum for ${bin}" >&2
+                      exit 1
+                  fi
+                  echo "${expected}  ${bin}" | sha256sum -c -
+                  for algo in mlkem768x25519-sha256 ecdh-sha2-nistp384; do
+                      if ! grep -a -q -F "${algo}" "${bin}"; then
+                          echo "drone-ssh ${version} is missing ${algo}" >&2
+                          exit 1
+                      fi
+                      echo "drone-ssh ${version} contains ${algo}"
+                  done
+
+            - name: Deploy to cloud server
+              uses: appleboy/ssh-action@c4f70287fc37c43b14b30b407224bbbc8e8c6327 # drone-ssh 1.8.4
+              with:
+                  version: ${{ env.DRONE_SSH_VERSION }}
+                  host: ${{ secrets.VM_HOST }}
+                  username: github-actions-demo
+                  key: ${{ secrets.PRIVATE_KEY }}
+                  script: |
+                      set -e
+                      APP="${{ env.CLOUD_CONTAINER_NAME }}"
+                      IMAGE=getnao/nao:${{ steps.image.outputs.tag }}
+
+                      # Blue and green share the projects and storage volumes, Caddy (getnao/infra) routes to whichever is healthy.
+                      # The legacy single container holds the blue port, so it is replaced by green.
+                      if [ "$(docker inspect -f '{{.State.Running}}' "$APP-blue" 2>/dev/null)" = "true" ]; then
+                        NEW="$APP-green"; NEW_PORT=${{ env.CLOUD_GREEN_PORT }}; OLD="$APP-blue"
+                      elif [ "$(docker inspect -f '{{.State.Running}}' "$APP-green" 2>/dev/null)" = "true" ]; then
+                        NEW="$APP-blue"; NEW_PORT=${{ env.CLOUD_BLUE_PORT }}; OLD="$APP-green"
+                      else
+                        NEW="$APP-green"; NEW_PORT=${{ env.CLOUD_GREEN_PORT }}; OLD="$APP"
+                      fi
+
+                      docker pull "$IMAGE"
+                      docker rm -f "$NEW" 2>/dev/null || true
+                      docker volume create nao-app-preview-projects >/dev/null
+                      docker volume create nao-cloud-storage >/dev/null
+                      docker network create nao-internal 2>/dev/null || true
+                      docker run -d \
+                          --name "$NEW" \
+                          --restart unless-stopped \
+                          --stop-timeout 150 \
+                          --memory 12g \
+                          --network nao-internal \
+                          --network-alias "$APP" \
+                          -p "127.0.0.1:$NEW_PORT:5005" \
+                          -v nao-app-preview-projects:/app/projects \
+                          -v nao-cloud-storage:/app/storage \
+                          -e "NAO_PROJECTS_DIR=/app/projects" \
+                          -e "NAO_STORAGE_LOCAL_PATH=/app/storage" \
+                          -e "SHUTDOWN_DRAIN_DELAY_MS=10000" \
+                          -e "BETTER_AUTH_URL=https://${{ env.CLOUD_DOMAIN }}" \
+                          -e "BETTER_AUTH_SECRET=${{ secrets.BETTER_AUTH_SECRET }}" \
+                          -e "NAO_BACKOFFICE_API_KEY=${{ secrets.NAO_BACKOFFICE_API_KEY }}" \
+                          -e "NAO_MANAGED_OPENAI_API_KEY=${{ secrets.NAO_MANAGED_OPENAI_API_KEY }}" \
+                          -e "SIGNUP_SCREENING_URL=http://nao-signup-screening:5060" \
+                          -e "SIGNUP_SCREENING_TOKEN=${{ secrets.SIGNUP_SCREENING_TOKEN }}" \
+                          -e "DB_SSL=true" \
+                          -e "DB_URI=postgres://${{ secrets.POSTGRES_USER }}:${{ secrets.POSTGRES_PASSWORD }}@${{ secrets.POSTGRES_HOST }}:${{ secrets.POSTGRES_PORT }}/app" \
+                          -e "NAO_MODE=cloud" \
+                          -e "GITHUB_CLIENT_ID=${{ secrets.CLOUD_GITHUB_CLIENT_ID }}" \
+                          -e "GITHUB_CLIENT_SECRET=${{ secrets.CLOUD_GITHUB_CLIENT_SECRET }}" \
+                          -e "OTEL_EXPORTER_OTLP_ENDPOINT=${{ secrets.SIGNOZ_INGESTION_ENDPOINT }}" \
+                          -e "OTEL_EXPORTER_OTLP_HEADERS=signoz-ingestion-key=${{ secrets.SIGNOZ_INGESTION_KEY }}" \
+                          -e "OTEL_SERVICE_NAME=$APP" \
+                          -e "GITHUB_SSO=false" \
+                          -e "POSTHOG_DISABLED=true" \
+                          -e "NAO_CONTEXT_SOURCE=api" \
+                          -e "SMTP_PASSWORD=${{ secrets.SMTP_PASSWORD }}" \
+                          -e "SMTP_HOST=${{ secrets.SMTP_HOST }}" \
+                          -e "SMTP_PORT=${{ secrets.SMTP_PORT }}" \
+                          -e "SMTP_USER=${{ secrets.SMTP_USER }}" \
+                          -e "SMTP_MAIL_FROM=${{ secrets.SMTP_MAIL_FROM }}" \
+                          -e "SMTP_SSL=${{ secrets.SMTP_SSL }}" \
+                          -e "ENABLE_USER_LOGIN=true" \
+                          -e "ENABLE_USER_SIGNUP=true" \
+                          -e "BETA_AUTOMATIONS_ENABLED=true" \
+                          -e "BETA_CONTEXT_RECOMMENDATIONS_ENABLED=true" \
+                          -e "BETA_STORY_FILTERS_ENABLED=true" \
+                          -e "BETA_CUSTOM_STORIES_ENABLED=true" \
+                          -e "BETA_SUBAGENTS_ENABLED=true" \
+                          -e "CLOUD_BILLING_ENABLED=true" \
+                          -e "STRIPE_SECRET_KEY=${{ secrets.NAOCLOUD_STRIPE_SECRET_KEY }}" \
+                          -e "STRIPE_WEBHOOK_SECRET=${{ secrets.NAOCLOUD_STRIPE_WEBHOOK_SECRET }}" \
+                          -e 'STRIPE_CONFIG=${{ vars.NAOCLOUD_STRIPE_CONFIG }}' \
+                          -e "GOOGLE_CLIENT_ID=${{ secrets.NAOCLOUD_GOOGLE_CLIENT_ID }}" \
+                          -e "GOOGLE_CLIENT_SECRET=${{ secrets.NAOCLOUD_GOOGLE_CLIENT_SECRET }}" \
+                          -e "CLOUD_GITHUB_PROJECT_ORG=${{ secrets.NAOCLOUD_GITHUB_PROJECT_ORG }}" \
+                          -e "CLOUD_GITHUB_PROJECT_APP_ID=${{ secrets.NAOCLOUD_GITHUB_PROJECT_APP_ID }}" \
+                          -e "CLOUD_GITHUB_PROJECT_INSTALLATION_ID=${{ secrets.NAOCLOUD_GITHUB_PROJECT_INSTALLATION_ID }}" \
+                          -e "CLOUD_GITHUB_PROJECT_PRIVATE_KEY=${{ secrets.NAOCLOUD_GITHUB_PROJECT_PRIVATE_KEY }}" \
+                          "$IMAGE"
+
+                      HEALTHY=false
+                      for _ in $(seq 1 90); do
+                        if curl -fsS -o /dev/null "http://127.0.0.1:$NEW_PORT/api/health"; then
+                          HEALTHY=true
+                          break
+                        fi
+                        sleep 2
+                      done
+                      if [ "$HEALTHY" != "true" ]; then
+                        echo "$NEW did not become healthy, keeping $OLD live"
+                        docker logs --tail 50 "$NEW"
+                        docker rm -f "$NEW"
+                        exit 1
+                      fi
+
+                      echo "$NEW is healthy, draining $OLD"
+                      docker stop -t 150 "$OLD" 2>/dev/null || true
+                      docker rm "$OLD" 2>/dev/null || true
+                      echo "Deployed $NEW at https://${{ env.CLOUD_DOMAIN }}"

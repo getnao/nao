@@ -7,12 +7,15 @@ export type ShortcutId =
 	| 'command-menu'
 	| 'toggle-theme'
 	| 'new-chat'
+	| 'settle-chat'
 	| 'go-to-stories'
 	| 'toggle-story-chat'
 	| 'keyboard-help'
 	| 'stop-generation'
+	| 'focus-chat-input'
 	| 'cycle-model'
 	| 'swap-steer-queue'
+	| 'select-follow-up'
 	| 'go-to-file'
 	| 'close-file-tab'
 	| 'toggle-test-drawer'
@@ -72,6 +75,13 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
 		group: 'Navigation',
 		shortcut: { mod: true, shift: true, key: 'o' },
 	},
+	// Takes over Go to Stories while the open chat of the zen sidebar can be settled, so it must come first.
+	{
+		id: 'settle-chat',
+		label: 'Settle the open chat',
+		group: 'Chat',
+		shortcut: { mod: true, shift: true, key: 's' },
+	},
 	{
 		id: 'go-to-stories',
 		label: 'Go to Stories',
@@ -83,6 +93,12 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
 		label: 'Cancel messages',
 		group: 'Chat',
 		shortcut: { ctrl: true, key: 'c' },
+	},
+	{
+		id: 'focus-chat-input',
+		label: 'Focus the chat input',
+		group: 'Chat',
+		shortcut: { key: ' ' },
 	},
 	// Handled by the chat input alone, so that Shift+Tab keeps moving focus everywhere else.
 	{
@@ -97,6 +113,14 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
 		label: 'Steer the running agent instead of queuing',
 		group: 'Chat',
 		shortcut: { mod: true, key: 'Enter' },
+	},
+	// Handled by the chat input alone, while its prompt is empty or holds a suggestion.
+	{
+		id: 'select-follow-up',
+		label: 'Select a follow-up suggestion',
+		group: 'Chat',
+		shortcut: { key: 'ArrowUp' },
+		alternateShortcuts: [{ key: 'ArrowDown' }],
 	},
 	{
 		id: 'go-to-file',

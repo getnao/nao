@@ -71,6 +71,16 @@ export type DatabaseObject = {
 	fqdn: string;
 };
 
+export type DatabaseObjectCatalog = {
+	syncState: 'missing' | 'ready';
+	objects: Array<{
+		databaseType: string;
+		database: string;
+		schema: string;
+		table: string;
+	}>;
+};
+
 export type DatabaseContextCatalog = {
 	syncState: 'missing' | 'ready';
 	objects: Array<{
@@ -87,6 +97,10 @@ const DATABASE_CACHE_MAX_ENTRIES = 100;
 const databaseObjectsCache = new Map<
 	string,
 	{ objects: DatabaseObject[]; freshnessSignature: string | undefined; expiresAt: number }
+>();
+const databaseObjectCatalogCache = new Map<
+	string,
+	{ catalog: DatabaseObjectCatalog; freshnessSignature: string | undefined; expiresAt: number }
 >();
 const databaseContextCatalogCache = new Map<
 	string,
@@ -109,6 +123,44 @@ export function getDatabaseObjects(projectFolder: string): DatabaseObject[] {
 		expiresAt: now + DATABASE_OBJECTS_TTL_MS,
 	});
 	return scan.objects;
+}
+
+export function getDatabaseObjectCatalog(
+	projectFolder: string,
+	options: { fresh?: boolean } = {},
+): DatabaseObjectCatalog {
+	const now = Date.now();
+	evictExpiredEntries(databaseObjectCatalogCache, now);
+	const freshnessSignature = getDatabaseFreshnessSignature(projectFolder);
+	const cached = databaseObjectCatalogCache.get(projectFolder);
+	if (!options.fresh && freshnessSignature !== undefined && cached?.freshnessSignature === freshnessSignature) {
+		return cached.catalog;
+	}
+
+	const scan = scanDatabaseObjects(projectFolder);
+	const catalog: DatabaseObjectCatalog = {
+		syncState: scan.syncState,
+		objects: scan.objects
+			.map(({ type, database, schema, table }) => ({
+				databaseType: type.toLowerCase(),
+				database,
+				schema,
+				table,
+			}))
+			.sort(
+				(left, right) =>
+					left.databaseType.localeCompare(right.databaseType) ||
+					left.database.localeCompare(right.database) ||
+					left.schema.localeCompare(right.schema) ||
+					left.table.localeCompare(right.table),
+			),
+	};
+	setBoundedCacheEntry(databaseObjectCatalogCache, projectFolder, {
+		catalog,
+		freshnessSignature,
+		expiresAt: now + DATABASE_OBJECTS_TTL_MS,
+	});
+	return catalog;
 }
 
 export function getDatabaseContextCatalog(
@@ -135,6 +187,7 @@ export function getDatabaseContextCatalog(
 
 export function resetDatabaseContextCachesForTesting(): void {
 	databaseObjectsCache.clear();
+	databaseObjectCatalogCache.clear();
 	databaseContextCatalogCache.clear();
 	resetColumnCatalogCacheForTesting();
 }

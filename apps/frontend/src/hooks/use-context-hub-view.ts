@@ -3,7 +3,7 @@ import { useCallback, useEffect } from 'react';
 
 import type { CreatedSkill } from '@/components/personal-skills';
 import type { ContextExplorerSearch } from '@/lib/context-explorer-search';
-import { contextHubChatPanelOpenStorage } from '@/components/context-hub/context-hub-chat-panel';
+import { contextHubChatPanelOpenStorage } from '@/lib/context-hub-chat-panel-storage';
 import { useCanUseAdvancedContextExplorer } from '@/hooks/use-can-use-advanced-context-explorer';
 import { useLocalStorage } from '@/hooks/use-local-storage';
 import { requiresFileTree } from '@/lib/context-explorer-search';

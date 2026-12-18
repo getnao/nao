@@ -33,6 +33,7 @@ export const systemRoutes = {
 				title: z.string().trim().min(1).max(200),
 				description: z.string().max(10_000),
 				fixAuto: z.boolean(),
+				needsPreview: z.boolean().optional(),
 				context: z.object({
 					route: z
 						.string()

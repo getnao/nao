@@ -28,7 +28,7 @@ export function MonitoringCallout({
 	return (
 		<div className={cn('flex items-center gap-3 rounded-xl border px-4 py-3 text-sm', classes.box)}>
 			<Icon className={cn('size-4 shrink-0', classes.icon)} />
-			<span className='min-w-0 flex-1'>
+			<span className='min-w-0 flex-1 break-words'>
 				<span className='font-medium'>{title}</span>
 				<span className='text-muted-foreground'> · {detail}</span>
 			</span>

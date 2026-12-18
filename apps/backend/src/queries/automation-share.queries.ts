@@ -2,7 +2,8 @@ import type { ShareRole } from '@nao/shared/types';
 import { and, countDistinct, eq, inArray, isNull, notInArray } from 'drizzle-orm';
 
 import s, { type DBAutomation } from '../db/abstractSchema';
-import { db } from '../db/db';
+import { db, type DBExecutor } from '../db/db';
+import dbConfig, { Dialect } from '../db/dbConfig';
 import { listLockedUserGroupIdsOfMember } from './locked-user-groups';
 import { getUserRoleInProject } from './project.queries';
 
@@ -79,15 +80,31 @@ export async function listAutomationGroupGrants(automationId: string): Promise<A
 }
 
 export async function replaceAutomationShares(automationId: string, shares: AutomationShareEntry[]): Promise<void> {
-	await db.transaction(async (tx) => {
-		await tx.delete(s.automationShare).where(eq(s.automationShare.automationId, automationId)).execute();
-		if (shares.length > 0) {
-			await tx
-				.insert(s.automationShare)
-				.values(shares.map((share) => ({ ...share, automationId })))
-				.execute();
-		}
+	if (dbConfig.dialect === Dialect.Sqlite) {
+		db.transaction(
+			(transaction) => {
+				deleteShares(automationId, transaction).run();
+				insertShares(automationId, shares, transaction)?.run();
+			},
+			{ behavior: 'immediate' },
+		);
+		return;
+	}
+	await db.transaction(async (transaction) => {
+		await deleteShares(automationId, transaction).execute();
+		await insertShares(automationId, shares, transaction)?.execute();
 	});
+}
+
+function deleteShares(automationId: string, executor: DBExecutor) {
+	return executor.delete(s.automationShare).where(eq(s.automationShare.automationId, automationId));
+}
+
+function insertShares(automationId: string, shares: AutomationShareEntry[], executor: DBExecutor) {
+	if (shares.length === 0) {
+		return null;
+	}
+	return executor.insert(s.automationShare).values(shares.map((share) => ({ ...share, automationId })));
 }
 
 /** Automations of the given owners that are shared with the whole project. */

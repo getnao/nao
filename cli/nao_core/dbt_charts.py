@@ -58,7 +58,7 @@ BOARD_ROOT_MAX_DEPTH = 5
 NEVER_BOARD_FOLDERS = SKIP_SCAN_DIRS | {"databases"}
 """`databases` holds the synced warehouse metadata: thousands of folders, and never a board."""
 
-NAO_TYPE_TO_DIALECT = {"ducklake": "duckdb", "motherduck": "duckdb", "starrocks": "mysql"}
+NAO_TYPE_TO_DIALECT = {"ducklake": "duckdb", "motherduck": "duckdb", "starburst": "trino", "starrocks": "mysql"}
 
 PASSTHROUGH_CALL = re.compile(
     r"""(?<![\w"])"?(postgres_(query|execute|scan|scan_pushdown)|mysql_(query|execute)|sqlite_(query|scan)|json_execute_serialized_sql)"?\s*\(""",

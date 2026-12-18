@@ -7,10 +7,16 @@ import { cn, formatBytes } from '@/lib/utils';
 interface ChatInputAttachmentPreviewProps {
 	attachments: Attachment[];
 	rejection?: string;
+	compact?: boolean;
 	onRemove: (id: string) => void;
 }
 
-export function ChatInputAttachmentPreview({ attachments, rejection, onRemove }: ChatInputAttachmentPreviewProps) {
+export function ChatInputAttachmentPreview({
+	attachments,
+	rejection,
+	compact = false,
+	onRemove,
+}: ChatInputAttachmentPreviewProps) {
 	const isVisible = attachments.length > 0 || !!rejection;
 
 	return (
@@ -19,21 +25,25 @@ export function ChatInputAttachmentPreview({ attachments, rejection, onRemove }:
 			style={{ gridTemplateRows: isVisible ? '1fr' : '0fr' }}
 		>
 			<div className='overflow-hidden'>
-				<div className='flex gap-2 px-3 pt-3 pb-1 flex-wrap justify-start items-start'>
-					{attachments.map((attachment) =>
-						attachment.kind === 'image' ? (
-							<ImagePreview key={attachment.id} attachment={attachment} onRemove={onRemove} />
-						) : (
-							<DocumentPreview key={attachment.id} attachment={attachment} onRemove={onRemove} />
-						),
+				<div className={cn('flex flex-col gap-1 pb-1', compact ? 'px-2 pt-1.5' : 'px-3 pt-3')}>
+					{attachments.length > 0 && (
+						<div className='flex gap-2 flex-wrap justify-start items-start'>
+							{attachments.map((attachment) =>
+								attachment.kind === 'image' ? (
+									<ImagePreview key={attachment.id} attachment={attachment} onRemove={onRemove} />
+								) : (
+									<DocumentPreview key={attachment.id} attachment={attachment} onRemove={onRemove} />
+								),
+							)}
+						</div>
+					)}
+					{rejection && (
+						<p className='flex items-start gap-1.5 text-xs text-muted-foreground'>
+							<AlertTriangle className='size-3.5 shrink-0 mt-px text-amber-500' />
+							{rejection}
+						</p>
 					)}
 				</div>
-				{rejection && (
-					<p className='flex items-start gap-1.5 px-3 pb-1 text-xs text-muted-foreground'>
-						<AlertTriangle className='size-3.5 shrink-0 mt-px text-amber-500' />
-						{rejection}
-					</p>
-				)}
 			</div>
 		</div>
 	);

@@ -509,6 +509,25 @@ describe('focused density', () => {
 		expect(grouped.map((part) => part.type)).toEqual(['work-fold', 'data-steer', 'work-fold', 'text']);
 	});
 
+	const created = createStoryPart('call-1');
+	const checked = createStoryPart('call-2', { input: { action: 'check', id: 'revenue' } });
+	const latestCheck = createStoryPart('call-3', { input: { action: 'check', id: 'revenue' } });
+	const query = createQueryPart('query-1');
+
+	it.each([
+		['a superseded story action', [readPart, created, latestCheck], [readPart, created]],
+		[
+			'superseded story actions with their queries',
+			[readPart, created, query, checked, latestCheck],
+			[readPart, created, query, checked],
+		],
+	])('folds %s and keeps the latest story card visible', (_kind, parts, folded) => {
+		expect(groupToolCalls(parts, 'focused')).toEqual([
+			{ type: 'work-fold', parts: folded, endsWithWork: false },
+			latestCheck,
+		]);
+	});
+
 	it('folds the work the same way when the user shows nothing of it', () => {
 		const parts = [readPart, textPart('Here is revenue by month:'), chartPart, readPart, textPart('Done.')];
 

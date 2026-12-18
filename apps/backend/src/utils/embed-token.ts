@@ -9,8 +9,19 @@ import { HandlerError } from './error';
 
 const SEPARATOR = '.';
 
-export function generateEmbedToken(type: McpEmbedKind, resourceId: string, projectId: string): string {
-	const payload: EmbedTokenPayload = { type, resourceId, projectId, exp: Date.now() + MCP_EMBED_TOKEN_TTL_MS };
+export function generateEmbedToken(
+	type: McpEmbedKind,
+	resourceId: string,
+	projectId: string,
+	viewerId?: string,
+): string {
+	const payload: EmbedTokenPayload = {
+		type,
+		resourceId,
+		projectId,
+		...(viewerId && { viewerId }),
+		exp: Date.now() + MCP_EMBED_TOKEN_TTL_MS,
+	};
 	const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
 	const sig = crypto.createHmac('sha256', env.BETTER_AUTH_SECRET).update(payloadB64).digest('base64url');
 	return `${payloadB64}${SEPARATOR}${sig}`;

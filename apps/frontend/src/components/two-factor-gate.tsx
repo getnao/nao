@@ -1,13 +1,18 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 
-import { TwoFactorSetupDialog } from '@/components/settings/two-factor-setup-dialog';
 import { Button } from '@/components/ui/button';
 import { clearLastSeen } from '@/hooks/use-last-seen';
 import { chatDraftStore } from '@/stores/chat-drafts';
 import { signOut, useSession } from '@/lib/auth-client';
 import { trpc } from '@/main';
+
+const TwoFactorSetupDialog = lazy(() =>
+	import('@/components/settings/two-factor-setup-dialog').then((module) => ({
+		default: module.TwoFactorSetupDialog,
+	})),
+);
 
 /** Replaces the app until a member whose organization requires two-factor authentication has set it up. */
 export function TwoFactorGate({ children }: { children: React.ReactNode }) {
@@ -51,12 +56,14 @@ export function TwoFactorGate({ children }: { children: React.ReactNode }) {
 				</Button>
 			</div>
 			{isSettingUp && (
-				<TwoFactorSetupDialog
-					emailCodesAllowed={status.emailCodesAllowed}
-					onClose={() => {
-						setIsSettingUp(false);
-					}}
-				/>
+				<Suspense fallback={null}>
+					<TwoFactorSetupDialog
+						emailCodesAllowed={status.emailCodesAllowed}
+						onClose={() => {
+							setIsSettingUp(false);
+						}}
+					/>
+				</Suspense>
 			)}
 		</div>
 	);

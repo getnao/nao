@@ -22,7 +22,7 @@ vi.mock('../../src/queries/user-group.queries', () => ({
 	getProjectRowSecurity: vi.fn(async () => ({ version: 1, tables: [] })),
 }));
 vi.mock('../../src/agents/user-rules', () => ({
-	getDatabaseContextCatalog: vi.fn(),
+	getDatabaseObjectCatalog: vi.fn(),
 }));
 vi.mock('../../src/services/skill', () => ({
 	skillService: {
@@ -34,7 +34,7 @@ vi.mock('../../src/services/skill', () => ({
 	},
 }));
 
-import { getDatabaseContextCatalog } from '../../src/agents/user-rules';
+import { getDatabaseObjectCatalog } from '../../src/agents/user-rules';
 import { getProjectById, getUserRoleInProject } from '../../src/queries/project.queries';
 import { getProjectColumnSecurity, getProjectRowSecurity } from '../../src/queries/user-group.queries';
 import { hasFeature } from '../../src/services/license.service';
@@ -95,7 +95,7 @@ describe('warehouse Context access', () => {
 		vi.clearAllMocks();
 		vi.mocked(hasFeature).mockResolvedValue(true);
 		vi.mocked(getUserRoleInProject).mockResolvedValue('user');
-		vi.mocked(getDatabaseContextCatalog).mockReturnValue(catalog);
+		vi.mocked(getDatabaseObjectCatalog).mockReturnValue(catalog);
 		vi.mocked(getProjectColumnSecurity).mockResolvedValue({ version: 1, tables: [] });
 		vi.mocked(getProjectRowSecurity).mockResolvedValue({ version: 1, tables: [] });
 		vi.mocked(resolveUserGroupAccess).mockResolvedValue(
@@ -118,7 +118,7 @@ describe('warehouse Context access', () => {
 			tables: [],
 		});
 		expect(resolveUserGroupAccess).toHaveBeenCalledWith('project-1', 'user-1');
-		expect(getDatabaseContextCatalog).toHaveBeenCalledWith('/project');
+		expect(getDatabaseObjectCatalog).toHaveBeenCalledWith('/project');
 		expect(hasFeature).toHaveBeenCalledWith('row-level-security', { projectId: 'project-1' });
 	});
 
@@ -576,6 +576,7 @@ describe('warehouse Context access', () => {
 			strict: true,
 			tables: catalog.objects,
 		});
+		expect(expandDatabaseAccess({ mode: 'all', strict: false }, catalog)).toEqual({ enforced: false });
 		expect(expandDatabaseAccess({ mode: 'all', strict: false }, { syncState: 'missing', objects: [] })).toEqual({
 			enforced: true,
 			strict: false,
@@ -612,7 +613,7 @@ describe('warehouse Context access', () => {
 
 	it('surfaces catalog filesystem errors instead of bypassing enforcement', async () => {
 		vi.mocked(resolveUserGroupAccess).mockResolvedValue(userGroupAccess({ groupNames: ['All Users'] }));
-		vi.mocked(getDatabaseContextCatalog).mockImplementation(() => {
+		vi.mocked(getDatabaseObjectCatalog).mockImplementation(() => {
 			throw new Error('permission denied');
 		});
 
@@ -634,7 +635,7 @@ describe('table access of transfer recipients', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		vi.mocked(getProjectById).mockResolvedValue({ path: '/project' } as Awaited<ReturnType<typeof getProjectById>>);
-		vi.mocked(getDatabaseContextCatalog).mockReturnValue(catalog);
+		vi.mocked(getDatabaseObjectCatalog).mockReturnValue(catalog);
 	});
 
 	const ordersOnlyAccess: DatabaseContextAccess = {

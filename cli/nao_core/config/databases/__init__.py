@@ -17,6 +17,7 @@ from .oracle import OracleConfig
 from .postgres import PostgresConfig
 from .redshift import RedshiftConfig
 from .snowflake import SnowflakeConfig
+from .starburst import StarburstConfig
 from .starrocks import StarRocksConfig
 from .trino import TrinoConfig
 
@@ -40,6 +41,7 @@ AnyDatabaseConfig = Annotated[
         Annotated[OracleConfig, Tag("oracle")],
         Annotated[PostgresConfig, Tag("postgres")],
         Annotated[RedshiftConfig, Tag("redshift")],
+        Annotated[StarburstConfig, Tag("starburst")],
         Annotated[StarRocksConfig, Tag("starrocks")],
         Annotated[TrinoConfig, Tag("trino")],
     ],
@@ -63,6 +65,7 @@ DATABASE_CONFIG_CLASSES: Dict[DatabaseType, Type[object]] = {
     DatabaseType.SNOWFLAKE: SnowflakeConfig,
     DatabaseType.POSTGRES: PostgresConfig,
     DatabaseType.REDSHIFT: RedshiftConfig,
+    DatabaseType.STARBURST: StarburstConfig,
     DatabaseType.STARROCKS: StarRocksConfig,
     DatabaseType.TRINO: TrinoConfig,
 }
@@ -101,6 +104,7 @@ __all__ = [
     "MysqlConfig",
     "OracleConfig",
     "SnowflakeConfig",
+    "StarburstConfig",
     "StarRocksConfig",
     "PostgresConfig",
     "RedshiftConfig",

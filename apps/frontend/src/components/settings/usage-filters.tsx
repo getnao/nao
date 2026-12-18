@@ -299,6 +299,7 @@ const sourceLabels: Record<UsageSource, string> = {
 	onboarding: 'Onboarding',
 	test: 'Tests',
 	storyModel: 'Story models',
+	storyAutoFix: 'Story fixes',
 };
 
 function MultiSelectFilter<T extends string>({

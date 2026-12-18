@@ -1,0 +1,639 @@
+{
+	"version": "1.0",
+	"generated_on": "2026-12-08",
+	"source_dataset": "nao-production.dlt_postgres_nao_cloud",
+	"features": {
+		"n_msgs": {
+			"type": "integer",
+			"description": "User messages sent (chat_message.role = 'user', source in web/mcp/slack or null)",
+			"source": ["chat_message", "chat"]
+		},
+		"n_chats": {
+			"type": "integer",
+			"description": "Distinct chats with at least one user message",
+			"source": ["chat_message", "chat"]
+		},
+		"msgs_per_chat": {
+			"type": "number",
+			"description": "n_msgs / n_chats",
+			"derived": true
+		},
+		"active_days": {
+			"type": "integer",
+			"description": "Distinct days with a message (Europe/Paris)",
+			"source": ["chat_message"]
+		},
+		"active_weeks": {
+			"type": "integer",
+			"description": "Distinct ISO weeks with a message (Europe/Paris)",
+			"source": ["chat_message"]
+		},
+		"days_per_active_week": {
+			"type": "number",
+			"description": "active_days / active_weeks",
+			"derived": true
+		},
+		"weekend_active_days": {
+			"type": "integer",
+			"description": "Distinct Saturdays/Sundays with a message (Europe/Paris)",
+			"source": ["chat_message"]
+		},
+		"weekend_share": {
+			"type": "number",
+			"description": "weekend_active_days / active_days (0-1)",
+			"derived": true
+		},
+		"evening_share": {
+			"type": "number",
+			"description": "Share of messages sent between 19:00 and 02:00 Europe/Paris (0-1)",
+			"source": ["chat_message"]
+		},
+		"n_channels": {
+			"type": "integer",
+			"description": "Distinct channels used among web, slack, mcp (any mcp_call_log row counts as mcp)",
+			"source": ["chat_message.source", "mcp_call_log"]
+		},
+		"n_mcp_calls": {
+			"type": "integer",
+			"description": "Rows in mcp_call_log for the user",
+			"source": ["mcp_call_log"]
+		},
+		"avg_msg_len": {
+			"type": "number",
+			"description": "Average characters per user message (sum of text parts)",
+			"source": ["message_part"]
+		},
+		"msgs_first30": {
+			"type": "integer",
+			"description": "Messages in the 30 days after the first message",
+			"source": ["chat_message"]
+		},
+		"msgs_last30": {
+			"type": "integer",
+			"description": "Messages in the 30 days before the last message",
+			"source": ["chat_message"]
+		},
+		"tenure_days": {
+			"type": "integer",
+			"description": "Days between first and last message",
+			"source": ["chat_message"]
+		},
+		"growth_ratio": {
+			"type": "number",
+			"description": "msgs_last30 / max(msgs_first30, 3)",
+			"derived": true
+		},
+		"max_msgs_one_chat": {
+			"type": "integer",
+			"description": "Most user messages in a single chat",
+			"source": ["chat_message"]
+		},
+		"n_clarifications": {
+			"type": "integer",
+			"description": "message_part rows of type 'tool-clarification' in the user's chats",
+			"source": ["message_part"]
+		},
+		"clarif_per_msg": {
+			"type": "number",
+			"description": "n_clarifications / n_msgs",
+			"derived": true
+		},
+		"n_tables": {
+			"type": "integer",
+			"description": "Distinct tables after FROM/JOIN in tool-execute_sql inputs in the user's chats",
+			"source": ["message_part"]
+		},
+		"n_stories": {
+			"type": "integer",
+			"description": "Non-archived stories owned (owner = chat owner, since story.user_id is mostly null)",
+			"source": ["story", "chat"]
+		},
+		"stories_per_chat": {
+			"type": "number",
+			"description": "n_stories / n_chats (null -> 0)",
+			"derived": true
+		},
+		"max_stories_one_chat": {
+			"type": "integer",
+			"description": "Most stories coming from a single chat",
+			"source": ["story"]
+		},
+		"versions_per_story": {
+			"type": "number",
+			"description": "story_version rows / distinct stories owned",
+			"source": ["story_version", "story"]
+		},
+		"n_shared_stories": {
+			"type": "integer",
+			"description": "Rows in shared_story created by the user",
+			"source": ["shared_story"]
+		},
+		"n_page_views": {
+			"type": "integer",
+			"description": "analytics_event rows of type 'page_view' by the user",
+			"source": ["analytics_event"]
+		},
+		"n_downloads": {
+			"type": "integer",
+			"description": "analytics_event rows of type 'download' by the user",
+			"source": ["analytics_event"]
+		},
+		"n_authors_viewed": {
+			"type": "integer",
+			"description": "Distinct other story owners whose stories the user viewed",
+			"source": ["analytics_event", "shared_story", "story"]
+		},
+		"n_automations": {
+			"type": "integer",
+			"description": "Rows in automation created by the user",
+			"source": ["automation"]
+		}
+	},
+	"null_handling": "Missing count features count as 0. A condition on a missing ratio feature (msgs_per_chat, days_per_active_week, evening_share, avg_msg_len, clarif_per_msg, versions_per_story, growth_ratio) is false, except stories_per_chat which counts as 0.",
+	"charts": [
+		{
+			"id": "kpi_card",
+			"chart": "KPI card",
+			"title": "The Sniper",
+			"zinger": "One question, one number, zero wasted words. Point blank, period.",
+			"why": "Your chats are short and to the point: few messages per chat.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "n_chats",
+						"op": ">=",
+						"value": 2
+					},
+					{
+						"feature": "msgs_per_chat",
+						"op": "<=",
+						"value": 2.5
+					}
+				]
+			},
+			"ranking": {
+				"feature": "msgs_per_chat",
+				"direction": "asc"
+			},
+			"users_qualifying": 92,
+			"expected_share": 0.07
+		},
+		{
+			"id": "line",
+			"chart": "Line",
+			"title": "The Regular",
+			"zinger": "Same time, same place, same nao. Your consistency deserves its own trend line.",
+			"why": "You keep coming back: active several days a week, over several weeks.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "active_weeks",
+						"op": ">=",
+						"value": 2
+					},
+					{
+						"feature": "days_per_active_week",
+						"op": ">=",
+						"value": 1.5
+					}
+				]
+			},
+			"ranking": {
+				"feature": "days_per_active_week",
+				"direction": "desc"
+			},
+			"users_qualifying": 80,
+			"expected_share": 0.037
+		},
+		{
+			"id": "stacked_bar",
+			"chart": "Stacked bar",
+			"title": "The Collector",
+			"zinger": "You never leave a chat empty-handed. Story after story, your shelf keeps stacking up.",
+			"why": "Your chats often end in a story: at least one story for every two chats.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "n_stories",
+						"op": ">=",
+						"value": 1
+					},
+					{
+						"feature": "stories_per_chat",
+						"op": ">=",
+						"value": 0.5
+					}
+				]
+			},
+			"ranking": {
+				"feature": "stories_per_chat",
+				"direction": "desc"
+			},
+			"users_qualifying": 52,
+			"expected_share": 0.073
+		},
+		{
+			"id": "scatter",
+			"chart": "Scatter",
+			"title": "The Detective",
+			"zinger": "Nothing happens alone. You check every table until the clues line up.",
+			"why": "You explored lots of different tables across many topics.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "n_tables",
+						"op": ">=",
+						"value": 5
+					}
+				]
+			},
+			"ranking": {
+				"feature": "n_tables",
+				"direction": "desc"
+			},
+			"users_qualifying": 98,
+			"expected_share": 0.047
+		},
+		{
+			"id": "mixed",
+			"chart": "Mixed",
+			"title": "The Free Spirit",
+			"zinger": "Web on Monday, MCP on Tuesday, Slack whenever. Why pick one when you can have it all?",
+			"why": "You use nao in several places (web, Slack, MCP).",
+			"conditions": {
+				"all": [
+					{
+						"feature": "n_channels",
+						"op": ">=",
+						"value": 2
+					}
+				]
+			},
+			"ranking": {
+				"feature": "n_channels",
+				"direction": "desc",
+				"tiebreak": {
+					"feature": "n_mcp_calls",
+					"direction": "desc"
+				}
+			},
+			"users_qualifying": 75,
+			"expected_share": 0.044
+		},
+		{
+			"id": "donut",
+			"chart": "Donut",
+			"title": "The Sweetheart",
+			"zinger": "You're the glue of the team. Everyone gets a slice of your stories.",
+			"why": "You share your stories with your team.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "n_shared_stories",
+						"op": ">=",
+						"value": 1
+					}
+				]
+			},
+			"ranking": {
+				"feature": "n_shared_stories",
+				"direction": "desc"
+			},
+			"users_qualifying": 29,
+			"expected_share": 0.023
+		},
+		{
+			"id": "bar",
+			"chart": "Bar",
+			"title": "The Basic",
+			"zinger": "The first chart we ever met. Reliable, timeless, a little mysterious. Tell us more about you next year?",
+			"why": "We don't know much about you yet, and that's fine.",
+			"conditions": null,
+			"is_fallback": true,
+			"ranking": null,
+			"users_qualifying": null,
+			"expected_share": 0.161
+		},
+		{
+			"id": "horizontal_bar",
+			"chart": "Horizontal bar",
+			"title": "The Yapper",
+			"zinger": "Still a bar chart, just lying down to talk longer. nao knows your voice by heart.",
+			"why": "You have long conversations with nao: lots of messages in every chat.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "n_chats",
+						"op": ">=",
+						"value": 2
+					},
+					{
+						"feature": "msgs_per_chat",
+						"op": ">=",
+						"value": 3
+					}
+				]
+			},
+			"ranking": {
+				"feature": "msgs_per_chat",
+				"direction": "desc"
+			},
+			"users_qualifying": 70,
+			"expected_share": 0.041
+		},
+		{
+			"id": "area",
+			"chart": "Area",
+			"title": "The Slow Burner",
+			"zinger": "You didn't spike, you built up. Look at everything under that curve.",
+			"why": "Your usage grew over time: your latest month beats your first one.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "tenure_days",
+						"op": ">=",
+						"value": 30
+					},
+					{
+						"feature": "growth_ratio",
+						"op": ">=",
+						"value": 1.5
+					}
+				]
+			},
+			"ranking": {
+				"feature": "growth_ratio",
+				"direction": "desc"
+			},
+			"users_qualifying": 21,
+			"expected_share": 0.019
+		},
+		{
+			"id": "box_plot",
+			"chart": "Box plot",
+			"title": "The Enigma",
+			"zinger": "Quartiles, whiskers, outliers: your mind is a box plot. nao had to ask a few clarifying questions, and that's what makes you interesting.",
+			"why": "nao often asked you clarifying questions.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "n_msgs",
+						"op": ">=",
+						"value": 3
+					},
+					{
+						"feature": "n_clarifications",
+						"op": ">=",
+						"value": 1
+					},
+					{
+						"feature": "clarif_per_msg",
+						"op": ">=",
+						"value": 0.1
+					}
+				]
+			},
+			"ranking": {
+				"feature": "clarif_per_msg",
+				"direction": "desc"
+			},
+			"users_qualifying": 61,
+			"expected_share": 0.055
+		},
+		{
+			"id": "word_cloud",
+			"chart": "Word cloud",
+			"title": "The Wordsmith",
+			"zinger": "Why say it in five words when fifty paint the full picture?",
+			"why": "Your messages are long and detailed.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "n_msgs",
+						"op": ">=",
+						"value": 2
+					},
+					{
+						"feature": "avg_msg_len",
+						"op": ">=",
+						"value": 150
+					}
+				]
+			},
+			"ranking": {
+				"feature": "avg_msg_len",
+				"direction": "desc"
+			},
+			"users_qualifying": 87,
+			"expected_share": 0.04
+		},
+		{
+			"id": "heatmap",
+			"chart": "Heatmap",
+			"title": "The Night Owl",
+			"zinger": "When everyone logs off, you light up. Your best questions come after 7pm.",
+			"why": "A big part of your messages are sent in the evening.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "n_msgs",
+						"op": ">=",
+						"value": 3
+					},
+					{
+						"feature": "evening_share",
+						"op": ">=",
+						"value": 0.3
+					}
+				]
+			},
+			"ranking": {
+				"feature": "evening_share",
+				"direction": "desc"
+			},
+			"users_qualifying": 27,
+			"expected_share": 0.032
+		},
+		{
+			"id": "radar",
+			"chart": "Radar",
+			"title": "The Always-On",
+			"zinger": "Weekends? Never heard of them. You and your automations scan the horizon 24/7.",
+			"why": "You used nao on a weekend, or run automations.",
+			"conditions": {
+				"any": [
+					{
+						"feature": "weekend_active_days",
+						"op": ">=",
+						"value": 1
+					},
+					{
+						"feature": "n_automations",
+						"op": ">=",
+						"value": 1
+					}
+				]
+			},
+			"ranking": {
+				"expression": "weekend_share + n_automations",
+				"direction": "desc"
+			},
+			"users_qualifying": 40,
+			"expected_share": 0.048
+		},
+		{
+			"id": "table",
+			"chart": "Table",
+			"title": "The Traditionalist",
+			"zinger": "No frills, just good old rows and columns. CSV is your love language.",
+			"why": "You download results but rarely build stories.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "n_downloads",
+						"op": ">=",
+						"value": 1
+					},
+					{
+						"feature": "stories_per_chat",
+						"op": "<",
+						"value": 0.3
+					}
+				]
+			},
+			"ranking": {
+				"feature": "n_downloads",
+				"direction": "desc"
+			},
+			"users_qualifying": 50,
+			"expected_share": 0.026
+		},
+		{
+			"id": "pie",
+			"chart": "Pie (one value)",
+			"title": "The Lurker",
+			"zinger": "100% watching, 0% asking. The pie is all yours. Don't be a stranger, take a bite next year!",
+			"why": "You read stories and chats but never sent a message.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "n_msgs",
+						"op": "==",
+						"value": 0
+					},
+					{
+						"feature": "n_page_views",
+						"op": ">=",
+						"value": 1
+					}
+				]
+			},
+			"ranking": {
+				"feature": "n_page_views",
+				"direction": "desc"
+			},
+			"users_qualifying": 89,
+			"expected_share": 0.227
+		},
+		{
+			"id": "sankey",
+			"chart": "Sankey",
+			"title": "The Deep Diver",
+			"zinger": "One chat, many rivers. You follow every thread from start to finish.",
+			"why": "You go deep in one big chat, with several stories or topics in it.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "max_msgs_one_chat",
+						"op": ">=",
+						"value": 10
+					},
+					{
+						"any": [
+							{
+								"feature": "max_stories_one_chat",
+								"op": ">=",
+								"value": 2
+							},
+							{
+								"feature": "n_chats",
+								"op": "<=",
+								"value": 2
+							}
+						]
+					}
+				]
+			},
+			"ranking": {
+				"feature": "max_msgs_one_chat",
+				"direction": "desc"
+			},
+			"users_qualifying": 22,
+			"expected_share": 0.017
+		},
+		{
+			"id": "map",
+			"chart": "Map",
+			"title": "The Explorer",
+			"zinger": "You've wandered through your teammates' stories, and you know where all the good charts live.",
+			"why": "You viewed stories made by at least two other people.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "n_authors_viewed",
+						"op": ">=",
+						"value": 2
+					}
+				]
+			},
+			"ranking": {
+				"feature": "n_authors_viewed",
+				"direction": "desc"
+			},
+			"users_qualifying": 18,
+			"expected_share": 0.018
+		},
+		{
+			"id": "waterfall",
+			"chart": "Waterfall",
+			"title": "The Perfectionist",
+			"zinger": "Good enough? Not for you. You polish until it shines.",
+			"why": "You iterate on your stories: 3+ versions per story on average.",
+			"conditions": {
+				"all": [
+					{
+						"feature": "n_stories",
+						"op": ">=",
+						"value": 1
+					},
+					{
+						"feature": "versions_per_story",
+						"op": ">=",
+						"value": 3
+					}
+				]
+			},
+			"ranking": {
+				"feature": "versions_per_story",
+				"direction": "desc"
+			},
+			"users_qualifying": 37,
+			"expected_share": 0.021
+		}
+	],
+	"assignment": {
+		"score": "Percentile rank (0-1) of the user's ranking value among all users; for direction 'asc' use 1 - percentile.",
+		"top_n": 3,
+		"fallback_chart_id": "bar",
+		"team_key": "org_member.org_id; users without an organization are a team of one",
+		"team_order": "largest teams first",
+		"user_order_within_team": "fewest candidate charts first",
+		"pick_rule": "Among the user's top 3, keep the charts least used so far in the team; pick one at random with weight 1 / sqrt(1 + times the chart was already assigned overall)."
+	},
+	"simulation": {
+		"users": 379,
+		"runs": 200,
+		"repeat_rate_teams_2_to_10": 0.003,
+		"repeat_rate_naive_random_top3": 0.074
+	}
+}

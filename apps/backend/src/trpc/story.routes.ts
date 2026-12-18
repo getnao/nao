@@ -38,8 +38,8 @@ import { getCustomStoryState, setCustomStoryState } from '../services/custom-sto
 import {
 	executeLiveQuery,
 	executeStoryLiveQuery,
-	getStandaloneStoryLiveQueryData,
 	getStoryQueryData,
+	getStoryReaderQueryData,
 	requireStoryByChatAndSlug,
 	requireStoryById,
 } from '../services/live-story';
@@ -84,6 +84,7 @@ import { readStoryImages } from '../services/story-image';
 import { readCustomStoryMapBoundary } from '../services/story-map-boundary';
 import { listMostViewedStories } from '../services/story-reference';
 import {
+	getStoryAutoFixStatus,
 	refreshStoryManually,
 	unscheduleStoryRefreshJob,
 	updateStoryLiveSettings,
@@ -96,7 +97,7 @@ import {
 	transferAllStoriesOfUser,
 	transferStory,
 } from '../services/story-transfer.service';
-import { getStoryOrigin, listStoryVersionChanges } from '../services/story-version-history';
+import { getStoryOrigin, listStoryVersionChanges, withCreationSources } from '../services/story-version-history';
 import { storyLiveSettingsSchema } from '../types/story-monitoring';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import {
@@ -113,7 +114,7 @@ import {
 import { buildDownloadResponse } from '../utils/story-download';
 import { themeFontStylesheets } from '../utils/story-headless-page';
 import { StoryKitJsxEditError } from '../utils/story-kit-jsx';
-import { backfillMissingQueryData, getStandaloneStoryQueryData, withKpiPreviewData } from '../utils/story-query-data';
+import { getStandaloneStoryQueryData, withKpiPreviewData } from '../utils/story-query-data';
 import { buildStorySnapshotDownload } from '../utils/story-snapshot';
 import { extractStorySummary } from '../utils/story-summary';
 import {
@@ -253,7 +254,7 @@ export const storyRoutes = {
 				summary: extractStorySummary(code),
 				sharing: sharingByStoryId.get(rest.id) ?? null,
 			}));
-			return withKpiPreviewData(items, (story) => story.id);
+			return withCreationSources(await withKpiPreviewData(items, (story) => story.id), (story) => story.id);
 		}),
 
 	listArchived: protectedProcedure
@@ -271,7 +272,7 @@ export const storyRoutes = {
 				summary: extractStorySummary(code),
 				sharing: sharingByStoryId.get(rest.id) ?? null,
 			}));
-			return withKpiPreviewData(items, (story) => story.id);
+			return withCreationSources(await withKpiPreviewData(items, (story) => story.id), (story) => story.id);
 		}),
 
 	listStandalone: projectProtectedProcedure.query(async ({ ctx }) => {
@@ -281,7 +282,7 @@ export const storyRoutes = {
 			storySlug: rest.slug,
 			summary: extractStorySummary(code),
 		}));
-		return withKpiPreviewData(items, (story) => story.id);
+		return withCreationSources(await withKpiPreviewData(items, (story) => story.id), (story) => story.id);
 	}),
 
 	listStandaloneArchived: projectProtectedProcedure.query(async ({ ctx }) => {
@@ -291,7 +292,7 @@ export const storyRoutes = {
 			storySlug: rest.slug,
 			summary: extractStorySummary(code),
 		}));
-		return withKpiPreviewData(items, (story) => story.id);
+		return withCreationSources(await withKpiPreviewData(items, (story) => story.id), (story) => story.id);
 	}),
 
 	listReferenceable: projectProtectedProcedure.query(async ({ ctx }) => {
@@ -356,6 +357,11 @@ export const storyRoutes = {
 		await releaseStoryEditLock(input.storyId, manualHolder(ctx.user.id, input.sessionId));
 	}),
 
+	getAutoFixStatus: protectedProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
+		await assertCanOpenStory(input.storyId, await storyQueries.getStoryProjectId(input.storyId), ctx.user.id);
+		return getStoryAutoFixStatus(input.storyId);
+	}),
+
 	listQuickQuestions: protectedProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
 		await assertCanOpenStory(input.storyId, await storyQueries.getStoryProjectId(input.storyId), ctx.user.id);
 		return chatQueries.listQuickQuestionChats(ctx.user.id, input.storyId);
@@ -402,8 +408,7 @@ export const storyRoutes = {
 		if (!story) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 		}
-		const [cache, lastRefreshFailure, theme] = await Promise.all([
-			storyQueries.getStoryDataCacheByStoryId(input.storyId),
+		const [lastRefreshFailure, theme] = await Promise.all([
 			activityQueries.getLatestStoryRefreshFailure(input.storyId),
 			getActiveThemeForStory(input.storyId),
 		]);
@@ -419,23 +424,15 @@ export const storyRoutes = {
 			});
 		}
 
-		const storyData = story.chatId
-			? await getStoryQueryData(story.chatId, story.slug, story.code, story.isLive, story.cacheSchedule, {
-					viewerUserId: ctx.user.id,
-				})
-			: await getStandaloneStoryLiveQueryData(story.id, story.code, story.isLive, story.cacheSchedule, {
-					deferRefresh: lastRefreshFailure !== null,
-					deferFirstRefresh: true,
-				});
-		const queryData =
-			storyData.allowsPersistedFallback && story.chatId
-				? await backfillMissingQueryData(story.code, cache?.queryData ?? null, { chatId: story.chatId })
-				: storyData.queryData;
+		const storyData = await getStoryReaderQueryData(story, story.code, {
+			viewerUserId: ctx.user.id,
+			...(!story.chatId && { deferRefresh: lastRefreshFailure !== null, deferFirstRefresh: true }),
+		});
 
 		return {
 			...story,
 			code: storyData.code,
-			queryData,
+			queryData: storyData.queryData,
 			cachedAt: storyData.cachedAt,
 			needsRefresh: storyData.needsRefresh ?? false,
 			lastRefreshFailure,
@@ -521,8 +518,7 @@ export const storyRoutes = {
 				version.isLive,
 				version.cacheSchedule,
 				{
-					deferRefresh: ctx.isChatOwner && lastRefreshFailure !== null,
-					deferFirstRefresh: ctx.isChatOwner,
+					deferRefresh: ctx.isChatOwner,
 					viewerUserId: ctx.isChatOwner ? ctx.user.id : undefined,
 				},
 			);
@@ -1083,6 +1079,17 @@ export const storyRoutes = {
 			await updateStoryLiveSettings(storyId, settings);
 		}),
 
+	getAutoFix: storyOwnerProjectProcedure.input(z.object({ storyId: z.string() })).query(async ({ input }) => {
+		const story = await requireStoryById(input.storyId);
+		return { enabled: story.autoFixRefreshFailures };
+	}),
+
+	updateAutoFix: storyOwnerProjectProcedure
+		.input(z.object({ storyId: z.string(), enabled: z.boolean() }))
+		.mutation(async ({ input }) => {
+			await storyQueries.updateStoryAutoFix(input.storyId, { autoFixRefreshFailures: input.enabled });
+		}),
+
 	getDelivery: chatOwnerProcedure.input(chatStoryInput).query(async ({ input }) => {
 		const story = await requireStoryByChatAndSlug(input.chatId, input.storySlug);
 		return getStoryDeliverySettings(story.id);
@@ -1541,17 +1548,8 @@ async function getStandaloneClassicStory(storyId: string) {
 }
 
 async function getStandaloneLatestDownloadContent(story: storyQueries.UserStoryRow) {
-	const cache = await storyQueries.getStoryDataCacheByStoryId(story.id);
-	const storyData = story.chatId
-		? await getStoryQueryData(story.chatId, story.slug, story.code, story.isLive, story.cacheSchedule, {
-				viewerUserId: story.userId ?? undefined,
-			})
-		: await getStandaloneStoryLiveQueryData(story.id, story.code, story.isLive, story.cacheSchedule);
-	const queryData =
-		storyData.allowsPersistedFallback && story.chatId
-			? await backfillMissingQueryData(story.code, cache?.queryData ?? null, { chatId: story.chatId })
-			: storyData.queryData;
-	return { title: story.title, code: storyData.code, queryData, versionNumber: story.version };
+	const storyData = await getStoryReaderQueryData(story, story.code, { viewerUserId: story.userId ?? undefined });
+	return { title: story.title, code: storyData.code, queryData: storyData.queryData, versionNumber: story.version };
 }
 
 async function getStandaloneHistoricalDownloadContent(storyId: string, versionNumber: number) {

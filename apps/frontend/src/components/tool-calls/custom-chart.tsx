@@ -1,15 +1,15 @@
 import { DEFAULT_COLORS } from '@nao/shared';
+import { displayChart } from '@nao/shared/tools';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import * as ReactDOM from 'react-dom/client';
 import * as Recharts from 'recharts';
 import type { ChartPluginCleanup, ChartPluginModule, ChartPluginRenderContext } from '@nao/shared';
-import type { displayChart } from '@nao/shared/tools';
 
 import { useTheme } from '@/contexts/theme.provider';
 import { trpc } from '@/main';
 
-const PLUGIN_REFRESH_INTERVAL_MS = 2_000;
+const PLUGIN_REFRESH_INTERVAL_MS = 5_000;
 
 export const CustomChart = React.memo(function CustomChart({
 	config,
@@ -27,7 +27,6 @@ export const CustomChart = React.memo(function CustomChart({
 	const manifest = useQuery({
 		...trpc.chartPlugin.list.queryOptions(),
 		refetchInterval: PLUGIN_REFRESH_INTERVAL_MS,
-		staleTime: 0,
 	});
 	const plugin = manifest.data?.find((entry) => entry.type === config.chart_type);
 	const source = useQuery({
@@ -81,6 +80,8 @@ export const CustomChart = React.memo(function CustomChart({
 				series: config.series,
 				title: config.title,
 			},
+			settings: undefined,
+			mode: 'view',
 			libs: { React, ReactDOM, Recharts },
 			theme: resolveTheme(theme),
 			colors: DEFAULT_COLORS,
@@ -132,7 +133,13 @@ export const CustomChart = React.memo(function CustomChart({
 		return <ChartPluginMessage>Loading custom chart...</ChartPluginMessage>;
 	}
 
-	return <div ref={containerRef} className='h-full min-h-64 w-full' />;
+	return (
+		<div
+			ref={containerRef}
+			className={config.height === undefined ? 'h-full min-h-64 w-full' : 'w-full'}
+			style={config.height === undefined ? undefined : { height: displayChart.clampChartHeight(config.height) }}
+		/>
+	);
 });
 
 function ChartPluginMessage({ children }: { children: React.ReactNode }) {

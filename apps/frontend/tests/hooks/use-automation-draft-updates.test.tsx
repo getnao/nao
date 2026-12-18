@@ -21,18 +21,21 @@ vi.mock('@/queries/use-chat-query', () => ({
 	useChatQuery: () => ({ data: mocks.savedMessages ? { messages: mocks.savedMessages } : undefined }),
 }));
 
+const onSave = vi.fn();
+
 afterEach(() => {
 	cleanup();
 	mocks.messages = [];
 	mocks.savedMessages = undefined;
+	onSave.mockReset();
 });
 
 describe('useAutomationDraftUpdates', () => {
 	it('hands each new change over once it is settled', () => {
 		const onUpdate = vi.fn();
-		const handledUpdates = new Map();
+		const handledUpdates = createHandledUpdates();
 		const { rerender } = renderHook(() =>
-			useAutomationDraftUpdates({ isResumed: false, handledUpdates, onUpdate }),
+			useAutomationDraftUpdates({ isResumed: false, handledUpdates, onUpdate, onSave }),
 		);
 
 		mocks.messages = [assistantMessage([updatePart('call-1', { title: 'Daily' }, 'input-available')])];
@@ -52,8 +55,10 @@ describe('useAutomationDraftUpdates', () => {
 		const onUpdate = vi.fn();
 		const pastMessage = assistantMessage([updatePart('call-1', { title: 'Old' })]);
 		mocks.savedMessages = [pastMessage];
-		const handledUpdates = new Map();
-		const { rerender } = renderHook(() => useAutomationDraftUpdates({ isResumed: true, handledUpdates, onUpdate }));
+		const handledUpdates = createHandledUpdates();
+		const { rerender } = renderHook(() =>
+			useAutomationDraftUpdates({ isResumed: true, handledUpdates, onUpdate, onSave }),
+		);
 
 		mocks.messages = [pastMessage];
 		rerender();
@@ -72,29 +77,33 @@ describe('useAutomationDraftUpdates', () => {
 		mocks.messages = [pastMessage, assistantMessage([updatePart('call-2', { title: 'New' })])];
 		mocks.savedMessages = [pastMessage];
 
-		renderHook(() => useAutomationDraftUpdates({ isResumed: true, handledUpdates: new Map(), onUpdate }));
+		renderHook(() =>
+			useAutomationDraftUpdates({ isResumed: true, handledUpdates: createHandledUpdates(), onUpdate, onSave }),
+		);
 
 		expect(onUpdate).toHaveBeenCalledExactlyOnceWith({ title: 'New' });
 	});
 
 	it('does not hand a change over again when the chat is reopened', () => {
 		const onUpdate = vi.fn();
-		const handledUpdates = new Map();
+		const handledUpdates = createHandledUpdates();
 		mocks.messages = [assistantMessage([updatePart('call-1', { title: 'Daily' })])];
-		const firstMount = renderHook(() => useAutomationDraftUpdates({ isResumed: false, handledUpdates, onUpdate }));
+		const firstMount = renderHook(() =>
+			useAutomationDraftUpdates({ isResumed: false, handledUpdates, onUpdate, onSave }),
+		);
 		expect(onUpdate).toHaveBeenCalledOnce();
 
 		firstMount.unmount();
-		renderHook(() => useAutomationDraftUpdates({ isResumed: false, handledUpdates, onUpdate }));
+		renderHook(() => useAutomationDraftUpdates({ isResumed: false, handledUpdates, onUpdate, onSave }));
 
 		expect(onUpdate).toHaveBeenCalledOnce();
 	});
 
 	it('ignores failed changes and other tools', () => {
 		const onUpdate = vi.fn();
-		const handledUpdates = new Map();
+		const handledUpdates = createHandledUpdates();
 		const { rerender } = renderHook(() =>
-			useAutomationDraftUpdates({ isResumed: false, handledUpdates, onUpdate }),
+			useAutomationDraftUpdates({ isResumed: false, handledUpdates, onUpdate, onSave }),
 		);
 
 		mocks.messages = [
@@ -106,8 +115,46 @@ describe('useAutomationDraftUpdates', () => {
 		rerender();
 
 		expect(onUpdate).not.toHaveBeenCalled();
+		expect(onSave).not.toHaveBeenCalled();
+	});
+
+	it('reports each save once, leaving out failed ones and those of a resumed conversation', () => {
+		const onUpdate = vi.fn();
+		const pastMessage = assistantMessage([savePart('call-1')]);
+		mocks.savedMessages = [pastMessage];
+		const handledUpdates = createHandledUpdates();
+		const { rerender } = renderHook(() =>
+			useAutomationDraftUpdates({ isResumed: true, handledUpdates, onUpdate, onSave }),
+		);
+
+		mocks.messages = [pastMessage, assistantMessage([savePart('call-2', 'output-error')])];
+		rerender();
+		expect(onSave).not.toHaveBeenCalled();
+
+		mocks.messages = [...mocks.messages, assistantMessage([savePart('call-3')])];
+		rerender();
+		mocks.messages = [...mocks.messages];
+		rerender();
+
+		expect(onSave).toHaveBeenCalledOnce();
+		expect(onUpdate).not.toHaveBeenCalled();
 	});
 });
+
+function createHandledUpdates() {
+	return { updates: new Map(), saves: new Map() };
+}
+
+function savePart(toolCallId: string, state = 'output-available') {
+	return {
+		type: 'tool-save_automation',
+		toolCallId,
+		state,
+		input: {},
+		...(state === 'output-available' && { output: { automation: {} } }),
+		...(state === 'output-error' && { errorText: 'Add a trigger before saving.' }),
+	};
+}
 
 function assistantMessage(parts: unknown[]): UIMessage {
 	return { id: randomUUID(), role: 'assistant', parts } as UIMessage;

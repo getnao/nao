@@ -16,17 +16,18 @@ import {
 import {
 	buildChartToolResult,
 	buildMapToolResult,
+	buildStoryToolResult,
 	STORY_OUTPUT_SCHEMA,
 	type StoryMcpToolPayload,
 } from '../embed/embed-tool-result';
 import { CHART_APP_URI, MAP_APP_URI, STORY_APP_URI, uiToolMeta } from '../embed/ui-resources';
 import type { McpContext, ToolResult } from '../logging';
 import { storyChatUrl, storyEmbedUrl, storyUrl } from '../urls';
+import { registerAppPreviewTool } from './app-preview';
 import { getCustomStoryForMcp, getSharedCustomStoryForMcp } from './custom-story-mcp';
 import {
 	buildChartEmbedFromArtifact,
 	buildMapEmbedFromArtifact,
-	buildStoryMcpResultWithSandbox,
 	fetchLatestStoryVersion,
 	resolveChartChatId,
 	resolveReadableStory,
@@ -84,7 +85,8 @@ type DisplayChartMcpInput = displayChart.ChartInput & { chat_id?: string };
 const DISPLAY_MAP_DESCRIPTION =
 	'Render an interactive map embed from a previously executed query.\n\n' +
 	'USE WHEN: you have a `query_id` from `execute_sql` and want a shareable map embed URL or a ' +
-	'`<map>` block to drop into a story. Supports point maps, scatter/bubble maps, and choropleth maps.\n' +
+	'`<map>` block to drop into a story. Supports point maps, scatter/bubble maps, choropleth maps, and lines maps ' +
+	'(flows or links between two places, sized by a numeric column).\n' +
 	"SKIP WHEN: you don't have data yet → run `execute_sql` first to get geographic data. " +
 	'Also skip when you just called `create_story` or `update_story` — the story embed already ' +
 	'renders all its `<map>` blocks; calling `display_map` again would duplicate them.';
@@ -94,6 +96,7 @@ export function registerAssetTools(server: McpServer, ctx: McpContext, customBou
 	registerDisplayMap(server, ctx, customBoundaries ?? []);
 	registerStoryManagementTools(server, ctx);
 	registerStoryFolderTools(server, ctx);
+	registerAppPreviewTool(server, ctx, customBoundaries ?? []);
 }
 
 function registerDisplayChart(server: McpServer, ctx: McpContext): void {
@@ -129,10 +132,6 @@ function registerDisplayChart(server: McpServer, ctx: McpContext): void {
 				.nullable()
 				.describe('UUID of the persisted chart embed (null if persistence failed).'),
 			chatId: z.string().nullable().describe('Source chat UUID this chart is anchored to, if any.'),
-			sandboxChartHtml: z
-				.string()
-				.optional()
-				.describe('Self-contained HTML for inline rendering when small enough; omitted for large charts.'),
 		},
 		_meta: uiToolMeta(CHART_APP_URI),
 		mapInput: ({ chat_id: _chatId, ...input }) => input,
@@ -164,7 +163,7 @@ function registerDisplayChart(server: McpServer, ctx: McpContext): void {
 				return buildInvalidKeysResult(result.keyError);
 			}
 
-			const toolResult = buildChartToolResult(result.payload, { sandboxChartHtml: result.sandboxChartHtml });
+			const toolResult = buildChartToolResult(result.payload);
 
 			if (ctx.chartDataMode) {
 				const chartText = buildAgentRenderedChartText({
@@ -234,10 +233,6 @@ function registerDisplayMap(server: McpServer, ctx: McpContext, customBoundaries
 				.describe('Sandboxed embed URL for the map, or null if the map could not be persisted.'),
 			mapEmbedId: z.string().nullable().describe('UUID of the persisted map embed (null if persistence failed).'),
 			chatId: z.string().nullable().describe('Source chat UUID this map is anchored to, if any.'),
-			sandboxMapHtml: z
-				.string()
-				.optional()
-				.describe('Self-contained HTML for inline rendering when small enough; omitted for large maps.'),
 		},
 		_meta: uiToolMeta(MAP_APP_URI),
 		handler: async (rawInput, _extra, callLogId) => {
@@ -269,7 +264,7 @@ function registerDisplayMap(server: McpServer, ctx: McpContext, customBoundaries
 				};
 			}
 
-			return buildMapToolResult(result.payload, { sandboxMapHtml: result.sandboxMapHtml });
+			return buildMapToolResult(result.payload);
 		},
 	});
 }
@@ -337,7 +332,7 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 			}
 			const version = await fetchLatestStoryVersion(story);
 
-			const embedUrl = storyEmbedUrl(story.id, ctx.projectId);
+			const embedUrl = storyEmbedUrl(story.id, ctx.projectId, ctx.userId);
 			const output: StoryMcpToolPayload = {
 				embedUrl,
 				id: story.id,
@@ -354,7 +349,7 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 				url: storyUrl(story.id),
 				chatUrl: storyChatUrl(story),
 			};
-			const result = await buildStoryMcpResultWithSandbox(output, ctx, version?.code ?? null, story.chatId);
+			const result = buildStoryToolResult(output);
 			return {
 				...result,
 				structuredContent: { ...result.structuredContent, code: output.code, version: output.version },

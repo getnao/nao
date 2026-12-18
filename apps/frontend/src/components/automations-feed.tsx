@@ -1202,7 +1202,9 @@ function RunBody({
 			{output.charts.length > 0 && <ChartSlideshow charts={output.charts} />}
 			{output.text && (
 				<div className='markdown-small text-sm leading-relaxed'>
-					<Streamdown linkSafety={markdownLinkSafety}>{stripAssistantTags(output.text)}</Streamdown>
+					<Streamdown mode='static' linkSafety={markdownLinkSafety}>
+						{stripAssistantTags(output.text)}
+					</Streamdown>
 				</div>
 			)}
 		</div>
@@ -1289,7 +1291,7 @@ function ChartSlide({ chart }: { chart: AutomationFeedChart }) {
 			showLegend={chart.config.show_legend}
 			breakdownKey={chart.config.breakdown_key}
 			breakdownLimit={chart.config.breakdown_limit}
-			chartContentClassName='aspect-auto h-56'
+			height={224}
 		/>
 	);
 }

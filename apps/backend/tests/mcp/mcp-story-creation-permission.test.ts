@@ -85,5 +85,7 @@ describe('MCP Story creation permission', () => {
 		);
 		expect(Object.keys(denied.tools.get('create_story')?.inputSchema?.shape ?? {})).not.toContain('format');
 		expect(Object.keys(denied.tools.get('update_story')?.inputSchema?.shape ?? {})).not.toContain('files');
+		expect([...allowed.tools.keys()]).toContain('validate_story');
+		expect([...denied.tools.keys()]).not.toContain('validate_story');
 	});
 });

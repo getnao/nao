@@ -21,7 +21,7 @@ from .assertions import combine_check_messages, evaluate_assertions
 from .case import TESTS_FOLDER, InvalidTestFileError, TestCase, discover_tests
 from .client import BACKEND_URL, AgentClient, AgentClientError, TestVerdict, VerificationResult, get_client
 from .client import TestResult as AgentTestResult
-from .compare import normalize_dataframe_numbers
+from .compare import normalize_dataframe_numbers, round_float
 from .summary import (
     ModelSummary,
     group_by_test_and_model,
@@ -169,13 +169,13 @@ def check_dataframe(
     expected = normalize_dataframe_numbers(expected)
 
     def round_numeric(df: pd.DataFrame, decimals: int) -> pd.DataFrame:
-        """Round float-like columns to the given number of decimals for stable comparisons."""
+        """Round float-like columns for stable comparisons."""
         for col in df.columns:
             series = df[col]
             if pd.api.types.is_float_dtype(series) or (
                 pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_integer_dtype(series)
             ):
-                df[col] = series.round(decimals)
+                df[col] = series.map(lambda value: round_float(value, decimals))
         return df
 
     # Normalize: reset index, infer types, and sort columns consistently

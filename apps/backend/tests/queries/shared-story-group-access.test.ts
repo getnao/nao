@@ -1,7 +1,7 @@
 import '../../src/env';
 
 import { and, eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
@@ -11,12 +11,14 @@ import {
 	getSharedStoryRecipientUserIds,
 	getStoryShareAccess,
 	listUserSharedStories,
+	replaceSharedStoryAccess,
 } from '../../src/queries/shared-story.queries';
 import { canUserAccessStory, getStorySharingInfo } from '../../src/queries/story.queries';
+import { failInsertsInto } from '../helpers/in-memory-db';
 
 vi.mock('../../src/db/db', async () => {
-	const { createInMemoryDb } = await import('../helpers/in-memory-db');
-	return { db: createInMemoryDb() };
+	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
+	return { db: createInMemoryDbWithInlineTransactions() };
 });
 
 const PROJECT_ID = 'group-share-project';
@@ -121,6 +123,23 @@ describe('sharing a story with user groups', () => {
 		await createSharedStory({ storyId: STORY_ID, projectId: PROJECT_ID, userId: OWNER_ID, visibility: 'project' });
 		expect(await getStoryShareAccess(STORY_ID, PROJECT_ID)).toMatchObject({ allowedGroupIds: [] });
 		expect(await getSharedStoryRecipientUserIds(shared.id)).toEqual([]);
+	});
+
+	it('keeps the previous access when saving the new one fails', async () => {
+		const shared = await shareWithGroupAndDirectUser();
+		const before = await getStoryShareAccess(STORY_ID, PROJECT_ID);
+		onTestFinished(failInsertsInto(db, 'shared_story_access'));
+
+		await expect(
+			replaceSharedStoryAccess(shared.id, {
+				visibility: 'project',
+				projectRole: 'editor',
+				users: [{ id: OUTSIDER_ID, role: 'viewer' }],
+				groups: [],
+			}),
+		).rejects.toThrow('disk full');
+
+		expect(await getStoryShareAccess(STORY_ID, PROJECT_ID)).toEqual(before);
 	});
 });
 

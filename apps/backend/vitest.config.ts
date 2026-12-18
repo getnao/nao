@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
 	plugins: [
@@ -22,6 +22,7 @@ export default defineConfig({
 	},
 	test: {
 		include: ['tests/**/*.test.{ts,tsx}'],
+		exclude: [...configDefaults.exclude, 'tests/e2e/**'],
 		isolate: false,
 		maxWorkers: 3,
 		globalSetup: ['./tests/setup/sqlite-schema.ts'],

@@ -230,10 +230,10 @@ export const DEFAULT_SEMANTIC_LAYER_MODE: SemanticLayerMode = 'prioritized';
 export const SIDEBAR_MODES = ['classic', 'tasks'] as const;
 export type SidebarMode = (typeof SIDEBAR_MODES)[number];
 
-export const CHAT_PANEL_SECTIONS = ['stories', 'queries', 'files', 'contextWindow', 'budget'] as const;
+export const CHAT_PANEL_SECTIONS = ['queries', 'files', 'stories', 'contextWindow', 'budget'] as const;
 export type ChatPanelSection = (typeof CHAT_PANEL_SECTIONS)[number];
 
-export const DEFAULT_CHAT_PANEL_SECTIONS: ChatPanelSection[] = ['stories', 'queries', 'contextWindow', 'budget'];
+export const DEFAULT_CHAT_PANEL_SECTIONS: ChatPanelSection[] = [...CHAT_PANEL_SECTIONS];
 
 export interface UserPreferences {
 	toolCallDensity?: ToolCallDensity;
@@ -528,6 +528,10 @@ export type ContextFileDiff = ContextChangedFile & {
 export const WARNING_BUDGET_THRESHOLD = 0.8;
 export const MAX_BUDGET_LIMIT_USD = 200_000;
 
+/** Multiples of the conversation cost warning at which a chat warns its user again. */
+export const CONVERSATION_COST_TIER_FACTORS = [1, 2, 4] as const;
+export type ConversationCostTier = 0 | 1 | 2 | 3;
+
 export const BUDGET_PERIODS = ['day', 'week', 'month'] as const;
 export type BudgetPeriod = (typeof BUDGET_PERIODS)[number];
 
@@ -581,6 +585,19 @@ export type StoryOrigin =
 	| { via: 'member_chat'; ownerName: string }
 	| { via: 'mcp' }
 	| { via: 'copy' };
+
+/** Where a story was first made, told without naming the chat it was made in. */
+export type StoryCreationSource =
+	| 'chat'
+	| 'mcp'
+	| 'slack'
+	| 'teams'
+	| 'whatsapp'
+	| 'telegram'
+	| 'mattermost'
+	| 'discord'
+	| 'automation'
+	| 'copy';
 
 export const STORY_FORMATS = ['classic', 'custom'] as const;
 export type StoryFormat = (typeof STORY_FORMATS)[number];
@@ -744,16 +761,11 @@ export const MCP_EMBED_KINDS = ['story', 'chart', 'map'] as const satisfies read
 
 export type McpEmbedKind = (typeof MCP_EMBED_KINDS)[number];
 
-export const MCP_EMBED_SANDBOX_HTML_FIELD = {
-	story: 'sandboxStoryHtml',
-	chart: 'sandboxChartHtml',
-	map: 'sandboxMapHtml',
-} as const satisfies Record<McpEmbedKind, string>;
-
 export type EmbedTokenPayload = {
 	type: McpEmbedKind;
 	resourceId: string;
 	projectId: string;
+	viewerId?: string;
 	exp: number;
 };
 

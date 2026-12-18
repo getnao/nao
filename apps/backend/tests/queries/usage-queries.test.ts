@@ -6,6 +6,7 @@ import { getBuiltInModelPrices } from '../../src/agents/model-prices';
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import {
+	getChatCost,
 	getMessagesUsage,
 	getMessagesUsageByUser,
 	getTotalUsage,
@@ -812,7 +813,64 @@ describe('usage query results', () => {
 
 		expect(today?.users).toEqual([{ userName: 'Usage User', messageCount: 1, totalTokens: 0, totalCost: 0 }]);
 	});
+
+	it('sums the cost of a chat from its messages and the inferences run for it', async () => {
+		await db
+			.insert(s.chatMessage)
+			.values([
+				{ id: 'chat-cost-user', chatId: CHAT_ID, role: 'user' },
+				pricedAssistantMessage('chat-cost-assistant', CHAT_ID),
+				pricedAssistantMessage('chat-cost-other-chat', OTHER_USER_CHAT_ID),
+			]);
+		await db
+			.insert(s.llmInference)
+			.values([pricedInference('chat-cost-subagent', CHAT_ID), pricedInference('chat-cost-unrelated', null)]);
+		const inputPrice = getBuiltInModelPrices('openai', 'gpt-4o')?.inputNoCache ?? 0;
+		mocks.getAllProjectLlmConfigs.mockClear();
+
+		const cost = await getChatCost(PROJECT_ID, CHAT_ID);
+
+		expect(inputPrice).toBeGreaterThan(0);
+		expect(cost).toBeCloseTo(2 * inputPrice);
+		expect(mocks.getAllProjectLlmConfigs).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		['message', { llmModelId: 'unpriced-model' }, { llmModelId: 'gpt-4o' }],
+		['inference', { llmModelId: 'gpt-4o' }, { llmModelId: 'unpriced-model' }],
+	])('has no chat cost when a %s ran on a model with no price', async (_kind, message, inference) => {
+		await db.insert(s.chatMessage).values({ ...pricedAssistantMessage('unpriced-assistant', CHAT_ID), ...message });
+		await db.insert(s.llmInference).values({ ...pricedInference('unpriced-inference', CHAT_ID), ...inference });
+
+		await expect(getChatCost(PROJECT_ID, CHAT_ID)).resolves.toBeNull();
+	});
 });
+
+function pricedAssistantMessage(id: string, chatId: string) {
+	return {
+		id,
+		chatId,
+		role: 'assistant' as const,
+		llmProvider: 'openai' as const,
+		llmModelId: 'gpt-4o',
+		inputNoCacheTokens: 1_000_000,
+		totalTokens: 1_000_000,
+	};
+}
+
+function pricedInference(id: string, chatId: string | null) {
+	return {
+		id,
+		projectId: PROJECT_ID,
+		userId: USER_ID,
+		chatId,
+		type: 'subagent' as const,
+		llmProvider: 'openai' as const,
+		llmModelId: 'gpt-4o',
+		inputNoCacheTokens: 1_000_000,
+		totalTokens: 1_000_000,
+	};
+}
 
 function appendSavedUsagePeriod(savedUsagePeriod: SavedUsagePeriod) {
 	return (current: StoredUserPreferences): StoredUserPreferences => {

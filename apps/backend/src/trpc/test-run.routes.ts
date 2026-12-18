@@ -339,7 +339,7 @@ function parseValidDraftTest(testFile: z.infer<typeof draftTestFileSchema>) {
 	return parsed;
 }
 
-/** Diffs use the tolerances the project configures now, as runs do not record theirs. */
+/** Diffs of runs that did not record their tolerances use the ones the project configures now. */
 function projectTolerances(projectFolder: string | null): TestComparisonTolerances {
 	return projectFolder ? extractConfiguredTestSettings(projectFolder).tolerances : DEFAULT_TEST_COMPARISON_TOLERANCES;
 }

@@ -6,7 +6,7 @@ import {
 } from '@nao/shared/story-app';
 
 import type { DBStoryVersion } from '../db/abstractSchema';
-import { db, type DBTransaction } from '../db/db';
+import { runStepsInTransaction, type Steps } from '../db/query-steps';
 import * as storyQueries from '../queries/story.queries';
 import type { StoryFileInput } from '../queries/story-file.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
@@ -194,28 +194,24 @@ export async function restoreCustomStoryVersion(input: StoryVersionRestoreInput)
 		throw new StoryBlockEditError('This version did not build, so it cannot be restored.');
 	}
 
-	const version = await commitEdit(story.id, async (tx) => {
-		if (!storyFileQueries.hasSameFiles(await storyFileQueries.listDraftFiles(story.id, tx), draft)) {
+	const version = await commitEdit(story.id, function* () {
+		if (!storyFileQueries.hasSameFiles(yield* storyFileQueries.listDraftFilesSteps(story.id), draft)) {
 			throw new StoryBlockEditError(AGENT_CHANGES_MESSAGE);
 		}
-		await storyFileQueries.replaceDraftFiles(
+		yield* storyFileQueries.replaceDraftFilesSteps(
 			story.id,
 			files.map((file) => ({ path: file.path, content: file.content })),
-			tx,
 		);
-		const cut = await storyFileQueries.cutVersionFromDraft(
-			{
-				storyId: story.id,
-				action: 'update',
-				source: 'user',
-				origin: 'editor',
-				authorId: input.authorId,
-				sourceChatId: null,
-				versionNumber: input.versionNumber + 1,
-			},
-			tx,
-		);
-		await storyFileQueries.setVersionBundle(cut.version.id, restoredApp, tx);
+		const cut = yield* storyFileQueries.cutVersionFromDraftSteps({
+			storyId: story.id,
+			action: 'update',
+			source: 'user',
+			origin: 'editor',
+			authorId: input.authorId,
+			sourceChatId: null,
+			versionNumber: input.versionNumber + 1,
+		});
+		yield* storyFileQueries.setVersionBundleSteps(cut.version.id, restoredApp);
 		return cut.version;
 	});
 	return { version: version.version };
@@ -240,37 +236,31 @@ function publishFileEdits(
 	changedFiles: StoryFileInput[],
 	app: StoryApp,
 ): Promise<DBStoryVersion> {
-	return commitEdit(storyId, async (tx) => {
-		if (!storyFileQueries.hasSameFiles(await storyFileQueries.listDraftFiles(storyId, tx), draft)) {
+	return commitEdit(storyId, function* () {
+		if (!storyFileQueries.hasSameFiles(yield* storyFileQueries.listDraftFilesSteps(storyId), draft)) {
 			throw new StoryBlockEditError(AGENT_CHANGES_MESSAGE);
 		}
 		for (const file of changedFiles) {
-			await storyFileQueries.writeDraftFile(storyId, file, tx);
+			yield* storyFileQueries.writeDraftFileSteps(storyId, file);
 		}
-		const cut = await storyFileQueries.cutVersionFromDraft(
-			{
-				storyId,
-				action: 'update',
-				source: 'user',
-				origin: 'editor',
-				authorId: editor.authorId,
-				sourceChatId: null,
-				versionNumber: editor.versionNumber + 1,
-			},
-			tx,
-		);
-		await storyFileQueries.setVersionBundle(cut.version.id, app, tx);
+		const cut = yield* storyFileQueries.cutVersionFromDraftSteps({
+			storyId,
+			action: 'update',
+			source: 'user',
+			origin: 'editor',
+			authorId: editor.authorId,
+			sourceChatId: null,
+			versionNumber: editor.versionNumber + 1,
+		});
+		yield* storyFileQueries.setVersionBundleSteps(cut.version.id, app);
 		return cut.version;
 	});
 }
 
 /** Each edit creates the version right after the one it started from, so a concurrent edit loses on the unique constraint. */
-async function commitEdit(
-	storyId: string,
-	run: (tx: DBTransaction) => Promise<DBStoryVersion>,
-): Promise<DBStoryVersion> {
+async function commitEdit(storyId: string, run: () => Steps<DBStoryVersion>): Promise<DBStoryVersion> {
 	try {
-		const version = await db.transaction(run);
+		const version = await runStepsInTransaction(run);
 		queueCustomStoryThumbnail(storyId, version.id);
 		return version;
 	} catch (error) {

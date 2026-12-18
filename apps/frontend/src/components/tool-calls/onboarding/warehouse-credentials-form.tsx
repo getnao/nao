@@ -161,7 +161,7 @@ export function WarehouseCredentialsForm({
 							name='catalog'
 							label='Catalog'
 							placeholder='Enter your catalog'
-							required={provider === 'trino'}
+							required={provider === 'trino' || provider === 'starburst'}
 						/>
 					)}
 					{hasField('host') && (
@@ -231,7 +231,12 @@ export function WarehouseCredentialsForm({
 							name='password'
 							label='Password'
 							placeholder='Enter your password'
-							required={provider !== 'clickhouse' && provider !== 'starrocks' && provider !== 'trino'}
+							required={
+								provider !== 'clickhouse' &&
+								provider !== 'starrocks' &&
+								provider !== 'trino' &&
+								provider !== 'starburst'
+							}
 						/>
 					)}
 					{provider === 'snowflake' && (

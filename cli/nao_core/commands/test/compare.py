@@ -1,12 +1,11 @@
-from __future__ import annotations
-
 import math
 import re
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    import pandas as pd
+import numpy as np
+import pandas as pd
 
+_MAX_ROUNDING_DECIMALS = 300
 _CURRENCY_PREFIX = re.compile(r"^[\$€£¥₹]")
 _US_NUMBER = re.compile(r"^-?[\d,]+(\.\d+)?$")
 _PLAIN_NUMBER = re.compile(r"^-?\d+(\.\d+)?$")
@@ -42,6 +41,19 @@ def normalize_dataframe_numbers(df: pd.DataFrame) -> pd.DataFrame:
     for col in result.columns:
         result[col] = result[col].map(normalize_formatted_number)
     return result
+
+
+def round_float(value: Any, decimals: int) -> Any:
+    """Round to `decimals` decimals, keeping at least `decimals` significant digits so small values don't become 0."""
+    if not isinstance(value, float):
+        return value
+    if value == 0 or decimals == 0 or not math.isfinite(value):
+        return float(np.round(value, decimals))
+    leading_digit_position = math.floor(math.log10(abs(value)))
+    significant_decimals = decimals - 1 - leading_digit_position
+    if significant_decimals > _MAX_ROUNDING_DECIMALS:
+        return value
+    return float(np.round(value, max(decimals, significant_decimals)))
 
 
 def _parse_numeric_string(value: str) -> float | None:

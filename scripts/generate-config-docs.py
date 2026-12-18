@@ -36,6 +36,7 @@ from nao_core.config.databases import (  # noqa: E402
     PostgresConfig,
     RedshiftConfig,
     SnowflakeConfig,
+    StarburstConfig,
     TrinoConfig,
 )
 from nao_core.config.databases.base import (  # noqa: E402
@@ -173,6 +174,7 @@ DATABASE_CONFIGS: list[tuple[str, str, type[DatabaseConfig]]] = [
     ("MySQL", "mysql", MysqlConfig),
     ("Amazon Redshift", "redshift", RedshiftConfig),
     ("Trino", "trino", TrinoConfig),
+    ("Starburst", "starburst", StarburstConfig),
     ("Amazon Athena", "athena", AthenaConfig),
 ]
 

@@ -56,7 +56,7 @@ export async function getMcpSqlQueriesByIds(
 export async function getMcpQueryData(
 	queryId: string,
 	projectId: string,
-	options?: { userId?: string },
+	options?: { userId?: string; includeExpired?: boolean },
 ): Promise<{ columns: string[]; data: Record<string, unknown>[]; sourceChatId: string | null } | null> {
 	const baseQuery = db
 		.select({
@@ -67,11 +67,10 @@ export async function getMcpQueryData(
 		.from(s.mcpQueryData)
 		.$dynamic();
 
-	const conditions = [
-		eq(s.mcpQueryData.queryId, queryId),
-		eq(s.mcpQueryData.projectId, projectId),
-		gt(s.mcpQueryData.expiresAt, new Date()),
-	];
+	const conditions = [eq(s.mcpQueryData.queryId, queryId), eq(s.mcpQueryData.projectId, projectId)];
+	if (!options?.includeExpired) {
+		conditions.push(gt(s.mcpQueryData.expiresAt, new Date()));
+	}
 
 	const query = options?.userId
 		? baseQuery

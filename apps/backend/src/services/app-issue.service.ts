@@ -11,6 +11,7 @@ export interface AppIssueReport {
 	title: string;
 	description: string;
 	fixAuto: boolean;
+	needsPreview?: boolean;
 	context: AppIssueContext;
 	/** Base64 JPEG of the page, captured in the browser before the dialog opened. */
 	screenshot?: string;
@@ -25,6 +26,7 @@ export interface AppIssueContext {
 
 const FROM_APP_LABEL = 'from-app';
 const FIX_AUTO_LABEL = 'fix-auto';
+const NEEDS_PREVIEW_LABEL = 'needs-preview';
 const SCREENSHOT_BRANCH = 'app-issue-screenshots';
 const JPEG_BASE64_PREFIX = '/9j/';
 /** Another report created the branch between our lookup and our creation. */
@@ -51,7 +53,7 @@ export async function createAppIssue(userId: string, report: AppIssueReport): Pr
 		body: JSON.stringify({
 			title: report.title,
 			body: buildIssueBody(report, screenshotUrl),
-			labels: report.fixAuto ? [FROM_APP_LABEL, FIX_AUTO_LABEL] : [FROM_APP_LABEL],
+			labels: buildIssueLabels(report),
 		}),
 	});
 	return { number: issue.number, url: issue.html_url };
@@ -151,6 +153,13 @@ function githubError(status: number, action: string): Error {
 		return new TRPCError({ code: 'PRECONDITION_FAILED', message: 'GitHub rejected your token. Reconnect GitHub.' });
 	}
 	return new Error(`GitHub refused to ${action} (HTTP ${status}).`);
+}
+
+function buildIssueLabels({ fixAuto, needsPreview }: AppIssueReport): string[] {
+	if (!fixAuto) {
+		return [FROM_APP_LABEL];
+	}
+	return needsPreview ? [FROM_APP_LABEL, FIX_AUTO_LABEL, NEEDS_PREVIEW_LABEL] : [FROM_APP_LABEL, FIX_AUTO_LABEL];
 }
 
 function buildIssueBody({ description, context }: AppIssueReport, screenshotUrl: string | undefined): string {

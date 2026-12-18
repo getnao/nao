@@ -65,10 +65,12 @@ describe('app issue service', () => {
 	);
 
 	it.each([
-		{ fixAuto: false, labels: ['from-app'] },
-		{ fixAuto: true, labels: ['from-app', 'fix-auto'] },
-	])('creates the issue as the user with labels $labels', async ({ fixAuto, labels }) => {
-		await expect(createAppIssue('user-id', { ...report, fixAuto })).resolves.toEqual({
+		{ fixAuto: false, needsPreview: false, labels: ['from-app'] },
+		{ fixAuto: true, needsPreview: false, labels: ['from-app', 'fix-auto'] },
+		{ fixAuto: true, needsPreview: true, labels: ['from-app', 'fix-auto', 'needs-preview'] },
+		{ fixAuto: false, needsPreview: true, labels: ['from-app'] },
+	])('creates the issue as the user with labels $labels', async ({ fixAuto, needsPreview, labels }) => {
+		await expect(createAppIssue('user-id', { ...report, fixAuto, needsPreview })).resolves.toEqual({
 			number: 42,
 			url: 'https://github.com/getnao/nao/issues/42',
 		});

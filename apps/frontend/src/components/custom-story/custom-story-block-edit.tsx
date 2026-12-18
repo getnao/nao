@@ -1,11 +1,16 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
+import type { QueryClient } from '@tanstack/react-query';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
-import type { StoryBlockChartConfig, StoryBlockEditPayload, StoryTableFormatEditRequest } from '@nao/shared/story-app';
+import type {
+	StoryBlockChartConfig,
+	StoryBlockEditPayload,
+	StoryChartSettingsSave,
+	StoryTableFormatEditRequest,
+} from '@nao/shared/story-app';
 import type { StoryTheme } from '@nao/shared/story-theme';
 
-import { ChartConfigEditDialog } from '@/components/tool-calls/display-chart-edit-dialog';
-import { TableFormatEditDialog } from '@/components/tool-calls/display-table-edit-dialog';
+import { LazyChartConfigEditDialog, LazyTableFormatEditDialog } from '@/components/tool-calls/lazy-edit-dialogs';
 import {
 	diffKitBlock,
 	fromDialogConfig,
@@ -18,7 +23,7 @@ import { trpc } from '@/main';
 const BLOCK_EDIT_DESCRIPTION = 'Changes are saved to the story as a new version.';
 const TABLE_FORMAT_EDIT_DESCRIPTION = `Apply conditional formatting to columns. ${BLOCK_EDIT_DESCRIPTION}`;
 
-interface StoryEditTargetBase {
+export interface StoryEditTargetBase {
 	chatId: string;
 	storySlug: string;
 	versionNumber: number;
@@ -44,7 +49,7 @@ export function CustomStoryBlockEditDialog({ target, theme, onClose }: CustomSto
 		return null;
 	}
 	return (
-		<ChartConfigEditDialog
+		<LazyChartConfigEditDialog
 			{...edit}
 			open
 			onOpenChange={closeOnDismiss(onClose)}
@@ -65,7 +70,7 @@ export function CustomStoryTableFormatDialog({ target, onClose }: CustomStoryTab
 		return null;
 	}
 	return (
-		<TableFormatEditDialog
+		<LazyTableFormatEditDialog
 			{...edit}
 			open
 			onOpenChange={closeOnDismiss(onClose)}
@@ -131,21 +136,96 @@ function useTableFormatEdit(target: StoryTableFormatEditTarget | null) {
 	};
 }
 
-function useSaveBlockEditMutation() {
+/**
+ * Writes a chart plugin's settings into the `settings` prop of its block, as a new version of the story.
+ * Until the story refetches, the frame still sends the version and block props it loaded with: saves run
+ * one after the other on the version the previous one published, and on the block as it left it.
+ */
+export function useSaveChartSettings(target: StoryEditTargetBase | null) {
+	const { mutateAsync } = useSaveBlockEditMutation({ waitForRefresh: false });
+	const unseenSaves = useRef<UnseenSettingsSaves | null>(null);
+	const pendingSave = useRef<Promise<unknown>>(Promise.resolve());
+
+	const save = useCallback(
+		async ({ block, settings }: StoryChartSettingsSave) => {
+			if (!target) {
+				throw new Error('This story has no version to change yet.');
+			}
+			const storyKey = `${target.chatId}/${target.storySlug}`;
+			const unseen = unseenSaves.current;
+			const ahead = unseen?.storyKey === storyKey && unseen.version > target.versionNumber ? unseen : null;
+			const loadedBlockKey = JSON.stringify(block);
+			const currentBlock = ahead?.blocks.get(loadedBlockKey) ?? block;
+			const { version } = await mutateAsync({
+				...target,
+				versionNumber: ahead?.version ?? target.versionNumber,
+				block: currentBlock,
+				change: settingsChange(settings),
+			});
+			const blocks = new Map(ahead?.blocks);
+			blocks.set(loadedBlockKey, withSettings(currentBlock, settings));
+			unseenSaves.current = { storyKey, version, blocks };
+		},
+		[mutateAsync, target],
+	);
+
+	return useCallback(
+		(request: StoryChartSettingsSave) => {
+			const next = pendingSave.current.then(() => save(request));
+			pendingSave.current = next.catch(() => undefined);
+			return next;
+		},
+		[save],
+	);
+}
+
+interface UnseenSettingsSaves {
+	storyKey: string;
+	version: number;
+	blocks: Map<string, ChartBlock>;
+}
+
+type ChartBlock = StoryChartSettingsSave['block'];
+
+function settingsChange(settings: unknown) {
+	return isCleared(settings) ? { set: {}, unset: ['settings'] } : { set: { settings }, unset: [] };
+}
+
+function withSettings(block: ChartBlock, settings: unknown): ChartBlock {
+	const { settings: _previous, ...props } = block.props;
+	return { ...block, props: isCleared(settings) ? props : { ...props, settings } };
+}
+
+function isCleared(settings: unknown): boolean {
+	return settings === null || settings === undefined;
+}
+
+/**
+ * The refresh shows the new version, which replaces the story frame: a frame waiting for the save
+ * confirmation must get it before, so it saves with `waitForRefresh: false`.
+ */
+function useSaveBlockEditMutation({ waitForRefresh = true }: { waitForRefresh?: boolean } = {}) {
 	const queryClient = useQueryClient();
 	return useMutation(
 		trpc.story.editCustomStoryBlock.mutationOptions({
 			onSuccess: async (_result, { chatId, storySlug }) => {
-				await Promise.all([
-					queryClient.invalidateQueries({
-						queryKey: trpc.story.listVersions.queryKey({ chatId, storySlug }),
-					}),
-					queryClient.invalidateQueries({
-						queryKey: trpc.story.getCustomVersion.queryKey({ chatId, storySlug }),
-					}),
-					queryClient.invalidateQueries({ queryKey: trpc.story.listAll.queryKey() }),
-				]);
+				const refresh = refreshStoryQueries(queryClient, chatId, storySlug);
+				if (waitForRefresh) {
+					await refresh;
+				}
 			},
 		}),
 	);
+}
+
+function refreshStoryQueries(queryClient: QueryClient, chatId: string, storySlug: string) {
+	return Promise.all([
+		queryClient.invalidateQueries({
+			queryKey: trpc.story.listVersions.queryKey({ chatId, storySlug }),
+		}),
+		queryClient.invalidateQueries({
+			queryKey: trpc.story.getCustomVersion.queryKey({ chatId, storySlug }),
+		}),
+		queryClient.invalidateQueries({ queryKey: trpc.story.listAll.queryKey() }),
+	]);
 }

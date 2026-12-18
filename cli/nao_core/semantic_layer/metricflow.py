@@ -46,6 +46,7 @@ METRICFLOW_DIALECTS: dict[str, str] = {
     "postgres": "postgres",
     "redshift": "redshift",
     "snowflake": "snowflake",
+    "starburst": "trino",
     "trino": "trino",
 }
 

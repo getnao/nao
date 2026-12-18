@@ -15,6 +15,7 @@ from nao_core.commands.sync.providers.databases.provider import (
     DatabaseSyncProvider,
     _fetch_query_history,
     _matches_selection,
+    _query_history_dialect,
 )
 from nao_core.config.base import NaoConfig
 from nao_core.config.databases.column_catalog import column_catalog_path, load_column_catalog
@@ -387,6 +388,14 @@ class TestSyncConcurrencyAndPooling:
         pool = MagicMock()
 
         assert (_table_pool_for(config, pool) is pool) is runs_in_parallel
+
+
+@pytest.mark.parametrize(
+    ("database_type", "expected"),
+    [("starburst", "trino"), ("motherduck", "duckdb"), ("mssql", "tsql"), ("trino", "trino"), ("duckdb", None)],
+)
+def test_query_history_is_parsed_with_the_sqlglot_dialect_of_the_database(database_type: str, expected: str | None):
+    assert _query_history_dialect(database_type) == expected
 
 
 def _database(name: str, database_name: str | None = None, **attributes) -> MagicMock:

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useChatId } from './use-chat-id';
 import { useLocalStorage } from './use-local-storage';
 import { usePrevRef } from './use-prev';
+import { reuseUnchangedMessages } from './use-visible-messages';
 import { useMemoObject } from './useMemoObject';
 import type { UseChatHelpers } from '@ai-sdk/react';
 import type { UIMessage } from '@nao/backend/chat';
@@ -36,6 +37,7 @@ import {
 } from '@/lib/ai';
 import { useSession } from '@/lib/auth-client';
 import { createLocalStorage } from '@/lib/local-storage';
+import { fetchHeldOnPageUnload } from '@/lib/page-unload';
 import { trpc } from '@/main';
 import { useChatQuery, useSetChat } from '@/queries/use-chat-query';
 import { agentService } from '@/services/agents';
@@ -261,6 +263,7 @@ export const useAgent = ({
 		const newAgent = new Agent<UIMessage>({
 			transport: new DefaultChatTransport({
 				api: '/api/agent',
+				fetch: fetchHeldOnPageUnload as typeof fetch,
 				prepareReconnectToStreamRequest: () => ({
 					api: `/api/agent/${agentId}/stream`,
 					headers: getProjectRequestHeaders(),
@@ -709,7 +712,10 @@ export const useSyncMessages = ({ agent }: { agent: AgentState }) => {
 
 	useEffect(() => {
 		if (chat.data?.messages && !agent.isRunning && chat.data.messages !== agentMessagesRef.current) {
-			agent.setMessages(chat.data.messages);
+			const reconciled = reuseUnchangedMessages(agentMessagesRef.current, chat.data.messages);
+			if (reconciled !== agentMessagesRef.current) {
+				agent.setMessages(reconciled);
+			}
 		}
 	}, [chat.data?.messages]); // eslint-disable-line react-hooks/exhaustive-deps
 
