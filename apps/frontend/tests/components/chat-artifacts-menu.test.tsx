@@ -265,8 +265,8 @@ describe('ChatArtifactsMenu', () => {
 		const uploaded = screen.getByRole('button', { name: /quarterly_revenue/ });
 		expect(uploaded.textContent).toBe('quarterly_revenue_breakdown_final.csv');
 		expect(screen.getByText('inal.csv').previousElementSibling?.textContent).toBe('quarterly_revenue_breakdown_f');
-		expect(screen.getByRole('button', { name: 'notes.txt' })).toBeDefined();
-		expect(screen.queryAllByRole('img')).toEqual([]);
+		const created = screen.getByRole('button', { name: 'notes.txt' });
+		expect([uploaded, created].map((row) => row.querySelectorAll('svg').length)).toEqual([1, 1]);
 	});
 
 	it.each([
