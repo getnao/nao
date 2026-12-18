@@ -1,5 +1,6 @@
 import type { StoryHealthNotificationPayload } from '@nao/shared/types';
-import { and, count, desc, eq, gte, inArray, isNull } from 'drizzle-orm';
+import { isWaitingNotification } from '@nao/shared/types';
+import { and, count, desc, eq, gte, inArray, isNull, or } from 'drizzle-orm';
 
 import s, { DBNotification, NewNotification } from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -9,19 +10,51 @@ export const createNotification = async (notification: NewNotification): Promise
 	return created;
 };
 
+/** The newest notifications, plus older ones still waiting for the user so they never fall out of the Inbox. */
 export const listNotifications = async (
 	userId: string,
 	projectId: string,
 	limit: number,
 ): Promise<DBNotification[]> => {
-	return db
+	const [newest, candidates] = await Promise.all([
+		listNewestNotifications(userId, projectId, limit),
+		listWaitingCandidates(userId, projectId),
+	]);
+	const newestIds = new Set(newest.map((notification) => notification.id));
+	const olderWaiting = candidates.filter(
+		(notification) => !newestIds.has(notification.id) && isWaitingNotification(notification),
+	);
+	return [...newest, ...olderWaiting];
+};
+
+const listNewestNotifications = (userId: string, projectId: string, limit: number) =>
+	db
 		.select()
 		.from(s.notification)
 		.where(and(eq(s.notification.userId, userId), eq(s.notification.projectId, projectId)))
 		.orderBy(desc(s.notification.createdAt))
 		.limit(limit)
 		.execute();
-};
+
+const listWaitingCandidates = (userId: string, projectId: string) =>
+	db
+		.select()
+		.from(s.notification)
+		.where(
+			and(
+				eq(s.notification.userId, userId),
+				eq(s.notification.projectId, projectId),
+				or(
+					eq(s.notification.category, 'request'),
+					and(
+						inArray(s.notification.category, ['story_health', 'story_refresh']),
+						isNull(s.notification.readAt),
+					),
+				),
+			),
+		)
+		.orderBy(desc(s.notification.createdAt))
+		.execute();
 
 export const countUnread = async (userId: string, projectId: string): Promise<number> => {
 	const [row] = await db
