@@ -281,7 +281,6 @@ export async function notifyRowSecurityBypassDecided(params: {
 		ctaLabel: 'Open story',
 		projectId: params.projectId,
 		payload,
-		channels: ['in_app'],
 	});
 }
 
@@ -760,7 +759,7 @@ async function replaceRowSecurityReviewNotifications(params: {
 		await withdrawRowSecurityReviews(params.projectId, [params.storyId]);
 		return;
 	}
-	await notifyUsers(params.adminIds, { ...approverItem, channels: ['email'] });
+	await notifyUsers(params.adminIds, { ...approverItem, channels: ['email', 'slack'] });
 }
 
 async function isWaitingForRowSecurityReview(projectId: string, storyId: string): Promise<boolean> {

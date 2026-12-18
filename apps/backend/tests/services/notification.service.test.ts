@@ -339,6 +339,11 @@ describe('notifyRowSecurityBypassDecided', () => {
 			}),
 			expect.anything(),
 		);
+		expect(mocks.deliverEmail).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ id: 'owner-1' }),
+			expect.anything(),
+			expect.anything(),
+		);
 	});
 });
 
