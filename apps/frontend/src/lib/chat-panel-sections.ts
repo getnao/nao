@@ -4,8 +4,10 @@ import type { ChatPanelSection } from '@nao/shared/types';
 
 export const CHAT_PANEL_SECTION_LABELS: Record<ChatPanelSection, string> = {
 	stories: 'Stories',
+	charts: 'Charts',
 	queries: 'Queries',
 	files: 'Files',
+	mentions: 'Used in this chat',
 	contextWindow: 'Context',
 	budget: 'Budget',
 };

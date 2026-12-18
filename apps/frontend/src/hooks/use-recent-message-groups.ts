@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStickToBottomContext } from 'use-stick-to-bottom';
 import type { MessageGroup } from '@/types/ai';
+import { getAttachmentRevealTargetIds } from '@/lib/ai';
 import { useToolCallRevealRequest } from '@/stores/tool-call-reveal';
 
 const GROUPS_PER_PAGE = 10;
@@ -28,7 +29,7 @@ export function useRecentMessageGroups(groups: MessageGroup[], isEnabled = true)
 
 	if (revealRequest && revealRequest.id !== handledRevealId) {
 		setHandledRevealId(revealRequest.id);
-		const revealedIndex = groups.findIndex((group) => hasToolCall(group, revealRequest.toolCallId));
+		const revealedIndex = groups.findIndex((group) => hasRevealTarget(group, revealRequest.toolCallId));
 		if (revealedIndex !== -1) {
 			setShownCount((count) => Math.max(count, groups.length - revealedIndex));
 		}
@@ -69,9 +70,11 @@ export function useRecentMessageGroups(groups: MessageGroup[], isEnabled = true)
 	return { shownGroups: groups.slice(firstShownIndex), hasOlderGroups, olderGroupsSentinelRef };
 }
 
-function hasToolCall(group: MessageGroup, toolCallId: string): boolean {
+function hasRevealTarget(group: MessageGroup, targetId: string): boolean {
 	const messages = group.userMessage ? [group.userMessage, ...group.assistantMessages] : group.assistantMessages;
-	return messages.some((message) =>
-		message.parts.some((part) => 'toolCallId' in part && part.toolCallId === toolCallId),
+	return messages.some(
+		(message) =>
+			message.parts.some((part) => 'toolCallId' in part && part.toolCallId === targetId) ||
+			getAttachmentRevealTargetIds(message).includes(targetId),
 	);
 }

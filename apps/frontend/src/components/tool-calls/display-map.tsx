@@ -233,7 +233,7 @@ export const DisplayMapToolCall = ({
 
 	if (!sourceData) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the map because the data is missing.
 			</div>
 		);
@@ -245,7 +245,7 @@ export const DisplayMapToolCall = ({
 
 	if (isPointMap && mapConfig.latitude_key === mapConfig.longitude_key) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the map because the latitude and longitude keys resolve to the same column.
 			</div>
 		);
@@ -253,14 +253,14 @@ export const DisplayMapToolCall = ({
 
 	if (isPointMap && points.length === 0) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the map because no rows contain valid coordinates.
 			</div>
 		);
 	}
 
 	return (
-		<div ref={slotRef} className='-mx-3 my-4'>
+		<div ref={slotRef} className='-mx-3 my-4' data-replay-target-id={toolCallId}>
 			<div
 				className='group flex flex-col gap-2 transition-[margin,width] duration-200 ease-out'
 				style={breakoutStyle}
