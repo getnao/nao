@@ -15,21 +15,16 @@ describe('InboxActionsBar', () => {
 		expect(container.firstChild).toBeNull();
 	});
 
-	it('counts a single waiting action without offering review one by one', () => {
-		render(<InboxActionsBar count={1} onReview={vi.fn()} />);
-
-		expect(screen.getByText('1 action')).toBeDefined();
-		expect(screen.getByText(/waiting/)).toBeDefined();
-		expect(screen.queryByRole('button', { name: 'Review one by one' })).toBeNull();
-	});
-
-	it('offers review one by one from two actions waiting', () => {
+	it.each([
+		{ count: 1, countLabel: '1 action', buttonLabel: 'Review' },
+		{ count: 2, countLabel: '2 actions', buttonLabel: 'Review one by one' },
+	])('offers review with $count waiting', ({ count, countLabel, buttonLabel }) => {
 		const onReview = vi.fn();
-		render(<InboxActionsBar count={2} onReview={onReview} />);
+		render(<InboxActionsBar count={count} onReview={onReview} />);
 
-		fireEvent.click(screen.getByRole('button', { name: 'Review one by one' }));
+		fireEvent.click(screen.getByRole('button', { name: buttonLabel }));
 
-		expect(screen.getByText('2 actions')).toBeDefined();
+		expect(screen.getByText(countLabel)).toBeDefined();
 		expect(onReview).toHaveBeenCalledOnce();
 	});
 });

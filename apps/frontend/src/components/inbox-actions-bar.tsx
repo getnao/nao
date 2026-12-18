@@ -19,9 +19,9 @@ export function InboxActionsBar({ count, onReview }: { count: number; onReview?:
 					</span>{' '}
 					waiting
 				</p>
-				{count >= 2 && onReview && (
+				{onReview && (
 					<Button size='pill' className='shrink-0 text-sm' onClick={onReview}>
-						Review one by one
+						{count === 1 ? 'Review' : 'Review one by one'}
 					</Button>
 				)}
 			</div>
