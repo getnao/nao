@@ -167,10 +167,11 @@ async function isChannelMuted(
 	channel: NotificationChannel,
 	notification: DeliverableNotification,
 ): Promise<boolean> {
-	if (channel === 'in_app' && (notification.category === 'request' || isProblemNotification(notification))) {
+	const isProblem = isProblemNotification(notification);
+	if (channel === 'in_app' && (notification.category === 'request' || isProblem)) {
 		return false;
 	}
-	const categoryScope = buildCategoryUnsubscribeScope(channel, notification.category);
+	const categoryScope = buildCategoryUnsubscribeScope(channel, isProblem ? 'story_health' : notification.category);
 	if (await notificationUnsubscribeQueries.isUnsubscribed(userId, categoryScope)) {
 		return true;
 	}
