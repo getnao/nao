@@ -24,6 +24,7 @@ import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-
 import { useLocalStorage } from '@/hooks/use-local-storage';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useSession } from '@/lib/auth-client';
+import { invalidateStoriesCaches } from '@/lib/stories-cache';
 import { trpc } from '@/main';
 import {
 	NOTIFICATION_LIST_LIMIT,
@@ -137,11 +138,13 @@ function InboxPage() {
 	}
 
 	function invalidateRequestCaches() {
+		invalidateStoriesCaches(queryClient);
 		return Promise.all([
 			queryClient.invalidateQueries({
 				queryKey: trpc.notification.list.queryKey({ limit: NOTIFICATION_LIST_LIMIT }),
 			}),
 			queryClient.invalidateQueries({ queryKey: trpc.notification.unreadCount.queryKey() }),
+			queryClient.invalidateQueries({ queryKey: trpc.storyShare.pathKey() }),
 		]);
 	}
 	const reviewRequest = useMutation(
