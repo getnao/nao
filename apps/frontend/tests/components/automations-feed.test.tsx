@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { rowSecurityRequestItem } from '../helpers/notification-feed-item';
@@ -85,25 +85,7 @@ describe('AutomationsFeed', () => {
 	it('shows Decline, Approve and Open story on a waiting request, and the approve icon on the row only opens it', () => {
 		const onReviewRequest = vi.fn();
 		const onOpenNotification = vi.fn();
-		render(
-			<TooltipProvider>
-				<AutomationsFeed
-					layout='rows'
-					items={[
-						rowSecurityRequestItem(
-							'notification-1',
-							{ audienceLabel: '2 people' },
-							{ title: 'Pricing', linkUrl: '/stories/story-1' },
-						),
-					]}
-					onReviewRequest={onReviewRequest}
-					onOpenNotification={onOpenNotification}
-					isLoading={false}
-					hasAutomations={false}
-					canCreateAutomation={false}
-				/>
-			</TooltipProvider>,
-		);
+		renderWaitingRequest(onReviewRequest, onOpenNotification);
 
 		fireEvent.click(screen.getByRole('button', { name: 'Open to approve' }));
 
@@ -119,6 +101,28 @@ describe('AutomationsFeed', () => {
 		expect(onReviewRequest).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({ id: 'notification-1' }),
 			true,
+		);
+	});
+
+	it('declines a waiting request with the note typed last, after a cancelled attempt', () => {
+		const onReviewRequest = vi.fn();
+		renderWaitingRequest(onReviewRequest);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+		fireEvent.change(screen.getByPlaceholderText('Note to the requester'), { target: { value: 'Draft' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+
+		const note = screen.getByPlaceholderText<HTMLTextAreaElement>('Note to the requester');
+		expect(note.value).toBe('');
+
+		fireEvent.change(note, { target: { value: 'Too broad' } });
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Decline' }));
+
+		expect(onReviewRequest).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ id: 'notification-1' }),
+			false,
+			'Too broad',
 		);
 	});
 
@@ -146,6 +150,28 @@ describe('AutomationsFeed', () => {
 		);
 	});
 });
+
+function renderWaitingRequest(onReviewRequest: () => void, onOpenNotification?: () => void) {
+	render(
+		<TooltipProvider>
+			<AutomationsFeed
+				layout='rows'
+				items={[
+					rowSecurityRequestItem(
+						'notification-1',
+						{ audienceLabel: '2 people' },
+						{ title: 'Pricing', linkUrl: '/stories/story-1' },
+					),
+				]}
+				onReviewRequest={onReviewRequest}
+				onOpenNotification={onOpenNotification}
+				isLoading={false}
+				hasAutomations={false}
+				canCreateAutomation={false}
+			/>
+		</TooltipProvider>,
+	);
+}
 
 function renderSharedNotification(
 	access: { role: 'viewer' | 'editor'; isRoleChange?: boolean },
