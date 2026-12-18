@@ -907,7 +907,7 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 						<tr>
 							{columns.map((col) => (
 								<th key={col} style={thStyle(col)}>
-									{formatColumnLabel(col)}
+									{table.columnLabels?.[col] ?? formatColumnLabel(col)}
 								</th>
 							))}
 						</tr>

@@ -16,6 +16,7 @@ import { trpc } from '@/main';
 
 interface DataTableCardProps {
 	columns: string[];
+	columnLabels?: Record<string, string>;
 	data: Record<string, unknown>[];
 	title?: string;
 	className?: string;
@@ -33,6 +34,7 @@ interface DataTableCardProps {
 export const DataTableCard = memo(
 	({
 		columns,
+		columnLabels,
 		data,
 		title,
 		className,
@@ -54,7 +56,8 @@ export const DataTableCard = memo(
 			return null;
 		}
 
-		const handleCopy = () => navigator.clipboard.writeText(tableToTsv(resolvedColumns, data, dateFormat));
+		const handleCopy = () =>
+			navigator.clipboard.writeText(tableToTsv(resolvedColumns, data, dateFormat, columnLabels));
 		const handleExport = (format: DataExportFormat) => {
 			if (chatId) {
 				logDownload.mutate({ chatId, format, title });
@@ -92,6 +95,7 @@ export const DataTableCard = memo(
 						</Button>
 						<ExportDataMenu
 							columns={resolvedColumns}
+							columnLabels={columnLabels}
 							data={data}
 							filename={title || 'table'}
 							onExport={handleExport}
@@ -121,6 +125,7 @@ export const DataTableCard = memo(
 					<TableDisplay
 						data={data}
 						columns={resolvedColumns}
+						columnLabels={columnLabels}
 						tableContainerClassName={tableContainerClassName}
 						maxRowsBeforePagination={maxRowsBeforePagination}
 						compactFooter={true}
@@ -144,6 +149,7 @@ export const DataTableCard = memo(
 							</Button>
 							<ExportDataMenu
 								columns={resolvedColumns}
+								columnLabels={columnLabels}
 								data={data}
 								filename={title || 'table'}
 								onExport={handleExport}
@@ -161,6 +167,7 @@ export const DataTableCard = memo(
 						<TableDisplay
 							data={data}
 							columns={resolvedColumns}
+							columnLabels={columnLabels}
 							className='min-h-0 min-w-0 overflow-hidden rounded-lg border'
 							tableContainerClassName='max-h-[75vh] border-t-0'
 							maxRowsBeforePagination={maxRowsBeforePagination}

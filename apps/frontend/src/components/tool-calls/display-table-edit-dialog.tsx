@@ -1,10 +1,21 @@
+import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
+import {
+	arrayMove,
+	SortableContext,
+	sortableKeyboardCoordinates,
+	useSortable,
+	verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { colorToHex, DEFAULT_THRESHOLD_COLOR } from '@nao/shared/conditional-formatting';
 import { getFormattableColumnType } from '@nao/shared/story-table-utils';
+import { GripVertical } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import type { DragEndEvent } from '@dnd-kit/core';
 import type {
 	ColumnConditionalFormats,
 	ConditionalFormatRule,
@@ -13,6 +24,7 @@ import type {
 	ThresholdOperator,
 } from '@nao/shared/conditional-formatting';
 import type { FormattableColumnType } from '@nao/shared/story-table-utils';
+import type { displayChart } from '@nao/shared/tools';
 
 type RuleKind = 'none' | 'color-scale' | 'threshold' | 'boolean' | 'string';
 
@@ -56,7 +68,7 @@ interface TableFormatEditDialogProps extends Omit<TableFormatEditFormProps, 'onC
 	description?: string;
 }
 
-/** Presentational dialog for editing per-column conditional formatting. */
+/** Presentational dialog for editing table columns and their conditional formatting. */
 export function TableFormatEditDialog({
 	open,
 	onOpenChange,
@@ -67,7 +79,7 @@ export function TableFormatEditDialog({
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent className='sm:max-w-xl max-h-[90vh] overflow-y-auto'>
 				<DialogHeader>
-					<DialogTitle>Edit table formatting</DialogTitle>
+					<DialogTitle>Edit table</DialogTitle>
 					<DialogDescription className='text-sm text-muted-foreground font-medium'>
 						{description}
 					</DialogDescription>
@@ -84,11 +96,14 @@ export function TableFormatEditDialog({
 	);
 }
 
+type EditableColumn = NonNullable<displayChart.TableInput['columns']>[number];
+
 interface TableFormatEditFormProps {
 	columns: string[];
+	editableColumns?: EditableColumn[];
 	data: Record<string, unknown>[];
 	formats: ColumnConditionalFormats;
-	onSave: (next: ColumnConditionalFormats) => Promise<void>;
+	onSave: (formats: ColumnConditionalFormats, columns?: EditableColumn[]) => Promise<void>;
 	isSaving?: boolean;
 	onCancel: () => void;
 	onSaved: () => void;
@@ -96,6 +111,7 @@ interface TableFormatEditFormProps {
 
 function TableFormatEditForm({
 	columns,
+	editableColumns,
 	data,
 	formats,
 	onSave,
@@ -103,19 +119,19 @@ function TableFormatEditForm({
 	onCancel,
 	onSaved,
 }: TableFormatEditFormProps) {
-	const [draft, setDraft] = useState<ColumnConditionalFormats>(formats);
+	const [formatDraft, setFormatDraft] = useState(formats);
+	const [columnDraft, setColumnDraft] = useState(editableColumns);
 	const [error, setError] = useState<string | null>(null);
 
-	const formattableColumns = useMemo(
-		() =>
-			columns
-				.map((column) => ({ column, type: getFormattableColumnType(data, column) }))
-				.filter((entry): entry is { column: string; type: FormattableColumnType } => entry.type !== null),
-		[columns, data],
-	);
+	const formattableColumns = useMemo(() => {
+		const orderedColumns = columnDraft?.map(({ key }) => key) ?? columns;
+		return orderedColumns
+			.map((column) => ({ column, type: getFormattableColumnType(data, column) }))
+			.filter((entry): entry is { column: string; type: FormattableColumnType } => entry.type !== null);
+	}, [columnDraft, columns, data]);
 
 	const setColumnRule = (column: string, rule: ConditionalFormatRule | undefined) => {
-		setDraft((prev) => {
+		setFormatDraft((prev) => {
 			const next = { ...prev };
 			if (rule) {
 				next[column] = rule;
@@ -129,28 +145,43 @@ function TableFormatEditForm({
 	const handleSubmit = async (event: React.FormEvent) => {
 		event.preventDefault();
 		try {
-			await onSave(draft);
+			await onSave(
+				formatDraft,
+				columnDraft?.map(({ key, label }) => ({
+					key,
+					...(label?.trim() ? { label: label.trim() } : {}),
+				})),
+			);
 			onSaved();
 		} catch (err) {
-			setError(err instanceof Error ? err.message : 'Failed to update formatting.');
+			setError(err instanceof Error ? err.message : 'Failed to update table.');
 		}
 	};
 
 	return (
 		<form onSubmit={handleSubmit} className='flex flex-col gap-3'>
-			{formattableColumns.length === 0 ? (
-				<p className='text-sm text-muted-foreground'>No columns available to format.</p>
-			) : (
-				formattableColumns.map(({ column, type }) => (
-					<ColumnRuleRow
-						key={column}
-						column={column}
-						columnType={type}
-						rule={draft[column]}
-						onChange={(rule) => setColumnRule(column, rule)}
-					/>
-				))
+			{columnDraft && (
+				<section className='flex flex-col gap-2'>
+					<h3 className='text-sm font-medium text-foreground'>Columns</h3>
+					<SortableColumnList columns={columnDraft} onChange={setColumnDraft} disabled={isSaving} />
+				</section>
 			)}
+			<section className='flex flex-col gap-2'>
+				{columnDraft && <h3 className='text-sm font-medium text-foreground'>Conditional formatting</h3>}
+				{formattableColumns.length === 0 ? (
+					<p className='text-sm text-muted-foreground'>No columns available to format.</p>
+				) : (
+					formattableColumns.map(({ column, type }) => (
+						<ColumnRuleRow
+							key={column}
+							column={column}
+							columnType={type}
+							rule={formatDraft[column]}
+							onChange={(rule) => setColumnRule(column, rule)}
+						/>
+					))
+				)}
+			</section>
 
 			{error && <p className='text-xs text-destructive'>{error}</p>}
 
@@ -169,6 +200,102 @@ function TableFormatEditForm({
 				</Button>
 			</DialogFooter>
 		</form>
+	);
+}
+
+function SortableColumnList({
+	columns,
+	onChange,
+	disabled,
+}: {
+	columns: EditableColumn[];
+	onChange: (columns: EditableColumn[]) => void;
+	disabled: boolean;
+}) {
+	const sensors = useSensors(
+		useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+		useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+	);
+
+	const handleDragEnd = ({ active, over }: DragEndEvent) => {
+		if (!over || active.id === over.id) {
+			return;
+		}
+		const from = columns.findIndex(({ key }) => key === active.id);
+		const to = columns.findIndex(({ key }) => key === over.id);
+		if (from === -1 || to === -1) {
+			return;
+		}
+		onChange(arrayMove(columns, from, to));
+	};
+
+	const updateLabel = (key: string, label: string) => {
+		onChange(columns.map((column) => (column.key === key ? { ...column, label } : column)));
+	};
+
+	return (
+		<DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+			<SortableContext items={columns.map(({ key }) => key)} strategy={verticalListSortingStrategy}>
+				<div className='flex flex-col gap-1'>
+					{columns.map((column) => (
+						<SortableColumnRow
+							key={column.key}
+							column={column}
+							disabled={disabled}
+							onLabelChange={(label) => updateLabel(column.key, label)}
+						/>
+					))}
+				</div>
+			</SortableContext>
+		</DndContext>
+	);
+}
+
+function SortableColumnRow({
+	column,
+	disabled,
+	onLabelChange,
+}: {
+	column: EditableColumn;
+	disabled: boolean;
+	onLabelChange: (label: string) => void;
+}) {
+	const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
+		id: column.key,
+		disabled,
+	});
+
+	return (
+		<div
+			ref={setNodeRef}
+			style={{ transform: CSS.Transform.toString(transform), transition }}
+			className={`grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1.5fr)] items-center gap-2 rounded-md border border-border/60 bg-background p-2 ${
+				isDragging ? 'relative z-10 shadow-md' : ''
+			}`}
+		>
+			<button
+				ref={setActivatorNodeRef}
+				type='button'
+				aria-label={`Reorder ${column.key}`}
+				className='flex size-7 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/60 hover:text-foreground active:cursor-grabbing disabled:cursor-default'
+				disabled={disabled}
+				{...attributes}
+				{...listeners}
+			>
+				<GripVertical className='size-4' />
+			</button>
+			<span className='truncate text-xs text-muted-foreground' title={column.key}>
+				{column.key}
+			</span>
+			<Input
+				value={column.label ?? ''}
+				onChange={(event) => onLabelChange(event.target.value)}
+				placeholder='Display label'
+				aria-label={`Display label for ${column.key}`}
+				className='h-8 bg-panel'
+				disabled={disabled}
+			/>
+		</div>
 	);
 }
 

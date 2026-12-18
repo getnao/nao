@@ -75,6 +75,17 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 	} = useAppendCustomStoryBlock();
 	const columns = sourceData?.columns ?? EMPTY_COLUMNS;
 	const rows = (sourceData?.data as Record<string, unknown>[] | undefined) ?? EMPTY_ROWS;
+	const displayedColumns = useMemo(
+		() => config?.columns ?? columns.map((key) => ({ key, label: undefined })),
+		[config?.columns, columns],
+	);
+	const columnLabels = useMemo(
+		() =>
+			Object.fromEntries(
+				displayedColumns.flatMap(({ key, label }) => (label === undefined ? [] : [[key, label]])),
+			),
+		[displayedColumns],
+	);
 	const conditionalFormats = useMemo(
 		() => sanitizeConditionalFormats(config?.conditional_formats) ?? {},
 		[config?.conditional_formats],
@@ -108,6 +119,7 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 					props: {
 						queryId: config.query_id,
 						title: config.title || undefined,
+						columns: config.columns,
 						conditionalFormats: sanitizeConditionalFormats(config.conditional_formats),
 					},
 				},
@@ -118,7 +130,13 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 			return;
 		}
 
-		const tableBlock = buildStoryTableBlock(config);
+		const tableBlock = buildStoryTableBlock({
+			query_id: config.query_id,
+			title: config.title,
+			columns: config.columns?.map(({ key }) => key),
+			column_labels: columnLabels,
+			conditional_formats: config.conditional_formats,
+		});
 		const { code: newCode, tabIndex: openTabIndex } = appendBlockToStoryCode(latest.code, tableBlock, {
 			usingVisibleStory,
 			activeTabIndex: currentStoryTabIndex,
@@ -138,7 +156,17 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 				targetId,
 			);
 		}
-	}, [storyIds, getSidePanelState, chatId, config, queryClient, addToStory, addToCustomStory, openSidePanel]);
+	}, [
+		storyIds,
+		getSidePanelState,
+		chatId,
+		config,
+		columnLabels,
+		queryClient,
+		addToStory,
+		addToCustomStory,
+		openSidePanel,
+	]);
 	const headerActions = useMemo(
 		() =>
 			isEditable ? (
@@ -160,7 +188,7 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 						size='icon-xs'
 						className='hover:rounded-full hover:bg-accent/70'
 						onClick={() => setIsEditOpen(true)}
-						title='Edit formatting'
+						title='Edit table'
 					>
 						<Pencil className='size-3 text-muted-foreground/70' />
 					</Button>
@@ -169,13 +197,20 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		[isEditable, storyIds.length, handleAddToStory, isAddingToStory, isAddingToCustomStory],
 	);
 
-	const persistFormats = async (nextFormats: ColumnConditionalFormats) => {
+	const persistConfig = async (
+		nextFormats: ColumnConditionalFormats,
+		nextColumns?: NonNullable<displayChart.TableInput['columns']>,
+	) => {
 		if (!config || isPersistingRef.current) {
 			return;
 		}
 		isPersistingRef.current = true;
 		const previousMessages = getMessages();
-		const nextConfig: displayChart.TableInput = { ...config, conditional_formats: nextFormats };
+		const nextConfig: displayChart.TableInput = {
+			...config,
+			columns: nextColumns ?? config.columns,
+			conditional_formats: nextFormats,
+		};
 		agent?.setMessages(applyTableConfigToMessages(previousMessages, toolCallId, nextConfig));
 		try {
 			await updateChart({ toolCallId, config: nextConfig });
@@ -211,7 +246,8 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		<div className='my-2'>
 			<DataTableCard
 				data={rows}
-				columns={columns}
+				columns={displayedColumns.map(({ key }) => key)}
+				columnLabels={columnLabels}
 				title={config.title}
 				chatId={chatId ?? undefined}
 				conditionalFormats={conditionalFormats}
@@ -230,11 +266,12 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 					open={isEditOpen}
 					onOpenChange={setIsEditOpen}
 					columns={columns}
+					editableColumns={displayedColumns}
 					data={rows}
 					formats={conditionalFormats}
-					onSave={persistFormats}
+					onSave={persistConfig}
 					isSaving={isUpdatingChart}
-					description='Apply conditional formatting to columns. Changes are saved to the chat.'
+					description='Rename, reorder, and format columns. Changes are saved to the chat.'
 				/>
 			)}
 		</div>

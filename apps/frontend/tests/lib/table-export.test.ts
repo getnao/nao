@@ -37,6 +37,12 @@ describe('tableToCsv', () => {
 			"delta,ratio,amount,code,note\n-5,-0.25,'-12.50,'-007,'-2+3\n3,0.5,7,007,'=SUM(A1:A2)\n-1,-1,'-5e-3,'-007,'+5",
 		);
 	});
+
+	it('uses display labels for headers without changing row lookup keys', () => {
+		expect(tableToCsv(columns, rows, null, { day: 'Launch day', label: 'Event' })).toBe(
+			'Launch day,Event\n15/03/2024,launch',
+		);
+	});
 });
 
 describe('tableToTsv', () => {
@@ -47,6 +53,10 @@ describe('tableToTsv', () => {
 	it('keeps negative numbers as numbers while still neutralizing formulas', () => {
 		const signedRows = [{ delta: -5, code: '-007', note: '@cmd' }];
 		expect(tableToTsv(['delta', 'code', 'note'], signedRows, null)).toBe("delta\tcode\tnote\n-5\t'-007\t'@cmd");
+	});
+
+	it('uses display labels for copied headers', () => {
+		expect(tableToTsv(columns, rows, null, { day: 'Launch day' })).toBe('Launch day\tlabel\n15/03/2024\tlaunch');
 	});
 });
 
@@ -64,6 +74,14 @@ describe('downloadXlsx', () => {
 		const content = await readXlsxText(blob);
 		expect(content).toContain('03/15/2024');
 		expect(content).not.toContain('15/03/2024');
+	});
+
+	it('uses display labels for workbook headers', async () => {
+		const blob = await captureDownloadedBlob(() =>
+			downloadXlsx('table.xlsx', columns, rows, null, { day: 'Launch day' }),
+		);
+
+		expect(await readXlsxText(blob)).toContain('Launch day');
 	});
 });
 

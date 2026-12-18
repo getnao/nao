@@ -13,9 +13,14 @@ const escapeCsvCell = (value: string, preserveNegativeNumericValue = false) => {
 	return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 
-export function tableToCsv(columns: string[], rows: TableRow[], dateFormat: DateFormatSettings | null): string {
+export function tableToCsv(
+	columns: string[],
+	rows: TableRow[],
+	dateFormat: DateFormatSettings | null,
+	columnLabels?: Record<string, string>,
+): string {
 	return [
-		columns.map((column) => escapeCsvCell(column)).join(','),
+		columns.map((column) => escapeCsvCell(columnLabels?.[column] ?? column)).join(','),
 		...rows.map((row) =>
 			columns
 				.map((column) => {
@@ -27,11 +32,16 @@ export function tableToCsv(columns: string[], rows: TableRow[], dateFormat: Date
 	].join('\n');
 }
 
-export function tableToTsv(columns: string[], rows: TableRow[], dateFormat: DateFormatSettings | null): string {
+export function tableToTsv(
+	columns: string[],
+	rows: TableRow[],
+	dateFormat: DateFormatSettings | null,
+	columnLabels?: Record<string, string>,
+): string {
 	const clean = (value: string, preserveNegativeNumericValue = false) =>
 		neutralizeFormula(value, preserveNegativeNumericValue).replace(/[\t\n]/g, ' ');
 	return [
-		columns.map((column) => clean(column)).join('\t'),
+		columns.map((column) => clean(columnLabels?.[column] ?? column)).join('\t'),
 		...rows.map((row) =>
 			columns
 				.map((column) => {
@@ -51,9 +61,10 @@ async function tableToXlsxBlob(
 	columns: string[],
 	rows: TableRow[],
 	dateFormat: DateFormatSettings | null,
+	columnLabels?: Record<string, string>,
 ): Promise<Blob> {
 	const { default: writeXlsxFile } = await import('write-excel-file/universal');
-	const header: Row = columns.map((column) => ({ value: column, fontWeight: 'bold' }));
+	const header: Row = columns.map((column) => ({ value: columnLabels?.[column] ?? column, fontWeight: 'bold' }));
 	const body: Row[] = rows.map((row) => columns.map((column) => toXlsxCell(row[column], dateFormat)));
 	return writeXlsxFile([header, ...body]).toBlob();
 }
@@ -80,6 +91,7 @@ export async function downloadXlsx(
 	columns: string[],
 	rows: TableRow[],
 	dateFormat: DateFormatSettings | null,
+	columnLabels?: Record<string, string>,
 ): Promise<void> {
-	triggerDownload(filename, await tableToXlsxBlob(columns, rows, dateFormat));
+	triggerDownload(filename, await tableToXlsxBlob(columns, rows, dateFormat, columnLabels));
 }

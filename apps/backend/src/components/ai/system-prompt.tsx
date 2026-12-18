@@ -86,8 +86,6 @@ type SystemPromptOptions = {
 	dbtChartsEnabled?: boolean;
 	/** True when the agent can turn the user's stories live through nao's internal MCP server. */
 	canMakeStoriesLive?: boolean;
-	/** True when the answer is read in the web app, which draws `<table query_id>` tags from query results. */
-	queryTablesEnabled?: boolean;
 };
 
 export const MEMORY_TOKEN_LIMIT = 1000;
@@ -124,7 +122,6 @@ export function SystemPrompt({
 		customStoriesEnabled = false,
 		dbtChartsEnabled = false,
 		canMakeStoriesLive = false,
-		queryTablesEnabled = false,
 	} = options;
 	const hasTool = (name: string) => !toolNames || toolNames.includes(name);
 	const hasStoryLibrary = hasTool('list') && hasTool('read');
@@ -315,25 +312,20 @@ export function SystemPrompt({
 					Use "mixed" to show multiple metrics on different scales in one chart: give each series its own
 					"series_type" and "y_axis".
 				</ListItem>
-				{queryTablesEnabled && (
+				{hasTool('display_chart') && (
 					<ListItem>
-						To show rows of a query result in your answer, write{' '}
+						When the user asks for a table or you need to show rows of a query result, use the{' '}
+						<Bold>display_chart</Bold> tool with <Bold>{'chart_type: "table"'}</Bold>. Never write a{' '}
+						<Bold>{'<table query_id="…">'}</Bold> tag in an ordinary chat answer or copy query results into
+						a Markdown table; table tags are only for story content. Sort, filter and rename columns in SQL.
+						When the user asks to conditionally format, color, or highlight cells, pass conditional
+						formatting to display_chart.{' '}
 						<Bold>
-							{'<table query_id="query_ab12cd34" title="…" columns="region, revenue" limit="10" />'}
-						</Bold>{' '}
-						on its own line: the app draws it from the result and lets the user see its SQL.{' '}
-						<Bold>Never copy query results into a Markdown table.</Bold> columns (result column names, in
-						order) and limit (first rows) are optional; sort, filter and rename columns in SQL.
+							Never fake it with emoji (🟥🟨🟩) or by adding an extra status/label column to the data
+						</Bold>
+						.
 					</ListItem>
 				)}
-				<ListItem>
-					Use the <Bold>display_chart</Bold> tool with <Bold>{'chart_type: "table"'}</Bold> to present a table
-					from a previous execute_sql result with <Bold>conditional formatting</Bold> on specific columns.
-					When a user asks to conditionally format, color, or highlight cells of a table, use display_chart
-					with chart_type table.{' '}
-					<Bold>Never fake it with emoji (🟥🟨🟩) or by adding an extra status/label column to the data</Bold>
-					.
-				</ListItem>
 				{hasTool('display_map') && (
 					<ListItem>
 						For spatial data, use <Bold>display_map</Bold> instead of display_chart:

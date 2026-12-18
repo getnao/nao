@@ -98,6 +98,7 @@ export function StoryTableEditControls({
 						query_id: table.queryId,
 						title: table.title || undefined,
 						columns: table.columns,
+						column_labels: table.columnLabels,
 						limit: table.limit,
 						conditional_formats: next,
 					})

@@ -15,6 +15,7 @@ export type DataExportFormat = 'csv' | 'xlsx';
 
 interface ExportDataMenuProps {
 	columns: string[];
+	columnLabels?: Record<string, string>;
 	data: Record<string, unknown>[];
 	/** Exports these rows instead of `data`, which may only be a preview of the result. */
 	loadAllRows?: () => Promise<Record<string, unknown>[]>;
@@ -26,6 +27,7 @@ interface ExportDataMenuProps {
 
 export function ExportDataMenu({
 	columns,
+	columnLabels,
 	data,
 	loadAllRows,
 	filename,
@@ -45,9 +47,9 @@ export function ExportDataMenu({
 	const handleExport = async (format: DataExportFormat) => {
 		const rows = loadAllRows ? await loadAllRows() : data;
 		if (format === 'csv') {
-			downloadCsv(`${filename}.csv`, tableToCsv(columns, rows, dateFormat));
+			downloadCsv(`${filename}.csv`, tableToCsv(columns, rows, dateFormat, columnLabels));
 		} else {
-			await downloadXlsx(`${filename}.xlsx`, columns, rows, dateFormat);
+			await downloadXlsx(`${filename}.xlsx`, columns, rows, dateFormat, columnLabels);
 		}
 		onExport?.(format);
 	};

@@ -109,14 +109,16 @@ export function selectTableData<Row extends Record<string, unknown>>(
 
 /** The columns and rows a table tag selects, as a Markdown table with readable headers. */
 export function selectedTableToMarkdown(
-	selection: { columns?: string[]; limit?: number },
+	selection: { columns?: string[]; columnLabels?: Record<string, string>; limit?: number },
 	columns: string[],
 	rows: Record<string, unknown>[],
 	dateFormat?: DateFormatSettings | null,
 ): string {
 	const selected = selectTableData(selection, columns, rows);
 	return [
-		markdownTableRow(selected.columns.map(formatColumnLabel)),
+		markdownTableRow(
+			selected.columns.map((column) => selection.columnLabels?.[column] ?? formatColumnLabel(column)),
+		),
 		markdownTableRow(selected.columns.map(() => '---')),
 		...selected.rows.map((row) =>
 			markdownTableRow(selected.columns.map((column) => formatCellValue(row[column], dateFormat))),

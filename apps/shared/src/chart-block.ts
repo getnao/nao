@@ -70,6 +70,7 @@ export function buildStoryChartBlock(input: StoryChartBlockInput): string {
 
 export type StoryTableBlockInput = Pick<displayChart.TableInput, 'query_id' | 'title' | 'conditional_formats'> & {
 	columns?: string[];
+	column_labels?: Record<string, string>;
 	limit?: number;
 };
 
@@ -79,12 +80,16 @@ export function buildStoryTableBlock(input: StoryTableBlockInput): string {
 	const columnsAttr = input.columns?.length
 		? ` columns="${escapeDoubleQuotedStoryAttr(input.columns.join(', '))}"`
 		: '';
+	const columnLabelsAttr =
+		input.column_labels && Object.keys(input.column_labels).length > 0
+			? ` column_labels='${escapeSingleQuotedStoryAttr(JSON.stringify(input.column_labels))}'`
+			: '';
 	const limitAttr = input.limit ? ` limit="${input.limit}"` : '';
 	const formattingAttr =
 		input.conditional_formats && Object.keys(input.conditional_formats).length > 0
 			? ` formatting='${escapeSingleQuotedStoryAttr(JSON.stringify(input.conditional_formats))}'`
 			: '';
-	return `<table query_id="${escapeDoubleQuotedStoryAttr(input.query_id)}"${titleAttr}${columnsAttr}${limitAttr}${formattingAttr} />`;
+	return `<table query_id="${escapeDoubleQuotedStoryAttr(input.query_id)}"${titleAttr}${columnsAttr}${columnLabelsAttr}${limitAttr}${formattingAttr} />`;
 }
 
 export type StoryMapBlockInput = Pick<
