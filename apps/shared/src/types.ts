@@ -254,19 +254,19 @@ export function isProblemNotification(notification: { category: NotificationCate
 	if (notification.category === 'story_health') {
 		return true;
 	}
+	const { payload } = notification;
 	return (
 		notification.category === 'story_refresh' &&
-		typeof notification.payload === 'object' &&
-		notification.payload !== null &&
-		(notification.payload as { status?: unknown }).status === 'failed'
+		typeof payload === 'object' &&
+		payload !== null &&
+		'status' in payload &&
+		payload.status === 'failed'
 	);
 }
 
 export function isRowSecurityReviewPayload(payload: unknown): payload is RowSecurityReviewNotificationPayload {
 	return (
-		typeof payload === 'object' &&
-		payload !== null &&
-		(payload as { kind?: unknown }).kind === 'row_security_review'
+		typeof payload === 'object' && payload !== null && 'kind' in payload && payload.kind === 'row_security_review'
 	);
 }
 
