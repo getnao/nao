@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	loadEmbedStoryContent: vi.fn(),
+	authorizeEmbedStory: vi.fn(),
+	readStoryImages: vi.fn(),
 	buildDownloadResponse: vi.fn(),
 	verifyEmbedToken: vi.fn(),
 	getMcpChartEmbedById: vi.fn(),
@@ -11,6 +13,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../src/utils/embed-story', () => ({
 	loadEmbedStoryContent: mocks.loadEmbedStoryContent,
+	authorizeEmbedStory: mocks.authorizeEmbedStory,
+}));
+vi.mock('../../src/services/story-image', () => ({
+	readStoryImages: mocks.readStoryImages,
 }));
 vi.mock('../../src/utils/story-download', () => ({
 	buildDownloadResponse: mocks.buildDownloadResponse,
@@ -84,6 +90,28 @@ describe('public embedded Story routes', () => {
 		await caller.getStory({ storyId: 'story-1', token: 'token' });
 
 		expect(mocks.loadEmbedStoryContent).toHaveBeenCalledWith('story-1', 'token', 'viewer-1');
+	});
+
+	it('reads images of the story the token opens, in the project the token allows', async () => {
+		mocks.authorizeEmbedStory.mockResolvedValue({ projectId: 'project-1', viewerId: undefined });
+		mocks.readStoryImages.mockResolvedValue({ 'attachment:image-1': { dataUri: 'data:image/png;base64,AA==' } });
+
+		await expect(
+			caller.getStoryImages({ storyId: 'story-1', token: 'token', sources: ['attachment:image-1'] }),
+		).resolves.toEqual({ 'attachment:image-1': { dataUri: 'data:image/png;base64,AA==' } });
+		expect(mocks.authorizeEmbedStory).toHaveBeenCalledWith('story-1', 'token', undefined);
+		expect(mocks.readStoryImages).toHaveBeenCalledWith({ id: 'story-1', projectId: 'project-1' }, [
+			'attachment:image-1',
+		]);
+	});
+
+	it('reads no image when the embed token is refused', async () => {
+		mocks.authorizeEmbedStory.mockRejectedValue(new Error('Invalid or expired embed token.'));
+
+		await expect(
+			caller.getStoryImages({ storyId: 'story-1', token: 'bad', sources: ['attachment:image-1'] }),
+		).rejects.toThrow('Invalid or expired embed token.');
+		expect(mocks.readStoryImages).not.toHaveBeenCalled();
 	});
 });
 
