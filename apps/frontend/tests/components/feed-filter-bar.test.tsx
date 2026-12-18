@@ -34,6 +34,20 @@ describe('applyFeedFilters', () => {
 
 		expect(displayed.map((item) => item.id)).toEqual(expectedIds);
 	});
+
+	it.each([
+		{ actors: ['Marc'], expectedIds: ['waiting'] },
+		{ actors: ['Lea'], expectedIds: ['decided'] },
+	])('finds a request by who asked while it waits, then by who decided: $actors', ({ actors, expectedIds }) => {
+		const items = [
+			rowSecurityRequestItem('waiting'),
+			rowSecurityRequestItem('decided', { status: 'approved', decidedByName: 'Lea' }),
+		];
+
+		const displayed = applyFeedFilters(items, { ...UNREAD_ONLY, actors, readStatus: 'all' });
+
+		expect(displayed.map((item) => item.id)).toEqual(expectedIds);
+	});
 });
 
 function notification(id: string, readAt: string | null): NotificationFeedItem {

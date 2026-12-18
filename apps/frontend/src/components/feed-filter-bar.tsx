@@ -179,7 +179,8 @@ export function getFeedItemActor(item: AutomationFeedItem, currentUserName?: str
 	}
 	const review = getRowSecurityReview(item);
 	if (review) {
-		return review.requesterName || review.decidedByName || null;
+		const actorName = review.status === 'pending' ? review.requesterName : review.decidedByName;
+		return actorName || review.requesterName || null;
 	}
 	if (category === 'shared') {
 		const sharedPayload = payload as SharedNotificationPayload | StoryTransferNotificationPayload | null;
