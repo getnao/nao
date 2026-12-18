@@ -80,6 +80,7 @@ export const NOTIFICATION_SETTING_KINDS = [
 		description: 'Approvals waiting for you, and the outcome of requests you sent.',
 		categories: ['request'],
 		inboxLocked: true,
+		adminOnly: false,
 	},
 	{
 		id: 'problems',
@@ -87,6 +88,7 @@ export const NOTIFICATION_SETTING_KINDS = [
 		description: 'Failed refreshes, deliveries, cost limits and other things you can fix.',
 		categories: ['story_health'],
 		inboxLocked: true,
+		adminOnly: false,
 	},
 	{
 		id: 'shared',
@@ -94,6 +96,7 @@ export const NOTIFICATION_SETTING_KINDS = [
 		description: 'When someone shares a story or chat with you, or makes you the owner.',
 		categories: ['shared'],
 		inboxLocked: false,
+		adminOnly: false,
 	},
 	{
 		id: 'refreshes',
@@ -101,6 +104,7 @@ export const NOTIFICATION_SETTING_KINDS = [
 		description: 'Refresh results and being added to a scheduled delivery.',
 		categories: ['story_refresh', 'subscription'],
 		inboxLocked: false,
+		adminOnly: false,
 	},
 	{
 		id: 'feedback',
@@ -108,6 +112,7 @@ export const NOTIFICATION_SETTING_KINDS = [
 		description: 'When someone leaves feedback on a chat or a story.',
 		categories: ['feedback'],
 		inboxLocked: false,
+		adminOnly: false,
 	},
 	{
 		id: 'budgets',
@@ -115,6 +120,7 @@ export const NOTIFICATION_SETTING_KINDS = [
 		description: 'Budget alerts, seat warnings and failed scheduled tests.',
 		categories: ['budget', 'test_run', 'seats'],
 		inboxLocked: false,
+		adminOnly: true,
 	},
 ] as const;
 

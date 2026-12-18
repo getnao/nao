@@ -6,7 +6,6 @@ import type { NotificationChannel, NotificationSettingKindId } from '@nao/shared
 import SlackIcon from '@/components/icons/slack.svg';
 import { SettingsCard, SettingsPageWrapper } from '@/components/ui/settings-card';
 import { Switch } from '@/components/ui/switch';
-import { usePermissions } from '@/hooks/use-permissions';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
@@ -29,7 +28,6 @@ export const Route = createFileRoute('/_sidebar-layout/settings/notifications')(
 
 function NotificationsPage() {
 	const queryClient = useQueryClient();
-	const { isAdmin } = usePermissions();
 	const preferences = useQuery(trpc.notification.getPreferences.queryOptions());
 	const preferencesQueryKey = trpc.notification.getPreferences.queryKey();
 
@@ -90,7 +88,7 @@ function NotificationsPage() {
 		}),
 	);
 
-	const kinds = (preferences.data?.kinds ?? []).filter((kind) => isAdmin || kind.id !== 'budgets');
+	const kinds = preferences.data?.kinds ?? [];
 
 	function getChannelState(channel: NotificationChannel): ChannelState {
 		const toggleable = kinds.filter((kind) => !(kind.inboxLocked && channel === 'in_app'));
