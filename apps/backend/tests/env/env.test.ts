@@ -133,6 +133,52 @@ describe('cloud SMTP environment', () => {
 	});
 });
 
+describe('MCP_SERVICE_AUTH', () => {
+	const config = {
+		issuer: 'https://auth.example.com/agents',
+		jwksUrl: 'https://auth.example.com/agents/jwks',
+		audience: 'https://nao.example.com/mcp',
+		subjects: { 'reporting-agent': { userId: 'local-user-id', projectId: 'project-id' } },
+	};
+
+	it('is disabled when unset', () => {
+		const result = loadEnvWithOverrides({}, 'MCP_SERVICE_AUTH');
+
+		expect(result.status).toBe(0);
+		expect(result.stdout.trim()).toBe('undefined');
+	});
+
+	it('parses a trusted issuer and its project bindings', () => {
+		const result = loadEnvWithOverrides({ MCP_SERVICE_AUTH: JSON.stringify(config) }, 'MCP_SERVICE_AUTH');
+
+		expect(result.status).toBe(0);
+		expect(JSON.parse(result.stdout)).toEqual(config);
+	});
+
+	it.each([
+		{ name: 'malformed JSON', value: '{', path: 'MCP_SERVICE_AUTH' },
+		{
+			name: 'an HTTP issuer',
+			value: { ...config, issuer: 'http://auth.example.com' },
+			path: 'MCP_SERVICE_AUTH.issuer',
+		},
+		{
+			name: 'an HTTP key URL',
+			value: { ...config, jwksUrl: 'http://auth.example.com/jwks' },
+			path: 'MCP_SERVICE_AUTH.jwksUrl',
+		},
+		{ name: 'an empty subject map', value: { ...config, subjects: {} }, path: 'MCP_SERVICE_AUTH.subjects' },
+		{ name: 'an unknown setting', value: { ...config, projectId: 'project-id' }, path: 'MCP_SERVICE_AUTH' },
+	])('rejects $name at startup', ({ value, path }) => {
+		const result = loadEnvWithOverrides({
+			MCP_SERVICE_AUTH: typeof value === 'string' ? value : JSON.stringify(value),
+		});
+
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain(`${path}: `);
+	});
+});
+
 function loadEnv(mode: 'cloud' | 'self-hosted', contextSource: (typeof contextSources)[number]) {
 	return loadEnvWithOverrides({
 		NAO_CONTEXT_SOURCE: contextSource,
@@ -141,15 +187,18 @@ function loadEnv(mode: 'cloud' | 'self-hosted', contextSource: (typeof contextSo
 	});
 }
 
-function loadEnvWithOverrides(overrides: NodeJS.ProcessEnv) {
+function loadEnvWithOverrides(overrides: NodeJS.ProcessEnv, envKey?: string) {
 	const { backendDirectory, temporaryDirectory } = createIsolatedBackendDirectory();
+	const load = `await import(${JSON.stringify(envModuleUrl)})`;
+	const script = envKey ? `console.log(JSON.stringify((${load}).env[${JSON.stringify(envKey)}]))` : load;
 
 	try {
-		return spawnSync('bun', ['--eval', `await import(${JSON.stringify(envModuleUrl)})`], {
+		return spawnSync('bun', ['--eval', script], {
 			cwd: backendDirectory,
 			encoding: 'utf8',
 			env: {
 				PATH: process.env.PATH,
+				DOTENV_CONFIG_QUIET: 'true',
 				...(overrides.NAO_MODE === 'cloud' && {
 					CLOUD_GITHUB_PROJECT_ORG: 'test-org',
 					CLOUD_GITHUB_PROJECT_APP_ID: '123',
