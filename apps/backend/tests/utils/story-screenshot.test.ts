@@ -96,16 +96,76 @@ describe.skipIf(!isChromeAvailable)('rendering a story screenshot', () => {
 		expect(screenshot.blank).toBe(false);
 	});
 
-	it('ignores block errors outside the captured first screen', async () => {
+	it.each([
+		{ capture: undefined, blockErrors: [] },
+		{ capture: { type: 'jpeg' as const, maxHeight: VIEWPORT.height }, blockErrors: ['Lower error'] },
+	])(
+		'reports block errors below the first screen only when the capture goes past it: $capture',
+		async ({ capture, blockErrors }) => {
+			const screenshot = await renderStoryScreenshot(
+				readyPage(
+					`<p>content</p><div class="nao-block__state--error" style="margin-top: ${VIEWPORT.height * 2}px">Lower error</div>`,
+				),
+				VIEWPORT,
+				[],
+				capture,
+			);
+
+			expect(screenshot.blockErrors).toEqual(blockErrors);
+		},
+	);
+
+	it.each([
+		{ contentHeight: 1200, maxHeight: 4000, imageHeight: 1200 },
+		{ contentHeight: 1200, maxHeight: 900, imageHeight: 900 },
+	])(
+		'captures a $contentHeight px page past the viewport up to $maxHeight px',
+		async ({ contentHeight, maxHeight, imageHeight }) => {
+			const screenshot = await renderStoryScreenshot(
+				readyPage(`<div style="height: ${contentHeight}px">content</div>`),
+				{ width: 400, height: 200 },
+				[],
+				{ type: 'jpeg', maxHeight },
+			);
+
+			expect(screenshot.contentHeight).toBe(contentHeight);
+			expect(await sharp(screenshot.image).metadata()).toMatchObject({
+				format: 'jpeg',
+				width: 400,
+				height: imageHeight,
+			});
+		},
+	);
+
+	it('measures the page at each requested width', async () => {
 		const screenshot = await renderStoryScreenshot(
-			readyPage(
-				`<p>content</p><div class="nao-block__state--error" style="margin-top: ${VIEWPORT.height * 2}px">Hidden error</div>`,
-			),
-			VIEWPORT,
+			readyPage(`<style>div { height: 250px; min-width: 400px } @media (max-width: 500px) { div { height: 300px } }</style>
+				<div>content</div>`),
+			{ width: 696, height: 200 },
 			[],
+			{ type: 'jpeg', maxHeight: 900, measuredWidths: [320, 696] },
 		);
 
-		expect(screenshot.blockErrors).toEqual([]);
+		expect(screenshot.measures).toEqual([
+			{ width: 320, height: 300, overflows: true },
+			{ width: 696, height: 250, overflows: false },
+		]);
+	});
+
+	it.each([
+		{ scroller: 'a scroll area of the page', className: 'calendar', overflows: true },
+		{ scroller: 'a story-kit table', className: 'nao-table-display__scroll', overflows: false },
+	])('tells whether $scroller scrolls sideways', async ({ className, overflows }) => {
+		const screenshot = await renderStoryScreenshot(
+			readyPage(
+				`<div class="${className}" style="overflow-x: auto"><div style="min-width: 560px">content</div></div>`,
+			),
+			{ width: 696, height: 200 },
+			[],
+			{ type: 'jpeg', maxHeight: 900, measuredWidths: [320, 696] },
+		);
+
+		expect(screenshot.measures.map((measure) => measure.overflows)).toEqual([overflows, false]);
 	});
 
 	it('waits for chart plugins that are still drawing', async () => {

@@ -48,6 +48,7 @@ import { CHART_FONT_STACK } from './chart-fonts';
 import { type ChartStyle, DEFAULT_CHART_STYLE } from './chart-style';
 import {
 	type ChartType,
+	DEFAULT_COLORS,
 	isComboChart,
 	isPercentStackedChartType,
 	isPieChart,
@@ -67,20 +68,6 @@ import { type DateFormatSettings, formatDateValue, isIsoDateLike } from './date'
 import { partAttributes, type StoryBlockPart } from './story-parts';
 import type * as displayChart from './tools/display-chart';
 import { capitalizeWords } from './utils';
-
-export const DEFAULT_COLORS = [
-	'#104e64',
-	'#f54900',
-	'#009689',
-	'#ffb900',
-	'#fe9a00',
-	'#ff6467',
-	'#8851eb',
-	'#345fcf',
-	'#23a136',
-	'#d259bc',
-	'#00afcb',
-];
 
 const CHART_LABEL_FONT_SIZE = 12;
 const AXIS_TICK = { fontSize: CHART_LABEL_FONT_SIZE, fontFamily: CHART_FONT_STACK };

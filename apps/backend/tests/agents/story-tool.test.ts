@@ -9,7 +9,9 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { renderToMarkdown } from '../../src/lib/markdown';
 import { getStoryByChatAndSlug } from '../../src/queries/story.queries';
+import { listDraftFiles } from '../../src/queries/story-file.queries';
 import * as dbtCharts from '../../src/services/dbt-charts.service';
+import * as storyMount from '../../src/services/story-mount';
 import type { ToolContext } from '../../src/types/tools';
 import { failInsertsInto } from '../helpers/in-memory-db';
 import { createToolContext, executeTool } from '../helpers/tool-context';
@@ -22,6 +24,12 @@ vi.mock('../../src/db/db', async () => {
 const PROJECT_ID = 'story-tool-project';
 const USER_ID = 'story-tool-user';
 const CHAT_ID = 'story-tool-chat';
+
+beforeAll(seed);
+
+afterAll(() => {
+	db.$client.close();
+});
 
 describe('buildStoryToolDescription maps', () => {
 	it('lists the columns each map_type requires', () => {
@@ -40,12 +48,6 @@ describe('buildStoryToolDescription maps', () => {
 });
 
 describe('story create', () => {
-	beforeAll(seed);
-
-	afterAll(() => {
-		db.$client.close();
-	});
-
 	it('names the story after its title and returns its id', async () => {
 		const output = await createStory('Weekly trips');
 
@@ -187,6 +189,56 @@ describe('story create', () => {
 		expect(output).not.toHaveProperty('template_warnings');
 	});
 });
+
+describe('story create from an inline page', () => {
+	const PAGE_CODE = 'export default () => <p>Trips</p>;';
+
+	beforeAll(async () => {
+		vi.spyOn(storyMount, 'customStoryAuthoringError').mockReturnValue(null);
+		await db.insert(s.chatMessage).values({ id: 'page-message', chatId: CHAT_ID, role: 'assistant' });
+		await db.insert(s.messagePart).values({
+			messageId: 'page-message',
+			order: 0,
+			type: 'tool-page_render',
+			toolName: 'page_render',
+			toolCallId: 'page-call',
+			toolState: 'output-available',
+			toolInput: { title: 'Trips page', preview_id: 'preview-1' },
+			toolOutput: { _version: '1', errors: [], code: PAGE_CODE },
+		} as typeof s.messagePart.$inferInsert);
+	});
+
+	afterAll(() => {
+		vi.restoreAllMocks();
+	});
+
+	it.each([
+		{ page: 'preview-1', expected: { success: true, format: 'custom', files: ['app.jsx'] } },
+		{ page: 'preview-unknown', expected: { success: false, error: expect.stringContaining('preview-unknown') } },
+	])('creates a story only from a page of the chat ($page)', async ({ page, expected }) => {
+		const output = await createStoryFromPage(`Trips from ${page}`, page);
+
+		expect(output).toMatchObject(expected);
+	});
+
+	it('drafts the app.jsx of the page', async () => {
+		await createStoryFromPage('Saved trips page', 'preview-1');
+
+		const created = await getStoryByChatAndSlug(CHAT_ID, 'saved-trips-page');
+		expect(await listDraftFiles(created!.id)).toEqual([
+			expect.objectContaining({ path: 'app.jsx', content: `${PAGE_CODE}\n` }),
+		]);
+	});
+});
+
+function createStoryFromPage(title: string, page: string) {
+	const tool = storyTool as Tool<{ action: 'create'; title: string; page: string }, Record<string, unknown>>;
+	return executeTool(
+		tool,
+		{ action: 'create', title, page },
+		createToolContext({ chatId: CHAT_ID, userId: USER_ID, projectId: PROJECT_ID }),
+	);
+}
 
 function createStory(title: string, code = `# ${title}\n`, queryResults: ToolContext['queryResults'] = new Map()) {
 	const tool = storyTool as Tool<{ action: 'create'; title: string; code: string }, Record<string, unknown>>;

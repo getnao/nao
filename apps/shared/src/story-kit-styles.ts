@@ -112,6 +112,10 @@ html[${STORY_PRINT_SLIDES_ATTRIBUTE}] #root{display:none}
 .recharts-default-tooltip .recharts-tooltip-item-separator{display:none}
 .recharts-default-tooltip .recharts-tooltip-item-value{margin-left:auto;font-family:ui-monospace,monospace;font-weight:500;font-variant-numeric:tabular-nums;color:var(--foreground)}
 .recharts-default-tooltip .recharts-tooltip-item-unit{color:var(--foreground)}
+.nao-mark-tooltip{position:fixed;top:0;left:0;z-index:1000;width:max-content;max-width:calc(100vw - 8px);pointer-events:none;opacity:0;visibility:hidden;transition:.15s ease-out;transition-property:opacity,visibility}
+.nao-mark-tooltip[data-open]{opacity:1;visibility:visible}
+.nao-mark-tooltip[data-gliding]{transition-property:opacity,visibility,transform}
+@media (prefers-reduced-motion:reduce){.nao-mark-tooltip{transition-duration:0s}}
 .nao-chart-tooltip__label{font-weight:500}
 .nao-chart-tooltip__items{display:grid;gap:6px}
 .nao-chart-tooltip__item{display:flex;width:100%;flex-wrap:wrap;align-items:center;gap:8px}

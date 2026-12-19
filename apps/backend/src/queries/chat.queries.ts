@@ -1784,3 +1784,20 @@ export async function canUserAccessChat(chatId: string, userId: string): Promise
 
 	return !!shared;
 }
+
+/** The pages shown with page_render in a chat, oldest first, as stored with their message. */
+export async function listShownPages(chatId: string): Promise<{ toolInput: unknown; toolOutput: unknown }[]> {
+	return db
+		.select({ toolInput: s.messagePart.toolInput, toolOutput: s.messagePart.toolOutput })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				eq(s.chatMessage.chatId, chatId),
+				eq(s.messagePart.type, 'tool-page_render'),
+				isNull(s.chatMessage.supersededAt),
+			),
+		)
+		.orderBy(asc(s.chatMessage.createdAt), asc(s.messagePart.order))
+		.execute();
+}
