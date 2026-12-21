@@ -294,14 +294,12 @@ class BigQueryDatabaseContext(DatabaseContext):
             return None
         return self._fetch_safe_partition_filter()
 
-    def query_access_partition_filters(self) -> tuple[str | None, ...]:
-        """Return partition filters to try for a query-access probe."""
+    def query_access_partition_filter(self) -> tuple[str | None, bool]:
+        """Return the access-probe filter and whether it came from configuration."""
         metadata_filter = self.metadata_partition_filter()
         if metadata_filter is not None or self._partition_metadata is not None:
-            return (metadata_filter,)
-        if self._custom_partition_filter:
-            return (self._custom_partition_filter, None)
-        return (None,)
+            return metadata_filter, False
+        return self._custom_partition_filter, self._custom_partition_filter is not None
 
     def _fetch_safe_partition_filter(self) -> str | None:
         """On-demand: query INFORMATION_SCHEMA for this table's partition info and build a filter.
@@ -757,20 +755,36 @@ class BigQueryConfig(DatabaseConfig):
     ) -> str | None:
         from google.api_core.exceptions import BadRequest
 
-        filters = self.create_context(conn, schema, table).query_access_partition_filters()
-        for index, partition_filter in enumerate(filters):
-            try:
-                return self._dry_run_access_error(
-                    self._table_access_query(schema, table, partition_filter),
-                    conn,
-                    "Access denied; check bigquery.tables.getData for this table",
-                )
-            except BadRequest as error:
-                if index == len(filters) - 1:
-                    if len(filters) == 1 or not _is_partition_filter_error(error):
-                        raise
-                    return None
-        return None
+        partition_filter, is_configured_fallback = self.create_context(
+            conn, schema, table
+        ).query_access_partition_filter()
+        try:
+            return self._dry_run_table_access_error(conn, schema, table, partition_filter)
+        except BadRequest as error:
+            if _is_partition_filter_error(error):
+                return None
+            if not is_configured_fallback:
+                raise
+
+        try:
+            return self._dry_run_table_access_error(conn, schema, table, None)
+        except BadRequest as error:
+            if _is_partition_filter_error(error):
+                return None
+            raise
+
+    def _dry_run_table_access_error(
+        self,
+        conn: BaseBackend,
+        schema: str,
+        table: str,
+        partition_filter: str | None,
+    ) -> str | None:
+        return self._dry_run_access_error(
+            self._table_access_query(schema, table, partition_filter),
+            conn,
+            "Access denied; check bigquery.tables.getData for this table",
+        )
 
     def _table_access_query(
         self,
