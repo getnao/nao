@@ -852,7 +852,11 @@ export const storyRoutes = {
 				});
 			}
 			try {
-				return await editCustomStoryBlock({ ...input, authorId: ctx.user.id });
+				return await editCustomStoryBlock({
+					...input,
+					authorId: ctx.user.id,
+					fromMcpApp: Boolean(ctx.mcpAppSession),
+				});
 			} catch (error) {
 				throw toStoryBlockEditTrpcError(error);
 			}
@@ -1057,11 +1061,11 @@ export const storyRoutes = {
 				}
 				await assertUserGroupFeatureForTrpc(projectId, ctx.user.id, 'storyCreation');
 			}
-			await assertWriterAddsNoMarkdownChatQueries(input.chatId, input.storySlug, ctx.user.id, input.code).catch(
-				(error) => {
-					throw toCustomStoryTrpcError(error);
-				},
-			);
+			await assertWriterAddsNoMarkdownChatQueries(input.chatId, input.storySlug, ctx.user.id, input.code, {
+				fromMcpApp: Boolean(ctx.mcpAppSession),
+			}).catch((error) => {
+				throw toCustomStoryTrpcError(error);
+			});
 			const version = await storyQueries
 				.createStoryVersion({
 					chatId: input.chatId,

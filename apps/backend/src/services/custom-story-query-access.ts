@@ -12,13 +12,18 @@ export class CustomStoryQueryNotAllowedError extends Error {
 	}
 }
 
+interface StoryWriteOptions {
+	fromMcpApp?: boolean;
+}
+
 /** Someone who does not own the chat may not reach its other queries by citing them in the story's sources. */
 export async function assertWriterAddsNoChatQueries(
 	story: Pick<DBStory, 'chatId' | 'slug'>,
 	writerId: string,
 	files: { content: string }[],
+	options: StoryWriteOptions = {},
 ): Promise<void> {
-	if (story.chatId && (await chatQueries.getChatOwnerId(story.chatId)) !== writerId) {
+	if (story.chatId && !(await mayCiteAnyChatQuery(story.chatId, writerId, options))) {
 		await assertNoNewChatQueries(story.chatId, story.slug, files);
 	}
 }
@@ -29,8 +34,9 @@ export async function assertWriterAddsNoMarkdownChatQueries(
 	storySlug: string,
 	writerId: string,
 	code: string,
+	options: StoryWriteOptions = {},
 ): Promise<void> {
-	if ((await chatQueries.getChatOwnerId(chatId)) === writerId) {
+	if (await mayCiteAnyChatQuery(chatId, writerId, options)) {
 		return;
 	}
 	const versions = await storyQueries.listStoryVersions(chatId, storySlug);
@@ -50,6 +56,11 @@ export async function listCustomStoryQueryIds(chatId: string, storySlug: string)
 		story ? storyFileQueries.listDraftFiles(story.id) : [],
 	]);
 	return extractCustomStoryQueryIds([...versionFiles, ...draftFiles]);
+}
+
+/** The MCP app view only reaches the queries the story already uses, even when the chat owner opened it. */
+async function mayCiteAnyChatQuery(chatId: string, writerId: string, options: StoryWriteOptions): Promise<boolean> {
+	return !options.fromMcpApp && (await chatQueries.getChatOwnerId(chatId)) === writerId;
 }
 
 async function assertNoNewChatQueries(chatId: string, storySlug: string, files: { content: string }[]): Promise<void> {

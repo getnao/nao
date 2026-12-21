@@ -26,6 +26,7 @@ type CustomStoryLocator = { chatId: string; storySlug: string } | { storyId: str
 
 type StoryBlockEditInput = CustomStoryLocator & {
 	authorId: string;
+	fromMcpApp?: boolean;
 	versionNumber: number;
 	block: StoryKitBlockRef;
 	change: StoryKitBlockChange;
@@ -86,7 +87,7 @@ export async function editCustomStoryBlock(input: StoryBlockEditInput): Promise<
 		applyKitBlockChange(target.file.content, target.kitSource, target.element, input.change),
 	);
 	const files = draft.map((file) => (file.path === target.file.path ? { path: file.path, content } : file));
-	await assertWriterAddsNoChatQueries(story, input.authorId, files);
+	await assertWriterAddsNoChatQueries(story, input.authorId, files, { fromMcpApp: input.fromMcpApp });
 
 	const build = await buildStoryApp(files);
 	if (!build.ok) {
