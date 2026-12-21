@@ -4,7 +4,7 @@ import { isSameModel } from '@nao/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Calendar, Check, ChevronDown, Copy, Mail, Plus, Trash2, Webhook, X } from 'lucide-react';
-import { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import type { AutomationDraft, AutomationDraftUpdate } from '@nao/shared/automation-draft';
 import type { McpServerStatus } from '@nao/shared';
 import type { AutomationEventTriggers, LlmProvider, NaoEventType } from '@nao/shared/types';
@@ -1054,20 +1054,25 @@ function AutomationDataSourceSection({
 	disabled: boolean;
 	onChange: (adminMode: boolean) => void;
 }) {
+	const labelId = useId();
+	const valueId = useId();
 	const selectedSource = adminMode ? AUTOMATION_DATA_SOURCES[1] : AUTOMATION_DATA_SOURCES[0];
 
 	return (
 		<section className='grid gap-1.5'>
-			<label className='text-sm font-medium'>Data source</label>
+			<label id={labelId} className='text-sm font-medium'>
+				Data source
+			</label>
 			<div className='rounded-xl border bg-background/60 p-1'>
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
 						<button
 							type='button'
+							aria-labelledby={`${labelId} ${valueId}`}
 							disabled={disabled}
 							className='inline-flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm font-medium transition-colors hover:bg-muted/40 disabled:opacity-50'
 						>
-							<span>{selectedSource.label}</span>
+							<span id={valueId}>{selectedSource.label}</span>
 							<ChevronDown className='size-4 text-muted-foreground' />
 						</button>
 					</DropdownMenuTrigger>
