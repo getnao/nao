@@ -99,6 +99,11 @@ export function isContextPathAllowed(access: WarehouseTableAccess, contextPath: 
 	return index.tables.has(`${identity.databaseType}\0${identity.database}\0${identity.schema}\0${identity.table}`);
 }
 
+/** Snowflake semantic views sit next to the table folders: `nao sync` generates them, so they are not misplaced. */
+export function isMisplacedDatabaseContextPath(contextPath: string): boolean {
+	return parseDatabaseContextPath(contextPath) === null && !contextPath.includes('/semantic_view=');
+}
+
 export function assertContextPathAllowed(access: WarehouseTableAccess | undefined, contextPath: string): void {
 	if (!access) {
 		throw new Error('Warehouse table access was not resolved for this request.');

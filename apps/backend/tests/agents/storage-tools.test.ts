@@ -447,7 +447,7 @@ describe('database Context permissions', () => {
 			run(readTool, {
 				file_path: '/databases/type=postgres/not-a-database/schema=public/table=orders/columns.md',
 			}),
-		).rejects.toThrow('Access denied');
+		).rejects.toThrow("Can't read");
 		await expect(run(listTool, { path: '/databases/not-a-type' })).rejects.toThrow('Access denied');
 		await expect(run(readTool, { file_path: '/notes.md' })).resolves.toMatchObject({
 			content: 'ordinary context',

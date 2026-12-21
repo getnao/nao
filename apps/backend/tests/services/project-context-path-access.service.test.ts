@@ -2,6 +2,7 @@ import type { DocsContextAccess, FilesContextAccess } from '@nao/shared';
 import { describe, expect, it } from 'vitest';
 
 import {
+	assertProjectContextPathRenderAllowed,
 	isProjectContextPathAllowed,
 	isProjectContextPathRenderAllowed,
 } from '../../src/services/project-context-path-access.service';
@@ -104,6 +105,46 @@ describe('project context path access', () => {
 		).toBe(false);
 		expect(isPathAllowed(context, `${tablePath}/preview.md`, 'file')).toBe(false);
 		expect(isPathAllowed(context, `${tablePath}/columns.md`, 'file')).toBe(false);
+	});
+
+	describe('refusal message when tables are restricted', () => {
+		const schemaPath = '/databases/type=postgres/database=app/schema=public';
+		const context = pathAccessContext({
+			warehouseTableAccess: {
+				enforced: true,
+				strict: false,
+				tables: [{ databaseType: 'postgres', database: 'app', schema: 'public', table: 'allowed' }],
+			},
+		});
+		const assertReadable = (requested: string, canonical = requested) =>
+			assertProjectContextPathRenderAllowed(context, requested, canonical, 'file');
+
+		it.each(['/databases/context.md', `${schemaPath}/context.md`, `${schemaPath}/notes/context.md`])(
+			'points the misplaced file %s to docs/',
+			(path) => {
+				expect(() => assertReadable(path)).toThrow(`Can't read '${path}'`);
+				expect(() => assertReadable(path)).toThrow('move it to docs/');
+			},
+		);
+
+		it.each([
+			['a table that is not granted', DENIED_TABLE_COLUMNS, DENIED_TABLE_COLUMNS],
+			[
+				'a generated semantic view',
+				`${schemaPath}/semantic_view=sales/definition.md`,
+				`${schemaPath}/semantic_view=sales/definition.md`,
+			],
+			['the project config', '/databases/nao_config.yaml', '/databases/nao_config.yaml'],
+			['a misplaced link to a table that is not granted', `${schemaPath}/link.md`, DENIED_TABLE_COLUMNS],
+			['a link from outside databases/', '/docs/link.md', `${schemaPath}/context.md`],
+		])('keeps access denied for %s', (_, requested, canonical) => {
+			expect(() => assertReadable(requested, canonical)).toThrow(`Access denied: ${requested}`);
+		});
+
+		it('still reads granted tables, and misplaced files when tables are not restricted', () => {
+			expect(() => assertReadable(ALLOWED_TABLE_COLUMNS)).not.toThrow();
+			expect(isPathAllowed(pathAccessContext(), `${schemaPath}/context.md`, 'file')).toBe(true);
+		});
 	});
 });
 

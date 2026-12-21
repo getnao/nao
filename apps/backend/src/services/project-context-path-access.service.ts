@@ -12,7 +12,7 @@ import path from 'path';
 
 import type { ToolContext } from '../types/tools';
 import { isColumnSecurityTableFilePath } from './column-security-context.service';
-import { getColumnSecurityContextAccess, isContextPathAllowed } from './context-access';
+import { getColumnSecurityContextAccess, isContextPathAllowed, isMisplacedDatabaseContextPath } from './context-access';
 import type { ResolvedFileTreeAccess, ResolvedSkillsAccess } from './user-group-context-access.service';
 
 export type ProjectPathKind = 'file' | 'directory';
@@ -39,7 +39,7 @@ export function assertProjectContextPathAllowed(
 	kind: ProjectPathKind,
 ): void {
 	if (!isProjectContextPathAllowed(context, requestedVirtualPath, canonicalVirtualPath, kind)) {
-		throw new Error(`Access denied: ${requestedVirtualPath}`);
+		throw new Error(buildRefusalMessage(context, requestedVirtualPath, canonicalVirtualPath, kind));
 	}
 }
 
@@ -50,7 +50,7 @@ export function assertProjectContextPathRenderAllowed(
 	kind: ProjectPathKind,
 ): void {
 	if (!isProjectContextPathRenderAllowed(context, requestedVirtualPath, canonicalVirtualPath, kind)) {
-		throw new Error(`Access denied: ${requestedVirtualPath}`);
+		throw new Error(buildRefusalMessage(context, requestedVirtualPath, canonicalVirtualPath, kind));
 	}
 }
 
@@ -123,6 +123,31 @@ export function isProjectContextPathRenderAllowed(
 
 export function isDocsProjectPath(virtualPath: string): boolean {
 	return parseProjectPath(virtualPath).kind === 'docs';
+}
+
+function buildRefusalMessage(
+	context: ProjectPathAccessContext,
+	requestedVirtualPath: string,
+	canonicalVirtualPath: string,
+	kind: ProjectPathKind,
+): string {
+	if (kind === 'file' && isRefusedForItsLocation(context, requestedVirtualPath, canonicalVirtualPath)) {
+		return `Can't read '${requestedVirtualPath}': under databases/, only files inside table=<table>/ folders are readable. If this file was added by hand, move it to docs/.`;
+	}
+	return `Access denied: ${requestedVirtualPath}`;
+}
+
+function isRefusedForItsLocation(
+	context: ProjectPathAccessContext,
+	requestedVirtualPath: string,
+	canonicalVirtualPath: string,
+): boolean {
+	return (
+		!isContextPathAllowed(context.warehouseTableAccess, canonicalVirtualPath) &&
+		[requestedVirtualPath, canonicalVirtualPath].every(
+			(virtualPath) => isMisplacedDatabaseContextPath(virtualPath) && !isProjectConfigPath(virtualPath),
+		)
+	);
 }
 
 /** `nao_config.yaml` can hold plaintext LLM keys and warehouse credentials, so the agent never sees it. */
