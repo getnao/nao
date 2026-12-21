@@ -81,7 +81,7 @@ function ChatPage() {
 	const { chatId } = Route.useParams();
 	const { role, canViewChatReplay } = usePermissions();
 	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
-	const showAutomationLinks = role !== undefined && role !== 'viewer' && config.data?.betaAutomationsEnabled === true;
+	const showAutomationLinks = role !== undefined && role !== 'viewer' && config.data?.automationsEnabled === true;
 	const chat = useChatQuery({ chatId, select: selectChatHeader });
 	const title = chat.data?.title;
 

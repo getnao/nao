@@ -130,8 +130,8 @@ projectsPersistence:
 | `config.githubApiUrl` | `""` | GitHub REST API URL override (defaults to `<githubBaseUrl>/api/v3` on Enterprise) |
 | `config.gitlabSso` | `false` | Enable "Sign in with GitLab" |
 | `config.gitlabBaseUrl` | `""` | Self-hosted GitLab instance URL |
-| `config.betaAutomationsEnabled` | `true` | Recurring prompt automations |
-| `config.betaContextRecommendationsEnabled` | `true` | Context recommendations |
+| `config.automationsEnabled` | `true` | Recurring prompt automations (the deprecated `config.betaAutomationsEnabled` still wins when set) |
+| `config.contextRecommendationsEnabled` | `true` | Context recommendations (the deprecated `config.betaContextRecommendationsEnabled` still wins when set) |
 | `config.betaCustomStoriesEnabled` | `false` | Custom story theming |
 | `existingSecret` | `""` | Load all secret env vars from a pre-existing Secret instead of rendering one (the `secrets.*` block is then ignored). Rotations of that Secret need an external rollout trigger |
 | `extraEnv` | `[]` | Extra env vars appended verbatim to the nao container |

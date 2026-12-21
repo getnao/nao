@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
 	roles: {} as Record<string, 'admin' | 'user' | 'viewer' | null>,
 }));
 
-vi.mock('../../src/env', () => ({ env: { BETA_AUTOMATIONS_ENABLED: true } }));
+vi.mock('../../src/env', () => ({ env: { AUTOMATIONS_ENABLED: true } }));
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
 vi.mock('../../src/db/db', () => ({ db: {} }));
 vi.mock('../../src/services/seat-notification.service', () => ({ notifyScheduledWorkPaused: vi.fn() }));

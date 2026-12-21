@@ -180,7 +180,7 @@ function RecommendationsPage() {
 		shouldCollapseSidebar: false,
 	});
 	const systemConfig = useQuery(trpc.system.getPublicConfig.queryOptions());
-	const isEnabled = systemConfig.data?.betaContextRecommendationsEnabled === true;
+	const isEnabled = systemConfig.data?.contextRecommendationsEnabled === true;
 	const recommendations = useQuery({ ...trpc.contextRecommendation.list.queryOptions({}), enabled: isEnabled });
 	const latestRun = useQuery({
 		...trpc.contextRecommendation.latestRun.queryOptions(),
@@ -502,11 +502,11 @@ function RecommendationsPage() {
 					<div className='flex flex-col gap-12'>
 						<SettingsCard>
 							<Empty className='whitespace-normal'>
-								This feature is disabled on this instance. To enable it, set the environment variable{' '}
+								This feature is disabled on this instance. To enable it, remove{' '}
 								<code className='rounded bg-muted px-1 py-0.5 font-mono text-xs'>
-									BETA_CONTEXT_RECOMMENDATIONS_ENABLED=true
+									CONTEXT_RECOMMENDATIONS_ENABLED=false
 								</code>{' '}
-								on your nao instance and restart it.
+								from your nao environment and restart it.
 							</Empty>
 						</SettingsCard>
 					</div>

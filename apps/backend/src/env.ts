@@ -167,6 +167,18 @@ function resolveDeprecatedEnvAliases(value: unknown): unknown {
 			resolved.OIDC_GROUP_ROLE_MAPPING as string | undefined,
 		),
 	);
+	for (const flag of ['AUTOMATIONS_ENABLED', 'CONTEXT_RECOMMENDATIONS_ENABLED']) {
+		setResolvedEnvValue(
+			resolved,
+			flag,
+			resolveDeprecatedEnvAlias(
+				resolved[flag] as string | undefined,
+				resolved[`BETA_${flag}`] as string | undefined,
+				flag,
+				`BETA_${flag}`,
+			),
+		);
+	}
 	return resolved;
 }
 
@@ -581,13 +593,13 @@ const baseRawEnvSchema = z.object({
 		.pipe(z.url({ message: 'OTEL_EXPORTER_OTLP_ENDPOINT must be a valid URL' }).optional()),
 	OTEL_SERVICE_NAME: z.string().default('nao'),
 
-	BETA_AUTOMATIONS_ENABLED: z
+	AUTOMATIONS_ENABLED: z
 		.enum(['true', 'false'])
 		.optional()
 		.default('true')
 		.transform((val) => val === 'true'),
 
-	BETA_CONTEXT_RECOMMENDATIONS_ENABLED: z
+	CONTEXT_RECOMMENDATIONS_ENABLED: z
 		.enum(['true', 'false'])
 		.optional()
 		.default('true')
