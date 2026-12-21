@@ -1212,6 +1212,9 @@ export const storyRoutes = {
 			const storyVersion = input.storySlug
 				? await storyQueries.getLatestVersionByChatAndSlug(input.chatId, input.storySlug)
 				: null;
+			if (ctx.mcpAppSession && (!storyVersion || !extractQueryIds(storyVersion.code).has(input.queryId))) {
+				throw new TRPCError({ code: 'NOT_FOUND', message: 'Query not found in this story.' });
+			}
 			return executeLiveQuery(input.chatId, input.queryId, {
 				billingAccessVerifiedProjectId: ctx.projectId,
 				storyCode: storyVersion?.code,
