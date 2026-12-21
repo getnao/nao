@@ -3,6 +3,7 @@ import { getGridClass, getGridTemplateColumns } from '@nao/shared/story-segments
 import { useQuery } from '@tanstack/react-query';
 import { createContext, Fragment, memo, useContext, useMemo } from 'react';
 import { defaultRehypePlugins, defaultUrlTransform, Streamdown } from 'streamdown';
+import type { CustomStoryViewerAccess } from '@nao/shared/story-app';
 import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock, Segment } from '@nao/shared/story-segments';
 import type { StreamdownProps, UrlTransform } from 'streamdown';
 
@@ -37,12 +38,13 @@ const storyImageMarkdown = {
 
 /**
  * A story opened through its share or its embed reads its images through that share or embed token,
- * which a viewer outside the project holds.
+ * which a viewer outside the project holds. A read-only chat reads them through the chat's share or replay.
  */
 interface StoryImagesSource {
 	storyId: string | null;
 	isSharedStory: boolean;
 	embedToken?: string;
+	viewer?: { access: CustomStoryViewerAccess; storySlug: string };
 }
 
 interface SegmentRendererProps {
@@ -50,6 +52,8 @@ interface SegmentRendererProps {
 	storyId?: string | null;
 	isSharedStory?: boolean;
 	embedToken?: string;
+	viewerAccess?: CustomStoryViewerAccess | null;
+	storySlug?: string;
 	versionKey?: string | number;
 	isStreaming?: boolean;
 	renderChart: (chart: ParsedChartBlock, key: number) => React.ReactNode;
@@ -62,6 +66,8 @@ export const SegmentList = memo(function SegmentList({
 	storyId = null,
 	isSharedStory = false,
 	embedToken,
+	viewerAccess,
+	storySlug,
 	versionKey,
 	isStreaming = false,
 	renderChart,
@@ -69,7 +75,15 @@ export const SegmentList = memo(function SegmentList({
 	renderMap,
 }: SegmentRendererProps) {
 	const blockOccurrences = new Map<string, number>();
-	const images = useMemo(() => ({ storyId, isSharedStory, embedToken }), [storyId, isSharedStory, embedToken]);
+	const images = useMemo(
+		() => ({
+			storyId,
+			isSharedStory,
+			embedToken,
+			viewer: viewerAccess && storySlug ? { access: viewerAccess, storySlug } : undefined,
+		}),
+		[storyId, isSharedStory, embedToken, viewerAccess, storySlug],
+	);
 
 	return (
 		<StoryImagesContext.Provider value={images}>
@@ -133,12 +147,12 @@ const MarkdownSegment = memo(function MarkdownSegment({
 
 function StoryMarkdownImage({ src, alt }: React.ComponentProps<'img'>) {
 	const images = useContext(StoryImagesContext);
-	const { storyId } = images;
+	const canReadImages = images.storyId !== null || images.viewer !== undefined;
 	const source = typeof src === 'string' ? src : '';
 	const isHostRead = isHostReadStoryImage(source);
 	const { data, isError } = useQuery({
 		...storyImageOptions(images, source),
-		enabled: storyId !== null && isHostRead,
+		enabled: canReadImages && isHostRead,
 		staleTime: STORY_IMAGE_STALE_TIME_MS,
 	});
 	const image = data?.[source];
@@ -152,7 +166,7 @@ function StoryMarkdownImage({ src, alt }: React.ComponentProps<'img'>) {
 			/>
 		);
 	}
-	if (storyId === null || isError || image) {
+	if (!canReadImages || isError || image) {
 		return (
 			<span className='text-muted-foreground text-xs italic' title={image?.error}>
 				Image not available
@@ -168,7 +182,10 @@ function StoryMarkdownImage({ src, alt }: React.ComponentProps<'img'>) {
 	);
 }
 
-function storyImageOptions({ storyId, isSharedStory, embedToken }: StoryImagesSource, source: string) {
+function storyImageOptions({ storyId, isSharedStory, embedToken, viewer }: StoryImagesSource, source: string) {
+	if (viewer) {
+		return trpc.customStoryViewer.getImages.queryOptions({ ...viewer, sources: [source] });
+	}
 	const input = { storyId: storyId ?? '', sources: [source] };
 	if (embedToken) {
 		return trpc.embed.getStoryImages.queryOptions({ ...input, token: embedToken });

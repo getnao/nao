@@ -182,12 +182,11 @@ export const customStoryViewerRoutes = {
 		.query(({ ctx, input }) => readCustomStoryMapBoundary(ctx.viewer.chatId, input.storySlug, input.key)),
 
 	getImages: viewerProcedure.input(z.object({ sources: requestedStoryImages })).query(async ({ ctx, input }) => {
-		try {
-			const storyId = await getCustomStoryId(ctx.viewer.chatId, input.storySlug);
-			return await readStoryImages({ id: storyId, projectId: ctx.viewer.projectId }, input.sources);
-		} catch (error) {
-			throw toCustomStoryTrpcError(error);
+		const story = await storyQueries.getStoryByChatAndSlug(ctx.viewer.chatId, input.storySlug);
+		if (!story) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 		}
+		return readStoryImages({ id: story.id, projectId: ctx.viewer.projectId }, input.sources);
 	}),
 
 	download: viewerProcedure
