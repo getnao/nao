@@ -502,11 +502,11 @@ function RecommendationsPage() {
 					<div className='flex flex-col gap-12'>
 						<SettingsCard>
 							<Empty className='whitespace-normal'>
-								This feature is disabled on this instance. To enable it, remove{' '}
+								This feature is disabled on this instance. To enable it, set the environment variable{' '}
 								<code className='rounded bg-muted px-1 py-0.5 font-mono text-xs'>
-									CONTEXT_RECOMMENDATIONS_ENABLED=false
+									CONTEXT_RECOMMENDATIONS_ENABLED=true
 								</code>{' '}
-								from your nao environment and restart it.
+								on your nao instance and restart it.
 							</Empty>
 						</SettingsCard>
 					</div>

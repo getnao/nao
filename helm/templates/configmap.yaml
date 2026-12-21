@@ -34,8 +34,16 @@ data:
   ENABLE_USER_SIGNUP: {{ eq (toString .Values.config.enableUserSignup) "true" | quote }}
   GITHUB_SSO: {{ eq (toString .Values.config.githubSso) "true" | quote }}
   GITLAB_SSO: {{ eq (toString .Values.config.gitlabSso) "true" | quote }}
-  AUTOMATIONS_ENABLED: {{ eq (toString (ternary .Values.config.betaAutomationsEnabled .Values.config.automationsEnabled (hasKey .Values.config "betaAutomationsEnabled"))) "true" | quote }}
-  CONTEXT_RECOMMENDATIONS_ENABLED: {{ eq (toString (ternary .Values.config.betaContextRecommendationsEnabled .Values.config.contextRecommendationsEnabled (hasKey .Values.config "betaContextRecommendationsEnabled"))) "true" | quote }}
+  {{- if hasKey .Values.config "betaAutomationsEnabled" }}
+  AUTOMATIONS_ENABLED: {{ eq (toString .Values.config.betaAutomationsEnabled) "true" | quote }}
+  {{- else }}
+  AUTOMATIONS_ENABLED: {{ eq (toString .Values.config.automationsEnabled) "true" | quote }}
+  {{- end }}
+  {{- if hasKey .Values.config "betaContextRecommendationsEnabled" }}
+  CONTEXT_RECOMMENDATIONS_ENABLED: {{ eq (toString .Values.config.betaContextRecommendationsEnabled) "true" | quote }}
+  {{- else }}
+  CONTEXT_RECOMMENDATIONS_ENABLED: {{ eq (toString .Values.config.contextRecommendationsEnabled) "true" | quote }}
+  {{- end }}
   BETA_CUSTOM_STORIES_ENABLED: {{ eq (toString .Values.config.betaCustomStoriesEnabled) "true" | quote }}
   DEFAULT_USER_ROLE: {{ .Values.config.defaultUserRole | default "user" | quote }}
   {{- if .Values.config.githubBaseUrl }}
