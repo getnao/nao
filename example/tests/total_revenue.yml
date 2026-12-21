@@ -1,5 +1,7 @@
 name: total_revenue
-prompt: What is the total revenue from all orders?
+prompt: What is the total revenue across all orders?
+# Target database connection `name` from `nao_config.yaml` used to run the reference `sql`.
+# Optional when only one database is configured; required for multi-database setups when `sql` is defined.
+# database: duckdb-jaffle-shop
 sql: |
-  SELECT SUM(amount) as total_revenue
-  FROM orders
+  SELECT SUM(amount) AS total_revenue FROM orders
