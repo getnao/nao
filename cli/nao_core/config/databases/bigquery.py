@@ -284,6 +284,10 @@ class BigQueryDatabaseContext(DatabaseContext):
         """Return the partition filter expression used for this table, or None."""
         if self._custom_partition_filter:
             return self._custom_partition_filter
+        return self.metadata_partition_filter()
+
+    def metadata_partition_filter(self) -> str | None:
+        """Return a partition filter derived from current BigQuery metadata."""
         if self._partition_metadata:
             if self._partition_metadata.partition_column is not None:
                 return self._build_partition_filter(self._partition_metadata)
@@ -707,7 +711,11 @@ class BigQueryConfig(DatabaseConfig):
         if not tables:
             return {}
 
-        project_error = self._dry_run_access_error("SELECT 1", conn)
+        project_error = self._dry_run_access_error(
+            "SELECT 1",
+            conn,
+            "Access denied; check bigquery.jobs.create on the query project",
+        )
         if project_error:
             return {table: project_error for table in tables}
 
@@ -741,6 +749,7 @@ class BigQueryConfig(DatabaseConfig):
         return self._dry_run_access_error(
             self._table_access_query(conn, schema, table),
             conn,
+            "Access denied; check bigquery.tables.getData for this table",
         )
 
     def _table_access_query(
@@ -750,7 +759,7 @@ class BigQueryConfig(DatabaseConfig):
         table: str,
     ) -> str:
         context = self.create_context(conn, schema, table)
-        partition_filter = context.active_partition_filter()
+        partition_filter = context.metadata_partition_filter()
         where = f" WHERE {partition_filter}" if partition_filter else ""
         return f"SELECT 1 FROM {_bq_path(self.project_id, schema, table)}{where} LIMIT 1"
 
@@ -758,6 +767,7 @@ class BigQueryConfig(DatabaseConfig):
         self,
         sql: str,
         conn: BaseBackend,
+        access_denied_message: str,
     ) -> str | None:
         from google.api_core.exceptions import Forbidden
 
@@ -765,7 +775,7 @@ class BigQueryConfig(DatabaseConfig):
             self._dry_run_bytes(sql, conn)
         except Forbidden as error:
             if any(detail.get("reason") == "accessDenied" for detail in error.errors):
-                return str(error)
+                return access_denied_message
             raise
         return None
 

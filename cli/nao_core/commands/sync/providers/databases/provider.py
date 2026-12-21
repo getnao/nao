@@ -419,6 +419,8 @@ def sync_database(
                 f"  [yellow]⚠ Query access denied for {len(denied_tables)} of "
                 f"{discovered_table_count} discovered tables; inaccessible tables were skipped[/yellow]"
             )
+            for (schema, table), error in sorted(query_access_errors.items()):
+                UI.print(f"    [yellow]•[/yellow] [dim]{escape(schema)}.{escape(table)}:[/dim] {escape(error)}")
 
         selected_tables = [(schema, table) for schema, tables in schema_tables.items() for table in tables]
 

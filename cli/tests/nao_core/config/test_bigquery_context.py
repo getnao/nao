@@ -1102,11 +1102,15 @@ class TestQueryAccess:
             )
 
         assert set(errors) == {("analytics", "events"), ("analytics", "users")}
-        assert all("missing jobs.create" in error for error in errors.values())
+        assert set(errors.values()) == {"Access denied; check bigquery.jobs.create on the query project"}
         dry_run.assert_called_once_with("SELECT 1", conn)
 
-    def test_table_dry_runs_report_only_denied_tables_and_use_partition_filters(self):
-        config = BigQueryConfig(name="test", project_id="my-project")
+    def test_table_dry_runs_ignore_custom_filters_and_report_only_denied_tables(self):
+        config = BigQueryConfig(
+            name="test",
+            project_id="my-project",
+            partition_filters={"events": "renamed_event_date = CURRENT_DATE()"},
+        )
         config._schema_metadata = {
             "analytics": {
                 "events": _date_meta(),
@@ -1129,6 +1133,7 @@ class TestQueryAccess:
             )
 
         assert set(errors) == {("analytics", "users")}
+        assert errors[("analytics", "users")] == "Access denied; check bigquery.tables.getData for this table"
         assert queries == [
             "SELECT 1",
             "SELECT 1 FROM `my-project.analytics.events` WHERE `event_date` = DATE('2026-01-15') LIMIT 1",
