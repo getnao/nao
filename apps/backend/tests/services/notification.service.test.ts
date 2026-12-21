@@ -338,6 +338,30 @@ describe('notifyRowSecurityBypassDecided', () => {
 		});
 	});
 
+	it('names the owner when an admin approves without a prior request item', async () => {
+		mocks.listByProjectAndCategory.mockResolvedValue([]);
+		mocks.getUserName.mockResolvedValue('Ada');
+
+		await notifyRowSecurityBypassDecided({
+			projectId: 'project-1',
+			reviewerId: 'admin-1',
+			reviewerName: 'Carl',
+			storyId: 'story-1',
+			storyTitle: 'Revenue',
+			isApproved: true,
+			ownerId: 'owner-1',
+		});
+
+		expect(mocks.deliver).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ id: 'owner-1' }),
+			expect.objectContaining({
+				title: 'Carl approved sharing a story with your row-level data rights',
+				payload: expect.objectContaining({ requesterName: 'Ada', ownerName: 'Ada' }),
+			}),
+			expect.anything(),
+		);
+	});
+
 	it("turns admins' items into the decision, and tells the owner again as a new unread item", async () => {
 		mocks.listByProjectAndCategory.mockResolvedValue([
 			review('reviewer-item', 'admin-1', { role: 'approver', status: 'pending' }),

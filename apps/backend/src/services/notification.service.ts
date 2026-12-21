@@ -263,13 +263,14 @@ export async function notifyRowSecurityBypassDecided(params: {
 	);
 
 	const request = reviews[0]?.payload;
+	const { requesterId, requesterName, ownerName } = await namesForRowSecurityDecision(request, params.ownerId);
 	const payload: RowSecurityReviewNotificationPayload = {
 		kind: 'row_security_review',
 		storyId: params.storyId,
 		storyTitle: params.storyTitle,
-		requesterId: request?.requesterId ?? params.ownerId ?? '',
-		requesterName: request?.requesterName ?? '',
-		ownerName: request?.ownerName ?? '',
+		requesterId,
+		requesterName,
+		ownerName,
 		audienceLabel: request?.audienceLabel ?? null,
 		role: 'requester',
 		...decision,
@@ -687,6 +688,25 @@ function describeSharedItemTitle(params: {
 
 async function resolveOwnerName(ownerId: string): Promise<string | undefined> {
 	return (await userQueries.getUserName(ownerId)) ?? undefined;
+}
+
+async function namesForRowSecurityDecision(
+	request: RowSecurityReviewNotificationPayload | undefined,
+	ownerId: string | undefined,
+): Promise<{ requesterId: string; requesterName: string; ownerName: string }> {
+	const ownerName = request?.ownerName || (ownerId ? ((await resolveOwnerName(ownerId)) ?? '') : '');
+	const requesterId = request?.requesterId || ownerId || '';
+	if (request?.requesterName) {
+		return { requesterId, requesterName: request.requesterName, ownerName };
+	}
+	if (requesterId && requesterId !== ownerId) {
+		return {
+			requesterId,
+			requesterName: (await userQueries.getUserName(requesterId)) ?? ownerName,
+			ownerName,
+		};
+	}
+	return { requesterId, requesterName: ownerName, ownerName };
 }
 
 async function resolveSharedItemRecipientIds(params: {
