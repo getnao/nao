@@ -33,7 +33,7 @@ export interface StoryEditPresence {
 	isLockedByOthers: boolean;
 	/** False while someone else holds the lock, or once the server refuses this person the right to edit. */
 	canEdit: boolean;
-	/** Whether charts, tables and maps can be edited, which a conversation allows while its code stays read-only. */
+	/** Whether the title, charts, tables and maps can be edited, which a conversation allows while its code stays read-only. */
 	canEditBlocks: boolean;
 	updatedByName: string | null;
 }

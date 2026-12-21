@@ -137,7 +137,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 				}}
 				download={{ chatId, storySlug, isOwner: true, onDownload: story.download }}
 				storyId={storyId}
-				canRename={isOwner && presence.canEdit}
+				canRename={isOwner && presence.canEditBlocks}
 				isShared={sharing.isShared}
 				onShare={isOwner ? () => sharing.setIsShareDialogOpen(true) : undefined}
 				onOpenAnalytics={isOwner ? () => setIsAnalyticsOpen(true) : undefined}

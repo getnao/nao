@@ -145,7 +145,7 @@ export function OwnedStoryPage({
 				}}
 				download={{ chatId, storySlug, isOwner: true }}
 				storyId={storyId}
-				canRename={isOwner && presence.canEdit}
+				canRename={isOwner && presence.canEditBlocks}
 				isShared={isShared}
 				onShare={isOwner ? () => setIsShareDialogOpen(true) : undefined}
 				onOpenAnalytics={isOwner ? () => setIsAnalyticsOpen(true) : undefined}
