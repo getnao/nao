@@ -27,6 +27,7 @@ from rich.progress import (
 
 from nao_core.commands.sync.cleanup import (
     DatabaseSyncState,
+    cleanup_inaccessible_tables,
     cleanup_stale_databases,
     cleanup_stale_paths,
     get_database_folder_names,
@@ -40,12 +41,14 @@ from nao_core.config.databases.base import (
     DatabaseTemplate,
     ProfilingRefreshPolicy,
     RefreshConfig,
+    TableQueryAccessProbeError,
 )
 from nao_core.config.databases.column_catalog import (
     catalog_columns,
     column_catalog_path,
     load_column_catalog,
     merge_column_catalog,
+    remove_column_catalog_tables,
     write_column_catalog,
 )
 from nao_core.config.databases.query_guard import SQLGLOT_DIALECTS
@@ -378,9 +381,46 @@ def sync_database(
                 "[dim]- check that this user can see the tables of these schemas[/dim]"
             )
 
-        selected_tables = [(schema, t) for schema, tables in schema_tables.items() for t in tables]
-
         db_config.prepare_sync_metadata(conn, schema_tables, pool)
+
+        query_access_failure: Exception | None = None
+        try:
+            query_access_errors = db_config.get_table_query_access_errors(conn, schema_tables, pool)
+        except TableQueryAccessProbeError as error:
+            query_access_errors = error.access_errors
+            query_access_failure = error.cause
+        discovered_table_count = sum(len(tables) for tables in schema_tables.values())
+        denied_tables = set(query_access_errors)
+
+        if denied_tables:
+            state.tables_access_denied = len(denied_tables)
+            cleanup_inaccessible_tables(state.db_path, denied_tables, verbose=True)
+            remove_column_catalog_tables(
+                column_catalog_path(context_project_path, db_config.type, db_folder),
+                denied_tables,
+            )
+
+        if query_access_failure is not None:
+            raise query_access_failure
+
+        if discovered_table_count and len(denied_tables) == discovered_table_count:
+            raise RuntimeError(
+                f"Query access denied for all {discovered_table_count} discovered tables. "
+                "The configured BigQuery identity can discover table metadata but cannot query table data. "
+                "Check bigquery.tables.getData on the selected tables and bigquery.jobs.create on the query project."
+            )
+
+        if denied_tables:
+            schema_tables = {
+                schema: [table for table in tables if (schema, table) not in denied_tables]
+                for schema, tables in schema_tables.items()
+            }
+            UI.print(
+                f"  [yellow]⚠ Query access denied for {len(denied_tables)} of "
+                f"{discovered_table_count} discovered tables; inaccessible tables were skipped[/yellow]"
+            )
+
+        selected_tables = [(schema, table) for schema, tables in schema_tables.items() for table in tables]
 
         usage_stats: dict[str, TableUsageStats] = {}
         if has_query_history and raw_queries and selected_tables:
@@ -662,6 +702,7 @@ class DatabaseSyncProvider(SyncProvider):
         total_tables = 0
         total_removed = 0
         total_render_errors = 0
+        total_access_denied = 0
         sync_states: list[DatabaseSyncState] = []
         failures: list[str] = []
 
@@ -713,6 +754,7 @@ class DatabaseSyncProvider(SyncProvider):
                         total_datasets += state.schemas_synced
                         total_tables += state.tables_synced
                         total_render_errors += state.render_errors
+                        total_access_denied += state.tables_access_denied
                     except Exception as e:
                         failures.append(f"{db.name}: {e}")
                         UI.print(f"[bold red]✗[/bold red] Failed to sync {escape(db.name)}: {_fmt_error(e)}")
@@ -744,6 +786,7 @@ class DatabaseSyncProvider(SyncProvider):
                             total_datasets += state.schemas_synced
                             total_tables += state.tables_synced
                             total_render_errors += state.render_errors
+                            total_access_denied += state.tables_access_denied
                         except Exception as e:
                             failures.append(f"{db.name}: {e}")
                             UI.print(f"[bold red]✗[/bold red] Failed to sync {escape(db.name)}: {_fmt_error(e)}")
@@ -759,6 +802,8 @@ class DatabaseSyncProvider(SyncProvider):
             summary += f", {total_removed} stale removed"
         if total_render_errors > 0:
             summary += f", {total_render_errors} files not generated"
+        if total_access_denied > 0:
+            summary += f", {total_access_denied} skipped (access denied)"
 
         error = None
         if failures:

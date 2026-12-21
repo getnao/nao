@@ -6,8 +6,9 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
-from google.api_core.exceptions import PermissionDenied
+from google.api_core.exceptions import Forbidden, PermissionDenied
 
+from nao_core.config.databases.base import TableQueryAccessProbeError
 from nao_core.config.databases.bigquery import (
     BigQueryConfig,
     BigQueryDatabaseContext,
@@ -1086,6 +1087,100 @@ class TestLocation:
 
         assert config._dry_run_bytes("SELECT 1", mock_conn) == 42
         assert mock_conn.client.query.call_args.kwargs["location"] == "us-central1"
+
+
+class TestQueryAccess:
+    def test_project_dry_run_denial_marks_every_table_inaccessible(self):
+        config = BigQueryConfig(name="test", project_id="my-project")
+        conn = MagicMock()
+
+        error = Forbidden("missing jobs.create", errors=[{"reason": "accessDenied"}])
+        with patch.object(config, "_dry_run_bytes", side_effect=error) as dry_run:
+            errors = config.get_table_query_access_errors(
+                conn,
+                {"analytics": ["events", "users"]},
+            )
+
+        assert set(errors) == {("analytics", "events"), ("analytics", "users")}
+        assert all("missing jobs.create" in error for error in errors.values())
+        dry_run.assert_called_once_with("SELECT 1", conn)
+
+    def test_table_dry_runs_report_only_denied_tables_and_use_partition_filters(self):
+        config = BigQueryConfig(name="test", project_id="my-project")
+        config._schema_metadata = {
+            "analytics": {
+                "events": _date_meta(),
+                "users": _unpartitioned_meta(),
+            }
+        }
+        conn = MagicMock()
+        queries: list[str] = []
+
+        def dry_run(sql: str, _conn: MagicMock) -> int:
+            queries.append(sql)
+            if ".users`" in sql:
+                raise Forbidden("missing tables.getData", errors=[{"reason": "accessDenied"}])
+            return 0
+
+        with patch.object(config, "_dry_run_bytes", side_effect=dry_run):
+            errors = config.get_table_query_access_errors(
+                conn,
+                {"analytics": ["events", "users"]},
+            )
+
+        assert set(errors) == {("analytics", "users")}
+        assert queries == [
+            "SELECT 1",
+            "SELECT 1 FROM `my-project.analytics.events` WHERE `event_date` = DATE('2026-01-15') LIMIT 1",
+            "SELECT 1 FROM `my-project.analytics.users` LIMIT 1",
+        ]
+
+    def test_non_permission_query_errors_are_not_classified_as_denied_access(self):
+        config = BigQueryConfig(name="test", project_id="my-project")
+        conn = MagicMock()
+
+        with (
+            patch.object(config, "_dry_run_bytes", side_effect=RuntimeError("network timeout")),
+            pytest.raises(RuntimeError, match="network timeout"),
+        ):
+            config.get_table_query_access_errors(conn, {"analytics": ["events"]})
+
+    def test_non_access_denied_forbidden_errors_are_not_classified_as_denied_access(self):
+        config = BigQueryConfig(name="test", project_id="my-project")
+        conn = MagicMock()
+        error = Forbidden("quota exceeded", errors=[{"reason": "quotaExceeded"}])
+
+        with (
+            patch.object(config, "_dry_run_bytes", side_effect=error),
+            pytest.raises(Forbidden, match="quota exceeded"),
+        ):
+            config.get_table_query_access_errors(conn, {"analytics": ["events"]})
+
+    def test_pooled_access_checks_drain_every_future_before_raising(self):
+        config = BigQueryConfig(name="test", project_id="my-project")
+        conn = MagicMock()
+        pool = MagicMock()
+        denied = MagicMock()
+        failed = MagicMock()
+        remaining = MagicMock()
+        denied.result.return_value = "403 Access Denied"
+        failed.result.side_effect = RuntimeError("network timeout")
+        remaining.result.return_value = None
+        pool.submit.side_effect = [denied, failed, remaining]
+
+        with (
+            patch.object(config, "_dry_run_access_error", return_value=None),
+            pytest.raises(TableQueryAccessProbeError) as raised,
+        ):
+            config.get_table_query_access_errors(
+                conn,
+                {"analytics": ["events", "orders", "users"]},
+                pool,
+            )
+
+        assert raised.value.access_errors == {("analytics", "events"): "403 Access Denied"}
+        assert str(raised.value.cause) == "network timeout"
+        remaining.result.assert_called_once_with()
 
 
 class TestExecuteSql:

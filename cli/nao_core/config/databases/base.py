@@ -117,6 +117,15 @@ class TabularResult:
     rows: Sequence[Sequence[Any]]
 
 
+class TableQueryAccessProbeError(Exception):
+    """An access probe failed after other tables were confirmed inaccessible."""
+
+    def __init__(self, access_errors: dict[tuple[str, str], str], cause: Exception):
+        super().__init__(str(cause))
+        self.access_errors = access_errors
+        self.cause = cause
+
+
 class DatabaseConfig(BaseModel, ABC):
     """Base configuration for all database backends."""
 
@@ -437,6 +446,15 @@ class DatabaseConfig(BaseModel, ABC):
         pool: Executor | None = None,
     ) -> None:
         """Preload metadata needed by table contexts. Backends can override this with a bulk path."""
+
+    def get_table_query_access_errors(
+        self,
+        conn: BaseBackend,
+        schema_tables: dict[str, list[str]],
+        pool: Executor | None = None,
+    ) -> dict[tuple[str, str], str]:
+        """Return query-access errors keyed by schema and table."""
+        return {}
 
     def clear_sync_metadata(self) -> None:
         """Discard metadata preloaded for one sync."""

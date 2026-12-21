@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     import pandas as pd
     from ibis import BaseBackend
 
-from .base import DatabaseConfig
+from .base import DatabaseConfig, TableQueryAccessProbeError
 from .context import DatabaseContext
 
 logger = logging.getLogger(__name__)
@@ -696,6 +696,78 @@ class BigQueryConfig(DatabaseConfig):
             for schema, tables in selected_schemas
         }
         self._schema_metadata = {schema: future.result() for schema, future in futures.items()}
+
+    def get_table_query_access_errors(
+        self,
+        conn: BaseBackend,
+        schema_tables: dict[str, list[str]],
+        pool: Executor | None = None,
+    ) -> dict[tuple[str, str], str]:
+        tables = [(schema, table) for schema, table_names in schema_tables.items() for table in table_names]
+        if not tables:
+            return {}
+
+        project_error = self._dry_run_access_error("SELECT 1", conn)
+        if project_error:
+            return {table: project_error for table in tables}
+
+        results: dict[tuple[str, str], str | None] = {}
+        failure: Exception | None = None
+        if pool is not None:
+            futures = {table: pool.submit(self._table_query_access_error, conn, *table) for table in tables}
+            for table, future in futures.items():
+                try:
+                    results[table] = future.result()
+                except Exception as error:
+                    failure = failure or error
+        else:
+            for table in tables:
+                try:
+                    results[table] = self._table_query_access_error(conn, *table)
+                except Exception as error:
+                    failure = failure or error
+
+        access_errors = {table: error for table, error in results.items() if error}
+        if failure:
+            raise TableQueryAccessProbeError(access_errors, failure) from failure
+        return access_errors
+
+    def _table_query_access_error(
+        self,
+        conn: BaseBackend,
+        schema: str,
+        table: str,
+    ) -> str | None:
+        return self._dry_run_access_error(
+            self._table_access_query(conn, schema, table),
+            conn,
+        )
+
+    def _table_access_query(
+        self,
+        conn: BaseBackend,
+        schema: str,
+        table: str,
+    ) -> str:
+        context = self.create_context(conn, schema, table)
+        partition_filter = context.active_partition_filter()
+        where = f" WHERE {partition_filter}" if partition_filter else ""
+        return f"SELECT 1 FROM {_bq_path(self.project_id, schema, table)}{where} LIMIT 1"
+
+    def _dry_run_access_error(
+        self,
+        sql: str,
+        conn: BaseBackend,
+    ) -> str | None:
+        from google.api_core.exceptions import Forbidden
+
+        try:
+            self._dry_run_bytes(sql, conn)
+        except Forbidden as error:
+            if any(detail.get("reason") == "accessDenied" for detail in error.errors):
+                return str(error)
+            raise
+        return None
 
     def clear_sync_metadata(self) -> None:
         self._schema_metadata = {}

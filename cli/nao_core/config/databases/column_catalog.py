@@ -77,6 +77,25 @@ def write_column_catalog(path: Path, schemas: Schemas) -> None:
         _CATALOG_CACHE.pop(str(path), None)
 
 
+def remove_column_catalog_tables(path: Path, tables: Collection[tuple[str, str]]) -> int:
+    """Remove tables that the configured identity can no longer query."""
+    if not path.exists():
+        return 0
+    schemas = load_column_catalog(path)
+    removed_count = 0
+    for schema, table in tables:
+        schema_tables = schemas.get(schema)
+        if schema_tables is None or table not in schema_tables:
+            continue
+        del schema_tables[table]
+        removed_count += 1
+        if not schema_tables:
+            del schemas[schema]
+    if removed_count:
+        write_column_catalog(path, schemas)
+    return removed_count
+
+
 def merge_column_catalog(
     existing: Schemas,
     synced: Schemas,

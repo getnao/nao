@@ -8,6 +8,7 @@ import pytest
 
 from nao_core.commands.sync.cleanup import (
     DatabaseSyncState,
+    cleanup_inaccessible_tables,
     cleanup_stale_databases,
     cleanup_stale_paths,
     cleanup_stale_repos,
@@ -170,6 +171,26 @@ class TestCleanupStalePaths:
 
         assert removed == 1
         assert not table_path.exists()
+
+
+def test_cleanup_inaccessible_tables_removes_only_denied_paths_and_empty_schemas(tmp_path: Path):
+    db_path = tmp_path / "type=bigquery" / "database=warehouse"
+    denied_path = db_path / "schema=main" / "table=denied"
+    allowed_path = db_path / "schema=main" / "table=allowed"
+    only_denied_path = db_path / "schema=private" / "table=denied"
+    denied_path.mkdir(parents=True)
+    allowed_path.mkdir(parents=True)
+    only_denied_path.mkdir(parents=True)
+
+    removed = cleanup_inaccessible_tables(
+        db_path,
+        {("main", "denied"), ("private", "denied"), ("missing", "table")},
+    )
+
+    assert removed == 2
+    assert not denied_path.exists()
+    assert allowed_path.exists()
+    assert not (db_path / "schema=private").exists()
 
 
 class TestCleanupStaleDatabases:
