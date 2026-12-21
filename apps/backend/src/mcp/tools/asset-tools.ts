@@ -7,6 +7,7 @@ import zodV3 from 'zod/v3';
 import displayChartTool from '../../agents/tools/display-chart';
 import * as storyQueries from '../../queries/story.queries';
 import { listStoryIdsSharedWithUser } from '../../services/shared-story.service';
+import { restoreArchivedStory } from '../../services/story-monitoring.service';
 import { unscheduleStoryRefreshJob } from '../../services/story-refresh.service';
 import {
 	buildAgentRenderedChartText,
@@ -63,9 +64,14 @@ const GET_STORY_DESCRIPTION =
 
 const ARCHIVE_STORY_DESCRIPTION =
 	'Archive (soft-delete) a story: it stops appearing in `list_stories` and `ask_nao` results, but ' +
-	'the data and version history are preserved and the user can restore it from the nao UI.\n\n' +
+	'the data and version history are preserved and it can be restored with `unarchive_story` or from the nao UI.\n\n' +
 	'USE WHEN: the user wants to remove a story but keep recovery possible.\n' +
 	'Permanent, irreversible deletion is a separate `delete_story` operation.\n\n' +
+	'`story_id` must be the UUID (from `list_stories` or `ask_nao.stories[].id`), not the slug.';
+
+const UNARCHIVE_STORY_DESCRIPTION =
+	'Restore one of your archived stories: it goes back to your stories and, if it is live, to its refresh schedule.\n\n' +
+	'USE WHEN: the user wants an archived story back (find it with `list_stories` and `archived: true`).\n\n' +
 	'`story_id` must be the UUID (from `list_stories` or `ask_nao.stories[].id`), not the slug.';
 
 const DELETE_STORY_DESCRIPTION =
@@ -415,6 +421,30 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 			await storyQueries.archiveByStoryId(story.id);
 			await unscheduleStoryRefreshJob(story.id);
 			const output = { id: story.id, archived: true as const };
+			return {
+				content: [{ type: 'text' as const, text: JSON.stringify(output) }],
+				structuredContent: output,
+			};
+		},
+	});
+
+	registerMcpTool(server, ctx, {
+		name: 'unarchive_story',
+		title: 'Unarchive Story',
+		description: UNARCHIVE_STORY_DESCRIPTION,
+		inputSchema: { story_id: STORY_ID_INPUT },
+		outputSchema: {
+			id: z.string().describe('Story UUID that was restored.'),
+			archived: z.literal(false).describe('Always `false` on success — the story is back with your stories.'),
+		},
+		handler: async ({ story_id }) => {
+			const story = await resolveStory(story_id, ctx);
+			await restoreArchivedStory(ctx.projectId, {
+				id: story.id,
+				ownerId: ctx.userId,
+				archivedAt: story.archivedAt,
+			});
+			const output = { id: story.id, archived: false as const };
 			return {
 				content: [{ type: 'text' as const, text: JSON.stringify(output) }],
 				structuredContent: output,

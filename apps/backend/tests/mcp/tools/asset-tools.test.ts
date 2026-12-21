@@ -114,4 +114,22 @@ describe('MCP story tools on stories shared with the user', () => {
 			.where(eq(s.story.id, 'shared-story'));
 		expect(story.archivedAt).toBeNull();
 	});
+
+	it('restores an archived story of the user, but not one only shared with them', async () => {
+		await db.update(s.story).set({ archivedAt: new Date() }).execute();
+
+		const own = await server.call('unarchive_story', { story_id: 'own-story' });
+		const shared = await server.call('unarchive_story', { story_id: 'shared-story' });
+
+		const stories = await db.select({ id: s.story.id, archivedAt: s.story.archivedAt }).from(s.story);
+		await db.update(s.story).set({ archivedAt: null }).execute();
+		expect(own.structuredContent).toEqual({ id: 'own-story', archived: false });
+		expect(shared.isError).toBe(true);
+		expect(stories).toEqual(
+			expect.arrayContaining([
+				{ id: 'own-story', archivedAt: null },
+				{ id: 'shared-story', archivedAt: expect.any(Date) },
+			]),
+		);
+	});
 });
