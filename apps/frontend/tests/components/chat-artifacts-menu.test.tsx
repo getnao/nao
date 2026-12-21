@@ -174,6 +174,10 @@ function renderMenu(columnWidth: number) {
 	return { ...result, rerender: () => result.rerender(renderElement()) };
 }
 
+function sectionHeaderText(title: string) {
+	return screen.getByRole('button', { name: title }).parentElement?.textContent;
+}
+
 describe('ChatArtifactsMenu', () => {
 	beforeEach(() => {
 		localStorage.clear();
@@ -252,6 +256,7 @@ describe('ChatArtifactsMenu', () => {
 
 		expect(titles.every((title) => screen.queryByText(title))).toBe(true);
 		expect(screen.queryByText('Waterfall') !== null).toBe(!isReadonly);
+		expect(sectionHeaderText('Stories')).toBe(`Stories${titles.length}`);
 	});
 
 	it('reveals the tool call of the query it lists', () => {
@@ -314,6 +319,7 @@ describe('ChatArtifactsMenu', () => {
 		renderMenu(WIDE_COLUMN);
 
 		expect(screen.getByText('Turn this analysis into a story to share it.')).toBeDefined();
+		expect(sectionHeaderText('Stories')).toBe('Stories');
 		openDropdownMenu('Create a story');
 		expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(formats);
 
