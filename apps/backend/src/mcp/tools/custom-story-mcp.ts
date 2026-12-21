@@ -48,7 +48,7 @@ import { buildCustomStoryToolResult } from '../embed/embed-tool-result';
 import type { McpContext, ToolResult } from '../logging';
 import { storyChatUrl, storyUrl } from '../urls';
 import { fetchLatestStoryVersion, resolveChartChatId } from './helpers';
-import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
 import { toFolderContext, withFolderChoice } from './story-folders';
 import { saveMcpLiveSettings, type StoryLiveInput, toStoryLiveOutput } from './story-live-settings';
 
@@ -122,7 +122,7 @@ export const UPDATE_CUSTOM_STORY_INPUT = {
 export function registerValidateStoryTool(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'validate_story',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		title: 'Validate Story',
 		description: VALIDATE_STORY_DESCRIPTION,
 		inputSchema: {

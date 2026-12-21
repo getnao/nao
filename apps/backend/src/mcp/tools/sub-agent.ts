@@ -22,7 +22,7 @@ import { CHART_DATA_MODE_ASK_NAO_ADDENDUM, CHART_DATA_MODE_RESULT_NUDGE } from '
 import type { McpContext, ToolResult } from '../logging';
 import { chatUrl, storyUrl } from '../urls';
 import { type AskNaoClarification, type AskNaoResult, askNaoRuns, type AskNaoStory } from './ask-nao-runs';
-import { READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
+import { READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
 
 type Agent = Awaited<ReturnType<typeof agentService.create>>;
 
@@ -133,6 +133,12 @@ export async function registerSubAgentTools(server: McpServer, ctx: McpContext):
 	registerMcpTool(server, ctx, {
 		name: 'ask_nao',
 		title: 'Ask Nao',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: false,
+			openWorldHint: true,
+		},
 		description: askNaoDescription,
 		inputSchema: {
 			question: z
@@ -220,7 +226,7 @@ export async function registerSubAgentTools(server: McpServer, ctx: McpContext):
 
 	registerMcpTool(server, ctx, {
 		name: 'get_nao_answer',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		title: 'Get Nao Answer',
 		description: GET_NAO_ANSWER_DESCRIPTION,
 		inputSchema: {
