@@ -80,13 +80,13 @@ async function followRedirectsWithTlsGroups(
 		if (!location) {
 			return response;
 		}
+		await response.body?.cancel();
 		if (hop === MAX_FETCH_REDIRECTS) {
 			throw new TypeError('redirect count exceeded');
 		}
 		const nextUrl = new URL(location, currentUrl);
 		currentInit = redirectedInit(
-			hop === 0 ? input : currentInput,
-			currentInit,
+			requestInit(hop === 0 ? input : currentInput, currentInit),
 			response.status,
 			nextUrl.origin !== currentUrl.origin,
 		);
@@ -116,29 +116,56 @@ function withTlsGroups(url: URL, init?: RequestInit): BunRequestInit {
 	};
 }
 
-function redirectedInit(
-	input: RequestInfo | URL,
-	init: RequestInit | undefined,
-	status: number,
-	crossesOrigin: boolean,
-): RequestInit {
-	const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+function requestInit(input: RequestInfo | URL, init?: RequestInit): RequestInit {
+	if (!(input instanceof Request)) {
+		return { ...init };
+	}
+	return {
+		method: input.method,
+		headers: input.headers,
+		body: input.body,
+		credentials: input.credentials,
+		cache: input.cache,
+		integrity: input.integrity,
+		keepalive: input.keepalive,
+		mode: input.mode,
+		redirect: input.redirect,
+		referrer: input.referrer,
+		referrerPolicy: input.referrerPolicy,
+		signal: input.signal,
+		...init,
+	};
+}
+
+function redirectedInit(init: RequestInit, status: number, crossesOrigin: boolean): RequestInit {
+	const headers = new Headers(init.headers);
 	if (crossesOrigin) {
 		headers.delete('authorization');
 		headers.delete('cookie');
 	}
-	const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
-	const keepsMethod =
-		status === 307 ||
-		status === 308 ||
-		((status === 301 || status === 302) && (method === 'GET' || method === 'HEAD'));
+	const method = (init.method ?? 'GET').toUpperCase();
+	if (!rewritesToGet(status, method)) {
+		return { ...init, headers, method, redirect: 'follow' };
+	}
+	headers.delete('content-encoding');
+	headers.delete('content-language');
+	headers.delete('content-location');
+	headers.delete('content-type');
+	headers.delete('content-length');
 	return {
 		...init,
 		headers,
-		method: keepsMethod ? method : 'GET',
-		body: keepsMethod ? (init?.body ?? (input instanceof Request ? input.body : undefined)) : undefined,
+		method: 'GET',
+		body: undefined,
 		redirect: 'follow',
 	};
+}
+
+function rewritesToGet(status: number, method: string): boolean {
+	if ((status === 301 || status === 302) && method === 'POST') {
+		return true;
+	}
+	return status === 303 && method !== 'GET' && method !== 'HEAD';
 }
 
 function redirectMode(input: RequestInfo | URL, init?: RequestInit): RequestRedirect {

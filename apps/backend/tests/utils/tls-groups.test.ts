@@ -131,6 +131,27 @@ try {
 }
 `;
 
+const BUN_FETCH_PUT_REDIRECT_CLIENT = `import { installOutboundFetchTlsGroups } from './tls-groups.ts';
+
+installOutboundFetchTlsGroups();
+try {
+	const response = await fetch(process.env.FETCH_URL, {
+		method: 'PUT',
+		body: 'update',
+		tls: { rejectUnauthorized: false },
+	});
+	const method = await response.text();
+	if (!response.ok) {
+		throw new Error('PUT redirect fetch failed with status ' + response.status);
+	}
+	console.log(method);
+	console.log('tls-ok');
+} catch (error) {
+	console.error(error instanceof Error ? error.message : String(error));
+	process.exitCode = 1;
+}
+`;
+
 const BUN_STARTTLS_CLIENT = `import net from 'node:net';
 import tls from 'node:tls';
 
@@ -290,6 +311,10 @@ describe('TLS peers', () => {
 		await fetchRedirectToGithub(temporaryFolder('nao-tls-'));
 	});
 
+	it('keeps PUT across a 302 redirect while applying the shared group list', async () => {
+		expect(await fetchPutRedirectMethod(temporaryFolder('nao-tls-'))).toBe('PUT');
+	});
+
 	it('negotiates X25519MLKEM768 with STARTTLS SMTP using the shared group list', async () => {
 		expect(await starttlsNegotiatedGroup(temporaryFolder('nao-tls-'), TLS_GROUP_LIST)).toBe(HYBRID_GROUP);
 	});
@@ -369,6 +394,37 @@ async function fetchNegotiatedGroup(directory: string): Promise<string> {
 		},
 	);
 	return handshakeThroughProxy(server, (proxyPort) => connectWithBunFetch(proxyPort, directory));
+}
+
+async function fetchPutRedirectMethod(directory: string): Promise<string> {
+	const { key, cert } = writeCertificate(directory);
+	let seenMethod = '';
+	const destination = tls.createServer(
+		{ key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: SERVER_GROUPS },
+		(socket) => {
+			socket.once('data', (chunk) => {
+				seenMethod = chunk.toString('utf8').split(' ')[0] ?? '';
+				socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${seenMethod.length}\r\n\r\n${seenMethod}`);
+			});
+		},
+	);
+	const destinationPort = await listen(destination);
+	const redirector = tls.createServer(
+		{ key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: SERVER_GROUPS },
+		(socket) => {
+			socket.end(
+				`HTTP/1.1 302 Found\r\nLocation: https://127.0.0.1:${destinationPort}/\r\nContent-Length: 0\r\n\r\n`,
+			);
+		},
+	);
+	const redirectorPort = await listen(redirector);
+	try {
+		await connectWithBunFetchPutRedirect(redirectorPort, directory);
+		return seenMethod;
+	} finally {
+		await closeServer(redirector);
+		await closeServer(destination);
+	}
 }
 
 async function fetchRedirectToGithub(directory: string): Promise<void> {
@@ -644,6 +700,20 @@ function connectWithBunNodemailer(port: number, directory: string, groupList: st
 function connectWithBunFetch(port: number, directory: string): Promise<void> {
 	const scriptPath = path.join(directory, 'tls-fetch.mjs');
 	writeFileSync(scriptPath, BUN_FETCH_CLIENT);
+	writeTlsGroupsModule(directory);
+	return spawnBun(
+		scriptPath,
+		{
+			FETCH_URL: `https://127.0.0.1:${port}/`,
+		},
+		undefined,
+		true,
+	);
+}
+
+function connectWithBunFetchPutRedirect(port: number, directory: string): Promise<void> {
+	const scriptPath = path.join(directory, 'tls-fetch-put-redirect.mjs');
+	writeFileSync(scriptPath, BUN_FETCH_PUT_REDIRECT_CLIENT);
 	writeTlsGroupsModule(directory);
 	return spawnBun(
 		scriptPath,
