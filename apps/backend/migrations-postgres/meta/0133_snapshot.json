@@ -1,5 +1,5 @@
 {
-  "id": "2ff2176a-86cd-4cc2-9f95-8e52cbd7673d",
+  "id": "0856eaf9-0b58-414d-8b48-e940fa94afc4",
   "prevId": "524da460-1d3b-4def-8ead-228fec1792a6",
   "version": "7",
   "dialect": "postgresql",
@@ -1250,6 +1250,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "admin_mode": {
+          "name": "admin_mode",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "read_at": {
           "name": "read_at",
           "type": "timestamp",
@@ -1964,6 +1971,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "admin_mode": {
+          "name": "admin_mode",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "isForked": {
           "name": "isForked",

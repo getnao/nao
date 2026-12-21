@@ -1,1 +1,0 @@
-ALTER TABLE "chat_message" ADD COLUMN "admin_mode" boolean DEFAULT false NOT NULL;

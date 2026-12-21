@@ -936,22 +936,8 @@
     {
       "idx": 133,
       "version": "6",
-      "when": 1797414726856,
+      "when": 1797846371095,
       "tag": "0133_automation_admin_mode",
-      "breakpoints": true
-    },
-    {
-      "idx": 134,
-      "version": "6",
-      "when": 1797419157878,
-      "tag": "0134_automation_run_admin_mode",
-      "breakpoints": true
-    },
-    {
-      "idx": 135,
-      "version": "6",
-      "when": 1797432383036,
-      "tag": "0135_chat_message_admin_mode",
       "breakpoints": true
     }
   ]

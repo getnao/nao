@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d832a0a0-787f-40f0-bdce-18564183d11d",
+  "id": "80e0ac85-b751-4aec-bf3c-7032b827a255",
   "prevId": "373b4eb8-a55c-4805-855e-e76249fe2bac",
   "tables": {
     "account": {
@@ -1114,6 +1114,14 @@
           "notNull": false,
           "autoincrement": false
         },
+        "admin_mode": {
+          "name": "admin_mode",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
         "read_at": {
           "name": "read_at",
           "type": "integer",
@@ -1741,6 +1749,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "admin_mode": {
+          "name": "admin_mode",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
         },
         "isForked": {
           "name": "isForked",
