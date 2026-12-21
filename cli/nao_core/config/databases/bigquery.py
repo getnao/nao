@@ -294,12 +294,14 @@ class BigQueryDatabaseContext(DatabaseContext):
             return None
         return self._fetch_safe_partition_filter()
 
-    def query_access_partition_filter(self) -> str | None:
-        """Prefer current metadata, falling back to a configured filter when metadata is unavailable."""
+    def query_access_partition_filters(self) -> tuple[str | None, ...]:
+        """Return partition filters to try for a query-access probe."""
         metadata_filter = self.metadata_partition_filter()
         if metadata_filter is not None or self._partition_metadata is not None:
-            return metadata_filter
-        return self._custom_partition_filter
+            return (metadata_filter,)
+        if self._custom_partition_filter:
+            return (self._custom_partition_filter, None)
+        return (None,)
 
     def _fetch_safe_partition_filter(self) -> str | None:
         """On-demand: query INFORMATION_SCHEMA for this table's partition info and build a filter.
@@ -753,20 +755,29 @@ class BigQueryConfig(DatabaseConfig):
         schema: str,
         table: str,
     ) -> str | None:
-        return self._dry_run_access_error(
-            self._table_access_query(conn, schema, table),
-            conn,
-            "Access denied; check bigquery.tables.getData for this table",
-        )
+        from google.api_core.exceptions import BadRequest
+
+        filters = self.create_context(conn, schema, table).query_access_partition_filters()
+        for index, partition_filter in enumerate(filters):
+            try:
+                return self._dry_run_access_error(
+                    self._table_access_query(schema, table, partition_filter),
+                    conn,
+                    "Access denied; check bigquery.tables.getData for this table",
+                )
+            except BadRequest as error:
+                if index == len(filters) - 1:
+                    if len(filters) == 1 or not _is_partition_filter_error(error):
+                        raise
+                    return None
+        return None
 
     def _table_access_query(
         self,
-        conn: BaseBackend,
         schema: str,
         table: str,
+        partition_filter: str | None,
     ) -> str:
-        context = self.create_context(conn, schema, table)
-        partition_filter = context.query_access_partition_filter()
         where = f" WHERE {partition_filter}" if partition_filter else ""
         return f"SELECT 1 FROM {_bq_path(self.project_id, schema, table)}{where} LIMIT 1"
 

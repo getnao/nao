@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
-from google.api_core.exceptions import Forbidden, PermissionDenied
+from google.api_core.exceptions import BadRequest, Forbidden, PermissionDenied
 
 from nao_core.config.databases.base import TableQueryAccessProbeError
 from nao_core.config.databases.bigquery import (
@@ -437,20 +437,20 @@ class TestPartitionContextMethods:
         mock_conn.raw_sql.return_value = []
         assert ctx.active_partition_filter() is None
 
-    def test_query_access_filter_prefers_metadata_over_custom_filter(self):
+    def test_query_access_filters_prefer_metadata_over_custom_filter(self):
         ctx, _ = _make_context(
             partition_metadata=_date_meta(),
             custom_filter="renamed_event_date = CURRENT_DATE()",
         )
 
-        assert ctx.query_access_partition_filter() == "`event_date` = DATE('2026-01-15')"
+        assert ctx.query_access_partition_filters() == ("`event_date` = DATE('2026-01-15')",)
 
-    def test_query_access_filter_uses_custom_filter_when_metadata_is_unavailable(self):
+    def test_query_access_filters_retry_without_custom_filter_when_metadata_is_unavailable(self):
         custom_filter = "event_date = CURRENT_DATE()"
         ctx, mock_conn = _make_context(partition_metadata=None, custom_filter=custom_filter)
         mock_conn.raw_sql.return_value = []
 
-        assert ctx.query_access_partition_filter() == custom_filter
+        assert ctx.query_access_partition_filters() == (custom_filter, None)
 
     def test_partition_columns_uses_metadata_without_extra_queries(self):
         """partition_columns() must use metadata when available — no raw_sql calls."""
@@ -1164,6 +1164,78 @@ class TestQueryAccess:
             pytest.raises(RuntimeError, match="network timeout"),
         ):
             config.get_table_query_access_errors(conn, {"analytics": ["events"]})
+
+    def test_invalid_custom_filter_does_not_stop_access_checks(self):
+        config = BigQueryConfig(
+            name="test",
+            project_id="my-project",
+            partition_filters={"events": "renamed_event_date = CURRENT_DATE()"},
+        )
+        config._schema_metadata = {"analytics": {}}
+        conn = MagicMock()
+        queries: list[str] = []
+
+        def dry_run(sql: str, _conn: MagicMock) -> int:
+            queries.append(sql)
+            if "renamed_event_date" in sql:
+                raise BadRequest("Unrecognized name: renamed_event_date")
+            return 0
+
+        with patch.object(config, "_dry_run_bytes", side_effect=dry_run):
+            errors = config.get_table_query_access_errors(conn, {"analytics": ["events"]})
+
+        assert errors == {}
+        assert queries == [
+            "SELECT 1",
+            "SELECT 1 FROM `my-project.analytics.events` WHERE renamed_event_date = CURRENT_DATE() LIMIT 1",
+            "SELECT 1 FROM `my-project.analytics.events` LIMIT 1",
+        ]
+
+    def test_invalid_custom_filter_does_not_stop_sync_when_unfiltered_probe_is_rejected(self):
+        config = BigQueryConfig(
+            name="test",
+            project_id="my-project",
+            partition_filters={"events": "renamed_event_date = CURRENT_DATE()"},
+        )
+        config._schema_metadata = {"analytics": {}}
+        conn = MagicMock()
+
+        def dry_run(sql: str, _conn: MagicMock) -> int:
+            if sql != "SELECT 1":
+                raise BadRequest("Partition filter required")
+            return 0
+
+        with patch.object(config, "_dry_run_bytes", side_effect=dry_run):
+            errors = config.get_table_query_access_errors(conn, {"analytics": ["events"]})
+
+        assert errors == {}
+
+    def test_unrelated_error_from_unfiltered_retry_is_raised(self):
+        config = BigQueryConfig(
+            name="test",
+            project_id="my-project",
+            partition_filters={"events": "renamed_event_date = CURRENT_DATE()"},
+        )
+        config._schema_metadata = {"analytics": {}}
+        conn = MagicMock()
+        table_probes = 0
+
+        def dry_run(sql: str, _conn: MagicMock) -> int:
+            nonlocal table_probes
+            if sql == "SELECT 1":
+                return 0
+            table_probes += 1
+            raise BadRequest("Unrecognized name")
+
+        with (
+            patch.object(config, "_dry_run_bytes", side_effect=dry_run),
+            pytest.raises(TableQueryAccessProbeError) as raised,
+        ):
+            config.get_table_query_access_errors(conn, {"analytics": ["events"]})
+
+        assert table_probes == 2
+        assert isinstance(raised.value.cause, BadRequest)
+        assert "Unrecognized name" in str(raised.value.cause)
 
     def test_non_access_denied_forbidden_errors_are_not_classified_as_denied_access(self):
         config = BigQueryConfig(name="test", project_id="my-project")
