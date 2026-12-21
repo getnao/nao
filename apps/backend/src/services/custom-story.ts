@@ -33,7 +33,6 @@ import {
 	resolveStoryQueryScope,
 } from './live-story';
 import { compileSemanticQuery, type SemanticQuery } from './semantic-layer.service';
-import { assertStoryFiltersEnabled } from './story-filters';
 import { executeSavedStoryQueryWithInputs, executeStoryQueryWithInputs } from './story-query-inputs';
 import { loadStorySqlQueries, type StoryQueryOrigin } from './story-sql-queries';
 
@@ -151,7 +150,6 @@ export async function getStandaloneCustomStoryQueryData(
 	const version = await getStandaloneVersionRow(storyId, versionNumber);
 	await assertQueryReferencedByVersion(version.id, queryId);
 	if (options.rerun && hasStoryQueryInputs(options.rerun.inputs)) {
-		assertStoryFiltersEnabled();
 		return runSavedStoryQueryWithInputs(story, queryId, options.rerun.inputs, options.rerun.viewerId);
 	}
 	if (!story.isLive) {
@@ -227,7 +225,6 @@ export async function getCustomStoryQueryData(
 ): Promise<StoryQueryResult> {
 	const story = await getCustomStory(chatId, storySlug);
 	if (options.rerun && hasStoryQueryInputs(options.rerun.inputs)) {
-		assertStoryFiltersEnabled();
 		return runStoryQueryWithInputs({ id: story.id, chatId }, queryId, options.rerun.inputs, options.rerun.viewerId);
 	}
 	const viewerUserId = await resolveRestrictedViewerId(chatId, options.viewerUserId);

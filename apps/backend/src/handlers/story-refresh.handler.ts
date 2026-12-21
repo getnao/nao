@@ -1,5 +1,4 @@
 import type { DBScheduledJob } from '../db/abstractSchema';
-import { env } from '../env';
 import * as activityQueries from '../queries/activity.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyViewerDataCacheQueries from '../queries/story-viewer-data-cache.queries';
@@ -166,9 +165,6 @@ async function runLockedScheduledStoryRefresh(storyId: string): Promise<void> {
 }
 
 async function warmFilterOptionsAfterRefresh(projectId: string, storyId: string) {
-	if (!env.BETA_STORY_FILTERS_ENABLED) {
-		return;
-	}
 	await warmStoryFilterOptionsByStoryId(storyId, { billingAccessVerifiedProjectId: projectId }).catch((error) => {
 		logger.warn(`Failed to warm story filter options: ${String(error)}`, {
 			source: 'system',

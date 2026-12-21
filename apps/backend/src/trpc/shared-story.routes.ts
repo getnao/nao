@@ -56,7 +56,6 @@ import {
 	getStoryFilterOptionsByStoryId,
 } from '../services/story-filter-options';
 import {
-	assertStoryFiltersEnabled,
 	getFilteredStoryQueryData,
 	getFilteredStoryQueryDataByStoryId,
 	getStoryFilterTargets,
@@ -430,7 +429,6 @@ export const sharedStoryRoutes = {
 	getFilterOptions: cloudBillingShareAccessProcedure
 		.input(z.object({ storyId: z.string(), filterId: z.string(), ...filterOptionsRequestSchema.shape }))
 		.query(async ({ input, ctx }) => {
-			assertStoryFiltersEnabled();
 			const shared = ctx.resource;
 			const { filterId, search, parentSelection } = input;
 			const request = { search, parentSelection };
@@ -451,7 +449,6 @@ export const sharedStoryRoutes = {
 			}),
 		)
 		.query(async ({ input, ctx }) => {
-			assertStoryFiltersEnabled();
 			const shared = ctx.resource;
 			const options = { billingAccessVerifiedProjectId: shared.projectId };
 			return shared.chatId
@@ -470,7 +467,6 @@ export const sharedStoryRoutes = {
 			}),
 		)
 		.query(async ({ input, ctx }) => {
-			assertStoryFiltersEnabled();
 			const shared = ctx.resource;
 			return shared.chatId
 				? getStoryFilterTargets(shared.chatId, shared.slug, input.selections)

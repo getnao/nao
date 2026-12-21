@@ -9,7 +9,6 @@ import { resolveSemanticQueryParameters } from '@nao/shared/story-parameter-temp
 import { extractQueryIds, getStoryFiltersFromCode } from '@nao/shared/story-segments';
 import { TRPCError } from '@trpc/server';
 
-import { env } from '../env';
 import type { StoredSqlQuery } from '../queries/execute-sql.queries';
 import * as storyQueries from '../queries/story.queries';
 import {
@@ -62,12 +61,6 @@ interface StoryQuerySqlDescription {
 
 /** Filter ids per query id; queries no filter can change are left out. */
 export type StoryFilterTargets = Record<string, string[]>;
-
-export function assertStoryFiltersEnabled() {
-	if (!env.BETA_STORY_FILTERS_ENABLED) {
-		throw new TRPCError({ code: 'FORBIDDEN', message: 'Story filters are disabled on this instance.' });
-	}
-}
 
 export async function getFilteredStoryQueryData(
 	chatId: string,

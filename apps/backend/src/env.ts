@@ -593,12 +593,6 @@ const baseRawEnvSchema = z.object({
 		.default('true')
 		.transform((val) => val === 'true'),
 
-	BETA_STORY_FILTERS_ENABLED: z
-		.enum(['true', 'false'])
-		.optional()
-		.default('true')
-		.transform((val) => val === 'true'),
-
 	BETA_CUSTOM_STORIES_ENABLED: z
 		.enum(['true', 'false'])
 		.optional()
