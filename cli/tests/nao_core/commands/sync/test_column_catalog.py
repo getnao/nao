@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+
 from nao_core.commands.sync.providers.databases.provider import sync_database
 from nao_core.config.databases.column_catalog import (
     column_catalog_path,
