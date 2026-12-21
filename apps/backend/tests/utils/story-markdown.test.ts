@@ -77,13 +77,20 @@ describe('generateStoryMarkdown', () => {
 		expect(parameterized?.[1]).toBe(plain?.[1]);
 	});
 
-	it('publishes the images nao read as PNGs, inline or by reference, and keeps the others as written', async () => {
+	it('publishes the images nao read as PNGs, inline or by reference, and keeps the others and code samples as written', async () => {
 		const jpeg = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#fff' } })
 			.jpeg()
 			.toBuffer();
 		const story = {
 			title: '',
-			code: `![Photo](attachment://${IMAGE_ID})\n\n![Logo][logo]\n\n[logo]: <gs://bucket/logo.png>\n\n![Gone](gs://bucket/gone.png)`,
+			code: [
+				`![Photo](attachment://${IMAGE_ID})`,
+				'![Logo][logo]',
+				'[logo]: <gs://bucket/logo.png>',
+				'![Gone](gs://bucket/gone.png)',
+				'Write `![Logo](gs://bucket/logo.png)` to show the logo:',
+				'```md\n![Logo](gs://bucket/logo.png)\n```',
+			].join('\n\n'),
 			images: {
 				[`attachment://${IMAGE_ID}`]: `data:image/jpeg;base64,${jpeg.toString('base64')}`,
 				'gs://bucket/logo.png': `data:image/jpeg;base64,${jpeg.toString('base64')}`,
@@ -95,6 +102,8 @@ describe('generateStoryMarkdown', () => {
 
 		expect(markdown).toContain(`[logo]: <${photoUrl?.[1]}>`);
 		expect(markdown).toContain('![Gone](gs://bucket/gone.png)');
+		expect(markdown).toContain('Write `![Logo](gs://bucket/logo.png)` to show the logo:');
+		expect(markdown).toContain('```md\n![Logo](gs://bucket/logo.png)\n```');
 		expect(markdown).not.toContain('attachment://');
 		const stored = Buffer.from(await getChartById(photoUrl![2]), 'base64');
 		expect((await sharp(stored).metadata()).format).toBe('png');

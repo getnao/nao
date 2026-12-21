@@ -12,6 +12,7 @@ import {
 import { selectedTableToMarkdown } from '@nao/shared/story-table-utils';
 import { flattenStoryTabs } from '@nao/shared/story-tabs';
 import type { StoryThemePair } from '@nao/shared/story-theme';
+import { marked } from 'marked';
 
 import { env } from '../env';
 import { saveChart } from '../queries/chart-image';
@@ -109,15 +110,34 @@ async function renderVisualImage(segment: VisualSegment, context: MarkdownContex
 	}
 }
 
+/** Code samples are set aside while image links are swapped, so an example that repeats an image link stays as written. */
 async function withPublishedImages(markdown: string, images: Record<string, string>): Promise<string> {
-	let published = markdown;
+	const codeSamples = findCodeSamples(markdown);
+	let published = codeSamples.reduce(
+		(text, sample, index) => text.split(sample).join(codeSampleMarker(index)),
+		markdown,
+	);
 	for (const src of findMarkdownImageSources(markdown)) {
 		const url = images[src] ? await publishDataUrl(images[src]) : null;
 		if (url) {
 			published = published.replace(imageDestinationPattern(src), (_match, prefix: string) => `${prefix}${url}`);
 		}
 	}
-	return published;
+	return codeSamples.reduce((text, sample, index) => text.split(codeSampleMarker(index)).join(sample), published);
+}
+
+function findCodeSamples(markdown: string): string[] {
+	const samples = new Set<string>();
+	marked.walkTokens(marked.lexer(markdown), (token) => {
+		if (token.type === 'code' || token.type === 'codespan') {
+			samples.add(token.raw);
+		}
+	});
+	return [...samples].sort((first, second) => second.length - first.length);
+}
+
+function codeSampleMarker(index: number): string {
+	return `\u0000nao-code-sample-${index}\u0000`;
 }
 
 /** An image link written inline, `](src)`, or as a reference, `]: src`, with or without `<…>` around it. */
