@@ -294,6 +294,13 @@ class BigQueryDatabaseContext(DatabaseContext):
             return None
         return self._fetch_safe_partition_filter()
 
+    def query_access_partition_filter(self) -> str | None:
+        """Prefer current metadata, falling back to a configured filter when metadata is unavailable."""
+        metadata_filter = self.metadata_partition_filter()
+        if metadata_filter is not None or self._partition_metadata is not None:
+            return metadata_filter
+        return self._custom_partition_filter
+
     def _fetch_safe_partition_filter(self) -> str | None:
         """On-demand: query INFORMATION_SCHEMA for this table's partition info and build a filter.
 
@@ -759,7 +766,7 @@ class BigQueryConfig(DatabaseConfig):
         table: str,
     ) -> str:
         context = self.create_context(conn, schema, table)
-        partition_filter = context.metadata_partition_filter()
+        partition_filter = context.query_access_partition_filter()
         where = f" WHERE {partition_filter}" if partition_filter else ""
         return f"SELECT 1 FROM {_bq_path(self.project_id, schema, table)}{where} LIMIT 1"
 

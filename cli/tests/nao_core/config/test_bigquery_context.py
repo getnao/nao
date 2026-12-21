@@ -437,6 +437,21 @@ class TestPartitionContextMethods:
         mock_conn.raw_sql.return_value = []
         assert ctx.active_partition_filter() is None
 
+    def test_query_access_filter_prefers_metadata_over_custom_filter(self):
+        ctx, _ = _make_context(
+            partition_metadata=_date_meta(),
+            custom_filter="renamed_event_date = CURRENT_DATE()",
+        )
+
+        assert ctx.query_access_partition_filter() == "`event_date` = DATE('2026-01-15')"
+
+    def test_query_access_filter_uses_custom_filter_when_metadata_is_unavailable(self):
+        custom_filter = "event_date = CURRENT_DATE()"
+        ctx, mock_conn = _make_context(partition_metadata=None, custom_filter=custom_filter)
+        mock_conn.raw_sql.return_value = []
+
+        assert ctx.query_access_partition_filter() == custom_filter
+
     def test_partition_columns_uses_metadata_without_extra_queries(self):
         """partition_columns() must use metadata when available — no raw_sql calls."""
         meta = _partition_meta()
