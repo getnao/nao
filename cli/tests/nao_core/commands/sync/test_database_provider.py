@@ -261,6 +261,27 @@ class TestSelectSkipsCleanup:
         assert mock_sync_database.call_args.kwargs.get("select") == ["analytics.orders"]
 
 
+class TestMisplacedFilesWarning:
+    @patch(f"{PROVIDER_MODULE}.sync_database")
+    def test_warns_about_a_hand_added_file_and_leaves_it_in_place(self, mock_sync_database, tmp_path: Path):
+        output_path = tmp_path / "databases"
+        db_path = output_path / "type=duckdb" / "database=db1"
+        (db_path / "schema=main" / "table=orders").mkdir(parents=True)
+        stray_file = db_path / "schema=main" / "context.md"
+        stray_file.write_text("written by hand")
+        state = DatabaseSyncState(db_path=db_path)
+        state.add_table("main", "orders")
+        mock_sync_database.return_value = state
+
+        with _captured_console() as (_console, output):
+            DatabaseSyncProvider().sync([_duckdb_database("db1")], output_path)
+
+        text = output.getvalue()
+        assert "databases/type=duckdb/database=db1/schema=main/context.md" in text
+        assert "docs/" in text
+        assert stray_file.read_text() == "written by hand"
+
+
 class TestFetchQueryHistoryFiltering:
     """Verify that exclude patterns are applied after fetching query history."""
 

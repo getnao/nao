@@ -29,6 +29,7 @@ from nao_core.commands.sync.cleanup import (
     DatabaseSyncState,
     cleanup_stale_databases,
     cleanup_stale_paths,
+    find_misplaced_database_files,
     get_database_folder_names,
 )
 from nao_core.commands.sync.markers import ensure_annotations_file, with_generated_marker
@@ -616,6 +617,18 @@ def _load_table_annotations_for_summary(table_path: Path, messages: list[str]) -
     return table_annotations
 
 
+def _warn_about_misplaced_files(output_path: Path) -> None:
+    misplaced_files = find_misplaced_database_files(output_path)
+    if not misplaced_files:
+        return
+    UI.print(
+        f"\n[yellow]⚠ Files added by hand under {escape(output_path.name)}/ belong in docs/:[/yellow] "
+        "[dim]agents of users with restricted table access can't read them here.[/dim]"
+    )
+    for misplaced_file in misplaced_files:
+        UI.print(f"  [dim]•[/dim] {escape(misplaced_file.relative_to(output_path.parent).as_posix())}")
+
+
 def _format_summary_guidance_warning(warning: str) -> str:
     return f"    [yellow]⚠[/yellow] [dim]{escape(warning)}[/dim]"
 
@@ -752,6 +765,7 @@ class DatabaseSyncProvider(SyncProvider):
             for state in sync_states:
                 removed = cleanup_stale_paths(state, verbose=True)
                 total_removed += removed
+        _warn_about_misplaced_files(output_path)
 
         total_dur = _fmt_duration(time.monotonic() - sync_start)
         summary = f"{total_tables} tables across {total_datasets} datasets in {total_dur}"

@@ -3,6 +3,7 @@
 import re
 import shutil
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List
@@ -16,6 +17,7 @@ from nao_core.text_files import read_text
 console = Console()
 
 REPO_TARGETS_MANIFEST = ".nao-targets"
+GENERATED_FOLDER_PREFIXES = ("table=", "semantic_view=")
 
 
 @dataclass
@@ -154,6 +156,26 @@ def cleanup_stale_paths(state: DatabaseSyncState, verbose: bool = False) -> int:
                 removed_count += 1
 
     return removed_count
+
+
+def find_misplaced_database_files(base_path: Path) -> list[Path]:
+    """Find files added by hand under databases/, outside the table folders that sync generates.
+
+    Agents of users with restricted table access can't read them there. Nothing is moved or deleted.
+    """
+    if not base_path.is_dir():
+        return []
+    return sorted(_files_outside_generated_folders(base_path))
+
+
+def _files_outside_generated_folders(folder: Path) -> Iterator[Path]:
+    for entry in folder.iterdir():
+        if entry.name.startswith("."):
+            continue
+        if not entry.is_dir() or entry.is_symlink():
+            yield entry
+        elif not entry.name.startswith(GENERATED_FOLDER_PREFIXES):
+            yield from _files_outside_generated_folders(entry)
 
 
 def cleanup_stale_databases(active_databases: List, base_path: Path, verbose: bool = False):

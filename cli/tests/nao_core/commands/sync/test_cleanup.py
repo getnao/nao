@@ -12,6 +12,7 @@ from nao_core.commands.sync.cleanup import (
     cleanup_stale_paths,
     cleanup_stale_repos,
     cleanup_stale_targets,
+    find_misplaced_database_files,
     get_database_folder_names,
 )
 from nao_core.config.repos import RepoConfig, RepoTarget
@@ -170,6 +171,44 @@ class TestCleanupStalePaths:
 
         assert removed == 1
         assert not table_path.exists()
+
+
+SCHEMA_FOLDER = "type=duckdb/database=shop/schema=main"
+
+
+class TestFindMisplacedDatabaseFiles:
+    @pytest.mark.parametrize(
+        "relative_path",
+        [
+            "context.md",
+            "type=duckdb/context.md",
+            "type=duckdb/database=shop/context.md",
+            f"{SCHEMA_FOLDER}/context.md",
+            f"{SCHEMA_FOLDER}/notes/context.md",
+        ],
+    )
+    def test_finds_files_outside_table_folders(self, tmp_path: Path, relative_path: str):
+        _write(tmp_path / f"{SCHEMA_FOLDER}/table=orders/columns.md")
+        _write(tmp_path / relative_path)
+
+        assert find_misplaced_database_files(tmp_path) == [tmp_path / relative_path]
+
+    @pytest.mark.parametrize(
+        "relative_path",
+        [
+            f"{SCHEMA_FOLDER}/table=orders/columns.md",
+            f"{SCHEMA_FOLDER}/table=orders/annotations.md",
+            f"{SCHEMA_FOLDER}/semantic_view=sales/definition.md",
+            f"{SCHEMA_FOLDER}/.DS_Store",
+        ],
+    )
+    def test_ignores_generated_and_hidden_files(self, tmp_path: Path, relative_path: str):
+        _write(tmp_path / relative_path)
+
+        assert find_misplaced_database_files(tmp_path) == []
+
+    def test_returns_nothing_when_databases_folder_does_not_exist(self, tmp_path: Path):
+        assert find_misplaced_database_files(tmp_path / "databases") == []
 
 
 class TestCleanupStaleDatabases:
@@ -396,3 +435,8 @@ def _public_schema_state(db_path: Path, *tables: str) -> DatabaseSyncState:
     for table in tables:
         state.add_table("public", table)
     return state
+
+
+def _write(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("content")
