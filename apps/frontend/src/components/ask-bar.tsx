@@ -211,11 +211,6 @@ export function AskBar({
 					error={hasAskFailed ? ASK_ERROR_MESSAGE : undefined}
 					submitLabel={submitLabel}
 					canAttachImages={canAttachImages}
-					prefill={
-						request?.prefill && request.id !== requestIdAtMount.current
-							? { id: request.id, text: request.prefill }
-							: undefined
-					}
 					onRemoveCitation={removeCitation}
 					onSubmit={startSession}
 				/>
@@ -527,7 +522,6 @@ export function AskInput({
 	error,
 	submitLabel,
 	canAttachImages = true,
-	prefill,
 	onRemoveCitation,
 	onSubmit,
 	onStop,
@@ -543,7 +537,6 @@ export function AskInput({
 	error?: string;
 	submitLabel?: string;
 	canAttachImages?: boolean;
-	prefill?: { id: number; text: string };
 	onRemoveCitation: (id: string) => void;
 	/** The input keeps the text when the submit fails, so the question can be sent again. */
 	onSubmit: (message: AskMessage) => void | Promise<void>;
@@ -598,13 +591,6 @@ export function AskInput({
 		},
 		[promptRef, citationPills.options],
 	);
-	const filledPrefillId = useRef<number>(undefined);
-	useEffect(() => {
-		if (prefill && prefill.id !== filledPrefillId.current) {
-			filledPrefillId.current = prefill.id;
-			fill(prefill.text);
-		}
-	}, [prefill, fill]);
 	const chatId = useContext(ChatIdContext);
 	const selectFollowUp = useFollowUpNavigation({
 		chatId,
