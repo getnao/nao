@@ -1,0 +1,23 @@
+/** Synchronous kit barrel for the standalone bundle (exports, PDFs, headless previews), where everything is in one file. */
+export { BarChart } from './story-kit/bar-chart';
+export { Block, BlockState } from './story-kit/block';
+export { BrandHeader } from './story-kit/brand-header';
+export { Canvas } from './story-kit/canvas';
+export { Chart } from './story-kit/chart';
+export { seriesColor } from './story-kit/chart-shared';
+export { DataTable } from './story-kit/data-table';
+export { formatNumber } from './story-kit/format';
+export { useMapBoundary, useMapTiles, useQueryData, useSql, useStoryTheme } from './story-kit/hooks';
+export { Image } from './story-kit/image';
+export { KpiCard } from './story-kit/kpi-card';
+export { LineChart } from './story-kit/line-chart';
+export { MapTiles } from './story-kit/map-tiles';
+export { MarkTooltip, TooltipCard } from './story-kit/mark-tooltip';
+export { PointMap } from './story-kit/point-map';
+export { useModel, useModels } from './story-kit/models';
+export { Narrative } from './story-kit/narrative';
+export { selectable } from '@nao/shared/story-parts';
+export { Slide } from './story-kit/slide';
+export { Slides } from './story-kit/slides';
+export { useBlockData } from './story-kit/use-block-data';
+export { useSharedStoryState, useStoryState } from './story-kit/use-story-state';

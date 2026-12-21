@@ -18,6 +18,8 @@ describe('setSpaHeaders', () => {
 		fs.writeFileSync(path.join(root, 'index.html'), '<html></html>');
 		fs.mkdirSync(path.join(root, 'assets'));
 		fs.writeFileSync(path.join(root, 'assets', 'app.js'), '');
+		fs.mkdirSync(path.join(root, 'story-runtime', 'chunks'), { recursive: true });
+		fs.writeFileSync(path.join(root, 'story-runtime', 'chunks', 'client-abc.js'), '');
 		app = Fastify();
 		await app.register(fastifyStatic, { root, prefix: '/', wildcard: false, setHeaders: setSpaHeaders });
 		app.setNotFoundHandler((_request, reply) => reply.sendFile('index.html'));
@@ -45,10 +47,13 @@ describe('setSpaHeaders', () => {
 		},
 	);
 
-	it('caches hashed build assets forever without a framing policy', async () => {
-		const response = await app.inject({ method: 'GET', url: '/assets/app.js' });
+	it.each(['/assets/app.js', '/story-runtime/chunks/client-abc.js'])(
+		'caches hashed build assets forever without a framing policy (%s)',
+		async (url) => {
+			const response = await app.inject({ method: 'GET', url });
 
-		expect(response.headers['cache-control']).toBe('public, max-age=31536000, immutable');
-		expect(response.headers['content-security-policy']).toBeUndefined();
-	});
+			expect(response.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+			expect(response.headers['content-security-policy']).toBeUndefined();
+		},
+	);
 });

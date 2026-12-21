@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { Page } from 'puppeteer-core';
+import type { Page, ScreenshotOptions } from 'puppeteer-core';
 
 import { getBrowser } from './headless-browser';
 import { staticRoot } from './static-root';
@@ -15,6 +15,7 @@ import {
 } from './story-headless-page';
 
 const RENDER_SETTLE_MS = 1_800;
+const RESIZE_SETTLE_MS = 150;
 const MAX_REPORTED_ERRORS = 5;
 const MAX_REPORTED_ERROR_LENGTH = 200;
 const BLOCK_ERROR_SELECTOR = '.nao-block__state--error';
@@ -37,8 +38,33 @@ export interface StoryScreenshot {
 	blank: boolean;
 	runtimeErrors: string[];
 	blockErrors: string[];
+	contentHeight: number;
+	/** The page at each of the capture's `measuredWidths`. */
+	measures: PageMeasure[];
 	deck: DeckSlide[];
 	image: Buffer;
+}
+
+type StoryRenderHealth = Pick<StoryScreenshot, 'ready' | 'blank' | 'runtimeErrors' | 'blockErrors'>;
+
+export interface PageMeasure {
+	width: number;
+	height: number;
+	overflows: boolean;
+}
+
+/**
+ * `maxHeight` captures the whole page, past the viewport, up to that height. `inspectDeck` then pages through a slide
+ * deck to report how each slide is built and what it cuts off.
+ */
+export interface StoryScreenshotCapture {
+	type?: 'png' | 'jpeg';
+	quality?: number;
+	/** Device pixels per CSS pixel, 2 for an image that stays sharp in print. */
+	scale?: number;
+	maxHeight?: number;
+	measuredWidths?: number[];
+	inspectDeck?: boolean;
 }
 
 /** What one slide of the deck shows: the Slide frames it holds, a single one when the deck is well formed. */
@@ -56,6 +82,7 @@ interface PageContent {
 	blank: boolean;
 	blockErrors: string[];
 	storyErrors: string[];
+	contentHeight: number;
 }
 
 /**
@@ -66,7 +93,7 @@ export async function renderStoryScreenshot(
 	html: string,
 	viewport: { width: number; height: number },
 	fontStylesheets: string[],
-	options: { inspectDeck?: boolean } = {},
+	capture: StoryScreenshotCapture = {},
 ): Promise<StoryScreenshot> {
 	const browser = await getBrowser();
 	const page = await browser.newPage();
@@ -77,7 +104,7 @@ export async function renderStoryScreenshot(
 			await installBornaFonts(page);
 		}
 		await page.evaluateOnNewDocument(listenToStoryErrors, STORY_ERRORS_GLOBAL);
-		await page.setViewport({ ...viewport, deviceScaleFactor: 1 });
+		await page.setViewport({ ...viewport, deviceScaleFactor: capture.scale ?? 1 });
 		await page.goto(STORY_DOCUMENT_URL, { waitUntil: 'load', timeout: 30_000 }).catch(() => {});
 		const ready = await waitForStoryReady(page);
 		await delay(RENDER_SETTLE_MS);
@@ -86,14 +113,19 @@ export async function renderStoryScreenshot(
 			errorsGlobal: STORY_ERRORS_GLOBAL,
 			blockErrorSelector: BLOCK_ERROR_SELECTOR,
 			frameSelector: STORY_FRAME_SELECTOR,
+			scansWholePage: capture.maxHeight !== undefined,
 		});
-		const image = Buffer.from(await page.screenshot({ type: 'png' }));
-		const deck = ready && options.inspectDeck ? await inspectDeck(page) : [];
+		const image = Buffer.from(
+			await page.screenshot(screenshotOptions(capture, viewport.width, content.contentHeight)),
+		);
+		const deck = ready && capture.inspectDeck ? await inspectDeck(page) : [];
 		return {
 			ready,
 			blank: content.blank,
 			runtimeErrors: compactErrors([...pageErrors, ...content.storyErrors]).slice(0, MAX_REPORTED_ERRORS),
 			blockErrors: content.blockErrors,
+			contentHeight: content.contentHeight,
+			measures: await measureAtWidths(page, capture.measuredWidths ?? [], viewport.height),
 			deck,
 			image,
 		};
@@ -102,12 +134,35 @@ export async function renderStoryScreenshot(
 	}
 }
 
+async function measureAtWidths(page: Page, widths: number[], height: number): Promise<PageMeasure[]> {
+	const measures: PageMeasure[] = [];
+	for (const width of widths) {
+		await page.setViewport({ width, height, deviceScaleFactor: 1 });
+		await delay(RESIZE_SETTLE_MS);
+		measures.push(
+			await page.evaluate(() => ({
+				width: innerWidth,
+				height: Math.ceil(document.documentElement.getBoundingClientRect().height),
+				overflows:
+					document.documentElement.scrollWidth > document.documentElement.clientWidth ||
+					[...document.body.querySelectorAll('*')].some(
+						(element) =>
+							element.scrollWidth > element.clientWidth &&
+							/auto|scroll/.test(getComputedStyle(element).overflowX) &&
+							![...element.classList].some((name) => name.startsWith('nao-')),
+					),
+			})),
+		);
+	}
+	return measures;
+}
+
 /** A story that never mounted, threw at runtime, rendered nothing or shows block errors is not worth a thumbnail. */
-export function isBrokenRender(screenshot: Omit<StoryScreenshot, 'image'>): boolean {
+export function isBrokenRender(screenshot: StoryRenderHealth): boolean {
 	return describeBrokenRender(screenshot).length > 0;
 }
 
-export function describeBrokenRender(screenshot: Omit<StoryScreenshot, 'image'>): string[] {
+export function describeBrokenRender(screenshot: StoryRenderHealth): string[] {
 	return [
 		...(screenshot.ready ? [] : ['The story did not finish loading.']),
 		...(screenshot.blank ? ['The first screen is blank.'] : []),
@@ -116,6 +171,19 @@ export function describeBrokenRender(screenshot: Omit<StoryScreenshot, 'image'>)
 	]
 		.slice(0, MAX_REPORTED_ERRORS)
 		.map((problem) => problem.slice(0, MAX_REPORTED_ERROR_LENGTH));
+}
+
+function screenshotOptions(
+	{ type = 'png', quality, maxHeight }: StoryScreenshotCapture,
+	width: number,
+	contentHeight: number,
+): ScreenshotOptions {
+	const format = { type, quality };
+	if (!maxHeight) {
+		return format;
+	}
+	const height = Math.max(1, Math.min(contentHeight, maxHeight));
+	return { ...format, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height } };
 }
 
 function compactErrors(errors: string[]): string[] {
@@ -221,21 +289,25 @@ function listenToStoryErrors(errorsGlobal: string): void {
 /**
  * Runs inside the page, serialized by puppeteer: it must stay self-contained, without named inner functions.
  * Only what shows in the captured first screen counts; the story's frames and full-screen grounds are not content.
+ * Block errors are looked for in the whole page when the capture goes past the first screen.
  */
 function inspectContent({
 	errorsGlobal,
 	blockErrorSelector,
 	frameSelector,
+	scansWholePage,
 }: {
 	errorsGlobal: string;
 	blockErrorSelector: string;
 	frameSelector: string;
+	scansWholePage: boolean;
 }): PageContent {
+	const errorBottom = scansWholePage ? Number.POSITIVE_INFINITY : innerHeight;
 	const blockErrors = Array.from(document.querySelectorAll<HTMLElement>(blockErrorSelector))
 		.filter((state) => {
 			const rect = state.getBoundingClientRect();
 			return (
-				rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight && rect.left < innerWidth
+				rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < errorBottom && rect.left < innerWidth
 			);
 		})
 		.map((state) => (state.innerText ?? '').replace(/\s+/g, ' ').trim());
@@ -275,6 +347,7 @@ function inspectContent({
 		blank: !hasText && !hasGraphics && !hasPaintedShapes,
 		blockErrors: [...new Set(blockErrors)],
 		storyErrors: ((globalThis as Record<string, unknown>)[errorsGlobal] as string[] | undefined) ?? [],
+		contentHeight: Math.ceil(document.documentElement.getBoundingClientRect().height),
 	};
 }
 

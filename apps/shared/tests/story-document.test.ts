@@ -56,4 +56,21 @@ describe('storyStylesheets', () => {
 
 		expect(stylesheets).toContain('#recharts_measurement_span{line-height:normal}');
 	});
+
+	it('emits non-blocking font links and preconnect hints for live frames', () => {
+		const theme = {
+			...DEFAULT_STORY_THEME,
+			text: {
+				...DEFAULT_STORY_THEME.text,
+				fontStylesheets: ['https://fonts.googleapis.com/css2?family=Geist:wght@400;600&display=swap'],
+			},
+		};
+		const stylesheets = storyStylesheets(theme, [], { nonBlockingFonts: true });
+
+		expect(stylesheets).toContain('<link rel="preconnect" href="https://fonts.googleapis.com">');
+		expect(stylesheets).toContain('<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>');
+		expect(stylesheets).toContain(
+			'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600&amp;display=swap" media="print" data-nao-font>',
+		);
+	});
 });

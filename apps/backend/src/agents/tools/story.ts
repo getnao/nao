@@ -1,7 +1,7 @@
 import { redactSecrets } from '@nao/shared/secret-redaction';
 import type { StoryQueryResult } from '@nao/shared/story-app';
 import { extractQueryIds, injectTableFormatting } from '@nao/shared/story-segments';
-import { story } from '@nao/shared/tools';
+import { pageRender, story } from '@nao/shared/tools';
 
 import { renderToModelOutput, StoryOutput } from '../../components/tool-outputs';
 import type { DBStory } from '../../db/abstractSchema';
@@ -23,6 +23,7 @@ import {
 } from '../../services/custom-story-authoring';
 import { reportStoryBoards } from '../../services/dbt-charts.service';
 import { ensureStoryChat, findEditableStory } from '../../services/editable-story';
+import { findPageCode } from '../../services/inline-page';
 import type { StoryDataSource } from '../../services/live-story';
 import { getQueryResult } from '../../services/query-result.service';
 import { describeSemanticLayerCached } from '../../services/semantic-layer.service';
@@ -139,16 +140,32 @@ export default createTool<story.Input, story.Output>({
 });
 
 /** A new story is named after its title, so the agent only ever handles story ids. */
-function createStory(input: story.Input, context: ToolContext): Promise<story.Output> {
+async function createStory(input: story.Input, context: ToolContext): Promise<story.Output> {
 	const slug = input.title ? generateStorySlug(input.title) : '';
 	if (slug && slug === context.linkedStory?.slug) {
-		return Promise.resolve(
-			fail(slug, `Story "${input.title}" already exists: it is the story this question is about.`),
-		);
+		return fail(slug, `Story "${input.title}" already exists: it is the story this question is about.`);
+	}
+	if (input.page) {
+		return createStoryFromPage(input, input.page, slug, context);
 	}
 	return input.format === 'custom'
 		? createCustomStory(input, slug, context)
 		: createClassicStory(input, slug, context);
+}
+
+/** An inline page runs the app.jsx of a custom story, so its code is the story's first draft. */
+async function createStoryFromPage(
+	input: story.Input,
+	previewId: string,
+	slug: string,
+	context: ToolContext,
+): Promise<story.Output> {
+	const code = await findPageCode(context.chatId, previewId);
+	if (code === null) {
+		return fail(slug, `No page with preview_id "${previewId}" was shown in this chat.`);
+	}
+	const files = [{ path: pageRender.PAGE_ENTRY_PATH, content: code }];
+	return createCustomStory({ ...input, format: 'custom', files }, slug, context);
 }
 
 /** A failed edit leaves a standalone story without a chat. */
