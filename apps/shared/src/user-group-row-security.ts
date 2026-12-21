@@ -645,14 +645,16 @@ function compileValue(value: string, databaseType: string): string {
 	if (normalized.toLowerCase() === 'true' || normalized.toLowerCase() === 'false') {
 		return normalized.toUpperCase();
 	}
-	const escaped = isMySqlLike(databaseType)
-		? normalized.replaceAll('\\', '\\\\').replaceAll("'", "''")
-		: normalized.replaceAll("'", "''");
-	return `'${escaped}'`;
+	return `'${escapeStringLiteral(normalized, databaseType.toLowerCase())}'`;
 }
 
-function isMySqlLike(databaseType: string): boolean {
-	return databaseType.toLowerCase() === 'mysql' || databaseType.toLowerCase() === 'starrocks';
+/** BigQuery and Databricks read `''` as two literals, so their quotes take a backslash; MySQL modes without backslash escapes still read `''`. */
+function escapeStringLiteral(value: string, databaseType: string): string {
+	if (!BACKSLASH_ESCAPING_DATABASES.has(databaseType)) {
+		return value.replaceAll("'", "''");
+	}
+	const quoteEscape = databaseType === 'bigquery' || databaseType === 'databricks' ? "\\'" : "''";
+	return value.replaceAll('\\', '\\\\').replaceAll("'", quoteEscape);
 }
 
 function quoteIdentifier(value: string, databaseType: string): string {

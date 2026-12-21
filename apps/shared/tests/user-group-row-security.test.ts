@@ -296,19 +296,31 @@ describe('user group row security', () => {
 		);
 	});
 
-	it.each(['mysql', 'starrocks'])('escapes quote and backslash payloads for %s literals', (databaseType) => {
+	it.each([
+		{ databaseType: 'mysql', injection: "'north\\\\'' OR 1 = 1 --'", backslash: "'west\\\\coast', 'o''hare'" },
+		{ databaseType: 'starrocks', injection: "'north\\\\'' OR 1 = 1 --'", backslash: "'west\\\\coast', 'o''hare'" },
+		{ databaseType: 'snowflake', injection: "'north\\\\'' OR 1 = 1 --'", backslash: "'west\\\\coast', 'o''hare'" },
+		{ databaseType: 'clickhouse', injection: "'north\\\\'' OR 1 = 1 --'", backslash: "'west\\\\coast', 'o''hare'" },
+		{ databaseType: 'bigquery', injection: "'north\\\\\\' OR 1 = 1 --'", backslash: "'west\\\\coast', 'o\\'hare'" },
+		{
+			databaseType: 'databricks',
+			injection: "'north\\\\\\' OR 1 = 1 --'",
+			backslash: "'west\\\\coast', 'o\\'hare'",
+		},
+		{ databaseType: 'postgres', injection: "'north\\'' OR 1 = 1 --'", backslash: "'west\\coast', 'o''hare'" },
+	])('escapes quote and backslash payloads for $databaseType literals', ({ databaseType, injection, backslash }) => {
 		expect(
 			compileRowSecurityConditions(
 				[{ column: 'tenant_id', operator: 'equals', value: "north\\' OR 1 = 1 --" }],
 				databaseType,
 			),
-		).toBe("(`tenant_id` = 'north\\\\'' OR 1 = 1 --')");
+		).toContain(` = ${injection})`);
 		expect(
 			compileRowSecurityConditions(
 				[{ column: 'region', operator: 'is-one-of', value: "west\\coast, o'hare" }],
 				databaseType,
 			),
-		).toBe("(`region` IN ('west\\\\coast', 'o''hare'))");
+		).toContain(` IN (${backslash}))`);
 	});
 
 	it.each([

@@ -61,6 +61,11 @@ const GRAPH_ME_URL = 'https://graph.microsoft.com/v1.0/me';
 const GRAPH_PROPERTY_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
 const GRAPH_TIMEOUT_MS = 10_000;
 
+interface GraphProfileFields {
+	values: Record<string, unknown>;
+	unknown: string[];
+}
+
 export async function getUserAttributeSettings(projectId: string): Promise<UserAttributeSettings> {
 	const [definitions, groups] = await Promise.all([
 		userAttributeQueries.getProjectUserAttributes(projectId),
@@ -255,30 +260,36 @@ async function readProviderClaims(
 	return { values: { ...profile.values, ...token.claims }, unknown: new Set(profile.unknown) };
 }
 
-/**
- * Entra ID tokens carry few profile fields, so the rest (department, officeLocation…) comes from Graph `/me`. Graph
- * rejects the whole request for one unknown field, so a failed request is retried field by field: a typo in one
- * project's attribute must not freeze the fields every other attribute reads.
- */
+/** Entra ID tokens carry few profile fields, so the rest (department, officeLocation…) comes from Graph `/me`. */
 async function readMicrosoftGraphProfile(
 	tokens: accountQueries.LoginTokens | null,
 	properties: string[],
-): Promise<{ values: Record<string, unknown>; unknown: string[] }> {
+): Promise<GraphProfileFields> {
 	const isFresh = !tokens?.accessTokenExpiresAt || tokens.accessTokenExpiresAt.getTime() > Date.now();
 	if (!tokens?.accessToken || !isFresh) {
 		return { values: {}, unknown: properties };
 	}
-	const accessToken = tokens.accessToken;
+	return readGraphFields(tokens.accessToken, properties);
+}
+
+/**
+ * Graph rejects the whole request for one unknown field, so a failed request is split in halves until the rejected
+ * fields are isolated: a typo in one project's attribute must not freeze the fields every other attribute reads, and a
+ * few bad fields cost a handful of requests rather than one per field.
+ */
+async function readGraphFields(accessToken: string, properties: string[]): Promise<GraphProfileFields> {
 	const profile = await fetchGraphProfile(accessToken, properties);
 	if (profile || properties.length === 1) {
 		return profile ? { values: profile, unknown: [] } : { values: {}, unknown: properties };
 	}
-	const fields = await Promise.all(
-		properties.map(async (property) => ({ property, profile: await fetchGraphProfile(accessToken, [property]) })),
-	);
+	const middle = Math.ceil(properties.length / 2);
+	const halves = await Promise.all([
+		readGraphFields(accessToken, properties.slice(0, middle)),
+		readGraphFields(accessToken, properties.slice(middle)),
+	]);
 	return {
-		values: Object.assign({}, ...fields.map((field) => field.profile ?? {})),
-		unknown: fields.filter((field) => !field.profile).map((field) => field.property),
+		values: Object.assign({}, ...halves.map((half) => half.values)),
+		unknown: halves.flatMap((half) => half.unknown),
 	};
 }
 
