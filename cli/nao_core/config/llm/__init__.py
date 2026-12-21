@@ -3,7 +3,6 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Literal
 
-import questionary
 from pydantic import BaseModel, Field, field_serializer, model_validator
 
 from nao_core.ui import UI, ask_confirm, ask_select, ask_text
@@ -364,6 +363,8 @@ class ProviderConfig(BaseModel):
     @classmethod
     def promptConfig(cls, *, excluded_providers: set[LLMProvider] | None = None) -> "ProviderConfig":
         """Interactively prompt the user for a single provider's credentials."""
+        import questionary
+
         excluded_providers = excluded_providers or set()
         provider_choices = [
             questionary.Choice("OpenAI (GPT-4, GPT-3.5)", value="openai"),
@@ -469,6 +470,8 @@ class ProviderConfig(BaseModel):
     @classmethod
     def prompt_databricks_config(cls) -> "ProviderConfig":
         """Ask for a workspace and its credentials, then for the serving endpoints to use as models."""
+        import questionary
+
         from nao_core.config.llm.databricks import list_chat_endpoints
 
         base_url = ask_text(
