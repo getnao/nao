@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getStoryTemplateWarnings, sqlQueriesFromResults } from '../../src/services/story-template-validation';
+import {
+	getSavedStoryTemplateWarnings,
+	getStoryTemplateWarnings,
+	sqlQueriesFromResults,
+} from '../../src/services/story-template-validation';
 
 const mocks = vi.hoisted(() => ({
 	getLatestSqlQueriesByIds: vi.fn(),
@@ -9,6 +13,14 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../src/queries/execute-sql.queries', () => ({
 	getLatestSqlQueriesByIds: mocks.getLatestSqlQueriesByIds,
+}));
+
+vi.mock('../../src/queries/story.queries', () => ({
+	getStoryDataCacheByStoryId: vi.fn().mockResolvedValue(null),
+}));
+
+vi.mock('../../src/queries/story-query.queries', () => ({
+	listStoryQueries: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('../../src/env', () => ({
@@ -113,6 +125,21 @@ describe('getStoryTemplateWarnings', () => {
 		const warnings = await getStoryTemplateWarnings('chat-1', code, { [SAME_TURN_ID]: { sqlQuery } });
 
 		expect(warnings).toEqual([]);
+	});
+});
+
+describe('getSavedStoryTemplateWarnings', () => {
+	it('does not flag a query id that only exists in the current turn', async () => {
+		mocks.getLatestSqlQueriesByIds.mockResolvedValue({});
+
+		const warnings = await getSavedStoryTemplateWarnings(
+			{ id: 'story-1', chatId: 'chat-1' },
+			storyCode(SAME_TURN_ID, UNKNOWN_ID),
+			{ [SAME_TURN_ID]: { sqlQuery: 'SELECT 2' } },
+		);
+
+		expect(warnings).toHaveLength(1);
+		expect(warnings[0]).toContain(`"${UNKNOWN_ID}"`);
 	});
 });
 

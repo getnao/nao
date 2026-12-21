@@ -10,6 +10,8 @@ from nao_core.commands.sync.providers.powerbi.client import PowerBIClient, Power
 
 # ponytail: one DAX query per visual, capped at ROW_LIMIT rows; a visual needing more is flagged as truncated.
 ROW_LIMIT = 5000
+# Small results go inline in the manifest, so an agent that can read the JSON but not the CSV can still validate.
+INLINE_ROW_LIMIT = 50
 DAX_AGGREGATIONS = {
     "Sum": "SUM",
     "Average": "AVERAGE",
@@ -78,8 +80,24 @@ def export_visual_data(
                     data_path=str(path),
                     row_count=min(len(rows), ROW_LIMIT),
                     truncated=len(rows) > ROW_LIMIT,
+                    **reference_fingerprint(rows),
                 )
     return results
+
+
+def reference_fingerprint(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """The sum of every numeric column, plus the rows themselves when the result is small."""
+    if len(rows) > ROW_LIMIT:
+        return {}
+    column_sums: dict[str, float] = {}
+    for row in rows:
+        for column, value in row.items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                column_sums[column] = column_sums.get(column, 0) + value
+    fingerprint: dict[str, Any] = {"column_sums": {column: round(total, 6) for column, total in column_sums.items()}}
+    if len(rows) <= INLINE_ROW_LIMIT:
+        fingerprint["rows"] = rows
+    return fingerprint
 
 
 def build_query(

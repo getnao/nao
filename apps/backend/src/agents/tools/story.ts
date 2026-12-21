@@ -197,7 +197,11 @@ async function checkStory(existingStory: DBStory, context: ToolContext): Promise
 	}
 	const refreshErrors = await getStoryRefreshErrors(existingStory.id);
 	if (existingStory.format !== 'custom') {
-		const renderErrors = await checkClassicStoryData(existingStory, latest.code);
+		const renderErrors = await checkClassicStoryData(
+			existingStory,
+			latest.code,
+			sameTurnQueryData(context.queryResults, extractQueryIds(latest.code)),
+		);
 		return {
 			_version: '1',
 			success: true,
@@ -695,7 +699,9 @@ function savedStoryTemplateWarnings(
 	code: string,
 ): Promise<{ template_warnings?: string[] }> {
 	return templateWarningsOutput(() =>
-		getSavedStoryTemplateWarnings(savedStory, code, () => describeSemanticLayerCached(context).catch(() => null)),
+		getSavedStoryTemplateWarnings(savedStory, code, sqlQueriesFromResults(context.queryResults), () =>
+			describeSemanticLayerCached(context).catch(() => null),
+		),
 	);
 }
 

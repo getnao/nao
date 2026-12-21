@@ -160,7 +160,10 @@ def test_export_report_returns_the_model_context_and_each_visual_data(tmp_path: 
             ]
             error = {"code": "DatasetExecuteQueriesError", "pbi.error": {"details": details}}
             return httpx.Response(400, json={"error": error})
-        rows = [{"orders[Order Size]": "Large", "[Average Order Value]": 40}]
+        rows = [
+            {"orders[Order Size]": "Large", "[Average Order Value]": 40},
+            {"orders[Order Size]": "Small", "[Average Order Value]": 2.5},
+        ]
         return httpx.Response(200, json={"results": [{"tables": [{"rows": rows}]}]})
 
     client = partial(PowerBIClient, transport=httpx.MockTransport(route), sleep=lambda _: None)
@@ -186,7 +189,12 @@ def test_export_report_returns_the_model_context_and_each_visual_data(tmp_path: 
         "Advanced filter chart_revenue: it filters on the result of a measure or aggregation"
     ]
     with open(chart["data_path"], newline="") as file:
-        assert list(csv.DictReader(file)) == [{"orders[Order Size]": "Large", "[Average Order Value]": "40"}]
+        assert list(csv.DictReader(file)) == [
+            {"orders[Order Size]": "Large", "[Average Order Value]": "40"},
+            {"orders[Order Size]": "Small", "[Average Order Value]": "2.5"},
+        ]
+    assert chart["column_sums"] == {"[Average Order Value]": 42.5}
+    assert chart["rows"][1] == {"orders[Order Size]": "Small", "[Average Order Value]": 2.5}
     assert "MEASURE 'orders'[Orders per Customer] = DIVIDE([Order Count], 2)" in card["dax_query"]
     assert card["errors"] == ["Power BI API returned 400: DatasetExecuteQueriesError - The measure Order Count failed."]
 

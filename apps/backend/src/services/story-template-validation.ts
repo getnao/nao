@@ -30,29 +30,40 @@ export async function getStoryTemplateWarnings(
 	sameTurnQueries: SqlQueryMap = {},
 	loadCatalog?: CatalogLoader,
 ): Promise<string[]> {
-	return collectStoryTemplateWarnings(code, (queryIds) => resolveSqlQueries(chatId, queryIds, sameTurnQueries), {
-		loadCatalog,
-		missingQueryReason:
-			'was not produced by any execute_sql call in this chat. Run execute_sql first and use the exact id returned in its output (the "id" field)',
-	});
+	const loadPersisted = (queryIds: Set<string>) => executeSqlQueries.getLatestSqlQueriesByIds(chatId, queryIds);
+	return collectStoryTemplateWarnings(
+		code,
+		(queryIds) => resolveSqlQueries(queryIds, sameTurnQueries, loadPersisted),
+		{
+			loadCatalog,
+			missingQueryReason:
+				'was not produced by any execute_sql call in this chat. Run execute_sql first and use the exact id returned in its output (the "id" field)',
+		},
+	);
 }
 
 /**
- * For a saved story, which may have no chat: its SQL is read from its chat, then from the story.
+ * For a saved story, which may have no chat: its SQL is read from the current turn, then its chat, then the story.
  * Queries whose rows were saved without their SQL, like `ask_nao` results, still count as known.
  */
 export async function getSavedStoryTemplateWarnings(
 	story: StoryQueryOrigin,
 	code: string,
+	sameTurnQueries: SqlQueryMap = {},
 	loadCatalog?: CatalogLoader,
 ): Promise<string[]> {
 	const cache = await storyQueries.getStoryDataCacheByStoryId(story.id);
-	return collectStoryTemplateWarnings(code, (queryIds) => loadStorySqlQueries(story, queryIds), {
-		loadCatalog,
-		knownQueryIds: new Set(Object.keys(cache?.queryData ?? {})),
-		missingQueryReason:
-			'is not the query_id of any execute_sql or ask_nao result. Use the exact query_id one of them returned',
-	});
+	const loadPersisted = (queryIds: Set<string>) => loadStorySqlQueries(story, queryIds);
+	return collectStoryTemplateWarnings(
+		code,
+		(queryIds) => resolveSqlQueries(queryIds, sameTurnQueries, loadPersisted),
+		{
+			loadCatalog,
+			knownQueryIds: new Set(Object.keys(cache?.queryData ?? {})),
+			missingQueryReason:
+				'is not the query_id of any execute_sql or ask_nao result. Use the exact query_id one of them returned',
+		},
+	);
 }
 
 async function collectStoryTemplateWarnings(
@@ -98,9 +109,9 @@ export function sqlQueriesFromResults(queryResults: ReadonlyMap<string, QueryRes
 
 /** Same-turn queries are the freshest version of an id, so they win over persisted ones. */
 async function resolveSqlQueries(
-	chatId: string,
 	referencedIds: Set<string>,
 	sameTurnQueries: SqlQueryMap,
+	loadPersisted: (queryIds: Set<string>) => Promise<SqlQueryMap>,
 ): Promise<SqlQueryMap> {
 	const sameTurn: SqlQueryMap = {};
 	const persistedIds = new Set<string>();
@@ -111,8 +122,7 @@ async function resolveSqlQueries(
 			persistedIds.add(queryId);
 		}
 	}
-	const persisted =
-		persistedIds.size > 0 ? await executeSqlQueries.getLatestSqlQueriesByIds(chatId, persistedIds) : {};
+	const persisted = persistedIds.size > 0 ? await loadPersisted(persistedIds) : {};
 	return { ...persisted, ...sameTurn };
 }
 
