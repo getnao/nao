@@ -36,7 +36,11 @@ data:
   GITLAB_SSO: {{ eq (toString .Values.config.gitlabSso) "true" | quote }}
   BETA_AUTOMATIONS_ENABLED: {{ eq (toString .Values.config.betaAutomationsEnabled) "true" | quote }}
   BETA_CONTEXT_RECOMMENDATIONS_ENABLED: {{ eq (toString .Values.config.betaContextRecommendationsEnabled) "true" | quote }}
-  CUSTOM_STORIES_ENABLED: {{ eq (toString (ternary .Values.config.betaCustomStoriesEnabled .Values.config.customStoriesEnabled (hasKey .Values.config "betaCustomStoriesEnabled"))) "true" | quote }}
+  {{- if hasKey .Values.config "betaCustomStoriesEnabled" }}
+  CUSTOM_STORIES_ENABLED: {{ eq (toString .Values.config.betaCustomStoriesEnabled) "true" | quote }}
+  {{- else }}
+  CUSTOM_STORIES_ENABLED: {{ eq (toString .Values.config.customStoriesEnabled) "true" | quote }}
+  {{- end }}
   DEFAULT_USER_ROLE: {{ .Values.config.defaultUserRole | default "user" | quote }}
   {{- if .Values.config.githubBaseUrl }}
   GITHUB_BASE_URL: {{ .Values.config.githubBaseUrl | quote }}

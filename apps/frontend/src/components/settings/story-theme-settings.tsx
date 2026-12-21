@@ -79,9 +79,9 @@ export function StoryThemeSettings({ isAdmin }: StoryThemeSettingsProps) {
 		return (
 			<SettingsCard>
 				<Empty className='whitespace-normal'>
-					Custom stories are disabled on this instance. To enable them, remove{' '}
-					<code className='rounded bg-muted px-1 py-0.5 font-mono text-xs'>CUSTOM_STORIES_ENABLED=false</code>{' '}
-					from your nao environment and restart it.
+					Custom stories are disabled on this instance. To enable them, set the environment variable{' '}
+					<code className='rounded bg-muted px-1 py-0.5 font-mono text-xs'>CUSTOM_STORIES_ENABLED=true</code>{' '}
+					on your nao instance and restart it.
 				</Empty>
 			</SettingsCard>
 		);
