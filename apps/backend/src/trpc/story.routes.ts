@@ -171,7 +171,7 @@ const storyEditorProcedure = storyViewMemberProcedure.use(async ({ ctx, getRawIn
 	if (!(await canAccessStoryProject(projectId, ctx.user.id))) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'You do not have access to this project.' });
 	}
-	return next({ ctx: { projectId, isChatOwner } });
+	return next({ ctx: { projectId, isChatOwner, readsAnyChatQuery: isChatOwner && !ctx.mcpAppSession } });
 });
 const cloudBillingStoryEditorProcedure = storyEditorProcedure.use(
 	cloudBillingMiddleware<{ projectId: string }>(({ projectId }) => ({ projectId })),
@@ -671,7 +671,7 @@ export const storyRoutes = {
 			const { chatId, storySlug, queryId, versionNumber, inputs } = input;
 			const rerun = { inputs, viewerId: ctx.user.id };
 			try {
-				return ctx.isChatOwner
+				return ctx.readsAnyChatQuery
 					? await getCustomStoryQueryData(chatId, storySlug, queryId, { deferRefresh: true, rerun })
 					: await getEditorCustomStoryQueryData(chatId, storySlug, queryId, {
 							deferRefresh: true,
@@ -739,7 +739,7 @@ export const storyRoutes = {
 		.query(async ({ input, ctx }) => {
 			const { chatId, storySlug, queryId, versionNumber } = input;
 			try {
-				const sqlQuery = ctx.isChatOwner
+				const sqlQuery = ctx.readsAnyChatQuery
 					? await getCustomStoryQuerySql(chatId, storySlug, queryId)
 					: await getEditorCustomStoryQuerySql(chatId, storySlug, queryId, versionNumber);
 				return { sqlQuery };
