@@ -66,6 +66,11 @@ interface GraphProfileFields {
 	unknown: string[];
 }
 
+type GraphProfileResponse =
+	| { status: 'read'; profile: Record<string, unknown> }
+	| { status: 'rejected' }
+	| { status: 'failed' };
+
 export async function getUserAttributeSettings(projectId: string): Promise<UserAttributeSettings> {
 	const [definitions, groups] = await Promise.all([
 		userAttributeQueries.getProjectUserAttributes(projectId),
@@ -273,14 +278,17 @@ async function readMicrosoftGraphProfile(
 }
 
 /**
- * Graph rejects the whole request for one unknown field, so a failed request is split in halves until the rejected
- * fields are isolated: a typo in one project's attribute must not freeze the fields every other attribute reads, and a
- * few bad fields cost a handful of requests rather than one per field.
+ * Graph rejects the whole request with a 400 for one unknown field, so only a rejected request is split in halves
+ * until the bad fields are isolated: a typo in one project's attribute must not freeze the fields every other
+ * attribute reads. Any other failure (timeout, outage, expired token) would fail again, so it stops right away.
  */
 async function readGraphFields(accessToken: string, properties: string[]): Promise<GraphProfileFields> {
-	const profile = await fetchGraphProfile(accessToken, properties);
-	if (profile || properties.length === 1) {
-		return profile ? { values: profile, unknown: [] } : { values: {}, unknown: properties };
+	const response = await fetchGraphProfile(accessToken, properties);
+	if (response.status === 'read') {
+		return { values: response.profile, unknown: [] };
+	}
+	if (response.status === 'failed' || properties.length === 1) {
+		return { values: {}, unknown: properties };
 	}
 	const middle = Math.ceil(properties.length / 2);
 	const halves = await Promise.all([
@@ -293,27 +301,36 @@ async function readGraphFields(accessToken: string, properties: string[]): Promi
 	};
 }
 
-async function fetchGraphProfile(accessToken: string, properties: string[]): Promise<Record<string, unknown> | null> {
+async function fetchGraphProfile(accessToken: string, properties: string[]): Promise<GraphProfileResponse> {
 	try {
 		const url = `${GRAPH_ME_URL}?$select=${properties.map(encodeURIComponent).join(',')}`;
 		const response = await fetch(url, {
 			headers: { Authorization: `Bearer ${accessToken}` },
 			signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS),
 		});
+		if (response.status === 400) {
+			logGraphFailure(properties, new Error('Microsoft Graph rejected the requested fields'));
+			return { status: 'rejected' };
+		}
 		if (!response.ok) {
 			throw new Error(`Microsoft Graph profile lookup failed with status ${response.status}`);
 		}
 		const profile: unknown = await response.json();
-		return profile && typeof profile === 'object' && !Array.isArray(profile)
-			? (profile as Record<string, unknown>)
-			: null;
+		if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+			throw new Error('Microsoft Graph returned an unexpected profile');
+		}
+		return { status: 'read', profile: profile as Record<string, unknown> };
 	} catch (error) {
-		logger.warn('Could not read Microsoft Graph profile fields, leaving those user attributes untouched', {
-			source: 'system',
-			context: { properties, error: serializeError(error) },
-		});
-		return null;
+		logGraphFailure(properties, error);
+		return { status: 'failed' };
 	}
+}
+
+function logGraphFailure(properties: string[], error: unknown): void {
+	logger.warn('Could not read Microsoft Graph profile fields, leaving those user attributes untouched', {
+		source: 'system',
+		context: { properties, error: serializeError(error) },
+	});
 }
 
 function logUnreadable(userId: string, token: { status: string }): null {

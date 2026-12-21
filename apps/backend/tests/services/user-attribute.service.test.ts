@@ -106,7 +106,7 @@ describe('user attribute service', () => {
 		expect(await resolveMemberUserAttributeValues(PROJECT_ID, USER_ID)).toMatchObject({ department: ['Finance'] });
 	});
 
-	it("keeps syncing Graph fields when another project's field is rejected", async () => {
+	it("isolates another project's rejected Graph field but gives up at once when Graph is down", async () => {
 		await db
 			.insert(s.project)
 			.values({ id: 'typo-project', name: 'Typo', type: 'local', path: '/tmp/typo' })
@@ -126,6 +126,10 @@ describe('user attribute service', () => {
 
 		expect(fetchMock).toHaveBeenCalledTimes(3);
 		expect(await resolveMemberUserAttributeValues(PROJECT_ID, USER_ID)).toMatchObject({ department: ['Legal'] });
+
+		fetchMock.mockReset().mockResolvedValue(new Response('', { status: 503 }));
+		await syncUserAttributesFromSso(USER_ID, 'microsoft');
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 		await db.delete(s.project).where(eq(s.project.id, 'typo-project')).execute();
 	});
 
