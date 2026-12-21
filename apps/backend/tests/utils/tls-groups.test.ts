@@ -56,9 +56,21 @@ const sql = postgres(process.env.PG_URL, {
 });
 try {
 	await sql\`select 1\`;
-} catch {
+	console.log('tls-ok');
+} catch (error) {
+	if (isTlsFailure(error)) {
+		console.error(error instanceof Error ? error.message : String(error));
+		process.exitCode = 1;
+	} else {
+		console.log('tls-ok');
+	}
 } finally {
 	await sql.end({ timeout: 1 }).catch(() => undefined);
+}
+
+function isTlsFailure(error) {
+	const message = error instanceof Error ? error.message : String(error);
+	return /ssl|tls|handshake|ecdh|alert/i.test(message);
 }
 `;
 
@@ -76,7 +88,15 @@ const transporter = nodemailer.createTransport({
 });
 try {
 	await transporter.verify();
-} catch {
+	console.log('tls-ok');
+} catch (error) {
+	const message = error instanceof Error ? error.message : String(error);
+	if (/ssl|tls|handshake|ecdh|alert/i.test(message)) {
+		console.error(message);
+		process.exitCode = 1;
+	} else {
+		console.log('tls-ok');
+	}
 } finally {
 	transporter.close();
 }
@@ -86,8 +106,96 @@ const BUN_FETCH_CLIENT = `import { installOutboundFetchTlsGroups } from './tls-g
 
 installOutboundFetchTlsGroups();
 try {
-	await fetch(process.env.FETCH_URL, { tls: { rejectUnauthorized: false } });
-} catch {
+	const response = await fetch(process.env.FETCH_URL, { tls: { rejectUnauthorized: false } });
+	await response.arrayBuffer();
+	console.log('tls-ok');
+} catch (error) {
+	console.error(error instanceof Error ? error.message : String(error));
+	process.exitCode = 1;
+}
+`;
+
+const BUN_FETCH_REDIRECT_CLIENT = `import { installOutboundFetchTlsGroups } from './tls-groups.ts';
+
+installOutboundFetchTlsGroups();
+try {
+	const response = await fetch(process.env.FETCH_URL, { tls: { rejectUnauthorized: false } });
+	await response.arrayBuffer();
+	if (!response.ok) {
+		throw new Error('redirect fetch failed with status ' + response.status);
+	}
+	console.log('tls-ok');
+} catch (error) {
+	console.error(error instanceof Error ? error.message : String(error));
+	process.exitCode = 1;
+}
+`;
+
+const BUN_STARTTLS_CLIENT = `import net from 'node:net';
+import tls from 'node:tls';
+
+const port = Number(process.env.TLS_PORT);
+const host = process.env.TLS_SERVERNAME || 'localhost';
+const socket = net.connect({ host: '127.0.0.1', port });
+socket.setEncoding('utf8');
+
+function readReply() {
+	return new Promise((resolve, reject) => {
+		let buffer = '';
+		const onData = (chunk) => {
+			buffer += chunk;
+			const lines = buffer.split(/\\r?\\n/).filter(Boolean);
+			const last = lines[lines.length - 1] ?? '';
+			if (/^\\d{3} /.test(last)) {
+				socket.off('data', onData);
+				socket.off('error', onError);
+				resolve(last);
+			}
+		};
+		const onError = (error) => {
+			reject(error);
+		};
+		socket.on('data', onData);
+		socket.on('error', onError);
+	});
+}
+
+try {
+	const greeting = await readReply();
+	if (!greeting.startsWith('220')) {
+		throw new Error('SMTP greeting failed: ' + greeting);
+	}
+	socket.write('EHLO localhost\\r\\n');
+	const ehlo = await readReply();
+	if (!ehlo.startsWith('250')) {
+		throw new Error('SMTP EHLO failed: ' + ehlo);
+	}
+	socket.write('STARTTLS\\r\\n');
+	const starttls = await readReply();
+	if (!starttls.startsWith('220')) {
+		throw new Error('SMTP STARTTLS failed: ' + starttls);
+	}
+	socket.setEncoding(null);
+	await new Promise((resolve, reject) => {
+		const secure = tls.connect(
+			{
+				socket,
+				servername: host,
+				rejectUnauthorized: false,
+				minVersion: 'TLSv1.3',
+				ecdhCurve: process.env.TLS_GROUPS,
+			},
+			() => {
+				console.log('tls-ok');
+				secure.end();
+				resolve();
+			},
+		);
+		secure.on('error', reject);
+	});
+} catch (error) {
+	console.error(error instanceof Error ? error.message : String(error));
+	process.exitCode = 1;
 }
 `;
 
@@ -144,7 +252,20 @@ describe('TLS peers', () => {
 		).toBe(true);
 	});
 
-	it.each(['api.github.com', 'github.com'])(
+	it('negotiates X25519MLKEM768 or P-384 with raw.githubusercontent.com using the shared group list', async () => {
+		expect(
+			ACCEPTED_GROUPS.has(
+				await remoteNegotiatedGroup(
+					temporaryFolder('nao-tls-'),
+					'raw.githubusercontent.com',
+					443,
+					TLS_GROUP_LIST,
+				),
+			),
+		).toBe(true);
+	});
+
+	it.each(['api.github.com', 'github.com', 'gist.github.com', 'codeload.github.com'])(
 		'skips %s because it cannot negotiate X25519MLKEM768 or P-384',
 		async (host) => {
 			const directory = temporaryFolder('nao-tls-');
@@ -163,6 +284,14 @@ describe('TLS peers', () => {
 
 	it('negotiates X25519MLKEM768 with outbound fetch using the shared group list', async () => {
 		expect(await fetchNegotiatedGroup(temporaryFolder('nao-tls-'))).toBe(HYBRID_GROUP);
+	});
+
+	it('follows a redirect onto github.com without keeping the shared group list', async () => {
+		await fetchRedirectToGithub(temporaryFolder('nao-tls-'));
+	});
+
+	it('negotiates X25519MLKEM768 with STARTTLS SMTP using the shared group list', async () => {
+		expect(await starttlsNegotiatedGroup(temporaryFolder('nao-tls-'), TLS_GROUP_LIST)).toBe(HYBRID_GROUP);
 	});
 
 	const postgresPeer = configuredPostgresPeer();
@@ -240,6 +369,30 @@ async function fetchNegotiatedGroup(directory: string): Promise<string> {
 		},
 	);
 	return handshakeThroughProxy(server, (proxyPort) => connectWithBunFetch(proxyPort, directory));
+}
+
+async function fetchRedirectToGithub(directory: string): Promise<void> {
+	const { key, cert } = writeCertificate(directory);
+	const server = tls.createServer(
+		{ key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: SERVER_GROUPS },
+		(socket) => {
+			socket.end('HTTP/1.1 302 Found\r\nLocation: https://github.com/\r\nContent-Length: 0\r\n\r\n');
+		},
+	);
+	const port = await listen(server);
+	try {
+		await connectWithBunFetchRedirect(port, directory);
+	} finally {
+		await closeServer(server);
+	}
+}
+
+async function starttlsNegotiatedGroup(directory: string, groupList: string): Promise<string> {
+	const { key, cert } = writeCertificate(directory);
+	const server = createStarttlsSmtpServer(key, cert, SERVER_GROUPS);
+	return handshakeThroughProxy(server, (proxyPort) =>
+		connectWithBunStarttls(proxyPort, directory, groupList, 'localhost'),
+	);
 }
 
 async function remoteNegotiatedGroup(
@@ -386,6 +539,38 @@ function createSmtpTlsServer(key: Buffer, cert: Buffer, serverGroups: string): n
 	);
 }
 
+function createStarttlsSmtpServer(key: Buffer, cert: Buffer, serverGroups: string): net.Server {
+	return net.createServer((socket) => {
+		socket.write('220 localhost ESMTP\r\n');
+		socket.on('data', (chunk) => {
+			const command = chunk.toString('utf8').slice(0, 8).toUpperCase();
+			if (command.startsWith('EHLO') || command.startsWith('HELO')) {
+				socket.write('250-localhost\r\n250 STARTTLS\r\n');
+				return;
+			}
+			if (command.startsWith('STARTTLS')) {
+				socket.removeAllListeners('data');
+				socket.write('220 Ready to start TLS\r\n');
+				const secureSocket = new tls.TLSSocket(socket, {
+					isServer: true,
+					key,
+					cert,
+					minVersion: 'TLSv1.3',
+					maxVersion: 'TLSv1.3',
+					ecdhCurve: serverGroups,
+				});
+				secureSocket.on('secure', () => {
+					secureSocket.write('220 localhost ESMTP\r\n');
+					secureSocket.end();
+				});
+				secureSocket.on('error', () => {
+					socket.destroy();
+				});
+			}
+		});
+	});
+}
+
 function writeCertificate(directory: string): { key: Buffer; cert: Buffer } {
 	const keyPath = path.join(directory, 'key.pem');
 	const certPath = path.join(directory, 'cert.pem');
@@ -438,6 +623,7 @@ function connectWithBunPostgres(port: number, directory: string, groupList: stri
 			TLS_GROUPS: groupList,
 		},
 		path.resolve(import.meta.dirname, '../../..'),
+		true,
 	);
 }
 
@@ -451,33 +637,76 @@ function connectWithBunNodemailer(port: number, directory: string, groupList: st
 			TLS_GROUPS: groupList,
 		},
 		path.resolve(import.meta.dirname, '../../..'),
+		true,
 	);
 }
 
 function connectWithBunFetch(port: number, directory: string): Promise<void> {
 	const scriptPath = path.join(directory, 'tls-fetch.mjs');
 	writeFileSync(scriptPath, BUN_FETCH_CLIENT);
+	writeTlsGroupsModule(directory);
+	return spawnBun(
+		scriptPath,
+		{
+			FETCH_URL: `https://127.0.0.1:${port}/`,
+		},
+		undefined,
+		true,
+	);
+}
+
+function connectWithBunFetchRedirect(port: number, directory: string): Promise<void> {
+	const scriptPath = path.join(directory, 'tls-fetch-redirect.mjs');
+	writeFileSync(scriptPath, BUN_FETCH_REDIRECT_CLIENT);
+	writeTlsGroupsModule(directory);
+	return spawnBun(
+		scriptPath,
+		{
+			FETCH_URL: `https://127.0.0.1:${port}/`,
+		},
+		undefined,
+		true,
+	);
+}
+
+function connectWithBunStarttls(port: number, directory: string, groupList: string, servername: string): Promise<void> {
+	const scriptPath = path.join(directory, `tls-starttls-${port}.mjs`);
+	writeFileSync(scriptPath, BUN_STARTTLS_CLIENT);
+	return spawnBun(
+		scriptPath,
+		{
+			TLS_PORT: String(port),
+			TLS_GROUPS: groupList,
+			TLS_SERVERNAME: servername,
+		},
+		undefined,
+		true,
+	);
+}
+
+function writeTlsGroupsModule(directory: string): void {
 	writeFileSync(
 		path.join(directory, 'tls-groups.ts'),
 		readFileSync(path.resolve(import.meta.dirname, '../../src/utils/tls-groups.ts')),
 	);
-	return spawnBun(scriptPath, {
-		FETCH_URL: `https://127.0.0.1:${port}/`,
-	});
 }
 
-function spawnBun(scriptPath: string, env: Record<string, string>, cwd?: string): Promise<void> {
+function spawnBun(scriptPath: string, env: Record<string, string>, cwd?: string, requireTlsOk = false): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const child = spawn('bun', [scriptPath], {
 			cwd,
 			env: { ...process.env, ...env },
-			stdio: ['ignore', 'ignore', 'pipe'],
+			stdio: ['ignore', 'pipe', 'pipe'],
 		});
+		const stdout: Buffer[] = [];
 		const stderr: Buffer[] = [];
 		const timer = setTimeout(() => {
 			child.kill();
 			reject(new Error('bun tls client timed out'));
 		}, 10_000);
+		child.stdout.on('data', (chunk: Buffer) => {
+			stdout.push(chunk);
+		});
 		child.stderr.on('data', (chunk: Buffer) => {
 			stderr.push(chunk);
 		});
@@ -487,7 +716,7 @@ function spawnBun(scriptPath: string, env: Record<string, string>, cwd?: string)
 		});
 		child.on('close', (code) => {
 			clearTimeout(timer);
-			if (code === 0) {
+			if (code === 0 && (!requireTlsOk || Buffer.concat(stdout).toString().includes('tls-ok'))) {
 				resolve();
 				return;
 			}
@@ -526,7 +755,9 @@ async function remoteSmtpNegotiatedGroup(
 	if (peer.implicitTls) {
 		return remoteNegotiatedGroup(directory, peer.host, peer.port, groupList);
 	}
-	throw new Error('STARTTLS SMTP probe is not configured');
+	return handshakeThroughRemoteProxy(peer.host, peer.port, (proxyPort) =>
+		connectWithBunStarttls(proxyPort, directory, groupList, peer.host),
+	);
 }
 
 const serverSockets = new WeakMap<net.Server, Set<net.Socket>>();

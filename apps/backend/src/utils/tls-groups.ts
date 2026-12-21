@@ -1,5 +1,11 @@
 export const TLS_GROUP_LIST = 'X25519MLKEM768:P-384';
 
+const MAX_FETCH_REDIRECTS = 20;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+type BunRequestInit = RequestInit & { tls?: { ecdhCurve?: string; rejectUnauthorized?: boolean } };
+type InstalledFetch = typeof fetch & { tlsGroupsInstalled?: boolean };
+
 declare module 'bun' {
 	interface TLSOptions {
 		ecdhCurve?: string;
@@ -26,28 +32,123 @@ export function tlsGroupsForHost(hostname: string): string | undefined {
 }
 
 export function installOutboundFetchTlsGroups(): void {
-	const current = globalThis.fetch as typeof fetch & { tlsGroupsInstalled?: boolean };
+	const current = globalThis.fetch as InstalledFetch;
 	if (current.tlsGroupsInstalled) {
 		return;
 	}
 	const originalFetch = current.bind(globalThis);
 	const wrappedFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-		const url = requestUrl(input);
-		if (!url || url.protocol !== 'https:') {
-			return originalFetch(input, init);
-		}
-		const groups = tlsGroupsForHost(url.hostname);
-		if (!groups) {
-			return originalFetch(input, init);
-		}
-		const bunInit = init as (RequestInit & { tls?: { ecdhCurve?: string } }) | undefined;
-		return originalFetch(input, {
-			...bunInit,
-			tls: { ...bunInit?.tls, ecdhCurve: bunInit?.tls?.ecdhCurve ?? groups },
-		});
-	}) as typeof fetch & { tlsGroupsInstalled?: boolean };
+		return fetchWithTlsGroups(originalFetch, input, init);
+	}) as InstalledFetch;
 	wrappedFetch.tlsGroupsInstalled = true;
 	globalThis.fetch = wrappedFetch;
+}
+
+async function fetchWithTlsGroups(
+	originalFetch: typeof fetch,
+	input: RequestInfo | URL,
+	init?: RequestInit,
+): Promise<Response> {
+	const url = requestUrl(input);
+	if (!url || url.protocol !== 'https:' || !tlsGroupsForHost(url.hostname)) {
+		return originalFetch(input, init);
+	}
+	if (redirectMode(input, init) !== 'follow') {
+		return originalFetch(input, withTlsGroups(url, init));
+	}
+	return followRedirectsWithTlsGroups(originalFetch, input, init, url);
+}
+
+async function followRedirectsWithTlsGroups(
+	originalFetch: typeof fetch,
+	input: RequestInfo | URL,
+	init: RequestInit | undefined,
+	startUrl: URL,
+): Promise<Response> {
+	let currentInput: RequestInfo | URL = input instanceof Request ? input.clone() : input;
+	let currentInit = init;
+	let currentUrl = startUrl;
+	for (let hop = 0; hop <= MAX_FETCH_REDIRECTS; hop++) {
+		const response = await originalFetch(currentInput, {
+			...withTlsGroups(currentUrl, currentInit),
+			redirect: 'manual',
+		});
+		if (!REDIRECT_STATUSES.has(response.status)) {
+			return response;
+		}
+		const location = response.headers.get('location');
+		if (!location) {
+			return response;
+		}
+		if (hop === MAX_FETCH_REDIRECTS) {
+			throw new TypeError('redirect count exceeded');
+		}
+		const nextUrl = new URL(location, currentUrl);
+		currentInit = redirectedInit(
+			hop === 0 ? input : currentInput,
+			currentInit,
+			response.status,
+			nextUrl.origin !== currentUrl.origin,
+		);
+		currentInput = nextUrl;
+		currentUrl = nextUrl;
+	}
+	throw new TypeError('redirect count exceeded');
+}
+
+function withTlsGroups(url: URL, init?: RequestInit): BunRequestInit {
+	const bunInit = init as BunRequestInit | undefined;
+	if (url.protocol !== 'https:') {
+		return { ...bunInit };
+	}
+	const groups = tlsGroupsForHost(url.hostname);
+	if (!groups) {
+		if (!bunInit?.tls) {
+			return { ...bunInit };
+		}
+		const tls = { ...bunInit.tls };
+		delete tls.ecdhCurve;
+		return { ...bunInit, tls };
+	}
+	return {
+		...bunInit,
+		tls: { ...bunInit?.tls, ecdhCurve: bunInit?.tls?.ecdhCurve ?? groups },
+	};
+}
+
+function redirectedInit(
+	input: RequestInfo | URL,
+	init: RequestInit | undefined,
+	status: number,
+	crossesOrigin: boolean,
+): RequestInit {
+	const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+	if (crossesOrigin) {
+		headers.delete('authorization');
+		headers.delete('cookie');
+	}
+	const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+	const keepsMethod =
+		status === 307 ||
+		status === 308 ||
+		((status === 301 || status === 302) && (method === 'GET' || method === 'HEAD'));
+	return {
+		...init,
+		headers,
+		method: keepsMethod ? method : 'GET',
+		body: keepsMethod ? (init?.body ?? (input instanceof Request ? input.body : undefined)) : undefined,
+		redirect: 'follow',
+	};
+}
+
+function redirectMode(input: RequestInfo | URL, init?: RequestInit): RequestRedirect {
+	if (init?.redirect) {
+		return init.redirect;
+	}
+	if (typeof Request !== 'undefined' && input instanceof Request) {
+		return input.redirect;
+	}
+	return 'follow';
 }
 
 function requestUrl(input: RequestInfo | URL): URL | undefined {
