@@ -230,15 +230,7 @@ export const DEFAULT_SEMANTIC_LAYER_MODE: SemanticLayerMode = 'prioritized';
 export const SIDEBAR_MODES = ['classic', 'tasks'] as const;
 export type SidebarMode = (typeof SIDEBAR_MODES)[number];
 
-export const CHAT_PANEL_SECTIONS = [
-	'queries',
-	'charts',
-	'files',
-	'stories',
-	'mentions',
-	'contextWindow',
-	'budget',
-] as const;
+export const CHAT_PANEL_SECTIONS = ['queries', 'charts', 'files', 'stories', 'contextWindow', 'budget'] as const;
 export type ChatPanelSection = (typeof CHAT_PANEL_SECTIONS)[number];
 
 export const DEFAULT_CHAT_PANEL_SECTIONS: ChatPanelSection[] = [...CHAT_PANEL_SECTIONS];

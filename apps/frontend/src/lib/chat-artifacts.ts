@@ -1,11 +1,4 @@
-import {
-	extractReferenceMentionIds,
-	extractSkillMentionNames,
-	extractStoryReferenceIds,
-	extractStoryReferenceTags,
-	getSchemaKeyFromMentionId,
-	isTableMentionId,
-} from '@nao/shared';
+import { extractStoryReferenceIds, extractStoryReferenceTags } from '@nao/shared';
 import { isQueryResultPart } from '@nao/shared/execute-sql-parts';
 import { getAttachmentRevealTargetId, getMessageDocuments, getMessageImages, isToolUIPart } from './ai';
 import { areStoriesEqual, findStories } from './story.utils';
@@ -44,13 +37,6 @@ export interface MentionedStoryArtifact {
 	title?: string;
 }
 
-/** A table, schema or skill the user mentioned; stories they mention are listed with the stories. */
-export interface MentionArtifact {
-	id: string;
-	kind: 'table' | 'schema' | 'skill';
-	label: string;
-}
-
 export interface ChatArtifacts {
 	stories: StorySummary[];
 	/** The stories laid out as a slide deck. */
@@ -59,7 +45,6 @@ export interface ChatArtifacts {
 	charts: ChartArtifact[];
 	files: FileArtifact[];
 	queries: QueryArtifact[];
-	mentions: MentionArtifact[];
 }
 
 type MessageArtifacts = Omit<ChatArtifacts, 'stories' | 'slideStoryIds'> & {
@@ -111,10 +96,6 @@ export function collectChatArtifacts(messages: UIMessage[]): ChatArtifacts {
 			messageArtifacts.flatMap((message) => message.queries),
 			(query) => query.id,
 		),
-		mentions: mergeLatestBy(
-			messageArtifacts.flatMap((message) => message.mentions),
-			(mention) => `${mention.kind}:${mention.id}`,
-		),
 	};
 	artifactsByMessages.set(messages, artifacts);
 	return artifacts;
@@ -151,7 +132,6 @@ export function countChatArtifacts(artifacts: ChatArtifacts, sections: readonly 
 		charts: artifacts.charts.length,
 		queries: artifacts.queries.length,
 		files: artifacts.files.length,
-		mentions: artifacts.mentions.length,
 		contextWindow: 0,
 		budget: 0,
 	};
@@ -166,8 +146,7 @@ export function areChatArtifactsEqual(left: ChatArtifacts, right: ChatArtifacts)
 			areMentionedStoriesEqual(left.mentionedStories, right.mentionedStories) &&
 			areListsEqual(left.charts, right.charts, areChartArtifactsEqual) &&
 			areListsEqual(left.files, right.files, areFileArtifactsEqual) &&
-			areListsEqual(left.queries, right.queries, areQueryArtifactsEqual) &&
-			areListsEqual(left.mentions, right.mentions, (a, b) => a.id === b.id && a.kind === b.kind))
+			areListsEqual(left.queries, right.queries, areQueryArtifactsEqual))
 	);
 }
 
@@ -186,7 +165,6 @@ function getMessageArtifacts(message: UIMessage): MessageArtifacts {
 		charts: message.parts.map(toChartArtifact).filter((chart) => chart !== undefined),
 		files: message.role === 'user' ? listUploadedFiles(message) : listWrittenFiles(message),
 		queries: message.parts.map(toQueryArtifact).filter((query) => query !== undefined),
-		mentions: message.role === 'user' ? listMentions(message) : [],
 		storyFileChanges: message.parts.flatMap(listStoryFileChanges),
 		storySlugsById: message.parts.flatMap(listStorySlugsById),
 	};
@@ -203,27 +181,6 @@ function listMentionedStories(message: UIMessage): MentionedStoryArtifact[] {
 			? extractStoryReferenceIds(part.text).map((storyId) => ({ storyId, title: undefined }))
 			: extractStoryReferenceTags(part.text);
 	});
-}
-
-function listMentions(message: UIMessage): MentionArtifact[] {
-	return message.parts.flatMap((part): MentionArtifact[] => {
-		if (part.type !== 'text') {
-			return [];
-		}
-		const references = extractReferenceMentionIds(part.text).flatMap(toReferenceMention);
-		const skills = extractSkillMentionNames(part.text).map(
-			(name): MentionArtifact => ({ id: name, kind: 'skill', label: name }),
-		);
-		return [...references, ...skills];
-	});
-}
-
-function toReferenceMention(id: string): MentionArtifact[] {
-	const schemaKey = getSchemaKeyFromMentionId(id);
-	if (schemaKey) {
-		return [{ id, kind: 'schema', label: schemaKey.split('.').pop() ?? schemaKey }];
-	}
-	return isTableMentionId(id) ? [{ id, kind: 'table', label: id.split('.').pop() ?? id }] : [];
 }
 
 function listUploadedFiles(message: UIMessage): FileArtifact[] {

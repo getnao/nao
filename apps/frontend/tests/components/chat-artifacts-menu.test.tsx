@@ -600,7 +600,6 @@ describe('ChatArtifactsMenu', () => {
 			['Stories', 'true'],
 			['Queries', 'false'],
 			['Charts', 'false'],
-			['Used in this chat', 'false'],
 			['Context', 'false'],
 			['Budget', 'false'],
 		]);
@@ -624,7 +623,6 @@ describe('ChatArtifactsMenu', () => {
 			'Files',
 			'Queries',
 			'Charts',
-			'Used in this chat',
 			'Context',
 			'Budget',
 		]);

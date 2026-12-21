@@ -1,22 +1,11 @@
-import {
-	AtSign,
-	ChevronDown,
-	Folder,
-	ImageIcon,
-	Layers,
-	MapIcon,
-	Plus,
-	Presentation,
-	Slash,
-	Table2,
-} from 'lucide-react';
+import { AtSign, ChevronDown, ImageIcon, Layers, MapIcon, Plus, Presentation, Table2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getPeriodElapsedRatio } from '@nao/shared/date';
 import type { ReactNode, RefObject } from 'react';
 import type { ChatPanelSection } from '@nao/shared/types';
 import type { UsageLevel } from '@/components/ui/usage-bar';
 import type { TightestBudget } from '@/hooks/use-tightest-budget';
-import type { ChartArtifact, ChatArtifacts, FileArtifact, MentionArtifact, QueryArtifact } from '@/lib/chat-artifacts';
+import type { ChartArtifact, ChatArtifacts, FileArtifact, QueryArtifact } from '@/lib/chat-artifacts';
 import type { LocalStorage } from '@/lib/local-storage';
 import type { StorySummary } from '@/lib/story.utils';
 import type { ResolvedStory } from '@/hooks/use-mentioned-stories';
@@ -71,7 +60,7 @@ const QUERY_SEARCH_THRESHOLD = 4;
 const BUDGET_PACE_TOLERANCE_PERCENT = 10;
 const BUDGET_CRITICAL_PERCENT = 90;
 
-type CollapsibleSection = Extract<ChatPanelSection, 'stories' | 'charts' | 'queries' | 'files' | 'mentions'>;
+type CollapsibleSection = Extract<ChatPanelSection, 'stories' | 'charts' | 'queries' | 'files'>;
 type StoryFormat = 'story' | 'slides';
 
 const COLLAPSED_SECTION_STORAGES: Record<CollapsibleSection, LocalStorage<boolean | null>> = {
@@ -79,7 +68,6 @@ const COLLAPSED_SECTION_STORAGES: Record<CollapsibleSection, LocalStorage<boolea
 	charts: createLocalStorage<boolean>('nao-chat-details-collapsed-charts'),
 	queries: createLocalStorage<boolean>('nao-chat-details-collapsed-queries'),
 	files: createLocalStorage<boolean>('nao-chat-details-collapsed-files'),
-	mentions: createLocalStorage<boolean>('nao-chat-details-collapsed-mentions'),
 };
 
 const CREATE_STORY_PROMPTS: Record<StoryFormat, string> = {
@@ -100,8 +88,7 @@ interface ChatArtifactsMenuProps {
 }
 
 /**
- * Details of the conversation: its queries, charts, files, stories and what the user mentioned, and how full its
- * context window is.
+ * Details of the conversation: its queries, charts, files and stories, and how full its context window is.
  * The user picks and orders the sections in their settings or by right-clicking the panel. The panel
  * stays docked beside the chat whenever the column leaves room for it; otherwise it collapses to a header
  * pill the user can expand on demand.
@@ -344,8 +331,6 @@ function OverviewSection({
 			);
 		case 'files':
 			return <FilesSection files={artifacts.files} onRevealFile={onRevealFile} />;
-		case 'mentions':
-			return <MentionsSection mentions={artifacts.mentions} />;
 		case 'contextWindow':
 			return (
 				contextUsage && (
@@ -512,32 +497,6 @@ function FilesSection({ files, onRevealFile }: { files: FileArtifact[]; onReveal
 			))}
 		</ArtifactSection>
 	);
-}
-
-function MentionsSection({ mentions }: { mentions: MentionArtifact[] }) {
-	if (mentions.length === 0) {
-		return null;
-	}
-
-	return (
-		<ArtifactSection section='mentions' title='Used in this chat' count={mentions.length}>
-			<div className='flex flex-wrap gap-1 px-2 py-1'>
-				{mentions.map((mention) => (
-					<SimpleTooltip key={`${mention.kind}:${mention.id}`} content={mention.id}>
-						<span className='flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-xs'>
-							<MentionKindIcon kind={mention.kind} />
-							<span className='truncate'>{mention.label}</span>
-						</span>
-					</SimpleTooltip>
-				))}
-			</div>
-		</ArtifactSection>
-	);
-}
-
-function MentionKindIcon({ kind }: { kind: MentionArtifact['kind'] }) {
-	const Icon = kind === 'table' ? Table2 : kind === 'schema' ? Folder : Slash;
-	return <Icon className='size-3 shrink-0 text-muted-foreground' strokeWidth={2.25} />;
 }
 
 function QueriesSection({

@@ -98,23 +98,6 @@ describe('collectChatArtifacts', () => {
 		]);
 	});
 
-	it('gathers the tables, schemas and skills the user mentioned, once, leaving stories and story modes out', () => {
-		const artifacts = collectChatArtifacts([
-			message('u1', 'user', {
-				type: 'text',
-				text: '#[story] /[churn-definitions] @[warehouse.public.orders] in @[schema:warehouse.finance] and @[story:s2]',
-			}),
-			message('u2', 'user', { type: 'text', text: 'Again @[warehouse.public.orders] ❝[1]' }),
-			message('a1', 'assistant', { type: 'text', text: 'Read /[other-skill] and @[warehouse.public.users]' }),
-		]);
-
-		expect(artifacts.mentions).toEqual([
-			{ id: 'warehouse.public.orders', kind: 'table', label: 'orders' },
-			{ id: 'schema:warehouse.finance', kind: 'schema', label: 'finance' },
-			{ id: 'churn-definitions', kind: 'skill', label: 'churn-definitions' },
-		]);
-	});
-
 	it('gathers stories, user files and the latest run of every query', () => {
 		const messages = [
 			message(
@@ -239,7 +222,6 @@ describe('collectChatArtifacts', () => {
 			charts: [],
 			files: [],
 			queries: [],
-			mentions: [],
 		});
 	});
 

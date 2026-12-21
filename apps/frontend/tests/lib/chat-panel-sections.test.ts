@@ -10,7 +10,6 @@ describe('orderChatPanelSections', () => {
 			'queries',
 			'charts',
 			'files',
-			'mentions',
 			'contextWindow',
 		]);
 		expect(orderChatPanelSections([])).toEqual([
@@ -18,7 +17,6 @@ describe('orderChatPanelSections', () => {
 			'charts',
 			'files',
 			'stories',
-			'mentions',
 			'contextWindow',
 			'budget',
 		]);
