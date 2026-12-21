@@ -1,5 +1,5 @@
 {
-  "id": "e59a1017-f389-438a-af8b-bd22efbe1b1b",
+  "id": "7f1e4114-6467-43ae-bab1-539fce3ade17",
   "prevId": "fed28fe5-53ee-4e34-b951-9faa2e531c34",
   "version": "7",
   "dialect": "postgresql",
@@ -6488,6 +6488,27 @@
             },
             {
               "expression": "read_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "notification_project_category_idx": {
+          "name": "notification_project_category_idx",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "category",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

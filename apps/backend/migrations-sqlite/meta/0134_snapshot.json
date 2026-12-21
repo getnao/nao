@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4c3d5551-17c8-4be0-890f-55b1aa847f72",
+  "id": "6237dd49-7691-4ccc-8560-5a1765303d51",
   "prevId": "3d638eb1-b7dd-479a-a4e9-44ad615e10ca",
   "tables": {
     "account": {
@@ -5920,6 +5920,14 @@
             "user_id",
             "project_id",
             "read_at"
+          ],
+          "isUnique": false
+        },
+        "notification_project_category_idx": {
+          "name": "notification_project_category_idx",
+          "columns": [
+            "project_id",
+            "category"
           ],
           "isUnique": false
         },
