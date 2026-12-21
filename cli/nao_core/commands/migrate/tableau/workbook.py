@@ -628,13 +628,27 @@ def parse_control(
     worksheet_names: set[str],
 ) -> dict[str, object]:
     name = attribute(zone, "name")
+    control_type = "filter" if zone_type(zone) == "filter" else "parameter"
+    display_mode = attribute(zone, "mode").lower()
     return compact(
         {
-            "type": "filter" if zone_type(zone) == "filter" else "parameter",
+            "type": control_type,
             "field": attribute(zone, "param") or None,
             "worksheet": name if name in worksheet_names else None,
+            "display_mode": display_mode or None,
+            "selection_mode": control_selection_mode(control_type, display_mode),
         }
     )
+
+
+def control_selection_mode(control_type: str, display_mode: str) -> str | None:
+    if control_type == "parameter":
+        return "single"
+    if display_mode in {"list", "dropdown"}:
+        return "single"
+    if display_mode in {"checklist", "checkdropdown"}:
+        return "multiple"
+    return None
 
 
 def worksheet_name(zone: ElementTree.Element, worksheet_names: set[str]) -> str:

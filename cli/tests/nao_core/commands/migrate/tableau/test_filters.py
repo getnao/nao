@@ -84,6 +84,29 @@ def test_parse_filters_builds_effective_worksheet_mappings() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("display_mode", "selection_mode"),
+    [
+        ("list", "single"),
+        ("dropdown", "single"),
+        ("checkdropdown", "multiple"),
+        ("typeinlist", None),
+    ],
+)
+def test_parse_filters_propagates_control_display_mode(
+    display_mode: str,
+    selection_mode: str | None,
+) -> None:
+    workbook = WORKBOOK.replace(
+        b'type-v2="filter"',
+        f'type-v2="filter" mode="{display_mode}"'.encode(),
+    )
+    controls = cast(list[dict[str, object]], parse_filters(workbook)["controls"])
+
+    assert controls[0]["display_mode"] == display_mode
+    assert controls[0].get("selection_mode") == selection_mode
+
+
 def test_parse_filters_preserves_filters_without_visible_controls() -> None:
     interactions = parse_filters(
         b"""
