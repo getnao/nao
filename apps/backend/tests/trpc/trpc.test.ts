@@ -88,6 +88,8 @@ describe('procedures of a selected project', () => {
 	});
 });
 
+const STORY_OWNERS: Record<string, string | undefined> = { mine: 'user-1', theirs: 'user-2' };
+
 describe('procedures reached with an MCP app session', () => {
 	const appRouter = router({
 		protected: protectedProcedure.query(() => 'account data'),
@@ -98,9 +100,10 @@ describe('procedures reached with an MCP app session', () => {
 			assertInMcpAppProject(ctx, storyProjectId, 'Story');
 			return 'story';
 		}),
-		renameStory: storyViewMemberProcedure.mutation(() => 'renamed'),
+		shareStory: storyViewMemberProcedure.mutation(() => 'shared'),
 		runStoryQuery: projectMemberProcedure.meta({ viewsInMcpApp: true }).mutation(() => 'rows'),
-		ownStory: memberOwnedResourceProcedure(async (storyId) => (storyId === 'mine' ? 'user-1' : 'user-2'), 'story')
+		renameStory: storyViewMemberProcedure.meta({ savesInMcpApp: true }).mutation(() => 'renamed'),
+		ownStory: memberOwnedResourceProcedure(async (storyId) => STORY_OWNERS[storyId], 'story')
 			.meta({ readsInMcpApp: true })
 			.input(z.object({ storyId: z.string() }))
 			.query(() => 'story'),
@@ -137,17 +140,21 @@ describe('procedures reached with an MCP app session', () => {
 		await expect(caller.projectSecrets()).rejects.toMatchObject({ code: 'FORBIDDEN' });
 	});
 
-	it('refuses a mutation, so the view in the conversation cannot change anything', async () => {
-		await expect(caller.renameStory()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+	it('refuses a mutation that is not marked, so the view in the conversation cannot share the story', async () => {
+		await expect(caller.shareStory()).rejects.toMatchObject({ code: 'FORBIDDEN' });
 	});
 
-	it('runs a mutation that displaying a story needs', async () => {
-		expect(await caller.runStoryQuery()).toBe('rows');
+	it.each([
+		['that displaying a story needs', 'runStoryQuery', 'rows'],
+		['that saves an exact change of the user', 'renameStory', 'renamed'],
+	] as const)('runs a mutation %s', async (_label, name, result) => {
+		expect(await caller[name]()).toBe(result);
 	});
 
 	it.each([
 		['serves', 'mine', undefined],
-		['refuses', 'theirs', 'FORBIDDEN'],
+		['answers not found for', 'theirs', 'NOT_FOUND'],
+		['answers not found for', 'unknown', 'NOT_FOUND'],
 	])('%s a resource by its owner', async (_label, storyId, code) => {
 		const read = caller.ownStory({ storyId });
 		await (code ? expect(read).rejects.toMatchObject({ code }) : expect(read).resolves.toBe('story'));

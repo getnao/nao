@@ -241,6 +241,7 @@ export const storyFolderRoutes = {
 		}),
 
 	moveStory: canSendProcedure
+		.meta({ savesInMcpApp: true })
 		.input(z.object({ storyId: z.string(), folderId: z.string().nullable() }))
 		.mutation(async ({ input, ctx }) => {
 			await moveStoryForUser(input.storyId, input.folderId, ctx);

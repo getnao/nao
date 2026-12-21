@@ -39,10 +39,11 @@ export const createContext = async (opts: CreateFastifyContextOptions) => {
 };
 
 /**
- * What the MCP app session may call, because displaying a story needs it: `readsInMcpApp` opens the queries of a
- * procedure or builder, `viewsInMcpApp` a mutation. Everything else refuses the session.
+ * What the MCP app session may call: `readsInMcpApp` opens the queries of a procedure or builder, `viewsInMcpApp` a
+ * mutation that displaying a story needs, and `savesInMcpApp` an exact change the user makes to a story in the view.
+ * Everything else refuses the session.
  */
-type TrpcMeta = { readsInMcpApp?: boolean; viewsInMcpApp?: boolean };
+type TrpcMeta = { readsInMcpApp?: boolean; viewsInMcpApp?: boolean; savesInMcpApp?: boolean };
 
 /**
  * Initialization of tRPC backend
@@ -186,10 +187,10 @@ export async function resolveOrganizationMembership(
 	return membership;
 }
 
-const MCP_APP_READ_ONLY_MESSAGE = 'nao opened from a conversation can only show this story. Open nao to change it.';
+const MCP_APP_REFUSED_MESSAGE = 'nao opened from a conversation cannot do this. Open nao to do it.';
 
 /**
- * Accepts the MCP app session too, for the procedures marked `readsInMcpApp` or `viewsInMcpApp`. A procedure built on it
+ * Accepts the MCP app session too, for the procedures marked in `TrpcMeta`. A procedure built on it
  * must call `assertInMcpAppProject` with the project of what it returns, since the app session reaches only the project
  * it was opened for.
  */
@@ -202,14 +203,17 @@ export const projectMemberProcedure = publicProcedure.use(async ({ ctx, type, me
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'Set up two-factor authentication to continue.' });
 	}
 	if (ctx.mcpAppSession && !isOpenToMcpApp(type, meta)) {
-		throw new TRPCError({ code: 'FORBIDDEN', message: MCP_APP_READ_ONLY_MESSAGE });
+		throw new TRPCError({ code: 'FORBIDDEN', message: MCP_APP_REFUSED_MESSAGE });
 	}
 
 	return next({ ctx: { user } });
 });
 
 function isOpenToMcpApp(type: string, meta: TrpcMeta | undefined): boolean {
-	return type === 'mutation' ? meta?.viewsInMcpApp === true : meta?.readsInMcpApp === true;
+	if (type === 'mutation') {
+		return meta?.viewsInMcpApp === true || meta?.savesInMcpApp === true;
+	}
+	return meta?.readsInMcpApp === true;
 }
 
 /** Answers "not found" for anything outside the MCP app session's project, so its ids do not leak either. */
@@ -416,13 +420,17 @@ export function ownedResourceProcedure(
 	});
 }
 
-/** Like `ownedResourceProcedure`, and open to the MCP app session, so it must check the resource's project too. */
+/**
+ * Like `ownedResourceProcedure`, and open to the MCP app session, so it must check the resource's project too. The app
+ * session gets "not found" for what another user owns, so it cannot tell which ids exist.
+ */
 export function memberOwnedResourceProcedure(
 	getOwnerId: (resourceId: string) => Promise<string | undefined>,
 	resourceName: string,
 ) {
 	return projectMemberProcedure.use(async ({ ctx, getRawInput, next }) => {
-		await assertOwnsResource(getOwnerId, resourceName, await getRawInput(), ctx.user.id);
+		const notOwnedCode = ctx.mcpAppSession ? 'NOT_FOUND' : 'FORBIDDEN';
+		await assertOwnsResource(getOwnerId, resourceName, await getRawInput(), ctx.user.id, notOwnedCode);
 		return next({ ctx });
 	});
 }
@@ -432,6 +440,7 @@ async function assertOwnsResource(
 	resourceName: string,
 	rawInput: unknown,
 	userId: string,
+	notOwnedCode: 'FORBIDDEN' | 'NOT_FOUND' = 'FORBIDDEN',
 ) {
 	const resourceId = (rawInput as Record<string, unknown>)[`${resourceName}Id`];
 	if (typeof resourceId !== 'string') {
@@ -442,6 +451,8 @@ async function assertOwnsResource(
 		throw new TRPCError({ code: 'NOT_FOUND', message: `${resourceName} not found.` });
 	}
 	if (ownerId !== userId) {
-		throw new TRPCError({ code: 'FORBIDDEN', message: `You are not authorized to modify this ${resourceName}.` });
+		throw notOwnedCode === 'NOT_FOUND'
+			? new TRPCError({ code: 'NOT_FOUND', message: `${resourceName} not found.` })
+			: new TRPCError({ code: 'FORBIDDEN', message: `You are not authorized to modify this ${resourceName}.` });
 	}
 }

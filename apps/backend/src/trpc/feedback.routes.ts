@@ -16,7 +16,8 @@ import { posthog, PostHogEvent } from '../services/posthog';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { logger } from '../utils/logger';
 import { storyPath } from '../utils/story-links';
-import { adminProtectedProcedure, projectProtectedProcedure } from './trpc';
+import type { Context } from './trpc';
+import { adminProtectedProcedure, assertInMcpAppProject, projectProtectedProcedure } from './trpc';
 
 const feedbackVoteSchema = z.enum(['up', 'down']);
 
@@ -76,13 +77,15 @@ export const feedbackRoutes = {
 		}),
 
 	getStoryFeedback: projectProtectedProcedure
+		.meta({ readsInMcpApp: true })
 		.input(z.object({ storyId: z.string() }))
 		.query(async ({ input, ctx }): Promise<StoryFeedback | null> => {
-			await getAccessibleStory(input.storyId, ctx.user.id);
+			await getAccessibleStory(input.storyId, ctx);
 			return feedbackQueries.getUserStoryFeedback(input.storyId, ctx.user.id);
 		}),
 
 	submitStoryFeedback: projectProtectedProcedure
+		.meta({ savesInMcpApp: true })
 		.input(
 			z.object({
 				storyId: z.string(),
@@ -91,7 +94,7 @@ export const feedbackRoutes = {
 			}),
 		)
 		.mutation(async ({ input, ctx }): Promise<StoryFeedback> => {
-			const story = await getAccessibleStory(input.storyId, ctx.user.id);
+			const story = await getAccessibleStory(input.storyId, ctx);
 			const projectId = (await storyQueries.getStoryProjectId(story.id)) ?? ctx.project.id;
 			const explanation = input.explanation?.trim() || null;
 
@@ -134,11 +137,15 @@ export const feedbackRoutes = {
 		}),
 };
 
-async function getAccessibleStory(storyId: string, userId: string): Promise<DBStory> {
+async function getAccessibleStory(
+	storyId: string,
+	ctx: Pick<Context, 'mcpAppSession'> & { user: { id: string } },
+): Promise<DBStory> {
 	const story = await storyQueries.getStoryById(storyId);
-	if (!story || !(await storyQueries.canUserAccessStory(story.id, userId))) {
+	if (!story || !(await storyQueries.canUserAccessStory(story.id, ctx.user.id))) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 	}
+	assertInMcpAppProject(ctx, await storyQueries.getStoryProjectId(story.id), 'Story');
 	return story;
 }
 

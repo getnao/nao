@@ -169,6 +169,7 @@ export const standaloneCustomStoryRoutes = {
 		}),
 
 	editBlock: standaloneOwnerProcedure
+		.meta({ savesInMcpApp: true })
 		.input(
 			z.object({
 				versionNumber: z.number().int().positive(),

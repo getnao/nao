@@ -413,14 +413,14 @@ export const storyRoutes = {
 		return getStoryOrigin(story, ctx.user.id);
 	}),
 
-	getIdByChatAndSlug: protectedProcedure
+	getIdByChatAndSlug: storyViewMemberProcedure
 		.input(z.object({ chatId: z.string(), storySlug: z.string() }))
 		.query(async ({ input, ctx }) => {
 			const story = await storyQueries.getStoryByChatAndSlug(input.chatId, input.storySlug);
 			if (!story) {
 				throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 			}
-			await assertCanOpenStory(story.id, await storyQueries.getStoryProjectId(story.id), ctx.user.id);
+			await assertCanOpenStoryInContext(ctx, story.id);
 			return { storyId: story.id };
 		}),
 
@@ -489,6 +489,7 @@ export const storyRoutes = {
 		}),
 
 	createStandaloneVersion: storyOwnerProjectProcedure
+		.meta({ savesInMcpApp: true })
 		.input(
 			z.object({
 				storyId: z.string(),
@@ -832,6 +833,7 @@ export const storyRoutes = {
 		}),
 
 	editCustomStoryBlock: storyEditorProcedure
+		.meta({ savesInMcpApp: true })
 		.input(
 			z.object({
 				chatId: z.string(),
@@ -916,6 +918,7 @@ export const storyRoutes = {
 	}),
 
 	restoreCustomVersion: storyEditorProcedure
+		.meta({ savesInMcpApp: true })
 		.input(
 			z.object({
 				chatId: z.string(),
@@ -969,6 +972,7 @@ export const storyRoutes = {
 	}),
 
 	rename: storyOwnerProjectProcedure
+		.meta({ savesInMcpApp: true })
 		.input(z.object({ storyId: z.string(), title: z.string().trim().min(1).max(255) }))
 		.mutation(async ({ input }) => {
 			await storyQueries.renameStory(input.storyId, input.title);
@@ -1021,6 +1025,7 @@ export const storyRoutes = {
 		),
 
 	createVersion: storyEditorProcedure
+		.meta({ savesInMcpApp: true })
 		.input(
 			z
 				.object({
@@ -1088,6 +1093,7 @@ export const storyRoutes = {
 		}),
 
 	updateLiveSettings: chatStoryProcedure
+		.meta({ savesInMcpApp: true })
 		.input(chatStoryInput.extend(storyLiveSettingsSchema.shape))
 		.mutation(async ({ input }) => {
 			const { chatId, storySlug, ...settings } = input;
@@ -1109,6 +1115,7 @@ export const storyRoutes = {
 		}),
 
 	updateStandaloneLiveSettings: storyOwnerProjectProcedure
+		.meta({ savesInMcpApp: true })
 		.input(z.object({ storyId: z.string(), ...storyLiveSettingsSchema.shape }))
 		.mutation(async ({ input }) => {
 			const { storyId, ...settings } = input;
@@ -1121,6 +1128,7 @@ export const storyRoutes = {
 	}),
 
 	updateAutoFix: storyOwnerProjectProcedure
+		.meta({ savesInMcpApp: true })
 		.input(z.object({ storyId: z.string(), enabled: z.boolean() }))
 		.mutation(async ({ input }) => {
 			await storyQueries.updateStoryAutoFix(input.storyId, { autoFixRefreshFailures: input.enabled });
@@ -1328,6 +1336,7 @@ export const storyRoutes = {
 		}),
 
 	unarchive: chatStoryProcedure
+		.meta({ savesInMcpApp: true })
 		.input(z.object({ chatId: z.string(), storySlug: z.string() }))
 		.mutation(async ({ input, ctx }) => {
 			await storyQueries.unarchiveStory(input.chatId, input.storySlug);
@@ -1360,17 +1369,23 @@ export const storyRoutes = {
 		return listSharedStoriesForViewer(stories, ctx.project.id, ctx.user.id);
 	}),
 
-	archiveShared: canSendProcedure.input(z.object({ storyId: z.string() })).mutation(async ({ input, ctx }) => {
-		await assertCanArchiveSharedStory(input.storyId, ctx);
-		await storyQueries.archiveByStoryId(input.storyId);
-		await unscheduleStoryRefreshJob(input.storyId);
-	}),
+	archiveShared: canSendProcedure
+		.meta({ savesInMcpApp: true })
+		.input(z.object({ storyId: z.string() }))
+		.mutation(async ({ input, ctx }) => {
+			await assertCanArchiveSharedStory(input.storyId, ctx);
+			await storyQueries.archiveByStoryId(input.storyId);
+			await unscheduleStoryRefreshJob(input.storyId);
+		}),
 
-	unarchiveShared: canSendProcedure.input(z.object({ storyId: z.string() })).mutation(async ({ input, ctx }) => {
-		await assertCanArchiveSharedStory(input.storyId, ctx);
-		await storyQueries.unarchiveByStoryId(input.storyId);
-		await storyFolderQueries.rehomeUnarchivedStory(ctx.user.id, ctx.project.id, input.storyId);
-	}),
+	unarchiveShared: canSendProcedure
+		.meta({ savesInMcpApp: true })
+		.input(z.object({ storyId: z.string() }))
+		.mutation(async ({ input, ctx }) => {
+			await assertCanArchiveSharedStory(input.storyId, ctx);
+			await storyQueries.unarchiveByStoryId(input.storyId);
+			await storyFolderQueries.rehomeUnarchivedStory(ctx.user.id, ctx.project.id, input.storyId);
+		}),
 
 	bulkArchive: canSendProcedure.input(bulkStoryItemsInput).mutation(async ({ input, ctx }) => {
 		await assertBulkItemsOwnership(input.items, ctx.user.id, ctx, 'archive');
