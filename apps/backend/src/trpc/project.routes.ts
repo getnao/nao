@@ -147,6 +147,7 @@ import {
 	publicProcedure,
 	rateLimitedBy,
 	storyViewMemberProcedure,
+	storyViewProjectProcedure,
 } from './trpc';
 
 const isoDateString = z.string().refine(isValidIsoDateString, {
@@ -1915,7 +1916,7 @@ export const projectRoutes = {
 			void mcpService.refreshProjectConfig(ctx.project.id);
 		}),
 
-	getMapBoundaries: projectProtectedProcedure.query(async ({ ctx }) => {
+	getMapBoundaries: storyViewProjectProcedure.query(async ({ ctx }) => {
 		return projectQueries.getCustomBoundaries(ctx.project.id);
 	}),
 
