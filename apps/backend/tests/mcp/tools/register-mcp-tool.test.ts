@@ -8,7 +8,7 @@ vi.mock('../../../src/queries/mcp-endpoint.queries', () => ({
 	insertMcpCallLog: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { jsonToolResult, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from '../../../src/mcp/tools/register-mcp-tool';
+import { jsonToolResult, NAO_DATA_READ_ONLY_TOOL, registerMcpTool } from '../../../src/mcp/tools/register-mcp-tool';
 import { createMcpContext } from '../../helpers/fake-mcp-server';
 
 const DRAFT_2020_12 = 'https://json-schema.org/draft/2020-12/schema';
@@ -35,7 +35,7 @@ describe('registerMcpTool', () => {
 			description: 'Counts rows.',
 			inputSchema,
 			outputSchema: { limit: zodV3.number() },
-			annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+			annotations: NAO_DATA_READ_ONLY_TOOL,
 			handler,
 		});
 		await connect(server);
@@ -58,7 +58,7 @@ describe('registerMcpTool', () => {
 			name: 'ping',
 			title: 'Ping',
 			description: 'Pings.',
-			annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+			annotations: NAO_DATA_READ_ONLY_TOOL,
 			handler,
 		});
 		await connect(server);
@@ -68,20 +68,47 @@ describe('registerMcpTool', () => {
 		expect(handler).toHaveBeenCalledWith({}, expect.anything(), expect.any(String));
 	});
 
+	it('returns a safe actionable message for an unexpected tool error', async () => {
+		const server = new McpServer({ name: 'test', version: '0.0.0' });
+		registerMcpTool(server, createMcpContext(), {
+			name: 'count_rows',
+			title: 'Count Rows',
+			description: 'Counts rows.',
+			annotations: NAO_DATA_READ_ONLY_TOOL,
+			handler: async () => {
+				throw new Error('private database details');
+			},
+		});
+		await connect(server);
+
+		const result = await client!.callTool({ name: 'count_rows', arguments: {} });
+
+		expect(result).toMatchObject({
+			isError: true,
+			content: [
+				{
+					type: 'text',
+					text: 'Tool `count_rows` failed. Reason: nao encountered an unexpected error. Action: Check the input values and your access, then try again.',
+				},
+			],
+		});
+		expect(JSON.stringify(result)).not.toContain('private database details');
+	});
+
 	it('lists a tool with its annotations', async () => {
 		const server = new McpServer({ name: 'test', version: '0.0.0' });
 		registerMcpTool(server, createMcpContext(), {
 			name: 'ping',
 			title: 'Ping',
 			description: 'Pings.',
-			annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+			annotations: NAO_DATA_READ_ONLY_TOOL,
 			handler: async () => jsonToolResult({}),
 		});
 		await connect(server);
 
 		const [tool] = (await client!.listTools()).tools;
 
-		expect(tool.annotations).toEqual(READ_ONLY_CLOSED_WORLD_TOOL);
+		expect(tool.annotations).toEqual(NAO_DATA_READ_ONLY_TOOL);
 	});
 });
 
