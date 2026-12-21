@@ -252,24 +252,41 @@ async function readProviderClaims(
 		return { values: token.claims, unknown: new Set() };
 	}
 	const profile = await readMicrosoftGraphProfile(tokens, missing);
-	return profile
-		? { values: { ...profile, ...token.claims }, unknown: new Set() }
-		: { values: token.claims, unknown: new Set(missing) };
+	return { values: { ...profile.values, ...token.claims }, unknown: new Set(profile.unknown) };
 }
 
-/** Entra ID tokens carry few profile fields, so the rest (department, officeLocation…) comes from Graph `/me`. */
+/**
+ * Entra ID tokens carry few profile fields, so the rest (department, officeLocation…) comes from Graph `/me`. Graph
+ * rejects the whole request for one unknown field, so a failed request is retried field by field: a typo in one
+ * project's attribute must not freeze the fields every other attribute reads.
+ */
 async function readMicrosoftGraphProfile(
 	tokens: accountQueries.LoginTokens | null,
 	properties: string[],
-): Promise<Record<string, unknown> | null> {
+): Promise<{ values: Record<string, unknown>; unknown: string[] }> {
 	const isFresh = !tokens?.accessTokenExpiresAt || tokens.accessTokenExpiresAt.getTime() > Date.now();
 	if (!tokens?.accessToken || !isFresh) {
-		return null;
+		return { values: {}, unknown: properties };
 	}
+	const accessToken = tokens.accessToken;
+	const profile = await fetchGraphProfile(accessToken, properties);
+	if (profile || properties.length === 1) {
+		return profile ? { values: profile, unknown: [] } : { values: {}, unknown: properties };
+	}
+	const fields = await Promise.all(
+		properties.map(async (property) => ({ property, profile: await fetchGraphProfile(accessToken, [property]) })),
+	);
+	return {
+		values: Object.assign({}, ...fields.map((field) => field.profile ?? {})),
+		unknown: fields.filter((field) => !field.profile).map((field) => field.property),
+	};
+}
+
+async function fetchGraphProfile(accessToken: string, properties: string[]): Promise<Record<string, unknown> | null> {
 	try {
 		const url = `${GRAPH_ME_URL}?$select=${properties.map(encodeURIComponent).join(',')}`;
 		const response = await fetch(url, {
-			headers: { Authorization: `Bearer ${tokens.accessToken}` },
+			headers: { Authorization: `Bearer ${accessToken}` },
 			signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS),
 		});
 		if (!response.ok) {
@@ -280,9 +297,9 @@ async function readMicrosoftGraphProfile(
 			? (profile as Record<string, unknown>)
 			: null;
 	} catch (error) {
-		logger.warn('Could not read the Microsoft Graph profile, leaving those user attributes untouched', {
+		logger.warn('Could not read Microsoft Graph profile fields, leaving those user attributes untouched', {
 			source: 'system',
-			context: { error: serializeError(error) },
+			context: { properties, error: serializeError(error) },
 		});
 		return null;
 	}

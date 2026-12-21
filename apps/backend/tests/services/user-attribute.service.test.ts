@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
@@ -103,6 +104,29 @@ describe('user attribute service', () => {
 		fetchMock.mockResolvedValueOnce(new Response('', { status: 503 }));
 		await syncUserAttributesFromSso(USER_ID, 'microsoft');
 		expect(await resolveMemberUserAttributeValues(PROJECT_ID, USER_ID)).toMatchObject({ department: ['Finance'] });
+	});
+
+	it("keeps syncing Graph fields when another project's field is rejected", async () => {
+		await db
+			.insert(s.project)
+			.values({ id: 'typo-project', name: 'Typo', type: 'local', path: '/tmp/typo' })
+			.execute();
+		await saveUserAttributeDefinitions('typo-project', {
+			version: 1,
+			attributes: [{ name: 'cost_center', kind: 'single', source: 'microsoft', claim: 'costCentre' }],
+		});
+		mocks.verifyMicrosoftClaims.mockResolvedValue({ status: 'verified', claims: { oid: 'entra-id' } });
+		fetchMock.mockImplementation(async (url) =>
+			String(url).endsWith('$select=department')
+				? Response.json({ department: 'Legal' })
+				: new Response('', { status: 400 }),
+		);
+
+		await syncUserAttributesFromSso(USER_ID, 'microsoft');
+
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+		expect(await resolveMemberUserAttributeValues(PROJECT_ID, USER_ID)).toMatchObject({ department: ['Legal'] });
+		await db.delete(s.project).where(eq(s.project.id, 'typo-project')).execute();
 	});
 
 	it('lets an admin override win until it is reset', async () => {

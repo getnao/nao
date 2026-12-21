@@ -91,24 +91,41 @@ export async function listAllUserAttributeDefinitions(): Promise<UserAttributeDe
 	return rows.flatMap((row) => parseStoredProjectUserAttributes(row.definitions).attributes);
 }
 
+/** Rewrites the user's synced values under a row lock, so two sign-ins at once never restore each other's old values. */
 export async function updateUserSyncedAttributes(
 	userId: string,
 	update: (current: SyncedUserAttributes) => SyncedUserAttributes,
 ): Promise<void> {
-	const [user] = await db
-		.select({ synced: s.user.syncedAttributes })
-		.from(s.user)
-		.where(eq(s.user.id, userId))
-		.limit(1)
-		.execute();
-	if (!user) {
+	const filter = eq(s.user.id, userId);
+	if (dbConfig.dialect === Dialect.Postgres) {
+		await db.transaction(async (transaction) => {
+			const query = transaction.select({ synced: s.user.syncedAttributes }).from(s.user).where(filter).limit(1);
+			const [user] = await (query as typeof query & Lockable<typeof query>).for('update').execute();
+			if (user) {
+				await transaction
+					.update(s.user)
+					.set({ syncedAttributes: update(parseStoredSyncedUserAttributes(user.synced)) })
+					.where(filter)
+					.execute();
+			}
+		});
 		return;
 	}
-	await db
-		.update(s.user)
-		.set({ syncedAttributes: update(parseStoredSyncedUserAttributes(user.synced)) })
-		.where(eq(s.user.id, userId))
-		.execute();
+	db.transaction((transaction) => {
+		const [user] = transaction
+			.select({ synced: s.user.syncedAttributes })
+			.from(s.user)
+			.where(filter)
+			.limit(1)
+			.all();
+		if (user) {
+			transaction
+				.update(s.user)
+				.set({ syncedAttributes: update(parseStoredSyncedUserAttributes(user.synced)) })
+				.where(filter)
+				.run();
+		}
+	});
 }
 
 /** Rewrites one member's overrides under a row lock, so two admins saving at once never drop each other's values. */
