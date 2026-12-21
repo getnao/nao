@@ -206,7 +206,6 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 											presence.canEditBlocks &&
 											!editor.isCodeDirty
 										}
-										storyId={storyId}
 										standaloneStoryId={storyId}
 										chatId=''
 										storySlug={story.slug}

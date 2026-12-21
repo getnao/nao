@@ -1,8 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useIsStoryRefreshing } from '@/hooks/use-is-story-refreshing';
-import { askHostToSetLive, storyIdToAskHost } from '@/lib/mcp-app-host';
-import { getMcpAppHost } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 export type LiveStoryTarget = { chatId: string; storySlug: string } | { storyId: string };
@@ -100,15 +98,13 @@ export const useStoryViewerLiveSettings = (params: UseStoryViewerLiveSettingsPar
 
 	const handleSaveSettings = useCallback(
 		async (settings: LiveSettings) => {
-			if (getMcpAppHost()?.canAsk) {
-				askHostToSetLive(storyIdToAskHost(storyId), settings);
-			} else if (chatStory) {
+			if (chatStory) {
 				await updateLiveSettingsMutation.mutateAsync({ ...chatStory, ...settings });
 			} else if (standaloneStory) {
 				await updateStandaloneLiveSettingsMutation.mutateAsync({ ...standaloneStory, ...settings });
 			}
 		},
-		[chatStory, standaloneStory, storyId, updateLiveSettingsMutation, updateStandaloneLiveSettingsMutation],
+		[chatStory, standaloneStory, updateLiveSettingsMutation, updateStandaloneLiveSettingsMutation],
 	);
 
 	const handleRefreshData = useCallback(() => {

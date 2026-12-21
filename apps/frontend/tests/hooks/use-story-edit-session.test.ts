@@ -252,16 +252,10 @@ describe('a story shown in a conversation', () => {
 	});
 
 	it.each([
-		[true, true],
-		[false, false],
-	])('opens the chart, table and map editors when the conversation can be asked (%s)', (canAsk, canEditBlocks) => {
-		mocks.editState = { latestVersion: 1, latestAuthorName: 'Ada', lock: null };
-		setMcpAppSession({
-			token: 'naoapp_token',
-			viewer: { id: 'user-1', name: 'User', email: 'user@example.com' },
-			projectId: 'project-1',
-			host: { canAsk, canDownload: false },
-		});
+		['opens', null, true],
+		['keeps closed while someone else edits', ADA_EDITING, false],
+	])('%s the chart, table and map editors, which save directly', (_label, lock, canEditBlocks) => {
+		mocks.editState = { latestVersion: 1, latestAuthorName: 'Ada', lock };
 
 		const { result } = renderHook(() => useStoryEditSession({ target: TARGET, isEditing: false }));
 

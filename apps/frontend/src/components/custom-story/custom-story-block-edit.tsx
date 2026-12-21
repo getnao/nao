@@ -20,13 +20,10 @@ import {
 	toDialogConfig,
 	toHexColors,
 } from '@/lib/story-kit-block-edit';
-import { askHostToEditStoryKitBlock, HOST_EDIT_DESCRIPTION, storyIdToAskHost } from '@/lib/mcp-app-host';
-import { getMcpAppHost, useMcpAppHost } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 const BLOCK_EDIT_DESCRIPTION = 'Changes are saved to the story as a new version.';
 const TABLE_FORMAT_EDIT_DESCRIPTION = `Apply conditional formatting to columns. ${BLOCK_EDIT_DESCRIPTION}`;
-const TABLE_FORMAT_HOST_EDIT_DESCRIPTION = `Apply conditional formatting to columns. ${HOST_EDIT_DESCRIPTION}`;
 
 export interface StoryEditTargetBase {
 	chatId: string;
@@ -135,7 +132,6 @@ interface CustomStoryBlockEditDialogProps {
 
 export function CustomStoryBlockEditDialog({ target, theme, onClose }: CustomStoryBlockEditDialogProps) {
 	const edit = useChartConfigEdit(target);
-	const isInConversation = useMcpAppHost()?.canAsk === true;
 	if (!edit) {
 		return null;
 	}
@@ -144,7 +140,7 @@ export function CustomStoryBlockEditDialog({ target, theme, onClose }: CustomSto
 			{...edit}
 			open
 			onOpenChange={closeOnDismiss(onClose)}
-			description={isInConversation ? HOST_EDIT_DESCRIPTION : BLOCK_EDIT_DESCRIPTION}
+			description={BLOCK_EDIT_DESCRIPTION}
 			previewTheme={theme}
 		/>
 	);
@@ -157,7 +153,6 @@ interface CustomStoryTableFormatDialogProps {
 
 export function CustomStoryTableFormatDialog({ target, onClose }: CustomStoryTableFormatDialogProps) {
 	const edit = useTableFormatEdit(target);
-	const isInConversation = useMcpAppHost()?.canAsk === true;
 	if (!edit) {
 		return null;
 	}
@@ -166,7 +161,7 @@ export function CustomStoryTableFormatDialog({ target, onClose }: CustomStoryTab
 			{...edit}
 			open
 			onOpenChange={closeOnDismiss(onClose)}
-			description={isInConversation ? TABLE_FORMAT_HOST_EDIT_DESCRIPTION : TABLE_FORMAT_EDIT_DESCRIPTION}
+			description={TABLE_FORMAT_EDIT_DESCRIPTION}
 		/>
 	);
 }
@@ -233,17 +228,13 @@ function useTableFormatEdit(target: StoryTableFormatEditTarget | null) {
  * Until the story refetches, the frame still sends the version and block props it loaded with: saves run
  * one after the other on the version the previous one published, and on the block as it left it.
  */
-export function useSaveChartSettings(target: StoryEditTargetBase | null, storyId: string | null) {
+export function useSaveChartSettings(target: StoryEditTargetBase | null) {
 	const { mutateAsync } = useSaveBlockEditMutation({ waitForRefresh: false });
 	const unseenSaves = useRef<UnseenSettingsSaves | null>(null);
 	const pendingSave = useRef<Promise<unknown>>(Promise.resolve());
 
 	const save = useCallback(
 		async ({ block, settings }: StoryChartSettingsSave) => {
-			if (getMcpAppHost()?.canAsk) {
-				askHostToEditStoryKitBlock(storyIdToAskHost(storyId), block, settingsChange(settings));
-				return;
-			}
 			if (!target) {
 				throw new Error('This story has no version to change yet.');
 			}
@@ -262,7 +253,7 @@ export function useSaveChartSettings(target: StoryEditTargetBase | null, storyId
 			blocks.set(loadedBlockKey, withSettings(currentBlock, settings));
 			unseenSaves.current = { storyKey, version, blocks };
 		},
-		[mutateAsync, target, storyId],
+		[mutateAsync, target],
 	);
 
 	return useCallback(
@@ -296,15 +287,11 @@ function isCleared(settings: unknown): boolean {
 	return settings === null || settings === undefined;
 }
 
-/** Saves a block edit as a new version, or in a conversation asks it to, since the view there cannot save. */
+/** Saves a block edit as a new version, on the chat story or on the story outside any chat. */
 function useSaveBlockEdit() {
 	const mutation = useSaveBlockEditMutation();
 	const standaloneMutation = useSaveStandaloneBlockEditMutation();
 	const save = async (target: StoryEditDialogTarget, block: StoryKitBlockRef, change: StoryKitBlockChange) => {
-		if (getMcpAppHost()?.canAsk) {
-			askHostToEditStoryKitBlock(storyIdToAskHost(target.storyId), block, change);
-			return;
-		}
 		const { chatId, storyId, storySlug, versionNumber } = target;
 		if (chatId) {
 			await mutation.mutateAsync({ chatId, storySlug, versionNumber, block, change });

@@ -54,16 +54,6 @@ const SCHEDULE_PRESETS = [
 
 const PROPOSED_SCHEDULE_PRESET = '0 0 * * *';
 
-/**
- * nao's live tool, which saves the settings in a conversation, takes no schedule written in words. A story already on a
- * custom schedule keeps the item, so the selector still names it.
- */
-function shownPresets(isInConversation: boolean, savedSchedule: string | null) {
-	return isInConversation && resolvePresetValue(savedSchedule, 'manual') !== 'custom'
-		? SCHEDULE_PRESETS.filter((preset) => preset.value !== 'custom')
-		: SCHEDULE_PRESETS;
-}
-
 function resolvePresetValue(cacheSchedule: string | null, fallbackPreset: string): string {
 	if (!cacheSchedule) {
 		return fallbackPreset;
@@ -99,10 +89,7 @@ export function LiveStorySettingsDialog({
 	const [isSaving, setIsSaving] = useState(false);
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const handleDeliveryStatusChange = useCallback((status: StoryDeliveryStatus) => setDeliveryStatus(status), []);
-	const { enabled: savedAutoFix, save: saveAutoFix } = useStoryAutoFix(
-		story,
-		open && withDelivery && !isInConversation,
-	);
+	const { enabled: savedAutoFix, save: saveAutoFix } = useStoryAutoFix(story, open && withDelivery);
 	const [localAutoFix, setLocalAutoFix] = useState(false);
 	const isBusy = isUpdating || isSaving;
 
@@ -261,7 +248,7 @@ export function LiveStorySettingsDialog({
 											<SelectValue />
 										</SelectTrigger>
 										<SelectContent className='bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
-											{shownPresets(isInConversation, cacheSchedule).map((opt) => (
+											{SCHEDULE_PRESETS.map((opt) => (
 												<SelectItem key={opt.value} value={opt.value}>
 													{opt.label}
 												</SelectItem>

@@ -4,7 +4,7 @@ import { TRPCClientError } from '@trpc/client';
 import { randomUUID } from '@nao/shared/utils';
 
 import { useSession } from '@/lib/auth-client';
-import { useMcpAppHost, useMcpAppViewer } from '@/lib/mcp-app-session';
+import { useMcpAppViewer } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 const EDIT_STATE_POLL_MS = 5_000;
@@ -33,7 +33,7 @@ export interface StoryEditPresence {
 	isLockedByOthers: boolean;
 	/** False while someone else holds the lock, or once the server refuses this person the right to edit. */
 	canEdit: boolean;
-	/** Whether charts, tables and maps can be edited: saved here, or in a conversation sent to it to save. */
+	/** Whether charts, tables and maps can be edited, which a conversation allows while its code stays read-only. */
 	canEditBlocks: boolean;
 	updatedByName: string | null;
 }
@@ -62,7 +62,6 @@ export function useStoryEditSession({
 	const refetchEditState = editState.refetch;
 	const isLockAvailable = editState.data !== undefined && (editState.data.lock?.isMine ?? true);
 	const isInConversation = !!useMcpAppViewer();
-	const canAskConversation = useMcpAppHost()?.canAsk === true;
 	const heldLock = useHeldEditLock(storyId, isEditing && !isInConversation, isLockAvailable, () => {
 		void refetchEditState();
 	});
@@ -76,7 +75,7 @@ export function useStoryEditSession({
 		ownEdit: isLockedByOthers && lock.isYou ? describeOwnEdit(lock, conversationChatId) : null,
 		isLockedByOthers,
 		canEdit,
-		canEditBlocks: canEdit || (isInConversation && canAskConversation && !isLockedByOthers),
+		canEditBlocks: canEdit || (isInConversation && !isLockedByOthers),
 		updatedByName,
 	};
 }

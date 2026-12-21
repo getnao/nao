@@ -550,7 +550,7 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 
 			<StoryEditPresenceBanner presence={presence} />
 			{saveError && <ActionErrorBanner message={saveError} />}
-			{Boolean(archivedAt) && <ArchivedBanner chatId={chatId} storySlug={resolvedStorySlug} storyId={storyId} />}
+			{Boolean(archivedAt) && <ArchivedBanner chatId={chatId} storySlug={resolvedStorySlug} />}
 
 			{viewMode === 'preview' && isTabbedStory && tabs && (
 				<StoryThemeProvider theme={storyTheme} className='h-auto'>

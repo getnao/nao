@@ -323,7 +323,7 @@ describe('StoryPageHeader in a conversation', () => {
 		vi.restoreAllMocks();
 	});
 
-	it('only shows the story, without the actions that change or share it', () => {
+	it('keeps the actions that save the story directly, without sharing it', () => {
 		setMcpAppSession({
 			token: 'naoapp_token',
 			viewer,
@@ -333,8 +333,7 @@ describe('StoryPageHeader in a conversation', () => {
 		renderPageHeader({ title: 'Revenue', storyId: 'story-1', onShare: vi.fn() });
 
 		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Good story' })).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Edit story' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Good story' })).toBeTruthy();
 	});
 
 	it('starts the request of a story action in the ask bar, for the conversation to run with nao tools', async () => {
@@ -348,9 +347,9 @@ describe('StoryPageHeader in a conversation', () => {
 		renderPageHeader({ title: 'Revenue', storyId: 'story-1', storyChat });
 
 		openDropdownMenu('More actions');
-		fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Monitoring' }));
 
-		await waitFor(() => expect(askRequest.result.current?.prefill).toBe('Rename this story to '));
+		await waitFor(() => expect(askRequest.result.current?.prefill).toBe('Show me the monitoring of this story'));
 	});
 });
 

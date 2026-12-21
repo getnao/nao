@@ -3,12 +3,10 @@ import { TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 
 import type { FolderItem } from '@/lib/stories-page';
-import { describeTeamGroups, getFolderPath, getFolderSubtreeIds, ownsTeamGroups } from '@/lib/stories-page';
+import { describeTeamGroups, getFolderSubtreeIds, ownsTeamGroups } from '@/lib/stories-page';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { FolderTreeSelect, getTargetAudience } from '@/components/stories-folder-tree-select';
-import { askHostToMoveStory } from '@/lib/mcp-app-host';
-import { useMcpAppHost } from '@/lib/mcp-app-session';
 import { invalidateStoryPlacementCaches } from '@/lib/stories-cache';
 import { trpc } from '@/main';
 
@@ -34,7 +32,6 @@ export function FolderPickerDialog({
 }) {
 	const [pickedId, setPickedId] = useState<string | null>();
 	const queryClient = useQueryClient();
-	const isInConversation = !!useMcpAppHost();
 
 	const { data: tree = [], isSuccess: isTreeLoaded } = useQuery(trpc.storyFolder.listTree.queryOptions());
 	const { data: folderItems = [], isSuccess: areFolderItemsLoaded } = useQuery(
@@ -71,9 +68,7 @@ export function FolderPickerDialog({
 		if (isCurrentSelected || disabledIds.has(selectedId ?? '')) {
 			return;
 		}
-		if (isInConversation && target.type === 'story') {
-			askConversationToMove(target.storyId, selectedId);
-		} else if (target.type === 'story') {
+		if (target.type === 'story') {
 			moveStoryMutation.mutate({ storyId: target.storyId, folderId: selectedId });
 		} else if (target.type === 'folder') {
 			moveFolderMutation.mutate({ id: target.folderId, newParentId: selectedId });
@@ -84,12 +79,6 @@ export function FolderPickerDialog({
 				targetFolderId: selectedId,
 			});
 		}
-	}
-
-	function askConversationToMove(storyId: string, folderId: string | null) {
-		const folder = tree.find((item) => item.id === folderId);
-		askHostToMoveStory(storyId, folder ? { id: folder.id, path: getFolderPath(tree, folder) } : null);
-		onOpenChange(false);
 	}
 
 	return (

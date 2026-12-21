@@ -3,8 +3,6 @@ import { buildStoryChartBlock } from '@nao/shared';
 import { useStoryBlockEdit } from './use-story-block-edit';
 import type { StoryBlockEditParams } from './use-story-block-edit';
 import type { displayChart } from '@nao/shared/tools';
-import { HOST_EDIT_DESCRIPTION } from '@/lib/mcp-app-host';
-import { useMcpAppHost } from '@/lib/mcp-app-session';
 
 type EditableChartInput = displayChart.ChartInput | displayChart.KpiCardInput;
 
@@ -24,7 +22,6 @@ export interface StoryChartEditHandlers {
 }
 
 const VERSION_SAVE_DESCRIPTION = 'Tweak the chart parameters. Changes are saved to the story as a new version.';
-const CONVERSATION_SAVE_DESCRIPTION = `Tweak the chart parameters. ${HOST_EDIT_DESCRIPTION}`;
 const EDITOR_SAVE_DESCRIPTION =
 	'Tweak the chart parameters. Changes apply to the story you are editing and are saved when you save the story.';
 
@@ -64,7 +61,6 @@ interface StoryChartEditProviderProps extends StoryBlockEditParams {
 export function StoryChartEditProvider({ enabled = true, children, ...story }: StoryChartEditProviderProps) {
 	const { replaceBlock, isSaving } = useStoryBlockEdit(story);
 	const { chatId, storySlug, standaloneStoryId } = story;
-	const saveDescription = useMcpAppHost()?.canAsk ? CONVERSATION_SAVE_DESCRIPTION : VERSION_SAVE_DESCRIPTION;
 
 	const saveChart = useCallback(
 		(rawTag: string, config: EditableChartInput) => replaceBlock(rawTag, buildStoryChartBlock(config)),
@@ -77,11 +73,11 @@ export function StoryChartEditProvider({ enabled = true, children, ...story }: S
 				? {
 						saveChart,
 						isSaving,
-						saveDescription,
+						saveDescription: VERSION_SAVE_DESCRIPTION,
 						story: standaloneStoryId ? undefined : { chatId, storySlug },
 					}
 				: null,
-		[enabled, saveChart, isSaving, saveDescription, standaloneStoryId, chatId, storySlug],
+		[enabled, saveChart, isSaving, standaloneStoryId, chatId, storySlug],
 	);
 
 	return <StoryChartEditContext.Provider value={value}>{children}</StoryChartEditContext.Provider>;

@@ -185,7 +185,7 @@ export function OwnedStoryPage({
 			<StoryEditPresenceBanner presence={presence} />
 
 			{story.archivedAt && isOwner && (
-				<ArchivedBanner chatId={chatId} storySlug={storySlug} storyId={storyId} className='md:px-6' />
+				<ArchivedBanner chatId={chatId} storySlug={storySlug} className='md:px-6' />
 			)}
 
 			<div className='relative flex min-h-0 flex-1 flex-col'>
@@ -212,7 +212,6 @@ export function OwnedStoryPage({
 											presence.canEditBlocks &&
 											!editor.isCodeDirty
 										}
-										storyId={storyId ?? undefined}
 										chatId={chatId}
 										storySlug={storySlug}
 										storyTitle={story.title}

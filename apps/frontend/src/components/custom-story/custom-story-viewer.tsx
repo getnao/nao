@@ -115,7 +115,7 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 		() => (versionNumber ? { chatId, storySlug, versionNumber } : null),
 		[chatId, storySlug, versionNumber],
 	);
-	const handleSaveChartSettings = useSaveChartSettings(chartSettingsTarget, storyId);
+	const handleSaveChartSettings = useSaveChartSettings(chartSettingsTarget);
 
 	const handleAsk = useCallback(
 		(citation: StoryElementCitation) => {
@@ -202,7 +202,7 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 			/>
 
 			<StoryEditPresenceBanner presence={presence} />
-			{story.isArchived && <ArchivedBanner chatId={chatId} storySlug={storySlug} storyId={storyId} />}
+			{story.isArchived && <ArchivedBanner chatId={chatId} storySlug={storySlug} />}
 			{story.restoreError && <ActionErrorBanner message={story.restoreError.message} />}
 			{fileEdits.buildErrors.length > 0 && (
 				<div className='border-b px-4 py-2'>

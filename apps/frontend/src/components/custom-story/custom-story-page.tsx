@@ -103,7 +103,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 		() => (versionNumber ? { chatId, storySlug, versionNumber } : null),
 		[chatId, storySlug, versionNumber],
 	);
-	const handleSaveChartSettings = useSaveChartSettings(chartSettingsTarget, storyId);
+	const handleSaveChartSettings = useSaveChartSettings(chartSettingsTarget);
 	const handleAsk = useCallback(
 		({ text, block, intent }: StoryElementCitation) => {
 			requestAsk({ chatId: null, selection: { text, block, intent, storySlug } });
@@ -163,7 +163,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 			/>
 
 			<StoryEditPresenceBanner presence={presence} />
-			{story.isArchived && isOwner && <ArchivedBanner chatId={chatId} storySlug={storySlug} storyId={storyId} />}
+			{story.isArchived && isOwner && <ArchivedBanner chatId={chatId} storySlug={storySlug} />}
 			{story.restoreError && <ActionErrorBanner message={story.restoreError.message} />}
 			{fileEdits.buildErrors.length > 0 && (
 				<div className='border-b px-4 py-2'>

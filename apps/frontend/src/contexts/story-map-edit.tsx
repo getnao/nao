@@ -3,8 +3,6 @@ import { buildStoryMapBlock } from '@nao/shared';
 import { useStoryBlockEdit } from './use-story-block-edit';
 import type { StoryBlockEditParams } from './use-story-block-edit';
 import type { displayMap } from '@nao/shared/tools';
-import { HOST_EDIT_DESCRIPTION } from '@/lib/mcp-app-host';
-import { useMcpAppHost } from '@/lib/mcp-app-session';
 
 export interface StoryMapEditHandlers {
 	/**
@@ -19,7 +17,6 @@ export interface StoryMapEditHandlers {
 }
 
 const VERSION_SAVE_DESCRIPTION = 'Tweak the map parameters. Changes are saved to the story as a new version.';
-const CONVERSATION_SAVE_DESCRIPTION = `Tweak the map parameters. ${HOST_EDIT_DESCRIPTION}`;
 const EDITOR_SAVE_DESCRIPTION =
 	'Tweak the map parameters. Changes apply to the story you are editing and are saved when you save the story.';
 
@@ -58,7 +55,6 @@ interface StoryMapEditProviderProps extends StoryBlockEditParams {
 
 export function StoryMapEditProvider({ enabled = true, children, ...story }: StoryMapEditProviderProps) {
 	const { replaceBlock, isSaving } = useStoryBlockEdit(story);
-	const saveDescription = useMcpAppHost()?.canAsk ? CONVERSATION_SAVE_DESCRIPTION : VERSION_SAVE_DESCRIPTION;
 
 	const saveMap = useCallback(
 		(rawTag: string, config: displayMap.Input) => replaceBlock(rawTag, buildStoryMapBlock(config)),
@@ -66,8 +62,8 @@ export function StoryMapEditProvider({ enabled = true, children, ...story }: Sto
 	);
 
 	const value = useMemo<StoryMapEditHandlers | null>(
-		() => (enabled ? { saveMap, isSaving, saveDescription } : null),
-		[enabled, saveMap, isSaving, saveDescription],
+		() => (enabled ? { saveMap, isSaving, saveDescription: VERSION_SAVE_DESCRIPTION } : null),
+		[enabled, saveMap, isSaving],
 	);
 
 	return <StoryMapEditContext.Provider value={value}>{children}</StoryMapEditContext.Provider>;

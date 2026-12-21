@@ -32,7 +32,6 @@ import {
 } from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
 import { HostStoryMenuItems } from '@/components/mcp-app/host-story-menu-items';
-import { FolderPickerDialog } from '@/components/stories-folder-picker-dialog';
 import { StoryChatButton } from '@/components/story-chat-button';
 import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
@@ -144,8 +143,8 @@ export function StoryPageHeader(props: StoryPageHeaderProps) {
 	const ownedStoryId = props.storyChat?.isOwner ? (props.storyId ?? props.storyChat.storyId) : null;
 	return (
 		<StoryPageHeaderContent
-			{...withoutChanges(props, host.canAsk)}
-			isViewOnly
+			{...withoutConversationRefusals(props, host.canAsk)}
+			isInConversation
 			hostActionsStoryId={host.canAsk ? ownedStoryId : null}
 		/>
 	);
@@ -167,18 +166,17 @@ function StoryPageHeaderContent({
 	viewModeControls,
 	versionControls,
 	elementSelection,
-	isViewOnly = false,
+	isInConversation = false,
 	hostActionsStoryId,
-}: StoryPageHeaderProps & { isViewOnly?: boolean; hostActionsStoryId?: string | null }) {
+}: StoryPageHeaderProps & { isInConversation?: boolean; hostActionsStoryId?: string | null }) {
 	const pendingHostRequest = useRef<string | null>(null);
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
-	const movableStory = useMovableStory(isViewOnly ? null : storyId);
+	const movableStory = useMovableStory(storyId);
 	const liveMenu = live?.isLive && live.isInActionsMenu ? live : undefined;
 	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
-	const managedStoryId = isViewOnly ? null : storyId;
 	const showActionsMenu =
 		(download && canDownloadStory(download)) ||
-		!!managedStoryId ||
+		!!storyId ||
 		!!onOpenAnalytics ||
 		!!liveMenu ||
 		!!hostActionsStoryId;
@@ -211,9 +209,9 @@ function StoryPageHeaderContent({
 					{live && !live.isInActionsMenu && <LiveStoryControls live={live} />}
 					{liveMenu?.cachedAt && <LiveStoryTimestamp cachedAt={liveMenu.cachedAt} />}
 
-					{managedStoryId && <StoryFeedbackButtons storyId={managedStoryId} />}
+					{storyId && <StoryFeedbackButtons storyId={storyId} />}
 
-					{managedStoryId && <StoryFavoritedButton storyId={managedStoryId} />}
+					{storyId && <StoryFavoritedButton storyId={storyId} />}
 
 					{onShare && <ShareButton isShared={isShared} onShare={onShare} />}
 
@@ -243,9 +241,9 @@ function StoryPageHeaderContent({
 								}}
 							>
 								{download && <StoryDownloadMenu {...download} />}
-								{managedStoryId && <StoryCertifyMenuItem storyId={managedStoryId} />}
-								{managedStoryId && <StoryFavoriteMenuItem storyId={managedStoryId} />}
-								{(movableStory || hostActionsStoryId) && (
+								{storyId && !isInConversation && <StoryCertifyMenuItem storyId={storyId} />}
+								{storyId && <StoryFavoriteMenuItem storyId={storyId} />}
+								{movableStory && (
 									<StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />
 								)}
 								{onOpenAnalytics && (
@@ -255,7 +253,7 @@ function StoryPageHeaderContent({
 								{canDuplicate && storyId && (
 									<StoryDuplicateMenuItem storyId={storyId} versionNumber={viewedVersionNumber} />
 								)}
-								{managedStoryId && <StoryArchiveMenuItem storyId={managedStoryId} />}
+								{storyId && <StoryArchiveMenuItem storyId={storyId} />}
 								{hostActionsStoryId && (
 									<HostStoryMenuItems
 										startRequest={(text) => {
@@ -281,28 +279,21 @@ function StoryPageHeaderContent({
 			{movableStory && isFolderPickerOpen && (
 				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
 			)}
-			{hostActionsStoryId && isFolderPickerOpen && (
-				<FolderPickerDialog
-					open
-					onOpenChange={setIsFolderPickerOpen}
-					target={{ type: 'story', storyId: hostActionsStoryId }}
-					isOwner
-				/>
-			)}
 		</div>
 	);
 }
 
-/** Picking blocks stays when the conversation takes questions, since they are asked there. */
-function withoutChanges(props: StoryPageHeaderProps, canAskHost: boolean): StoryPageHeaderProps {
-	const { viewModeControls, versionControls } = props;
+/**
+ * Drops what a conversation refuses: sharing, analytics, the story chat and the full editor. Picking blocks stays when
+ * the conversation takes questions, since they are asked there.
+ */
+function withoutConversationRefusals(props: StoryPageHeaderProps, canAskHost: boolean): StoryPageHeaderProps {
+	const { viewModeControls } = props;
 	const elementSelection = canAskHost ? props.elementSelection : undefined;
 	return {
 		...props,
 		storyChat: undefined,
-		canDuplicate: false,
-		canRename: false,
-		live: canAskHost && props.live ? { ...props.live, onRefresh: undefined } : undefined,
+		live: props.live && { ...props.live, onRefresh: undefined },
 		onShare: undefined,
 		onOpenAnalytics: undefined,
 		elementSelection,
@@ -314,7 +305,6 @@ function withoutChanges(props: StoryPageHeaderProps, canAskHost: boolean): Story
 						unsavedFiles: undefined,
 					}
 				: viewModeControls && { ...viewModeControls, canEdit: false, onSave: undefined },
-		versionControls: versionControls && { ...versionControls, onRestore: undefined },
 	};
 }
 
