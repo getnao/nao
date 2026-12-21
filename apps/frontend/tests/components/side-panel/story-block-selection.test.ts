@@ -829,18 +829,11 @@ function selectMixed(editor: Editor, blocks: number[], gridColumns: { gridPos: n
 }
 
 function dispatchEditorMouseDown(target: Element, init?: MouseEventInit): void {
-	const elementFromPoint = document.elementFromPoint;
-	Object.defineProperty(document, 'elementFromPoint', {
-		configurable: true,
-		value: () => null,
-	});
+	document.elementFromPoint = () => null;
 	try {
 		target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 100, clientY: 100, ...init }));
 	} finally {
-		Object.defineProperty(document, 'elementFromPoint', {
-			configurable: true,
-			value: elementFromPoint,
-		});
+		Reflect.deleteProperty(document, 'elementFromPoint');
 	}
 }
 
