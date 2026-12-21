@@ -13,7 +13,6 @@ import {
 	X,
 } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import type { ShareSource } from '@nao/shared/types';
 import type { StorySummary } from '@/lib/story.utils';
 import type { StoryViewMode } from './story-viewer.types';
@@ -32,6 +31,7 @@ import {
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { useMentionedStoriesContext } from '@/contexts/mentioned-stories';
+import { useChatStories } from '@/hooks/use-chat-stories';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useLiveStoryHint } from '@/hooks/use-live-story-hint';
@@ -51,7 +51,6 @@ import { describeViewedVersion, StoryVersionNav } from '@/components/story-versi
 import { EditableStoryTitle } from '@/components/editable-story-title';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverAnchor, PopoverArrow, PopoverContent } from '@/components/ui/popover';
-import { trpc } from '@/main';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
 	DropdownMenu,
@@ -62,7 +61,7 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { SwitchIndicator } from '@/components/ui/switch';
-import { LiveStoryTimestamp, StoryRefreshButton, StoryRefreshFailureBanner } from '@/components/story-page-header';
+import { LiveStoryTimestamp, StoryRefreshButton, StoryRefreshStatusBanner } from '@/components/story-page-header';
 import { cn } from '@/lib/utils';
 
 interface StoryViewModeControls {
@@ -112,19 +111,6 @@ interface StoryHeaderBaseProps {
 }
 
 export type StoryHeaderProps = StoryHeaderBaseProps & (StoryViewModeControls | CustomStoryViewModeControls);
-
-function mergeStorySummaries(
-	messageStories: StorySummary[],
-	persistedStories: { storySlug: string; title: string }[],
-): StorySummary[] {
-	const storiesBySlug = new Map(messageStories.map((story) => [story.id, story]));
-
-	for (const story of persistedStories) {
-		storiesBySlug.set(story.storySlug, { id: story.storySlug, title: story.title });
-	}
-
-	return Array.from(storiesBySlug.values());
-}
 
 export const StoryHeader = memo(function StoryHeader({
 	title,
@@ -439,7 +425,12 @@ export const StoryHeader = memo(function StoryHeader({
 				</div>
 			)}
 
-			{lastRefreshFailure && <StoryRefreshFailureBanner failure={lastRefreshFailure} isRetrying={isRefreshing} />}
+			<StoryRefreshStatusBanner
+				storyId={storyId}
+				failure={lastRefreshFailure}
+				isRetrying={isRefreshing}
+				hasUnsavedEdits={isCodeDirty || (customUnsaved?.count ?? 0) > 0}
+			/>
 			{customUnsaved ? (
 				<CustomStoryUnsavedFilesBar unsavedFiles={customUnsaved} />
 			) : (
@@ -514,15 +505,12 @@ function useSwitchableStories({
 	const mentioned = useMentionedStoriesContext();
 	const conversationChatId = mentioned.conversationChatId ?? chatId;
 	const isConversationStory = conversationChatId === chatId;
-	const { data: persistedStories = [] } = useQuery({
-		...trpc.story.listStories.queryOptions({ chatId: conversationChatId }),
-		enabled: !isReadonlyMode,
-	});
 	const messageStories = isConversationStory ? allStories : mentioned.conversationStories;
-	const otherStories = useMemo(() => {
-		const stories = mergeStorySummaries(messageStories, persistedStories);
-		return isConversationStory ? stories.filter((story) => story.id !== storySlug) : stories;
-	}, [messageStories, persistedStories, isConversationStory, storySlug]);
+	const stories = useChatStories(conversationChatId, messageStories, !isReadonlyMode);
+	const otherStories = useMemo(
+		() => (isConversationStory ? stories.filter((story) => story.id !== storySlug) : stories),
+		[stories, isConversationStory, storySlug],
+	);
 	const mentionedStories = useMemo(
 		() => mentioned.stories.filter((story) => story.chatId !== chatId || story.slug !== storySlug),
 		[mentioned.stories, chatId, storySlug],

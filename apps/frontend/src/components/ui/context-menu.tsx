@@ -13,11 +13,16 @@ function ContextMenuTrigger({ ...props }: React.ComponentProps<typeof ContextMen
 	return <ContextMenuPrimitive.Trigger data-slot='context-menu-trigger' {...props} />;
 }
 
+/**
+ * Anchored to the pointer, which the positioning cannot observe, so it is measured every frame: a right-click made
+ * while the menu is still open or closing reopens it at the new pointer instead of where it was.
+ */
 function ContextMenuContent({ className, ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
 	return (
 		<ContextMenuPrimitive.Portal container={usePortalContainer()}>
 			<ContextMenuPrimitive.Content
 				data-slot='context-menu-content'
+				updatePositionStrategy='always'
 				className={cn(
 					'bg-background text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 z-50 max-h-(--radix-context-menu-content-available-height) origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg border p-1 shadow-lg min-w-36',
 					className,

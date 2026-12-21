@@ -1,4 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server';
+import { redactSecrets } from '@nao/shared/secret-redaction';
 import { extractQueryIds } from '@nao/shared/story-segments';
 import { executeSemanticQuery, executeSql, grep, list, LOCAL_DATABASE_ID, readFile } from '@nao/shared/tools';
 import type { SemanticLayerMode } from '@nao/shared/types';
@@ -11,6 +12,7 @@ import executeSqlTool, { localOnlyExecuteSql } from '../../agents/tools/execute-
 import grepTool from '../../agents/tools/grep';
 import listTool from '../../agents/tools/list';
 import readTool from '../../agents/tools/read';
+import type { DBStory } from '../../db/abstractSchema';
 import * as chatQueries from '../../queries/chat.queries';
 import { upsertMcpQueryData } from '../../queries/mcp-query-data.queries';
 import { getQueryDataFromCode } from '../../queries/shared-story.queries';
@@ -25,9 +27,12 @@ import {
 	isWarehouseSqlEnabled,
 	SemanticQueryCompileError,
 } from '../../services/semantic-layer.service';
+import { checkClassicStoryData } from '../../services/story-errors';
 import { assertCanFileStoryIn, fileNewStoryInFolder } from '../../services/story-folder-move.service';
 import { copyMcpQueriesToStory } from '../../services/story-sql-queries';
+import { getSavedStoryTemplateWarnings } from '../../services/story-template-validation';
 import { pinQueryDataToChat, pinStoryMessageToChat } from '../../utils/chat-message-story';
+import { describeError } from '../../utils/logger';
 import type { ConfiguredDatabase } from '../../utils/nao-config';
 import { generateStorySlug } from '../../utils/story-mount';
 import { backfillMissingQueryData, type StoryQueryDataMap } from '../../utils/story-query-data';
@@ -39,7 +44,9 @@ import {
 	CREATE_CUSTOM_STORY_DESCRIPTION,
 	CREATE_CUSTOM_STORY_INPUT,
 	createCustomStoryForMcp,
+	registerValidateStoryTool,
 	resolveCustomStory,
+	STORY_QUERY_DATA_INPUT,
 	storyEditLockRefusal,
 	UPDATE_CUSTOM_STORY_DESCRIPTION,
 	UPDATE_CUSTOM_STORY_INPUT,
@@ -351,16 +358,10 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 					.describe(
 						'Full nao story markdown (with `<chart>`, `<table>`, `<grid>`, `<tab>` blocks). Omit to start from a title-only stub.',
 					),
-				query_data: z
-					.record(
-						z.string(),
-						z.object({ columns: z.array(z.string()), data: z.array(z.record(z.string(), z.unknown())) }),
-					)
-					.optional()
-					.describe(
-						"Pre-fetched rows keyed by `query_id`, used to seed the story's embedded `<chart>` / `<table>` blocks. " +
-							'Provide entries for `query_id`s coming from `ask_nao`; `query_id`s from MCP `execute_sql` are already cached.',
-					),
+				query_data: STORY_QUERY_DATA_INPUT.optional().describe(
+					"Pre-fetched rows keyed by `query_id`, used to seed the story's embedded `<chart>` / `<table>` blocks. " +
+						'Provide entries for `query_id`s coming from `ask_nao`; `query_id`s from MCP `execute_sql` are already cached.',
+				),
 				chat_id: z
 					.string()
 					.optional()
@@ -417,7 +418,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 					return errorResult(savedLive.error);
 				}
 
-				const embedUrl = storyEmbedUrl(story.id, ctx.projectId);
+				const embedUrl = storyEmbedUrl(story.id, ctx.projectId, ctx.userId);
 				const output: StoryMcpToolPayload = {
 					embedUrl,
 					id: story.id,
@@ -427,6 +428,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 					chatUrl: storyChatUrl(story),
 					chatId: story.chatId,
 					...savedLive,
+					...(await savedStoryChecks(story.id, code)),
 				};
 				const result = await buildStoryToolResult(output);
 				return offerFolders ? withFolderChoice(result, ctx) : result;
@@ -460,16 +462,10 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 					'Full markdown replacement (with `<chart>`, `<table>`, `<grid>`, `<tab>` blocks). ' +
 						'Omit to keep the current content — partial diffs are not supported.',
 				),
-			query_data: z
-				.record(
-					z.string(),
-					z.object({ columns: z.array(z.string()), data: z.array(z.record(z.string(), z.unknown())) }),
-				)
-				.optional()
-				.describe(
-					'Pre-fetched rows keyed by `query_id`, used to seed any new `<chart>` / `<table>` blocks introduced by this revision. ' +
-						'Provide entries for `query_id`s coming from `ask_nao`; `query_id`s from MCP `execute_sql` are already cached.',
-				),
+			query_data: STORY_QUERY_DATA_INPUT.optional().describe(
+				'Pre-fetched rows keyed by `query_id`, used to seed any new `<chart>` / `<table>` blocks introduced by this revision. ' +
+					'Provide entries for `query_id`s coming from `ask_nao`; `query_id`s from MCP `execute_sql` are already cached.',
+			),
 			chat_id: z
 				.string()
 				.optional()
@@ -494,7 +490,14 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 				}
 				return updateCustomStoryForMcp(
 					customStory,
-					{ title, files: files ?? [], deletePaths: delete_paths ?? [], queryData: query_data, live },
+					{
+						title,
+						files: files ?? [],
+						deletePaths: delete_paths ?? [],
+						queryData: query_data,
+						chatId: chat_id,
+						live,
+					},
 					ctx,
 				);
 			}
@@ -527,7 +530,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 			if (title !== undefined && title !== story.title) {
 				await storyQueries.renameStory(story.id, title);
 			}
-			const embedUrl = storyEmbedUrl(story.id, ctx.projectId);
+			const embedUrl = storyEmbedUrl(story.id, ctx.projectId, ctx.userId);
 			const validatedChatId = await resolveChartChatId(chat_id, ctx);
 			const effectiveChatId = validatedChatId ?? story.chatId ?? undefined;
 			await cacheStoryQueryData(story, newCode, query_data, effectiveChatId, ctx);
@@ -543,10 +546,41 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 				chatUrl: storyChatUrl(story),
 				chatId: effectiveChatId ?? null,
 				...savedLive,
+				...(await savedStoryChecks(story.id, newCode)),
 			};
 			return buildStoryToolResult(output);
 		},
 	});
+
+	if (ctx.customStoryCreationEnabled) {
+		registerValidateStoryTool(server, ctx);
+	}
+}
+
+/** Read back after the live settings are saved, so the check reads the rows the story's readers get. */
+async function savedStoryChecks(
+	storyId: string,
+	code: string,
+): Promise<{ renderErrors?: string[]; templateWarnings?: string[] }> {
+	const story = await storyQueries.getStoryById(storyId);
+	if (!story) {
+		return {};
+	}
+	const renderErrors = await checkClassicStoryData(story, code);
+	const templateWarnings = await savedStoryTemplateWarnings(story, code);
+	return {
+		...(renderErrors.length > 0 && { renderErrors }),
+		...(templateWarnings.length > 0 && { templateWarnings }),
+	};
+}
+
+async function savedStoryTemplateWarnings(story: DBStory, code: string): Promise<string[]> {
+	try {
+		const warnings = await getSavedStoryTemplateWarnings(story, code);
+		return warnings.map(redactSecrets);
+	} catch (error) {
+		return [`Story template check failed: ${describeError(error)}`];
+	}
 }
 
 function isLiveOnlyUpdate(input: Record<string, unknown>): boolean {

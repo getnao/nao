@@ -27,12 +27,13 @@ export type EmbedStoryContent = {
 export async function loadEmbedStoryContent(
 	storyId: string,
 	token: string,
-	viewerId?: string,
+	sessionViewerId?: string,
 ): Promise<EmbedStoryContent> {
 	const payload = verifyEmbedToken(token);
 	if (!payload || payload.type !== 'story' || payload.resourceId !== storyId) {
 		throw new HandlerError('UNAUTHORIZED', 'Invalid or expired embed token.');
 	}
+	const viewerId = payload.viewerId ?? sessionViewerId;
 
 	const projectId = await storyQueries.getStoryProjectId(storyId);
 	if (!projectId) {

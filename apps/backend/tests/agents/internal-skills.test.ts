@@ -46,6 +46,14 @@ describe('internal skill registry', () => {
 		expect(bodyOf('custom-story-kit', false)).toContain('useStoryState("key", initial)');
 	});
 
+	it('gives inline pages their own guide, without the advice that only holds for stories', () => {
+		const body = bodyOf('inline-page', false);
+		expect(body).toContain('No <h1>');
+		expect(body).toContain('**KpiCard**');
+		expect(body).not.toContain('Title a story');
+		expect(body).not.toContain('useStoryState');
+	});
+
 	it('keeps names unique, since the model addresses a skill by name', () => {
 		expect(new Set(internalSkillNames()).size).toBe(internalSkillNames().length);
 	});

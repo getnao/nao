@@ -15,7 +15,7 @@ import {
 } from '../utils/chat-message-story';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { publishCustomStoryDraft } from './custom-story-authoring';
-import { copyStoryQueries, loadStorySqlQueries, type StoryQueryOrigin } from './story-sql-queries';
+import { copyStoryQueries, loadStorySqlQueries, type StoryQueryOrigin, withoutAdminQueries } from './story-sql-queries';
 
 export interface ForkableStory {
 	storyId: string;
@@ -89,8 +89,7 @@ export async function loadStoryQuerySources(
 	story: StoryQueryOrigin,
 	queryIds: Set<string>,
 ): Promise<Record<string, StoryQuerySource>> {
-	const queries = await loadStorySqlQueries(story, queryIds);
-	return Object.fromEntries(Object.entries(queries).filter(([, query]) => !query.adminMode));
+	return withoutAdminQueries(await loadStorySqlQueries(story, queryIds));
 }
 
 async function loadCachedQueryData(storyId: string, queryIds: Set<string>): Promise<StoryQueryDataMap> {

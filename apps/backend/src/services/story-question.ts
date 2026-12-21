@@ -6,8 +6,15 @@ import * as storyReferenceQueries from '../queries/story-reference.queries';
 import type { ForkMetadata, UIMessage, UIMessagePart } from '../types/chat';
 import type { LinkedStory, QueryResult } from '../types/tools';
 import { buildQueryPart } from '../utils/chat-message-story';
+import { loadUpstreamSqlQueries, type StorySqlQueries } from './story-sql-queries';
 
 type MessageLike = Omit<UIMessage, 'id'>;
+
+interface StoryQuestion {
+	chatId: string;
+	queryResults: Map<string, QueryResult>;
+	adminMode?: boolean;
+}
 
 /** The story a quick question is about, editable from it by the users who can edit the story. */
 export async function resolveLinkedStory(chat: {
@@ -57,12 +64,13 @@ export function addStoryQuestionReference<T extends MessageLike>(
 }
 
 export async function copyQueriesToStoryChat(
-	question: { chatId: string; queryResults: Map<string, QueryResult>; adminMode?: boolean },
+	question: StoryQuestion,
 	storyChatId: string,
 	queryIds: Set<string>,
 ): Promise<void> {
-	const currentTurnIds = question.adminMode ? [] : [...queryIds].filter((queryId) => runThisTurn(question, queryId));
-	const storedIds = new Set([...queryIds].filter((queryId) => !currentTurnIds.includes(queryId)));
+	const idsToCopy = await withUpstreamQueryIds(question, queryIds);
+	const currentTurnIds = question.adminMode ? [] : [...idsToCopy].filter((queryId) => runThisTurn(question, queryId));
+	const storedIds = new Set([...idsToCopy].filter((queryId) => !currentTurnIds.includes(queryId)));
 	const parts = [
 		...currentTurnIds.map((queryId) => fromCurrentTurn(queryId, question.queryResults.get(queryId)!)),
 		...(await fromStoredQueriesOutdatedInStoryChat(question.chatId, storyChatId, storedIds)),
@@ -70,6 +78,30 @@ export async function copyQueriesToStoryChat(
 	if (parts.length > 0) {
 		await chatQueries.upsertMessage({ chatId: storyChatId, role: 'assistant', isForked: true, parts });
 	}
+}
+
+/** A local query reads the queries it names, so they join the story chat with it or it could not refresh there. */
+async function withUpstreamQueryIds(question: StoryQuestion, queryIds: Set<string>): Promise<Set<string>> {
+	const loadSqlQueries = async (ids: Set<string>) => ({
+		...(await executeSqlQueries.getLatestSqlQueriesByIds(question.chatId, ids)),
+		...currentTurnSqlQueries(question, ids),
+	});
+	const upstream = await loadUpstreamSqlQueries(await loadSqlQueries(queryIds), loadSqlQueries);
+	return new Set([...queryIds, ...Object.keys(upstream)]);
+}
+
+function currentTurnSqlQueries(question: StoryQuestion, queryIds: Set<string>): StorySqlQueries {
+	return Object.fromEntries(
+		[...queryIds]
+			.filter((queryId) => runThisTurn(question, queryId))
+			.map((queryId) => {
+				const { sqlQuery, databaseId, semanticQuery } = question.queryResults.get(queryId)!;
+				return [
+					queryId,
+					{ sqlQuery: sqlQuery!, databaseId, semanticQuery, adminMode: question.adminMode ?? false },
+				];
+			}),
+	);
 }
 
 function runThisTurn(question: { queryResults: Map<string, QueryResult> }, queryId: string): boolean {

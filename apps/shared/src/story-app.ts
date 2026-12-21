@@ -119,6 +119,8 @@ export const STORY_RUNTIME_MODULES: Record<StoryAppAllowedImport | typeof STORY_
 export type CustomStoryViewerAccess = { kind: 'sharedChat'; shareId: string } | { kind: 'replay'; chatId: string };
 
 export const STORY_QUERY_ACCESS_DENIED_MESSAGE = 'Query data is unavailable with your current access.';
+export const STORY_OFFLINE_QUERY_MESSAGE =
+	'This copy of the story only holds the rows it was saved with: open it in nao to filter or query them.';
 
 export interface StoryQueryResult {
 	columns: string[];
@@ -219,8 +221,14 @@ export const STORY_PRINT_FLAG = '__naoStoryPrint';
 /** Set on `<html>` while a printed story lays out a deck: the PDF renderer then prints one slide per page. */
 export const STORY_PRINT_SLIDES_ATTRIBUTE = 'data-nao-print-slides';
 
+/** Set on `<html>` to the number of chart plugins still drawing, which the PDF renderer waits for. */
+export const STORY_PENDING_CHARTS_ATTRIBUTE = 'data-nao-pending-charts';
+
 /** Set to the printed Canvas dimensions, as `{width}x{height}`. */
 export const STORY_PRINT_CANVAS_ATTRIBUTE = 'data-nao-print-canvas';
+
+/** Marks the theme variables so a live swap can rewrite them without changing where they sit in the cascade. */
+export const STORY_THEME_STYLE_ID = 'nao-story-theme';
 
 /** Marks the story's own stylesheets, which the kit rebases on a fixed frame (Slides, Canvas). */
 export const STORY_STYLE_ATTRIBUTE = 'data-nao-story-style';
@@ -274,6 +282,12 @@ export interface StoryBlockEditPayload extends StoryBlockEditRequest {
 	colors: StoryBlockColors;
 }
 
+/** A chart plugin saving its settings into the `settings` prop of its block, as a new story version. */
+export interface StoryChartSettingsSave {
+	block: StoryKitBlockRef & { component: 'Chart' };
+	settings: unknown;
+}
+
 export interface StoryKitBlockChange {
 	component?: StoryKitEditableBlock;
 	set: Record<string, unknown>;
@@ -292,7 +306,7 @@ export type StoryFrameMessage =
 	| { type: 'nao-story:models'; requestId: string }
 	| { type: 'nao-story:model'; requestId: string; request: StoryModelRequest; fresh?: boolean }
 	| { type: 'nao-story:narratives'; requestId: string }
-	| { type: 'nao-story:error'; message: string; stack?: string }
+	| { type: 'nao-story:error'; message: string; stack?: string; source?: 'runtime' | 'console' }
 	| { type: 'nao-story:copy-table'; columns: string[]; rows: Record<string, unknown>[] }
 	| {
 			type: 'nao-story:export-table';
@@ -303,6 +317,7 @@ export type StoryFrameMessage =
 	  }
 	| ({ type: 'nao-story:edit-block' } & StoryBlockEditPayload)
 	| ({ type: 'nao-story:edit-table-format' } & StoryTableFormatEditRequest)
+	| ({ type: 'nao-story:save-chart-settings'; requestId: string } & StoryChartSettingsSave)
 	| { type: 'nao-story:query-sql'; requestId: string; queryId: string }
 	| { type: 'nao-story:chart-plugin'; requestId: string; chartType: string }
 	| { type: 'nao-story:map-boundary'; requestId: string; key: string }
@@ -311,7 +326,9 @@ export type StoryFrameMessage =
 	| { type: 'nao-story:ask-block'; block: StoryBlockReference }
 	| ({ type: 'nao-story:ask' } & StoryElementAsk)
 	| ({ type: 'nao-story:keydown' } & KeydownSnapshot)
-	| { type: 'nao-story:open-url'; url: string };
+	| { type: 'nao-story:open-url'; url: string }
+	| { type: 'nao-story:size'; height: number }
+	| { type: 'nao-story:drawn' };
 
 export interface StoryElementAsk {
 	block: StoryBlockReference;
@@ -337,6 +354,8 @@ export type StoryHostMessage =
 	| { type: 'nao-story:model-error'; requestId: string; message: string }
 	| { type: 'nao-story:chart-plugin-result'; requestId: string; source: string }
 	| { type: 'nao-story:chart-plugin-error'; requestId: string; message: string }
+	| { type: 'nao-story:chart-settings-saved'; requestId: string }
+	| { type: 'nao-story:chart-settings-error'; requestId: string; message: string }
 	| { type: 'nao-story:map-boundary-result'; requestId: string; boundary: StoryMapBoundary }
 	| { type: 'nao-story:map-boundary-error'; requestId: string; message: string }
 	| { type: 'nao-story:image-result'; requestId: string; dataUri: string }
@@ -345,7 +364,7 @@ export type StoryHostMessage =
 	| { type: 'nao-story:editing'; enabled: boolean }
 	| { type: 'nao-story:inspector'; enabled: boolean; selectsElements: boolean }
 	| ({ type: 'nao-story:highlight' } & StoryElementAsk)
-	| { type: 'nao-story:theme'; theme: StoryTheme }
+	| { type: 'nao-story:theme'; theme: StoryTheme; css?: string }
 	| { type: 'nao-story:shortcuts'; shortcuts: Shortcut[] }
 	| ({ type: 'nao-story:keydown' } & KeydownSnapshot);
 
@@ -382,6 +401,7 @@ export const isStoryFrameMessage = (value: unknown): value is StoryFrameMessage 
 			'nao-story:export-table',
 			'nao-story:edit-block',
 			'nao-story:edit-table-format',
+			'nao-story:save-chart-settings',
 			'nao-story:query-sql',
 			'nao-story:chart-plugin',
 			'nao-story:map-boundary',
@@ -391,6 +411,8 @@ export const isStoryFrameMessage = (value: unknown): value is StoryFrameMessage 
 			'nao-story:ask',
 			'nao-story:keydown',
 			'nao-story:open-url',
+			'nao-story:size',
+			'nao-story:drawn',
 		].includes(value.type)
 	);
 };
@@ -422,6 +444,8 @@ export const isStoryHostMessage = (value: unknown): value is StoryHostMessage =>
 			'nao-story:model-error',
 			'nao-story:chart-plugin-result',
 			'nao-story:chart-plugin-error',
+			'nao-story:chart-settings-saved',
+			'nao-story:chart-settings-error',
 			'nao-story:map-boundary-result',
 			'nao-story:map-boundary-error',
 			'nao-story:image-result',

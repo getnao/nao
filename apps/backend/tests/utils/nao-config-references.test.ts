@@ -8,6 +8,7 @@ import {
 	holdsFileReference,
 	listEscapingFileReferences,
 	resolveFileReferences,
+	resolveFileReferencesWithPaths,
 } from '../../src/utils/nao-config-references';
 import { logger } from '../helpers/logger-mock';
 import { useTemporaryFolders } from '../helpers/temporary-folders';
@@ -110,6 +111,32 @@ describe('resolveFileReferences', () => {
 
 		expect(resolved).toEqual({ name: 'warehouse' });
 		expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(warning), { source: 'system' });
+	});
+});
+
+describe('resolveFileReferencesWithPaths', () => {
+	it.each([
+		{ file: 'tables.yml', tracked: ['tables.yml'], resolved: true },
+		{ file: 'missing.yml', tracked: ['missing.yml'], resolved: false },
+		{ file: 'missing/tables.yml', tracked: ['missing'], resolved: false },
+		{ file: '.hidden.yml', tracked: ['.hidden.yml'], resolved: false },
+		{ file: 'outside-link.yml', tracked: ['outside-link.yml'], resolved: false },
+		{ file: 'link.yml', tracked: ['link.yml', 'current.yml', 'tables.yml'], resolved: true },
+		{ file: '../outside.yml', tracked: [], resolved: false },
+		{ file: '/etc/hosts', tracked: [], resolved: false },
+	])('watches only in-project entries for $file', ({ file, tracked, resolved }) => {
+		const project = createProject({ 'tables.yml': '- analytics.orders\n', '.hidden.yml': '- x\n' });
+		const outside = path.join(project, '..', 'outside.yml');
+		fs.writeFileSync(outside, '- secret\n');
+		fs.symlinkSync(outside, path.join(project, 'outside-link.yml'));
+		fs.symlinkSync('tables.yml', path.join(project, 'current.yml'));
+		fs.symlinkSync('current.yml', path.join(project, 'link.yml'));
+
+		const { referencedFiles } = resolveFileReferencesWithPaths({ include: { from_file: file } }, project);
+
+		const expected = tracked.map((entry) => path.join(fs.realpathSync(project), entry));
+		const resolvedFile = resolved ? [fs.realpathSync(path.join(project, file))] : [];
+		expect(new Set(referencedFiles)).toEqual(new Set([...expected, ...resolvedFile]));
 	});
 });
 

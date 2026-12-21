@@ -181,6 +181,40 @@ const createQueryPart = (toolCallId: string): UIMessagePart =>
 		output: { row_count: 1 },
 	}) as unknown as UIMessagePart;
 
+const createPagePart = (type: 'tool-page_preview' | 'tool-page_render', errors: string[] = []): UIMessagePart =>
+	({
+		type,
+		toolCallId: `${type}-${errors.length}`,
+		state: 'output-available',
+		input: {},
+		output: { _version: '1', errors },
+	}) as unknown as UIMessagePart;
+
+describe('inline pages', () => {
+	const note = { type: 'text', text: 'This renders correctly.', state: 'done' } as UIMessagePart;
+	const noteAsWork = { type: 'reasoning', text: 'This renders correctly.', state: 'done' };
+	const query = createQueryPart('call-1');
+	const preview = createPagePart('tool-page_preview');
+	const failedPreview = createPagePart('tool-page_preview', ['boom']);
+	const page = createPagePart('tool-page_render');
+
+	it.each(['focused', 'compact'] as const)(
+		'leaves only the page of a checked one, with the note before it among the work (%s)',
+		(density) => {
+			const [work, ...rest] = groupToolCalls([query, preview, note, page], density);
+
+			expect(work).toMatchObject({ parts: [query, noteAsWork] });
+			expect(rest).toEqual([page]);
+		},
+	);
+
+	it('keeps a preview that found issues, and one still running, among the work', () => {
+		expect(groupToolCalls([failedPreview, preview], 'compact')).toEqual([
+			{ type: 'tool-group', parts: [failedPreview, preview] },
+		]);
+	});
+});
+
 describe('story actions', () => {
 	it('keeps the card on the latest action and turns earlier ones on the same story into status lines', () => {
 		const created = createStoryPart('call-1');
@@ -507,6 +541,25 @@ describe('focused density', () => {
 		const grouped = groupToolCalls([readPart, steer, readPart, textPart('Done.')], 'focused');
 
 		expect(grouped.map((part) => part.type)).toEqual(['work-fold', 'data-steer', 'work-fold', 'text']);
+	});
+
+	const created = createStoryPart('call-1');
+	const checked = createStoryPart('call-2', { input: { action: 'check', id: 'revenue' } });
+	const latestCheck = createStoryPart('call-3', { input: { action: 'check', id: 'revenue' } });
+	const query = createQueryPart('query-1');
+
+	it.each([
+		['a superseded story action', [readPart, created, latestCheck], [readPart, created]],
+		[
+			'superseded story actions with their queries',
+			[readPart, created, query, checked, latestCheck],
+			[readPart, created, query, checked],
+		],
+	])('folds %s and keeps the latest story card visible', (_kind, parts, folded) => {
+		expect(groupToolCalls(parts, 'focused')).toEqual([
+			{ type: 'work-fold', parts: folded, endsWithWork: false },
+			latestCheck,
+		]);
 	});
 
 	it('folds the work the same way when the user shows nothing of it', () => {

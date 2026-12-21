@@ -8,6 +8,7 @@ from sqlglot.errors import ParseError
 
 from nao_core.config.databases.query_guard import (
     SQLGLOT_DIALECTS,
+    LiveSchemaMetadataCache,
     base_table_expressions,
     load_schemas,
     match_sql_identifier,
@@ -66,6 +67,9 @@ def enforce_row_security(
     db_config: _DatabaseConfigLike,
     policies: dict[TableIdentity, RowSecurityPolicy] | None,
     conn: Any | None = None,
+    *,
+    parsed_expression: exp.Query | None = None,
+    schema_cache: LiveSchemaMetadataCache | None = None,
 ) -> str:
     if policies is None:
         return sql
@@ -76,14 +80,17 @@ def enforce_row_security(
 
     owns_connection = conn is None
     try:
-        expression = parse_query(sql, dialect, _blocked)
+        expression = parsed_expression.copy() if parsed_expression is not None else parse_query(sql, dialect, _blocked)
         table_expressions = base_table_expressions(expression, _blocked)
         if not table_expressions:
             return expression.sql(dialect=dialect)
         if conn is None:
             conn = db_config.connect()
 
-        schemas = load_schemas(conn, db_config, _blocked)
+        if schema_cache is not None:
+            schemas, schemas_from_cache = schema_cache.get_schemas(conn, db_config, _blocked)
+        else:
+            schemas, schemas_from_cache = load_schemas(conn, db_config, _blocked), False
         tables_by_schema: dict[str, list[str]] = {}
         policy_conditions: list[tuple[exp.Table, exp.Select, exp.Expression]] = []
         parsed_policies: dict[TableIdentity, exp.Expression] = {}
@@ -97,6 +104,8 @@ def enforce_row_security(
                 db_config,
                 dialect,
                 _blocked,
+                schema_cache=schema_cache,
+                schemas_from_cache=schemas_from_cache,
             )
             policy = _lookup_policy(policies, identity)
             if policy is not None and policy["access"] == "blocked":

@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
+from snowflake.connector.errors import NotSupportedError, OperationalError
 
 from nao_core.config.databases.snowflake import SnowflakeAuthMode, SnowflakeConfig
 
@@ -64,6 +65,28 @@ def test_execute_sql_with_token_connects_as_the_token_user(monkeypatch: pytest.M
     )
     connect.return_value.raw_sql.assert_called_once_with("SELECT 1 AS value")
     connect.return_value.disconnect.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("fetch_error", "falls_back"),
+    [(NotSupportedError("not an arrow result"), True), (OperationalError("connection lost mid-fetch"), False)],
+)
+def test_execute_sql_tabular_falls_back_only_when_arrow_cannot_serve_the_result(
+    fetch_error: Exception, falls_back: bool
+):
+    cursor = MagicMock(spec=["fetch_pandas_all", "description", "fetchall"])
+    cursor.fetch_pandas_all.side_effect = fetch_error
+    cursor.description = [("value",)]
+    cursor.fetchall.return_value = [(1,)]
+    conn = MagicMock()
+    conn.raw_sql.return_value = cursor
+    config = _snowflake_config()
+
+    if falls_back:
+        assert config.execute_sql_tabular("SELECT 1 AS value", conn=conn).rows == [(1,)]
+    else:
+        with pytest.raises(OperationalError):
+            config.execute_sql_tabular("SELECT 1 AS value", conn=conn)
 
 
 def _mock_snowflake_connect(monkeypatch: pytest.MonkeyPatch, result: pd.DataFrame) -> MagicMock:

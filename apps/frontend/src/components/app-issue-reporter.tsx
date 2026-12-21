@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMatches } from '@tanstack/react-router';
 import { domToJpeg } from 'modern-screenshot';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -20,6 +20,7 @@ import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
 import { trpc } from '@/main';
 
 const FIX_AUTO_MENTION = /\bfix[\s-]?auto\b/i;
+const CLOSE_DELAY_AFTER_CREATED_MS = 2000;
 
 export function AppIssueReporter() {
 	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
@@ -27,10 +28,9 @@ export function AppIssueReporter() {
 	const report = useReportAppIssue();
 	const screenshot = usePageScreenshot();
 	const enabled = config.data?.appIssueReporterEnabled === true;
-
 	const openReporter = () => {
-		screenshot.capture();
 		setOpen(true);
+		screenshot.capture();
 	};
 
 	const changeOpen = (nextOpen: boolean) => {
@@ -41,6 +41,7 @@ export function AppIssueReporter() {
 	};
 
 	useKeyboardShortcuts({ 'report-issue': enabled ? openReporter : undefined });
+	useCloseOnceCreated({ open, report, setOpen });
 
 	if (!enabled) {
 		return null;
@@ -63,7 +64,36 @@ function useReportAppIssue() {
 	return useMutation(trpc.system.reportAppIssue.mutationOptions());
 }
 
-/** Captures the app root only, so the dialog, rendered in a portal outside it, never shows up in the picture. */
+function useCloseOnceCreated({
+	open,
+	report,
+	setOpen,
+}: {
+	open: boolean;
+	report: ReportAppIssue;
+	setOpen: (open: boolean) => void;
+}) {
+	const { data: createdIssue, reset } = report;
+
+	useEffect(() => {
+		if (!createdIssue) {
+			return;
+		}
+		if (!open) {
+			reset();
+			return;
+		}
+		const timeout = setTimeout(() => {
+			setOpen(false);
+		}, CLOSE_DELAY_AFTER_CREATED_MS);
+		return () => clearTimeout(timeout);
+	}, [open, createdIssue, reset, setOpen]);
+}
+
+/**
+ * Captures the app root only, so the dialog, rendered in a portal outside it, never shows up in the picture.
+ * Cloning the page blocks the main thread, so the capture waits for the dialog to be painted first.
+ */
 function usePageScreenshot() {
 	const [dataUrl, setDataUrl] = useState<Screenshot>(null);
 	const latestCapture = useRef(0);
@@ -74,18 +104,29 @@ function usePageScreenshot() {
 			return;
 		}
 		const captureId = ++latestCapture.current;
+		const isLatest = () => captureId === latestCapture.current;
 		const settle = (result: Screenshot) => {
-			if (captureId === latestCapture.current) {
+			if (isLatest()) {
 				setDataUrl(result);
 			}
 		};
 		setDataUrl(undefined);
-		domToJpeg(appRoot, { quality: 0.85, backgroundColor: getComputedStyle(document.body).backgroundColor })
-			.then(settle)
-			.catch(() => settle(null));
+		afterNextPaint(() => {
+			if (!isLatest()) {
+				return;
+			}
+			domToJpeg(appRoot, { quality: 0.85, backgroundColor: getComputedStyle(document.body).backgroundColor })
+				.then(settle)
+				.catch(() => settle(null));
+		});
 	};
 
 	return { dataUrl, capture };
+}
+
+/** A timeout queued from an animation frame runs once that frame is painted. */
+function afterNextPaint(callback: () => void) {
+	requestAnimationFrame(() => setTimeout(callback));
 }
 
 function AppIssueDialogBody({ report, screenshot }: { report: ReportAppIssue; screenshot: Screenshot }) {

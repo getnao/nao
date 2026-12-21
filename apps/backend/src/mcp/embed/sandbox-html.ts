@@ -28,7 +28,7 @@ export async function buildStorySandboxHtml(params: {
 	storyId: string;
 	projectId: string;
 	chatId?: string | null;
-	userId?: string;
+	userId: string;
 }): Promise<string> {
 	const [queryData, theme] = await Promise.all([
 		backfillMissingQueryDataForSandbox(params.code, {
@@ -50,7 +50,7 @@ export async function buildStorySandboxHtml(params: {
 	);
 	const withEmbedStyle = injectMcpEmbedRootStyles(inner);
 
-	const { pdfUrl, htmlUrl } = storyEmbedUrls(params.storyId, params.projectId);
+	const { pdfUrl, htmlUrl } = storyEmbedUrls(params.storyId, params.projectId, params.userId);
 	const footerScript = buildSandboxEmbedFooterScript({
 		kind: 'story',
 		title: params.title,

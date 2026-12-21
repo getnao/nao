@@ -4,18 +4,30 @@ import {
 	STORY_APP_ALLOWED_IMPORTS,
 	STORY_APP_MANIFEST_PATH,
 	STORY_HTML_API_GLOBAL,
+	STORY_SLIDE_SIZE,
 } from '@nao/shared/story-app';
 import type { ReactElement } from 'react';
 
 import { Bold, List, ListItem, renderToMarkdown } from '../../lib/markdown';
 
-export function renderStoryKitGuide(): string {
-	return renderToMarkdown(<List>{storyKitGuideItems()}</List>);
+/** `topics` keeps only the items with these keys, for a page that is not a saved story. */
+export function renderStoryKitGuide(topics?: string[]): string {
+	const items = storyKitGuideItems().filter((item) => !topics || topics.includes(String(item.key)));
+	return renderToMarkdown(<List>{items}</List>);
 }
 
 /** How to write a custom story with @nao/story-kit, shared by the agent prompt and the MCP authoring tools. */
 export function storyKitGuideItems(): ReactElement[] {
 	return [
+		<ListItem key='query-traceability'>
+			<Bold>Tie every visual to its query</Bold>, so users can view its SQL, edit it and ask about it: give each
+			chart, table and KPI a query of its own (not one query for the whole app) and pass its <Bold>queryId</Bold>{' '}
+			to a kit block or, for anything else, to a{' '}
+			<Bold>{'<Block kind="chart|table|kpi" queryId="..." title="..." description="...">'}</Bold> around your
+			markup, with the title and description on the Block. For rows computed in the browser (a filter, a pivot,
+			two queries joined), pass them as <Bold>data</Bold> and still set <Bold>queryId</Bold> to the query they
+			come from. Never leave a Recharts chart or a table of your own outside a Block.
+		</ListItem>,
 		<ListItem key='imports'>
 			Imports are limited to {STORY_APP_ALLOWED_IMPORTS.join(', ')} and relative paths.
 		</ListItem>,
@@ -60,9 +72,21 @@ export function storyKitGuideItems(): ReactElement[] {
 		</ListItem>,
 		<ListItem key='slides'>
 			For slides, a deck or a presentation, wrap the content in <Bold>{'<Slides>'}</Bold> with one{' '}
-			<Bold>{'<Slide>'}</Bold> per slide (16:9): it provides the navigation and prints one slide per PDF page.
-			Both take <Bold>eyebrow</Bold> and <Bold>title</Bold> props; a Slide is already padded, and the deck shows
-			the brand logo in its top bar.
+			<Bold>{'<Slide>'}</Bold> per slide (16:9): it provides the navigation and prints one slide per PDF page. The
+			deck counts its direct children, so a component that renders several slides shows as one: to keep slides in
+			their own files, write one component per slide and list them all inside Slides (
+			<Bold>{'<Slides><CoverSlide /><RecapSlide /></Slides>'}</Bold>). Both take <Bold>eyebrow</Bold> and{' '}
+			<Bold>title</Bold> props; a Slide is already padded, and the deck shows the brand logo in its top bar.
+		</ListItem>,
+		<ListItem key='slide-content'>
+			<Bold>
+				A slide is a fixed {STORY_SLIDE_SIZE.width}×{STORY_SLIDE_SIZE.height} frame that never scrolls
+			</Bold>
+			: whatever does not fit is cut off. Give each slide one message, its title and at most about three blocks (a
+			row of KpiCards and one chart, or one chart and a short takeaway), cap tables with <Bold>maxRows</Bold>,
+			keep text short and split the rest into more slides. A block shrinks to the room left on its slide, so
+			content it cannot shrink, like rows of your own table, spills over what follows. Publish and check report
+			slides whose content does not fit.
 		</ListItem>,
 		<ListItem key='canvas'>
 			Only when the user asks for a fixed size or fixed proportions (given dimensions, a poster, a wall display),
@@ -128,12 +152,16 @@ export function storyKitGuideItems(): ReactElement[] {
 		</ListItem>,
 		<ListItem key='bespoke-visuals'>
 			For bespoke visuals the kit has no block for, wrap Recharts or your own markup in{' '}
-			<Bold>{'<Block kind="..." queryId="...">'}</Bold> (the queryId it reads, so users can view its SQL) with{' '}
-			<Bold>{'<div className="nao-chart">'}</Bold>, <Bold>seriesColor(i)</Bold> and a plain Recharts{' '}
+			<Bold>{'<Block kind="..." queryId="..." title="...">'}</Bold> (the queryId it reads, so users can view its
+			SQL) with <Bold>{'<div className="nao-chart">'}</Bold>, <Bold>seriesColor(i)</Bold> and a plain Recharts{' '}
 			<Bold>{'<Tooltip />'}</Bold> (already themed; format values with{' '}
-			<Bold>{'formatter={(value) => formatNumber(value, { format })}'}</Bold>). <Bold>useQueryData(queryId)</Bold>{' '}
-			returns <Bold>data: null</Bold> until <Bold>status</Bold> is "success", then the array of rows — guard
-			before reading it.
+			<Bold>{'formatter={(value) => formatNumber(value, { format })}'}</Bold>, or pass your own{' '}
+			<Bold>{'<TooltipCard title rows={{ name: value }} />'}</Bold> as its <Bold>content</Bold>). For marks made
+			of plain elements, such as heatmap cells, wrap each one in{' '}
+			<Bold>{'<MarkTooltip title rows={{ name: value }}><div ... /></MarkTooltip>'}</Bold>: it places itself, so
+			never write or position a tooltip yourself. <Bold>useQueryData(queryId)</Bold> returns{' '}
+			<Bold>data: null</Bold> until <Bold>status</Bold> is "success", then the array of rows — guard before
+			reading it.
 		</ListItem>,
 		<ListItem key='filters'>
 			<Bold>Filters: pick where they apply.</Bold> Filter rows already loaded in the browser (useMemo over{' '}

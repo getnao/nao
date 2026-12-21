@@ -8,6 +8,7 @@ import { useQueryData } from '@/story-runtime/story-kit/hooks';
 const host = vi.hoisted(() => ({
 	getStoryTheme: vi.fn(),
 	isEditingEnabled: vi.fn(),
+	readInitialQueryData: vi.fn<() => { columns: string[]; data: unknown[] } | null>(() => null),
 	requestQueryData: vi.fn(),
 	requestSql: vi.fn(),
 	subscribeToEditing: vi.fn(),
@@ -46,5 +47,19 @@ describe('useQueryData', () => {
 		await waitFor(() => expect(screen.getByTestId('rows').textContent).toBe('1'));
 		expect(host.requestQueryData).toHaveBeenCalledTimes(3);
 		expect(host.requestQueryData.mock.calls.map(([, options]) => options.fresh)).toEqual([false, false, true]);
+	});
+
+	it('renders embedded initial query rows synchronously without calling the host until refetched', async () => {
+		host.readInitialQueryData.mockReturnValue({ columns: ['n'], data: [{ n: 1 }, { n: 2 }] });
+		render(<RegionRows queryId='query_preloaded' region='EU' />);
+
+		expect(screen.getByTestId('rows').textContent).toBe('2');
+		expect(host.requestQueryData).not.toHaveBeenCalled();
+
+		host.requestQueryData.mockResolvedValue({ columns: ['n'], data: [{ n: 1 }, { n: 2 }, { n: 3 }] });
+		act(() => refetchRegion());
+		await waitFor(() => expect(screen.getByTestId('rows').textContent).toBe('3'));
+		expect(host.requestQueryData).toHaveBeenCalledTimes(1);
+		expect(host.requestQueryData.mock.calls[0][1].fresh).toBe(true);
 	});
 });

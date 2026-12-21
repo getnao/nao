@@ -150,6 +150,9 @@ it.each(CHARTS)('draws a $type chart', async ({ type, drawn }) => {
 
 	await page.goto(`${stack.server.baseUrl}/${chatIds.get(type)}`);
 	await page.waitForSelector(`::-p-text(Here is the ${type} chart.)`);
+	if (drawn.customChartTexts) {
+		await page.waitForSelector(CUSTOM_CHART_TEXT_SELECTOR);
+	}
 
 	expect(await readDrawnChart(page)).toMatchObject(drawn);
 });
@@ -169,6 +172,8 @@ interface DrawnChart {
 	customChartTexts: string[];
 }
 
+const CUSTOM_CHART_TEXT_SELECTOR = 'span[style*="font-size: 12px"]';
+
 const MARK_SELECTORS = {
 	bars: '.recharts-bar-rectangle',
 	barValueLabels: '.recharts-horizontal-bar-value-label',
@@ -180,8 +185,10 @@ const MARK_SELECTORS = {
 	scatterSymbols: '.recharts-scatter-symbol',
 };
 
+const SELECTORS = { markSelectors: MARK_SELECTORS, customChartTextSelector: CUSTOM_CHART_TEXT_SELECTOR };
+
 async function readDrawnChart(page: Page): Promise<DrawnChart> {
-	return page.evaluate(async (markSelectors) => {
+	return page.evaluate(async ({ markSelectors, customChartTextSelector }) => {
 		const texts = (selector: string) =>
 			[...document.querySelectorAll(selector)].map((element) => element.textContent?.trim() ?? '');
 		const relativeToLargest = (sizes: number[]) =>
@@ -223,7 +230,7 @@ async function readDrawnChart(page: Page): Promise<DrawnChart> {
 					comparison: document.querySelector('.nao-kpi-card__comparison')?.textContent ?? null,
 				},
 				cells: attributes('td[data-nao-part="cell"]', 'data-nao-part-value'),
-				customChartTexts: texts('span[style*="font-size: 12px"]'),
+				customChartTexts: texts(customChartTextSelector),
 			};
 		};
 		let drawn = read();
@@ -234,5 +241,5 @@ async function readDrawnChart(page: Page): Promise<DrawnChart> {
 			drawn = next;
 		}
 		return drawn;
-	}, MARK_SELECTORS);
+	}, SELECTORS);
 }

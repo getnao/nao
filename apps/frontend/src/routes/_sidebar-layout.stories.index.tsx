@@ -55,6 +55,7 @@ import {
 	getStoredSetting,
 	isSystemFolder,
 	isTeamFolder,
+	listCreationSources,
 	ownsTeamGroups,
 	readStoredSort,
 	STORIES_DISPLAY_KEY,
@@ -272,6 +273,7 @@ function StoriesPage({ view }: { view: StoriesView | null }) {
 		() => filterStories(allItems, searchQuery, filters),
 		[allItems, searchQuery, filters],
 	);
+	const creationSources = useMemo(() => listCreationSources(allItems), [allItems]);
 
 	const folders = useMemo(
 		() => (showArchived ? archivedFolderTree.data : folderTree.data) ?? [],
@@ -761,6 +763,7 @@ function StoriesPage({ view }: { view: StoriesView | null }) {
 							showArchived={showArchived}
 							onShowArchivedChange={handleShowArchivedChange}
 							hasBoardFiles={!!boardFiles.data?.length}
+							creationSources={creationSources}
 							sort={sort}
 							onSortChange={handleSortChange}
 							displayMode={displayMode}

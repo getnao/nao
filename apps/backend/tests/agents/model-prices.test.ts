@@ -7,6 +7,8 @@ import { PROVIDER_META } from '../../src/agents/provider-meta';
 import type { DecisionProvider } from '../../src/types/decision';
 
 const MODELS_DEV_UNLISTED = [
+	'anthropic/claude-sonnet-4-5',
+	'openai/gpt-5-mini',
 	'mistral/labs-leanstral-2603',
 	'requesty/openai/gpt-4o-mini',
 	'requesty/deepseek/deepseek-chat',

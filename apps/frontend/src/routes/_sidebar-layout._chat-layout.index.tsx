@@ -13,6 +13,7 @@ import { MobileHeader } from '@/components/mobile-header';
 import { ProjectSwitcher } from '@/components/project-selector';
 import { StoryCard } from '@/components/stories-groups';
 import { Spinner } from '@/components/ui/spinner';
+import { WrappedHomeBanner } from '@/wrapped/home-banner';
 import { useAgentContext, useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { useIsDarkMode } from '@/contexts/theme.provider';
 import { useCloudSetupState } from '@/hooks/use-cloud-setup-state';
@@ -273,6 +274,7 @@ function HomePage() {
 							</div>
 						) : (
 							<>
+								<WrappedHomeBanner className='relative z-20 mb-8' />
 								<div className='font-borna relative z-10 text-xl md:text-3xl tracking-tight text-center px-6 mb-6'>
 									{stateTitle}
 								</div>

@@ -162,14 +162,22 @@ class ConfluenceClient:
         """Yield a reference and version for every item a CQL search selects.
 
         The body is left out so the search stays cheap: an unchanged page is recognised from its
-        version alone and its body is never fetched again. The v1 search is paged by start/limit
-        and reports a relative `_links.next` while more results remain.
+        version alone and its body is never fetched again. The v1 search reports a relative
+        `_links.next`; Cloud gateways paginate by cursor while Data Center/Server uses an offset.
         """
-        start = 0
+        params: dict[str, Any] = {
+            "cql": cql,
+            "start": 0,
+            "limit": PAGE_SIZE,
+            "expand": SEARCH_EXPANSION,
+        }
+        fallback_start = 0
+        seen_continuations: set[tuple[str, str]] = {("start", "0")}
+
         for _ in range(MAX_PAGES):
             response = self._client.get(
                 f"{self._base}/rest/api/content/search",
-                params={"cql": cql, "start": start, "limit": PAGE_SIZE, "expand": SEARCH_EXPANSION},
+                params=params,
             )
             response.raise_for_status()
             payload = response.json()
@@ -179,9 +187,34 @@ class ConfluenceClient:
                 version = (result.get("version") or {}).get("number", 0) or 0
                 yield PageRef(id=str(result.get("id", "")), version=int(version))
 
-            if not payload.get("_links", {}).get("next") or not results:
+            next_link = (payload.get("_links") or {}).get("next")
+            if not next_link or not results:
                 return
-            start += len(results)
+
+            fallback_start += len(results)
+            next_params = httpx.URL(next_link).params
+
+            if "cursor" in next_params:
+                pagination_key = "cursor"
+                pagination_value = next_params["cursor"]
+            elif "start" in next_params:
+                pagination_key = "start"
+                pagination_value = next_params["start"]
+            else:
+                pagination_key = "start"
+                pagination_value = str(fallback_start)
+
+            continuation = (pagination_key, str(pagination_value))
+            if continuation in seen_continuations:
+                raise RuntimeError(
+                    f"Confluence search for CQL '{cql}' repeated pagination value "
+                    f"{pagination_key}={pagination_value!r}. Refusing to continue."
+                )
+            seen_continuations.add(continuation)
+
+            params.pop("start", None)
+            params.pop("cursor", None)
+            params[pagination_key] = pagination_value
 
         raise RuntimeError(
             f"Confluence search returned more than {MAX_PAGES * PAGE_SIZE} results for CQL '{cql}'. "

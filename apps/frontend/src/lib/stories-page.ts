@@ -2,7 +2,13 @@ import { FOLDER_SYSTEM_TYPE } from '@nao/shared/types';
 import type { inferRouterOutputs } from '@trpc/server';
 
 import type { TrpcRouter } from '@nao/backend/trpc';
-import type { StoryFormat, StorySharingInfo, StorySummary, SummarySegment } from '@nao/shared/types';
+import type {
+	StoryCreationSource,
+	StoryFormat,
+	StorySharingInfo,
+	StorySummary,
+	SummarySegment,
+} from '@nao/shared/types';
 import type { QueryDataMap } from '@/components/story-embeds';
 
 type RouterOutputs = inferRouterOutputs<TrpcRouter>;
@@ -14,6 +20,7 @@ export type StoriesOwnerFilter = 'anyone' | 'me' | 'others';
 /** Boards kept as files in the project are listed with the stories, as a type of their own. */
 export const BOARD_FILE_TYPE = 'dbt-charts';
 export type StoriesFormatFilter = 'any' | StoryFormat | typeof BOARD_FILE_TYPE;
+export type StoriesSourceFilter = 'any' | StoryCreationSource;
 export type StoriesFilters = {
 	certifiedOnly: boolean;
 	liveOnly: boolean;
@@ -21,6 +28,7 @@ export type StoriesFilters = {
 	sharedOnly: boolean;
 	owner: StoriesOwnerFilter;
 	format: StoriesFormatFilter;
+	source: StoriesSourceFilter;
 };
 
 export const STORIES_DISPLAY_KEY = 'stories-display-mode';
@@ -33,6 +41,7 @@ export const DEFAULT_FILTERS: StoriesFilters = {
 	sharedOnly: false,
 	owner: 'anyone',
 	format: 'any',
+	source: 'any',
 };
 
 const SORT_FIELDS: SortField[] = ['name', 'owner', 'updated', 'created', 'views'];
@@ -72,8 +81,13 @@ export function countActiveFilters(filters: StoriesFilters): number {
 		Number(filters.favoritesOnly) +
 		Number(filters.sharedOnly) +
 		Number(filters.owner !== 'anyone') +
-		Number(filters.format !== 'any')
+		Number(filters.format !== 'any') +
+		Number(filters.source !== 'any')
 	);
+}
+
+export function listCreationSources(items: StoryItem[]): Set<StoryCreationSource> {
+	return new Set(items.flatMap((item) => (item.creationSource ? [item.creationSource] : [])));
 }
 
 export type StoryItem = {
@@ -89,6 +103,7 @@ export type StoryItem = {
 	kpiPreviewData: QueryDataMap | null;
 	canShowThumbnail: boolean;
 	format: StoryFormat;
+	creationSource: StoryCreationSource | null;
 	version: number;
 	isLive: boolean;
 	isCertified: boolean;
@@ -284,6 +299,7 @@ export function buildStoryItems({
 			kpiPreviewData: story.kpiPreviewData as QueryDataMap | null,
 			canShowThumbnail: true,
 			format: story.format,
+			creationSource: story.creationSource,
 			version: story.version,
 			isLive: story.isLive,
 			isCertified: story.certifiedAt !== null,
@@ -314,6 +330,7 @@ export function buildStoryItems({
 			kpiPreviewData: story.kpiPreviewData as QueryDataMap | null,
 			canShowThumbnail: true,
 			format: story.format,
+			creationSource: story.creationSource,
 			version: story.version,
 			isLive: story.isLive,
 			isCertified: story.certifiedAt !== null,
@@ -345,6 +362,7 @@ export function buildStoryItems({
 				kpiPreviewData: story.kpiPreviewData as QueryDataMap | null,
 				canShowThumbnail: story.canShowThumbnail,
 				format: story.format,
+				creationSource: story.creationSource,
 				version: story.version,
 				isLive: story.isLive,
 				isCertified: story.certifiedAt !== null,
@@ -385,6 +403,7 @@ export function buildBoardFileItems(boardFiles: BoardFileListItem[]): StoryItem[
 			kpiPreviewData: null,
 			canShowThumbnail: true,
 			format: 'classic',
+			creationSource: null,
 			version: 1,
 			isLive: false,
 			isCertified: false,
@@ -550,6 +569,7 @@ function matchesFilters(item: StoryItem, filters: StoriesFilters): boolean {
 		(!filters.favoritesOnly || item.isFavorited) &&
 		(!filters.sharedOnly || isSharedStory(item)) &&
 		(filters.format === 'any' || storyType(item) === filters.format) &&
+		(filters.source === 'any' || item.creationSource === filters.source) &&
 		matchesOwnerFilter(item, filters.owner)
 	);
 }

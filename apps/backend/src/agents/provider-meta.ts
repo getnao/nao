@@ -203,6 +203,12 @@ const GOOGLE_LEVEL_FLASH: ModelCapabilities = {
 	...GOOGLE_LEVEL_PRO,
 	effortOptions: GEMINI_FLASH_EFFORTS,
 };
+/** Gemini 4 Neon: the Pro thinking levels, but the API ignores temperature, topP and topK. */
+const GOOGLE_LEVEL_NEON: ModelCapabilities = {
+	...GOOGLE_LEVEL_PRO,
+	sampling: false,
+	topK: false,
+};
 /** Custom/unlisted Gemini models: restrict to the levels every thinking-level model accepts. */
 const GOOGLE_LEVEL_CUSTOM: ModelCapabilities = {
 	...GOOGLE_LEVEL_PRO,
@@ -403,6 +409,12 @@ export const PROVIDER_META: ProviderMetaMap = {
 				capabilities: ANTHROPIC_ALWAYS_THINKING,
 			},
 			{
+				id: 'claude-fable-5-2',
+				name: 'Claude Fable 5.2',
+				contextWindow: 300_000,
+				capabilities: ANTHROPIC_ALWAYS_THINKING,
+			},
+			{
 				id: 'claude-opus-5-5',
 				name: 'Claude Opus 5.5',
 				contextWindow: 1_000_000,
@@ -486,6 +498,12 @@ export const PROVIDER_META: ProviderMetaMap = {
 		summaryModelId: 'gpt-4.1-mini',
 		models: [
 			{
+				id: 'gpt-6.3-astra',
+				name: 'GPT 6.3 Astra',
+				contextWindow: 1_050_000,
+				capabilities: OPENAI_5_6_REASONING,
+			},
+			{
 				id: 'gpt-6-astra',
 				name: 'GPT 6 Astra',
 				contextWindow: 1_050_000,
@@ -562,6 +580,12 @@ export const PROVIDER_META: ProviderMetaMap = {
 		extractorModelId: 'gemini-2.5-flash',
 		summaryModelId: 'gemini-2.5-flash',
 		models: [
+			{
+				id: 'gemini-4-neon',
+				name: 'Gemini 4 Neon',
+				contextWindow: 1_048_576,
+				capabilities: GOOGLE_LEVEL_NEON,
+			},
 			{
 				id: 'gemini-3.1-pro-preview',
 				name: 'Gemini 3.1 Pro',

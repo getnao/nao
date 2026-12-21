@@ -63,7 +63,7 @@ vi.mock('@/components/story-download', () => ({
 vi.mock('@/components/story-page-header', () => ({
 	LiveStoryTimestamp: () => null,
 	StoryRefreshButton: () => null,
-	StoryRefreshFailureBanner: () => null,
+	StoryRefreshStatusBanner: () => null,
 }));
 
 vi.mock('@/hooks/use-duplicate-story', () => ({
