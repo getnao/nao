@@ -120,7 +120,6 @@ jobs:
                   DEFAULT_USER_ROLE: "admin"
                   NOTION_API_KEY: "something-random"
                   POSTHOG_DISABLED: "true"
-                  BETA_CUSTOM_STORIES_ENABLED: "true"
                   EOF
 
             - name: Deploy to Cloud Run

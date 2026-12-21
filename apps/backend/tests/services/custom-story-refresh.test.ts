@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 	executeStoryLiveQuery: vi.fn(),
 }));
 
-vi.mock('../../src/env', () => ({ env: { BETA_CUSTOM_STORIES_ENABLED: false } }));
+vi.mock('../../src/env', () => ({ env: { CUSTOM_STORIES_ENABLED: false } }));
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryByChatAndSlug: mocks.getStoryByChatAndSlug,
 	getLatestVersionByChatAndSlug: mocks.getLatestVersionByChatAndSlug,

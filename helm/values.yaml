@@ -142,6 +142,10 @@ config:
   # -- OAuth callback URL override, when it cannot be derived from betterAuthUrl
   gitlabRedirectUri: ""
 
+  # -- Custom stories and their theming in Appearance settings.
+  # The deprecated betaCustomStoriesEnabled key still wins when it is set.
+  customStoriesEnabled: true
+
   # ---------------------------------------------------------------------------
   # Beta feature flags
   # ---------------------------------------------------------------------------
@@ -149,8 +153,6 @@ config:
   betaAutomationsEnabled: true
   # -- Context recommendations in the project settings
   betaContextRecommendationsEnabled: true
-  # -- Custom story theming in Appearance settings
-  betaCustomStoriesEnabled: false
 
   # ---------------------------------------------------------------------------
   # Git sync — populates the `context` PVC via an initContainer git-clone.

@@ -706,7 +706,7 @@ async function refreshStandaloneStoryOnce(story: DBStory, cache: DBStoryDataCach
 }
 
 export async function getActiveThemeForStory(storyId: string): Promise<StoryThemePair | null> {
-	if (!env.BETA_CUSTOM_STORIES_ENABLED) {
+	if (!env.CUSTOM_STORIES_ENABLED) {
 		return null;
 	}
 	const projectId = await storyQueries.getStoryProjectId(storyId);
@@ -714,5 +714,5 @@ export async function getActiveThemeForStory(storyId: string): Promise<StoryThem
 }
 
 export async function getActiveThemeForProject(projectId: string): Promise<StoryThemePair | null> {
-	return env.BETA_CUSTOM_STORIES_ENABLED ? storyThemeQueries.getActiveStoryTheme(projectId) : null;
+	return env.CUSTOM_STORIES_ENABLED ? storyThemeQueries.getActiveStoryTheme(projectId) : null;
 }
