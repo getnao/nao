@@ -233,12 +233,18 @@ export const ChatPrompt = memo(function ChatPrompt({
 	const handleChange = useCallback(
 		(value: string, mentions: SelectedMention[]) => {
 			setIsSearching(isTypingMentionQuery(DATABASE_MENTION_TRIGGER));
-			onChange(
-				removeActionTokens(value, mentions),
-				mentions.filter((mention) => !isActionMention(mention)),
-			);
+			const message = withoutActionPills(value, mentions);
+			onChange(message.text, message.mentions);
 		},
 		[setIsSearching, onChange],
+	);
+
+	const handleEnter = useCallback(
+		(value: string, mentions: SelectedMention[]) => {
+			const message = withoutActionPills(value, mentions);
+			onEnter?.(message.text, message.mentions);
+		},
+		[onEnter],
 	);
 
 	/**
@@ -282,7 +288,7 @@ export const ChatPrompt = memo(function ChatPrompt({
 				placeholder={placeholder}
 				mentionConfigs={mentionConfigs}
 				onChange={handleChange}
-				onEnter={onEnter}
+				onEnter={onEnter && handleEnter}
 				onMentionAdded={handleMentionAdded}
 				onMentionDeleted={onMentionDeleted}
 				submitOnEnter={submitOnEnter}
@@ -311,9 +317,14 @@ function isContextHubPathname(pathname: string): boolean {
 
 const CONTEXT_HUB_PATHNAMES = ['/context-hub', '/settings/context-explorer'];
 
+/** The message a prompt holds, without the action pills a citation kept in it. */
+export function readPromptMessage(prompt: PromptHandle): { text: string; mentions: SelectedMention[] } {
+	return withoutActionPills(prompt.getValue(), prompt.getMentions());
+}
+
 /**
  * The prompt cannot drop one mention, so it is rewritten without the action pill. Citation pills cannot be
- * rebuilt from the text alone, so a prompt holding one keeps the pill, which the change handler leaves out anyway.
+ * rebuilt from the text alone, so a prompt holding one keeps the pill, which every reader of the prompt leaves out.
  */
 function removeActionPill(prompt: PromptHandle, action: SelectedMention): void {
 	const mentions = prompt.getMentions().filter((mention) => mention.id !== action.id);
@@ -330,10 +341,13 @@ function isActionMention(mention: SelectedMention): boolean {
 	return mention.id === CREATE_SKILL_MENTION_ID || getFilePathFromMentionId(mention.id) !== null;
 }
 
-function removeActionTokens(value: string, mentions: SelectedMention[]): string {
-	return mentions
-		.filter(isActionMention)
-		.reduce((text, mention) => text.replaceAll(toMentionToken(mention), ''), value);
+function withoutActionPills(value: string, mentions: SelectedMention[]) {
+	return {
+		text: mentions
+			.filter(isActionMention)
+			.reduce((text, mention) => text.replaceAll(toMentionToken(mention), ''), value),
+		mentions: mentions.filter((mention) => !isActionMention(mention)),
+	};
 }
 
 function toMentionToken(mention: SelectedMention): string {

@@ -11,6 +11,7 @@ import { setActiveProjectId } from '@/lib/active-project';
 type PromptProps = {
 	mentionConfigs: { options: { id: string; label: string }[] }[];
 	onChange: (value: string, mentions: SelectedMention[]) => void;
+	onEnter?: (value: string, mentions: SelectedMention[]) => void;
 	onMentionAdded: (mention: SelectedMention) => void;
 };
 
@@ -175,6 +176,7 @@ it('ends the skills with "Create a skill" for people who can create one', () => 
 
 it('attaches a file picked with @ instead of sending it as a mention', () => {
 	const onChange = vi.fn();
+	const onEnter = vi.fn();
 	const onFileMentioned = vi.fn();
 	render(
 		<ChatPrompt
@@ -182,15 +184,19 @@ it('attaches a file picked with @ instead of sending it as a mention', () => {
 			placeholder=''
 			storyCreationEnabled={false}
 			onChange={onChange}
+			onEnter={onEnter}
 			onFileMentioned={onFileMentioned}
 		/>,
 	);
 	const file = { id: 'file:/home/churn.xlsx', label: 'churn.xlsx', trigger: '@' };
 	const table = { id: 'old.public.orders', label: 'orders', trigger: '@' };
+	const value = 'Compare @[file:/home/churn.xlsx]with @[old.public.orders]';
 
 	act(() => mocks.promptProps?.onMentionAdded(file));
-	act(() => mocks.promptProps?.onChange('Compare @[file:/home/churn.xlsx]with @[old.public.orders]', [file, table]));
+	act(() => mocks.promptProps?.onChange(value, [file, table]));
+	act(() => mocks.promptProps?.onEnter?.(value, [file, table]));
 
 	expect(onFileMentioned).toHaveBeenCalledWith({ path: '/home/churn.xlsx', filename: 'churn.xlsx' });
 	expect(onChange).toHaveBeenCalledWith('Compare with @[old.public.orders]', [table]);
+	expect(onEnter).toHaveBeenCalledWith('Compare with @[old.public.orders]', [table]);
 });

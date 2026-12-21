@@ -25,6 +25,7 @@ import {
 	DATABASE_MENTION_TRIGGER,
 	openMentionMenuAtEnd,
 	openReferenceMenuAtEnd,
+	readPromptMessage,
 	SKILL_MENTION_TRIGGER,
 	STORY_REFERENCE_MENTION_TRIGGER,
 	useStoryMentionOptions,
@@ -735,8 +736,10 @@ function ChatInputBase({
 
 	const handleSubmitMessage = async (e: FormEvent) => {
 		e.preventDefault();
-		const mentions = promptRef.current?.getMentions() ?? [];
-		await submitMessage(promptRef.current?.getValue() ?? inputTextRef.current, mentions);
+		const message = promptRef.current
+			? readPromptMessage(promptRef.current)
+			: { text: inputTextRef.current, mentions: [] };
+		await submitMessage(message.text, message.mentions);
 	};
 	const pendingCitations = useChatPendingCitations(citationStore, citationScope);
 	const removePendingCitation = useCallback(

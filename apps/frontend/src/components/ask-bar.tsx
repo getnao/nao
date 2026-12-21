@@ -16,7 +16,7 @@ import type { PendingCitation } from '@/stores/chat-pending-citation';
 import type { AgentRequestBodyGetter, SubmittedMessage } from '@/hooks/use-agent';
 import { ChatInputAnimatedBorder } from '@/components/chat-input-animated-border';
 import { ChatInputAttachmentPreview } from '@/components/chat-input-attachment-preview';
-import { ChatPrompt } from '@/components/chat-input-prompt';
+import { ChatPrompt, readPromptMessage } from '@/components/chat-input-prompt';
 import { ChatMessagesContent } from '@/components/chat-messages/chat-messages';
 import { CitationPillPreview } from '@/components/citation-pill-preview';
 import { HighlightBubble } from '@/components/highlight-bubble';
@@ -540,7 +540,7 @@ export function AskInput({
 		if (!canSend || isSending) {
 			return;
 		}
-		const mentions = toContextMentions(promptRef.current?.getMentions() ?? []);
+		const mentions = toContextMentions(promptRef.current ? readPromptMessage(promptRef.current).mentions : []);
 		const { images } = attachmentUpload.getPayload();
 		Promise.resolve(onSubmit({ ...toMessageCitations(citations, value.trim()), mentions, images }))
 			.then(() => {
