@@ -56,16 +56,37 @@ describe('TLS key exchange', () => {
 			);
 		},
 	);
+
+	it('requires OpenSSL 3.5.0 or newer', () => {
+		expect(compareVersions(process.versions.openssl, '3.5.0')).toBeGreaterThanOrEqual(0);
+	});
+
+	it('negotiates X25519MLKEM768 with a default Node TLS connection', async () => {
+		expect(await negotiatedDefaultNodeGroup(temporaryFolder('nao-tls-'))).toBe(HYBRID_GROUP);
+	});
 });
 
 async function negotiatedGroup(directory: string, groupList?: string): Promise<string> {
-	const { key, cert } = writeCertificate(directory);
-	const server = tls.createServer(
-		{ key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: SERVER_GROUPS },
-		(socket) => {
-			socket.end();
-		},
+	return captureNegotiatedGroup(
+		directory,
+		{ minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: SERVER_GROUPS },
+		(port) => connectWithBun(port, directory, groupList),
 	);
+}
+
+async function negotiatedDefaultNodeGroup(directory: string): Promise<string> {
+	return captureNegotiatedGroup(directory, {}, (port) => connectWithNode(port));
+}
+
+async function captureNegotiatedGroup(
+	directory: string,
+	serverOptions: tls.TlsOptions,
+	connect: (port: number) => Promise<void>,
+): Promise<string> {
+	const { key, cert } = writeCertificate(directory);
+	const server = tls.createServer({ key, cert, ...serverOptions }, (socket) => {
+		socket.end();
+	});
 	const serverRecords: Buffer[] = [];
 	let proxy: net.Server | undefined;
 	try {
@@ -93,7 +114,7 @@ async function negotiatedGroup(directory: string, groupList?: string): Promise<s
 			});
 		});
 		const proxyPort = await listen(proxy);
-		await connectWithBun(proxyPort, directory, groupList);
+		await connect(proxyPort);
 		return selectedGroup(Buffer.concat(serverRecords));
 	} finally {
 		if (proxy) {
@@ -101,6 +122,37 @@ async function negotiatedGroup(directory: string, groupList?: string): Promise<s
 		}
 		await closeServer(server);
 	}
+}
+
+function connectWithNode(port: number): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const client = tls.connect(
+			{
+				host: '127.0.0.1',
+				port,
+				servername: 'localhost',
+				rejectUnauthorized: false,
+			},
+			() => {
+				client.end();
+				resolve();
+			},
+		);
+		client.on('error', reject);
+	});
+}
+
+function compareVersions(actual: string, minimum: string): number {
+	const actualParts = actual.split('.').map((part) => Number.parseInt(part, 10));
+	const minimumParts = minimum.split('.').map((part) => Number.parseInt(part, 10));
+	const length = Math.max(actualParts.length, minimumParts.length);
+	for (let index = 0; index < length; index += 1) {
+		const difference = (actualParts[index] ?? 0) - (minimumParts[index] ?? 0);
+		if (difference !== 0) {
+			return difference;
+		}
+	}
+	return 0;
 }
 
 function writeCertificate(directory: string): { key: Buffer; cert: Buffer } {
