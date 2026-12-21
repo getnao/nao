@@ -850,6 +850,16 @@ describe('user group routes', () => {
 			['tenant_id'],
 			'duckdb',
 		);
+		expect(mocks.updateUserGroup).toHaveBeenCalledWith(
+			'project-id',
+			'group-id',
+			expect.objectContaining({
+				rowPolicies: {
+					version: 1,
+					policies: [expect.objectContaining({ mode: 'guided', conditions: [condition] })],
+				},
+			}),
+		);
 	});
 
 	it('validates SQL templates with sample values and stores the template', async () => {

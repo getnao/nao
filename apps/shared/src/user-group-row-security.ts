@@ -589,20 +589,29 @@ function resolveOperand(
 
 function assertTemplatesOutsideLiterals(predicate: string): void {
 	for (const match of predicate.matchAll(USER_ATTRIBUTE_TEMPLATE)) {
-		if (findOpenQuote(predicate.slice(0, match.index))) {
+		const prefix = predicate.slice(0, match.index);
+		if (findOpenQuote(prefix, false) || findOpenQuote(prefix, true)) {
 			throw new Error(`Write ${match[0]} without quotes around it: each value is quoted for you.`);
 		}
 	}
 }
 
-/** The quote still open at the end of `sql`; a doubled quote closes and reopens, so escapes need no special case. */
-function findOpenQuote(sql: string): string | null {
+/**
+ * The quote still open at the end of `sql`; a doubled quote closes and reopens, so it needs no special case. Some
+ * dialects (MySQL, BigQuery, Snowflake…) also escape with a backslash, so callers check both readings.
+ */
+function findOpenQuote(sql: string, hasBackslashEscapes: boolean): string | null {
 	let openQuote: string | null = null;
+	let isEscaped = false;
 	for (const character of sql) {
-		if (openQuote === null && (character === "'" || character === '"' || character === '`')) {
+		if (isEscaped) {
+			isEscaped = false;
+		} else if (openQuote === null && (character === "'" || character === '"' || character === '`')) {
 			openQuote = character;
 		} else if (character === openQuote) {
 			openQuote = null;
+		} else if (openQuote !== null && hasBackslashEscapes && character === '\\') {
+			isEscaped = true;
 		}
 	}
 	return openQuote;

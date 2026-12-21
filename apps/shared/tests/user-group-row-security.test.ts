@@ -618,6 +618,8 @@ describe('user group row security', () => {
 		"WHERE region = '{{user.region}}'",
 		'WHERE "{{user.region}}" = region',
 		"WHERE region = 'it''s {{user.x}}'",
+		"WHERE region = 'it\\'s' OR id = '{{user.x}}'",
+		"WHERE path = 'C:\\' AND name = '{{user.x}}'",
 	])('rejects a template inside quotes: %s', (predicate) => {
 		expect(() => compileRowPolicySample(sql(predicate).policies[0])).toThrow('without quotes');
 	});
