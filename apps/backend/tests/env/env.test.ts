@@ -3,9 +3,14 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { describeDeprecatedEnvVariableMigration } from '../helpers/deprecated-env-variable';
 import { TEST_STRIPE_CONFIG, TEST_STRIPE_ENV } from '../helpers/stripe-config';
+
+vi.mock('dotenv', () => ({
+	default: { config: vi.fn() },
+}));
 
 const contextSources = ['local', 'git', 'api'] as const;
 const cloudCompatibleContextSources = ['local', 'api'] as const;
@@ -174,3 +179,13 @@ function createIsolatedBackendDirectory() {
 
 	return { backendDirectory, temporaryDirectory };
 }
+
+describeDeprecatedEnvVariableMigration({
+	title: 'Custom stories flag environment migration',
+	canonicalName: 'CUSTOM_STORIES_ENABLED',
+	deprecatedName: 'BETA_CUSTOM_STORIES_ENABLED',
+	canonicalValue: 'false',
+	deprecatedValue: 'false',
+	ignoredDeprecatedValue: 'true',
+	parse: (value) => value === 'true',
+});

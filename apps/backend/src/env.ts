@@ -167,6 +167,16 @@ function resolveDeprecatedEnvAliases(value: unknown): unknown {
 			resolved.OIDC_GROUP_ROLE_MAPPING as string | undefined,
 		),
 	);
+	setResolvedEnvValue(
+		resolved,
+		'CUSTOM_STORIES_ENABLED',
+		resolveDeprecatedEnvAlias(
+			resolved.CUSTOM_STORIES_ENABLED as string | undefined,
+			resolved.BETA_CUSTOM_STORIES_ENABLED as string | undefined,
+			'CUSTOM_STORIES_ENABLED',
+			'BETA_CUSTOM_STORIES_ENABLED',
+		),
+	);
 	return resolved;
 }
 
@@ -600,10 +610,10 @@ const baseRawEnvSchema = z.object({
 		.default('true')
 		.transform((val) => val === 'true'),
 
-	BETA_CUSTOM_STORIES_ENABLED: z
+	CUSTOM_STORIES_ENABLED: z
 		.enum(['true', 'false'])
 		.optional()
-		.default('false')
+		.default('true')
 		.transform((val) => val === 'true'),
 
 	BETA_SUBAGENTS_ENABLED: z

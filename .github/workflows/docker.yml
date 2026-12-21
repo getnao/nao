@@ -320,7 +320,6 @@ jobs:
                         -e "BETA_CONTEXT_RECOMMENDATIONS_ENABLED=true" \
                         -e "BETA_STORY_FILTERS_ENABLED=true" \
                         -e "BETA_SUBAGENTS_ENABLED=true" \
-                        -e "BETA_CUSTOM_STORIES_ENABLED=true" \
                         -e "BETA_CONTEXT_GRAPH_ENABLED=true" \
                         -e "BETA_SQL_EDITOR_ENABLED=true" \
                         -e "NAO_APP_ISSUES_ENABLED=true" \

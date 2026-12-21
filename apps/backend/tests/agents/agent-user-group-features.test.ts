@@ -54,19 +54,19 @@ describe('agent user group feature tools', () => {
 		const access = resolveAgentUserGroupAccess(['storyCreation', 'customStoryCreation'], { story: {} });
 		const withoutCustom = resolveAgentUserGroupAccess(['storyCreation'], { story: {} });
 
-		const initial = env.BETA_CUSTOM_STORIES_ENABLED;
+		const initial = env.CUSTOM_STORIES_ENABLED;
 		try {
-			env.BETA_CUSTOM_STORIES_ENABLED = true;
+			env.CUSTOM_STORIES_ENABLED = true;
 			expect(resolveStoryMode([custom], access)).toBe('custom');
 			expect(resolveStoryMode([classic, custom], access)).toBe('custom');
 			expect(resolveStoryMode([custom], withoutCustom)).toBeNull();
 			expect(resolveStoryMode([classic, custom], withoutCustom)).toBe('classic');
 
-			env.BETA_CUSTOM_STORIES_ENABLED = false;
+			env.CUSTOM_STORIES_ENABLED = false;
 			expect(resolveStoryMode([custom], access)).toBeNull();
 			expect(resolveStoryMode([classic, custom], access)).toBe('classic');
 		} finally {
-			env.BETA_CUSTOM_STORIES_ENABLED = initial;
+			env.CUSTOM_STORIES_ENABLED = initial;
 		}
 	});
 
