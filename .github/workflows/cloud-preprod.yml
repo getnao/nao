@@ -116,8 +116,6 @@ jobs:
                   RUNTIME_SMTP_MAIL_FROM: ${{ secrets.SMTP_MAIL_FROM }}
                   RUNTIME_SMTP_SSL: ${{ secrets.SMTP_SSL }}
                   RUNTIME_POSTHOG_DISABLED: 'true'
-                  RUNTIME_BETA_AUTOMATIONS_ENABLED: 'true'
-                  RUNTIME_BETA_CONTEXT_RECOMMENDATIONS_ENABLED: 'true'
                   RUNTIME_BETA_STORY_FILTERS_ENABLED: 'true'
               run: |
                   jq -n 'env

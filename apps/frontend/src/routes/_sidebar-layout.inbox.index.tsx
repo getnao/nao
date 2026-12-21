@@ -46,7 +46,7 @@ function InboxPage() {
 	const currentUserName = session?.user?.name ?? null;
 	const { isViewer } = usePermissions();
 	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
-	const automationsEnabled = config.data?.betaAutomationsEnabled === true && !isViewer;
+	const automationsEnabled = config.data?.automationsEnabled === true && !isViewer;
 	const project = useQuery(trpc.project.getCurrent.queryOptions());
 	const { automationCreationEnabled } = useEffectiveUserGroupFeatures();
 	const canCreateAutomation = automationsEnabled && automationCreationEnabled;

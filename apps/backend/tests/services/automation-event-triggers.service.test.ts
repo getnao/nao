@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
 	roles: {} as Record<string, 'admin' | 'context_admin' | 'user' | 'viewer' | null>,
 }));
 
-vi.mock('../../src/env', () => ({ env: { BETA_AUTOMATIONS_ENABLED: true, BETTER_AUTH_URL: 'https://nao.test/' } }));
+vi.mock('../../src/env', () => ({ env: { AUTOMATIONS_ENABLED: true, BETTER_AUTH_URL: 'https://nao.test/' } }));
 vi.mock('../../src/handlers/automation.handler', () => ({ startAutomationRun: mocks.startAutomationRun }));
 vi.mock('../../src/queries/automation.queries', () => ({
 	listEventTriggeredAutomations: mocks.listEventTriggeredAutomations,

@@ -651,7 +651,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 		uniqueKey: CONTEXT_BRANCH_CLEANUP_JOB_NAME,
 	});
 
-	if (env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED) {
+	if (env.CONTEXT_RECOMMENDATIONS_ENABLED) {
 		registerJob(CONTEXT_RECOMMENDATIONS_JOB_NAME, contextRecommendationsHandler, {
 			resolveScope: resolveContextRecommendationsScope,
 		});
