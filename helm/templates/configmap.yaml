@@ -35,12 +35,12 @@ data:
   GITHUB_SSO: {{ eq (toString .Values.config.githubSso) "true" | quote }}
   GITLAB_SSO: {{ eq (toString .Values.config.gitlabSso) "true" | quote }}
   {{- if hasKey .Values.config "betaAutomationsEnabled" }}
-  AUTOMATIONS_ENABLED: {{ eq (toString .Values.config.betaAutomationsEnabled) "true" | quote }}
+  BETA_AUTOMATIONS_ENABLED: {{ eq (toString .Values.config.betaAutomationsEnabled) "true" | quote }}
   {{- else }}
   AUTOMATIONS_ENABLED: {{ eq (toString .Values.config.automationsEnabled) "true" | quote }}
   {{- end }}
   {{- if hasKey .Values.config "betaContextRecommendationsEnabled" }}
-  CONTEXT_RECOMMENDATIONS_ENABLED: {{ eq (toString .Values.config.betaContextRecommendationsEnabled) "true" | quote }}
+  BETA_CONTEXT_RECOMMENDATIONS_ENABLED: {{ eq (toString .Values.config.betaContextRecommendationsEnabled) "true" | quote }}
   {{- else }}
   CONTEXT_RECOMMENDATIONS_ENABLED: {{ eq (toString .Values.config.contextRecommendationsEnabled) "true" | quote }}
   {{- end }}
