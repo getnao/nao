@@ -8,8 +8,10 @@ import {
 	type StoredDatabaseContextAccess,
 	type StoredLegacyDatabaseContextAccessV1,
 	type StoredLegacyDatabaseContextAccessV2,
+	type StoredMemberUserAttributes,
 	type StoredProjectColumnSecurity,
 	type StoredProjectRowSecurity,
+	type StoredProjectUserAttributes,
 	type StoredUserGroupColumnPolicies,
 	type StoredUserGroupConfig,
 	type StoredUserGroupContextAccess,
@@ -414,6 +416,7 @@ export const project = pgTable(
 			.default('project'),
 		columnSecurity: jsonb('column_security').$type<StoredProjectColumnSecurity>(),
 		rowSecurity: jsonb('row_security').$type<StoredProjectRowSecurity>(),
+		userAttributes: jsonb('user_attributes').$type<StoredProjectUserAttributes>(),
 		viewerCacheRevision: integer('viewer_cache_revision').notNull().default(0),
 		userGroupsConfigAppliedAt: timestamp('user_groups_config_applied_at'),
 		/** Set from the cloud backoffice: the project is hidden and every background run stops. */
@@ -753,6 +756,7 @@ export const projectMember = pgTable(
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
 		role: text('role', { enum: USER_ROLES }).notNull(),
+		attributes: jsonb('attributes').$type<StoredMemberUserAttributes>(),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 	},
 	(t) => [primaryKey({ columns: [t.projectId, t.userId] }), index('project_member_userId_idx').on(t.userId)],

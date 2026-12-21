@@ -815,6 +815,29 @@ describe('user group routes', () => {
 		);
 	});
 
+	it('validates SQL templates with sample values and stores the template', async () => {
+		mockOrdersRowSecurity();
+		mocks.validateWarehouseRowPredicate.mockResolvedValue('"tenant_id" IN (\'sample\')');
+
+		await updateWithSql('WHERE tenant_id IN ({{user.tenants}})');
+
+		expect(mocks.validateWarehouseRowPredicate).toHaveBeenCalledWith(
+			"tenant_id IN ('sample')",
+			['tenant_id'],
+			'duckdb',
+		);
+		expect(mocks.updateUserGroup).toHaveBeenCalledWith(
+			'project-id',
+			'group-id',
+			expect.objectContaining({
+				rowPolicies: {
+					version: 1,
+					policies: [expect.objectContaining({ predicate: 'WHERE tenant_id IN ({{user.tenants}})' })],
+				},
+			}),
+		);
+	});
+
 	it.each(['tenant_id = 7', ' ', 'WHERE', ' where   '])(
 		'rejects bare or incomplete manual SQL predicate %j before validation',
 		async (predicate) => {

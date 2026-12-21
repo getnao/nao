@@ -1,3 +1,4 @@
+import { USER_ATTRIBUTE_NAME_PATTERN, type UserAttributeValues } from './user-attributes';
 import {
 	type DatabaseContextAccess,
 	isDatabaseContextTableGranted,
@@ -35,11 +36,22 @@ export const ROW_SECURITY_OPERATORS = [
 
 export type RowSecurityOperator = (typeof ROW_SECURITY_OPERATORS)[number];
 
+/** A value operator compares the column with either a fixed `value` or the viewer's `attribute`, never both. */
 export interface RowSecurityCondition {
 	column: string;
 	operator: RowSecurityOperator;
 	value?: string;
+	attribute?: string;
 }
+
+/**
+ * How attribute references compile: real values for enforcement, `samples` to validate a rule's shape before anyone
+ * runs it, and `placeholders` to show the rule to an admin.
+ */
+export type RowSecurityAttributeMode = UserAttributeValues | 'samples' | 'placeholders';
+
+const USER_ATTRIBUTE_TEMPLATE = /\{\{\s*user\.([a-z][a-z0-9_]{0,62})\s*\}\}/g;
+const SAMPLE_ATTRIBUTE_VALUE = 'sample';
 
 export const ROW_SECURITY_COMBINATORS = ['and', 'or'] as const;
 
@@ -182,23 +194,77 @@ export function stripRowSecurityWhereClause(value: string): string | null {
 	return predicate ? predicate : null;
 }
 
+/** Throws when a condition is invalid or references an attribute without a usable value. */
 export function compileRowSecurityConditions(
 	conditions: readonly RowSecurityCondition[],
 	databaseType: string,
 	combinator: RowSecurityCombinator = 'and',
+	attributes: RowSecurityAttributeMode = {},
 ): string {
 	const normalized = normalizeConditions(conditions);
 	if (normalized === null || !isRowSecurityCombinator(combinator)) {
 		throw new Error('Invalid row security conditions.');
 	}
-	return `(${normalized
-		.map((condition) => compileCondition(condition, databaseType))
-		.join(` ${combinator.toUpperCase()} `)})`;
+	const compiled = normalized.map((condition) => compileCondition(condition, databaseType, attributes));
+	if (compiled.some((condition) => condition === null)) {
+		throw new Error('A row security condition references a user attribute without a usable value.');
+	}
+	return `(${compiled.join(` ${combinator.toUpperCase()} `)})`;
+}
+
+/** Replaces `{{user.name}}` templates in an SQL rule; `null` when one has no usable value. */
+export function substituteRowSecurityTemplates(
+	predicate: string,
+	databaseType: string,
+	attributes: RowSecurityAttributeMode,
+): string | null {
+	let isResolvable = true;
+	const substituted = predicate.replace(USER_ATTRIBUTE_TEMPLATE, (template, name: string) => {
+		const values = lookupAttribute(attributes, name);
+		if (values === 'placeholder') {
+			return template;
+		}
+		if (values.length === 0) {
+			isResolvable = false;
+			return template;
+		}
+		return values.map((value) => compileValue(value, databaseType)).join(', ');
+	});
+	return isResolvable ? substituted : null;
+}
+
+/** Compiles a policy with sample attribute values, to check it against the SQL guard before it is saved. */
+export function compileRowPolicySample(policy: Extract<UserGroupTablePolicy, { access: 'predicate' }>): string {
+	if (policy.mode === 'guided') {
+		return compileRowSecurityConditions(policy.conditions, policy.databaseType, policy.combinator, 'samples');
+	}
+	const predicate = stripRowSecurityWhereClause(policy.predicate);
+	if (predicate === null) {
+		throw new Error('Invalid SQL row policy.');
+	}
+	assertTemplatesOutsideLiterals(predicate);
+	return substituteRowSecurityTemplates(predicate, policy.databaseType, 'samples')!;
+}
+
+export function hasRowSecurityTemplates(predicate: string): boolean {
+	return new RegExp(USER_ATTRIBUTE_TEMPLATE.source).test(predicate);
+}
+
+/** The attribute names a policy reads, so an admin sees where an attribute is used before removing it. */
+export function listRowPolicyAttributes(policy: UserGroupTablePolicy): string[] {
+	if (policy.access === 'full') {
+		return [];
+	}
+	if (policy.mode === 'guided') {
+		return policy.conditions.flatMap((condition) => (condition.attribute ? [condition.attribute] : []));
+	}
+	return [...policy.predicate.matchAll(USER_ATTRIBUTE_TEMPLATE)].map((match) => match[1]);
 }
 
 export function resolveWarehouseRowSecurity(
 	project: ProjectRowSecurity,
 	groupPolicies: readonly UserGroupRowPolicies[],
+	attributes: UserAttributeValues,
 ): WarehouseRowSecurity {
 	if (project.tables.length === 0) {
 		return { enforced: false };
@@ -216,15 +282,9 @@ export function resolveWarehouseRowSecurity(
 					(policy): policy is Extract<UserGroupTablePolicy, { access: 'predicate' }> =>
 						policy.access === 'predicate',
 				)
-				.map((policy) => {
-					if (policy.mode === 'guided') {
-						return compileRowSecurityConditions(policy.conditions, policy.databaseType, policy.combinator);
-					}
-					const predicate = stripRowSecurityWhereClause(policy.predicate);
-					if (predicate === null) {
-						throw new Error('Invalid SQL row policy.');
-					}
-					return `(${predicate})`;
+				.flatMap((policy) => {
+					const predicate = compilePolicyPredicate(policy, attributes ?? {});
+					return predicate === null ? [] : [predicate];
 				});
 			const predicate = predicates.join(' OR ');
 			if (predicate.length > ROW_SECURITY_MAX_AGGREGATE_PREDICATE_LENGTH) {
@@ -243,6 +303,34 @@ export function resolveWarehouseRowSecurity(
 
 export function rowSecurityTableKey(table: RowSecurityTableIdentity): string {
 	return tableKey(table);
+}
+
+/**
+ * A policy whose attribute has no value matches nothing: an AND loses the whole policy, an OR only that condition, so
+ * a missing attribute can never widen access.
+ */
+function compilePolicyPredicate(
+	policy: Extract<UserGroupTablePolicy, { access: 'predicate' }>,
+	attributes: UserAttributeValues,
+): string | null {
+	if (policy.mode === 'sql') {
+		const predicate = stripRowSecurityWhereClause(policy.predicate);
+		if (predicate === null) {
+			throw new Error('Invalid SQL row policy.');
+		}
+		const substituted = substituteRowSecurityTemplates(predicate, policy.databaseType, attributes);
+		return substituted === null ? null : `(${substituted})`;
+	}
+	const conditions = normalizeConditions(policy.conditions);
+	if (conditions === null || !isRowSecurityCombinator(policy.combinator)) {
+		throw new Error('Invalid row security conditions.');
+	}
+	const compiled = conditions.map((condition) => compileCondition(condition, policy.databaseType, attributes));
+	const usable = compiled.filter((condition): condition is string => condition !== null);
+	if (usable.length === 0 || (policy.combinator === 'and' && usable.length < compiled.length)) {
+		return null;
+	}
+	return `(${usable.join(` ${policy.combinator.toUpperCase()} `)})`;
 }
 
 function normalizeSensitiveTableDefinition(value: unknown): SensitiveTableDefinition | null {
@@ -388,7 +476,7 @@ function normalizeConditions(values: readonly unknown[]): RowSecurityCondition[]
 function normalizeCondition(value: unknown): RowSecurityCondition | null {
 	if (
 		!isRecord(value) ||
-		!hasOnlyKeys(value, ['column', 'operator', 'value']) ||
+		!hasOnlyKeys(value, ['column', 'operator', 'value', 'attribute']) ||
 		typeof value.column !== 'string' ||
 		!value.column.trim() ||
 		value.column.length > 255 ||
@@ -398,6 +486,14 @@ function normalizeCondition(value: unknown): RowSecurityCondition | null {
 		return null;
 	}
 	const column = value.column.trim();
+	if ('attribute' in value) {
+		return operatorNeedsValue(value.operator) &&
+			!('value' in value) &&
+			typeof value.attribute === 'string' &&
+			USER_ATTRIBUTE_NAME_PATTERN.test(value.attribute)
+			? { column, operator: value.operator, attribute: value.attribute }
+			: null;
+	}
 	if (operatorNeedsValue(value.operator)) {
 		if (
 			typeof value.value !== 'string' ||
@@ -412,37 +508,103 @@ function normalizeCondition(value: unknown): RowSecurityCondition | null {
 	return 'value' in value ? null : { column, operator: value.operator };
 }
 
-function compileCondition(condition: RowSecurityCondition, databaseType: string): string {
+function compileCondition(
+	condition: RowSecurityCondition,
+	databaseType: string,
+	attributes: RowSecurityAttributeMode,
+): string | null {
 	const column = quoteIdentifier(condition.column, databaseType);
+	if (condition.operator === 'is-null') {
+		return `${column} IS NULL`;
+	}
+	if (condition.operator === 'is-not-null') {
+		return `${column} IS NOT NULL`;
+	}
+	const operand = resolveOperand(condition, attributes);
+	if (operand === null) {
+		return null;
+	}
+	if (operand === 'placeholder') {
+		return compilePlaceholder(column, condition.operator, `{{user.${condition.attribute}}}`);
+	}
+	const literals = operand.map((value) => compileValue(value, databaseType));
 	switch (condition.operator) {
 		case 'equals':
-			return `${column} = ${compileValue(condition.value!, databaseType)}`;
+			return literals.length === 1 ? `${column} = ${literals[0]}` : `${column} IN (${literals.join(', ')})`;
 		case 'does-not-equal':
-			return `${column} <> ${compileValue(condition.value!, databaseType)}`;
-		case 'greater-than':
-			return `${column} > ${compileValue(condition.value!, databaseType)}`;
-		case 'greater-than-or-equal':
-			return `${column} >= ${compileValue(condition.value!, databaseType)}`;
-		case 'less-than':
-			return `${column} < ${compileValue(condition.value!, databaseType)}`;
-		case 'less-than-or-equal':
-			return `${column} <= ${compileValue(condition.value!, databaseType)}`;
+			return literals.length === 1 ? `${column} <> ${literals[0]}` : `${column} NOT IN (${literals.join(', ')})`;
 		case 'is-one-of':
-			return `${column} IN (${compileList(condition.value!, databaseType)})`;
+			return `${column} IN (${literals.join(', ')})`;
 		case 'is-not-one-of':
-			return `${column} NOT IN (${compileList(condition.value!, databaseType)})`;
-		case 'is-null':
-			return `${column} IS NULL`;
-		case 'is-not-null':
-			return `${column} IS NOT NULL`;
+			return `${column} NOT IN (${literals.join(', ')})`;
+		case 'greater-than':
+		case 'greater-than-or-equal':
+		case 'less-than':
+		case 'less-than-or-equal':
+			return literals.length === 1
+				? `${column} ${PLACEHOLDER_OPERATORS[condition.operator]} ${literals[0]}`
+				: null;
 	}
 }
 
-function compileList(value: string, databaseType: string): string {
-	return value
-		.split(',')
-		.map((item) => compileValue(item, databaseType))
-		.join(', ');
+/** Equality renders as IN so the SQL stays valid when a list attribute resolves to several values. */
+function compilePlaceholder(column: string, operator: RowSecurityOperator, template: string): string {
+	switch (operator) {
+		case 'equals':
+		case 'is-one-of':
+			return `${column} IN (${template})`;
+		case 'does-not-equal':
+		case 'is-not-one-of':
+			return `${column} NOT IN (${template})`;
+		default:
+			return `${column} ${PLACEHOLDER_OPERATORS[operator as keyof typeof PLACEHOLDER_OPERATORS]} ${template}`;
+	}
+}
+
+const PLACEHOLDER_OPERATORS: Record<Exclude<RowSecurityOperator, 'is-null' | 'is-not-null'>, string> = {
+	equals: '=',
+	'does-not-equal': '<>',
+	'greater-than': '>',
+	'greater-than-or-equal': '>=',
+	'less-than': '<',
+	'less-than-or-equal': '<=',
+	'is-one-of': 'IN',
+	'is-not-one-of': 'NOT IN',
+};
+
+/** The raw values a condition compares with; `null` when its attribute has none, so the condition matches nothing. */
+function resolveOperand(
+	condition: RowSecurityCondition,
+	attributes: RowSecurityAttributeMode,
+): readonly string[] | 'placeholder' | null {
+	if (condition.attribute === undefined) {
+		return isListOperator(condition.operator) ? condition.value!.split(',') : [condition.value!];
+	}
+	const values = lookupAttribute(attributes, condition.attribute);
+	if (values === 'placeholder') {
+		return 'placeholder';
+	}
+	return values.length === 0 ? null : values;
+}
+
+/** Quotes come in pairs, even escaped ones, so an odd count before a template means it sits inside a literal. */
+function assertTemplatesOutsideLiterals(predicate: string): void {
+	for (const match of predicate.matchAll(USER_ATTRIBUTE_TEMPLATE)) {
+		const before = predicate.slice(0, match.index);
+		if (["'", '"', '`'].some((quote) => before.split(quote).length % 2 === 0)) {
+			throw new Error(`Write ${match[0]} without quotes around it: each value is quoted for you.`);
+		}
+	}
+}
+
+function lookupAttribute(attributes: RowSecurityAttributeMode, name: string): readonly string[] | 'placeholder' {
+	if (attributes === 'placeholders') {
+		return 'placeholder';
+	}
+	if (attributes === 'samples') {
+		return [SAMPLE_ATTRIBUTE_VALUE];
+	}
+	return Object.hasOwn(attributes, name) ? attributes[name] : [];
 }
 
 /**

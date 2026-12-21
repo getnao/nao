@@ -433,6 +433,7 @@ describe('user group queries', () => {
 			resolveWarehouseRowSecurity(
 				{ version: 1, tables: [{ ...orders, constraintColumns: ['tenant_id'] }] },
 				access.rowPolicies,
+				{},
 			),
 		).toEqual({
 			enforced: true,
@@ -455,6 +456,7 @@ describe('user group queries', () => {
 			resolveWarehouseRowSecurity(
 				{ version: 1, tables: [{ ...orders, constraintColumns: ['tenant_id'] }] },
 				access.rowPolicies,
+				{},
 			),
 		).toEqual({
 			enforced: true,

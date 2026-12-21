@@ -55,6 +55,7 @@ import { transcribeRoutes } from './transcribe.routes';
 import { router } from './trpc';
 import { usageRoutes } from './usage.routes';
 import { userRoutes } from './user.routes';
+import { userAttributeRoutes } from './user-attribute.routes';
 import { userGroupRoutes } from './user-group.routes';
 
 export const trpcRouter = router({
@@ -96,6 +97,7 @@ export const trpcRouter = router({
 	storyTheme: storyThemeRoutes,
 	usage: usageRoutes,
 	user: userRoutes,
+	userAttribute: userAttributeRoutes,
 	userGroup: userGroupRoutes,
 	wrapped: wrappedRoutes,
 	memory: memoryRoutes,

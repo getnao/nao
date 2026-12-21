@@ -20,6 +20,7 @@ export async function syncSsoLoginGroups(userId: string, providerId: string | un
 			import('./microsoft-user-group-membership.service').then(({ syncUserGroupsFromMicrosoft }) =>
 				syncUserGroupsFromMicrosoft(userId),
 			),
+			syncUserAttributes(userId, 'microsoft'),
 		]);
 		return;
 	}
@@ -28,10 +29,16 @@ export async function syncSsoLoginGroups(userId: string, providerId: string | un
 		import('./sso-user-group-membership.service').then(({ syncUserGroupsFromOidc }) =>
 			syncUserGroupsFromOidc(userId),
 		),
+		syncUserAttributes(userId, 'oidc'),
 	]);
 	await Promise.allSettled([
 		import('./sso-group-mapping.service').then(({ syncOrganizationRoleFromSsoGroups }) =>
 			syncOrganizationRoleFromSsoGroups(userId),
 		),
 	]);
+}
+
+async function syncUserAttributes(userId: string, provider: 'oidc' | 'microsoft'): Promise<void> {
+	const { syncUserAttributesFromSso } = await import('./user-attribute.service');
+	await syncUserAttributesFromSso(userId, provider);
 }

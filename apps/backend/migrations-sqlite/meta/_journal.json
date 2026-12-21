@@ -932,6 +932,13 @@
       "when": 1797339659826,
       "tag": "0132_story_auto_fix",
       "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "6",
+      "when": 1797871768533,
+      "tag": "0133_user_attributes",
+      "breakpoints": true
     }
   ]
 }

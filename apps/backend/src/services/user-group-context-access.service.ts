@@ -16,6 +16,7 @@ import {
 	type SemanticLayerMode,
 	type SkillsAccess,
 	unionDatabaseContextAccess,
+	type UserAttributeValues,
 	type UserGroupFeature,
 	type UserGroupRowPolicies,
 	type UserRole,
@@ -34,6 +35,7 @@ import { areAllDatabasesAllowListedOnly } from '../utils/nao-config';
 import { expandDatabaseAccess, type WarehouseTableAccess } from './context-access';
 import { hasFeature, LICENSE_FEATURES } from './license.service';
 import { skillService } from './skill';
+import { resolveMemberUserAttributeValues } from './user-attribute.service';
 import {
 	type AvailableUserGroupOverview,
 	getAvailableUserGroupOverview,
@@ -241,7 +243,7 @@ async function resolveMemberWarehouseAccess(
 		throw new HandlerError('FORBIDDEN', 'You do not have access to this project.');
 	}
 	const knownProject = options?.project?.id === projectId ? options.project : null;
-	const [effectiveAccess, isLicensed, columnSecurity, rowSecurity] = await Promise.all([
+	const [effectiveAccess, isLicensed, columnSecurity, rowSecurity, attributes] = await Promise.all([
 		resolveAvailableUserGroupAccess(projectId, userId),
 		hasFeature(LICENSE_FEATURES.rowLevelSecurity, { projectId }),
 		knownProject
@@ -250,6 +252,7 @@ async function resolveMemberWarehouseAccess(
 		knownProject
 			? Promise.resolve(parseStoredProjectRowSecurity(knownProject.rowSecurity))
 			: getProjectRowSecurity(projectId),
+		resolveMemberUserAttributeValues(projectId, userId),
 	]);
 	return {
 		effectiveAccess,
@@ -258,7 +261,12 @@ async function resolveMemberWarehouseAccess(
 			effectiveAccess.columnPolicies,
 			isLicensed,
 		),
-		warehouseRowSecurity: resolveRowSecurityAccess(rowSecurity, effectiveAccess.rowPolicies, isLicensed),
+		warehouseRowSecurity: resolveRowSecurityAccess(
+			rowSecurity,
+			effectiveAccess.rowPolicies,
+			attributes,
+			isLicensed,
+		),
 	};
 }
 
@@ -282,10 +290,11 @@ async function resolveSkillsAccess(projectId: string, access: SkillsAccess): Pro
 function resolveRowSecurityAccess(
 	registry: ProjectRowSecurity,
 	rowPolicies: readonly UserGroupRowPolicies[],
+	attributes: UserAttributeValues,
 	isLicensed: boolean,
 ): WarehouseRowSecurity {
 	if (isLicensed) {
-		return resolveWarehouseRowSecurity(registry, rowPolicies);
+		return resolveWarehouseRowSecurity(registry, rowPolicies, attributes);
 	}
 	if (registry.tables.length === 0) {
 		return { enforced: false };

@@ -40,6 +40,14 @@ vi.mock('@/components/ui/select', () => ({
 		<option value={value}>{children}</option>
 	),
 }));
+vi.mock('@/main', () => ({
+	trpc: { userAttribute: { settings: { queryOptions: () => ({ queryKey: ['user-attribute-settings'] }) } } },
+}));
+vi.mock('@tanstack/react-query', () => ({
+	useQuery: () => ({
+		data: { definitions: { version: 1, attributes: [{ name: 'regions', kind: 'list', source: 'manual' }] } },
+	}),
+}));
 vi.mock('@/components/settings/upgrade-to-enterprise', () => ({
 	UpgradeToEnterprise: () => <span>Upgrade to Enterprise</span>,
 }));
@@ -305,7 +313,7 @@ describe('UserGroupRowSecurity', () => {
 		const sql = screen.getByRole('textbox', { name: 'SQL predicate for orders' }) as HTMLTextAreaElement;
 		expect(screen.queryByRole('group', { name: 'Condition combination for orders' })).toBeNull();
 		expect(sql.value).toBe('WHERE ("region" = 7)');
-		expect(screen.getByText('Enter a WHERE clause. Only configured rule fields may be used.')).toBeTruthy();
+		expect(screen.getByText(/^Enter a WHERE clause. Only configured rule fields may be used./)).toBeTruthy();
 		expect(readPolicyState().policies[0]).toMatchObject({
 			access: 'predicate',
 			mode: 'sql',
@@ -337,6 +345,34 @@ describe('UserGroupRowSecurity', () => {
 		expect(screen.queryByText('Enter a value.')).toBeNull();
 	});
 
+	it('compares a condition with a user attribute and keeps it as a template in SQL', () => {
+		render(<StatefulEditor />);
+		fireEvent.change(screen.getByRole('combobox', { name: 'Record access for orders' }), {
+			target: { value: 'predicate' },
+		});
+		const operand = screen.getByRole('combobox', { name: 'Compare orders condition 1 with' }) as HTMLSelectElement;
+
+		expect([...operand.options].map((option) => option.textContent)).toEqual([
+			'Fixed value',
+			'user.regions',
+			'user.email',
+			'user.email_domain',
+			'user.id',
+		]);
+		fireEvent.change(operand, { target: { value: 'regions' } });
+
+		expect(screen.queryByRole('textbox', { name: 'Value for orders condition 1' })).toBeNull();
+		expect(readPolicyState().policies[0]).toMatchObject({
+			conditions: [{ column: 'region', operator: 'equals', attribute: 'regions' }],
+		});
+		expect(areUserGroupRowPolicyDraftsValid(registry, readPolicyState())).toBe(true);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Advanced SQL rule' }));
+		expect((screen.getByRole('textbox', { name: 'SQL predicate for orders' }) as HTMLTextAreaElement).value).toBe(
+			'WHERE ("region" IN ({{user.regions}}))',
+		);
+	});
+
 	it('keeps SQL empty when opening advanced SQL from an incomplete guided policy', () => {
 		render(<StatefulEditor />);
 		fireEvent.change(screen.getByRole('combobox', { name: 'Record access for orders' }), {
@@ -347,7 +383,7 @@ describe('UserGroupRowSecurity', () => {
 		const sql = screen.getByRole('textbox', { name: 'SQL predicate for orders' }) as HTMLTextAreaElement;
 		expect(sql.value).toBe('');
 		expect(sql.placeholder).toBe(`WHERE ("region" = 'example')`);
-		expect(screen.getByText('Enter a WHERE clause. Only configured rule fields may be used.')).toBeTruthy();
+		expect(screen.getByText(/^Enter a WHERE clause. Only configured rule fields may be used./)).toBeTruthy();
 		expect(screen.queryByText('Enter a WHERE clause.')).toBeNull();
 		expect(sql.getAttribute('aria-invalid')).toBe('false');
 		expect(readPolicyState().policies[0]).toMatchObject({

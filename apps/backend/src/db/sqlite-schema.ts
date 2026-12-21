@@ -8,8 +8,10 @@ import {
 	type StoredDatabaseContextAccess,
 	type StoredLegacyDatabaseContextAccessV1,
 	type StoredLegacyDatabaseContextAccessV2,
+	type StoredMemberUserAttributes,
 	type StoredProjectColumnSecurity,
 	type StoredProjectRowSecurity,
+	type StoredProjectUserAttributes,
 	type StoredUserGroupColumnPolicies,
 	type StoredUserGroupConfig,
 	type StoredUserGroupContextAccess,
@@ -430,6 +432,7 @@ export const project = sqliteTable(
 			.default('project'),
 		columnSecurity: text('column_security', { mode: 'json' }).$type<StoredProjectColumnSecurity>(),
 		rowSecurity: text('row_security', { mode: 'json' }).$type<StoredProjectRowSecurity>(),
+		userAttributes: text('user_attributes', { mode: 'json' }).$type<StoredProjectUserAttributes>(),
 		viewerCacheRevision: integer('viewer_cache_revision').notNull().default(0),
 		userGroupsConfigAppliedAt: integer('user_groups_config_applied_at', { mode: 'timestamp_ms' }),
 		/** Set from the cloud backoffice: the project is hidden and every background run stops. */
@@ -784,6 +787,7 @@ export const projectMember = sqliteTable(
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
 		role: text('role', { enum: USER_ROLES }).notNull(),
+		attributes: text('attributes', { mode: 'json' }).$type<StoredMemberUserAttributes>(),
 		createdAt: integer('created_at', { mode: 'timestamp_ms' })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

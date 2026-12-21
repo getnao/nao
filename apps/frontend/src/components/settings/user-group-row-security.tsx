@@ -1,4 +1,5 @@
 import {
+	BUILT_IN_USER_ATTRIBUTES,
 	compileRowSecurityConditions,
 	filterProjectRowSecurityByDatabaseContext,
 	ROW_SECURITY_MAX_CONDITIONS,
@@ -7,6 +8,7 @@ import {
 	rowSecurityTableKey,
 	stripRowSecurityWhereClause,
 } from '@nao/shared';
+import { useQuery } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
 import type {
 	DatabaseContextAccess,
@@ -25,6 +27,9 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
+import { trpc } from '@/main';
+
+const FIXED_VALUE = '__value';
 
 const OPERATOR_LABELS: Record<RowSecurityOperator, string> = {
 	equals: 'Equals',
@@ -382,7 +387,8 @@ function SqlPolicyEditor({
 				<p className='text-xs text-destructive'>{error}</p>
 			) : (
 				<p className='text-xs text-muted-foreground'>
-					Enter a WHERE clause. Only configured rule fields may be used.
+					Enter a WHERE clause. Only configured rule fields may be used. Write {'{{user.region}}'} to compare
+					with each user’s own value, unquoted.
 				</p>
 			)}
 		</div>
@@ -464,7 +470,7 @@ function ConditionEditor({
 					onValueChange={(operator: RowSecurityOperator) =>
 						onChange(
 							operatorNeedsValue(operator)
-								? { ...condition, operator, value: condition.value ?? '' }
+								? withOperand({ column: condition.column, operator }, condition)
 								: { column: condition.column, operator },
 						)
 					}
@@ -484,6 +490,20 @@ function ConditionEditor({
 					</SelectContent>
 				</Select>
 				{operatorNeedsValue(condition.operator) && (
+					<OperandSourceSelect
+						label={`Compare ${table.table} condition ${conditionNumber} with`}
+						attribute={condition.attribute}
+						disabled={disabled}
+						onChange={(attribute) =>
+							onChange(
+								attribute
+									? { column: condition.column, operator: condition.operator, attribute }
+									: { column: condition.column, operator: condition.operator, value: '' },
+							)
+						}
+					/>
+				)}
+				{operatorNeedsValue(condition.operator) && condition.attribute === undefined && (
 					<Input
 						value={condition.value ?? ''}
 						disabled={disabled}
@@ -509,6 +529,54 @@ function ConditionEditor({
 			{showValidationErrors && error && <p className='mt-1 text-xs text-destructive'>{error}</p>}
 		</div>
 	);
+}
+
+/** Picks between a fixed value and a user attribute, so one rule filters each user's rows with their own value. */
+function OperandSourceSelect({
+	label,
+	attribute,
+	disabled,
+	onChange,
+}: {
+	label: string;
+	attribute?: string;
+	disabled: boolean;
+	onChange: (attribute?: string) => void;
+}) {
+	const settings = useQuery(trpc.userAttribute.settings.queryOptions());
+	const names = [
+		...(settings.data?.definitions.attributes.map((definition) => definition.name) ?? []),
+		...BUILT_IN_USER_ATTRIBUTES,
+	];
+	const options = attribute && !names.includes(attribute) ? [attribute, ...names] : names;
+	return (
+		<Select
+			value={attribute ?? FIXED_VALUE}
+			disabled={disabled}
+			onValueChange={(value) => onChange(value === FIXED_VALUE ? undefined : value)}
+		>
+			<SelectTrigger className={cn('w-full sm:w-40', attribute && 'font-mono')} aria-label={label}>
+				<SelectValue />
+			</SelectTrigger>
+			<SelectContent>
+				<SelectItem value={FIXED_VALUE}>Fixed value</SelectItem>
+				{options.map((name) => (
+					<SelectItem key={name} value={name} className='font-mono'>
+						user.{name}
+					</SelectItem>
+				))}
+			</SelectContent>
+		</Select>
+	);
+}
+
+function withOperand(
+	base: Pick<RowSecurityCondition, 'column' | 'operator'>,
+	previous: RowSecurityCondition,
+): RowSecurityCondition {
+	return previous.attribute === undefined
+		? { ...base, value: previous.value ?? '' }
+		: { ...base, attribute: previous.attribute };
 }
 
 function updatePolicy(
@@ -560,6 +628,7 @@ function createSqlPolicy(
 					guidedPolicy.conditions,
 					table.databaseType,
 					guidedPolicy.combinator,
+					'placeholders',
 				)}`
 			: '';
 	return {
@@ -586,7 +655,12 @@ function getConditionDraftError(condition: RowSecurityCondition, columns: string
 		return `"${condition.column}" is not a configured filter column.`;
 	}
 	if (!operatorNeedsValue(condition.operator)) {
-		return condition.value === undefined ? null : 'This operator does not accept a value.';
+		return condition.value === undefined && condition.attribute === undefined
+			? null
+			: 'This operator does not accept a value.';
+	}
+	if (condition.attribute !== undefined) {
+		return null;
 	}
 	if (!condition.value?.trim()) {
 		return 'Enter a value.';

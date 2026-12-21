@@ -37,6 +37,7 @@ import {
 	type SkillsAccess,
 	TOOL_CALL_DENSITIES,
 	type ToolCallDensityPolicy,
+	USER_ATTRIBUTE_NAME_PATTERN,
 	USER_GROUP_FEATURES,
 	USER_ROLES,
 	type UserGroupColumnPolicies,
@@ -198,7 +199,17 @@ const accessSchema = z
 	.strict()
 	.partial();
 
-const rowConditionSchema = z.discriminatedUnion('operator', [
+const attributeConditionSchema = z
+	.object({
+		column: contextNameSchema,
+		operator: z.enum(snakeCaseAll([...VALUE_OPERATORS, ...LIST_OPERATORS])),
+		attribute: z
+			.string()
+			.regex(USER_ATTRIBUTE_NAME_PATTERN, 'Attribute names use lowercase letters, digits and _.'),
+	})
+	.strict();
+
+const valueConditionSchema = z.discriminatedUnion('operator', [
 	z
 		.object({ column: contextNameSchema, operator: z.enum(snakeCaseAll(VALUE_OPERATORS)), value: rowValueSchema })
 		.strict(),
@@ -213,6 +224,8 @@ const rowConditionSchema = z.discriminatedUnion('operator', [
 		.strict(),
 	z.object({ column: contextNameSchema, operator: z.enum(snakeCaseAll(NULL_OPERATORS)) }).strict(),
 ]);
+
+const rowConditionSchema = z.union([attributeConditionSchema, valueConditionSchema]);
 
 const rowPolicySchema = z.discriminatedUnion('access', [
 	z.object({ ...tableIdentityShape, access: z.literal('full') }).strict(),
@@ -740,6 +753,7 @@ function toRowPolicies(rows: Policies['rows']): UserGroupRowPolicies {
 				conditions: policy.conditions.map((condition) => ({
 					column: condition.column,
 					operator: ROW_OPERATOR_IDS.get(condition.operator)!,
+					...('attribute' in condition ? { attribute: condition.attribute } : {}),
 					...('value' in condition ? { value: condition.value } : {}),
 					...('values' in condition ? { value: condition.values.join(',') } : {}),
 				})),

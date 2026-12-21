@@ -210,6 +210,9 @@ function exportRowPolicies(rowPolicies: UserGroupRowPolicies): ExportedSection[]
 			combinator: row.combinator,
 			conditions: row.conditions.map((condition) => {
 				const operator = toSnakeCase(condition.operator);
+				if (condition.attribute !== undefined) {
+					return { column: condition.column, operator, attribute: condition.attribute };
+				}
 				if (condition.operator === 'is-one-of' || condition.operator === 'is-not-one-of') {
 					return {
 						column: condition.column,
