@@ -53,16 +53,19 @@ def parse_workbook(workbook: Path | bytes, dashboard_name: str | None = None) ->
     placed_worksheets = {
         worksheet for dashboard in all_dashboards for worksheet in cast(list[str], dashboard["worksheets"])
     }
+    calculated_fields, calculated_field_warnings = extract_calculated_fields(workbook_element)
 
     return {
         "worksheets": worksheets,
         "hidden_worksheets": hidden_worksheet_names(workbook_element, worksheets),
+        "calculated_fields": calculated_fields,
+        "custom_sql": extract_custom_sql(workbook_element),
         "worksheet_visualizations": [parse_worksheet_visualization(worksheet) for worksheet in worksheet_elements],
         "dashboards": dashboards,
         "skipped_worksheets": [
             name for name in worksheets if name not in (selected_worksheets if dashboard_name else placed_worksheets)
         ],
-        "warnings": build_warnings(all_dashboards, worksheet_names),
+        "warnings": [*build_warnings(all_dashboards, worksheet_names), *calculated_field_warnings],
     }
 
 
@@ -75,6 +78,149 @@ def hidden_worksheet_names(workbook: ElementTree.Element, worksheets: list[str])
         and (name := attribute(window, "name"))
     }
     return [worksheet for worksheet in worksheets if worksheet in hidden]
+
+
+def extract_calculated_fields(
+    workbook: ElementTree.Element,
+) -> tuple[list[dict[str, object]], list[str]]:
+    parents = {child: parent for parent in workbook.iter() for child in parent}
+    definitions: dict[
+        tuple[str, str],
+        dict[str, tuple[dict[str, object], dict[str, int]]],
+    ] = {}
+
+    for column in descendants_named(workbook, "column"):
+        if "param-domain-type" in column.attrib:
+            continue
+        calculation = next(iter(descendants_named(column, "calculation")), None)
+        formula = calculation.attrib.get("formula", "") if calculation is not None else ""
+        field = attribute(column, "name")
+        if not field or not formula.strip():
+            continue
+
+        data_source = ancestor_data_source(column, parents)
+        explicit_caption = attribute(column, "caption")
+        definition = compact(
+            {
+                "field": field,
+                "caption": explicit_caption or None,
+                "formula": formula,
+                "data_type": attribute(column, "datatype") or None,
+                "role": attribute(column, "role") or None,
+                "data_source": data_source,
+                "definition_locations": [calculated_field_location(column, parents)],
+            }
+        )
+        key = ((data_source or "").casefold(), field.casefold())
+        richness = sum(
+            bool(value)
+            for value in (
+                explicit_caption,
+                data_source,
+                attribute(column, "datatype"),
+                attribute(column, "role"),
+            )
+        )
+        formulas = definitions.setdefault(key, {})
+        if formula not in formulas:
+            formulas[formula] = (
+                definition,
+                {name: richness for name in definition if name != "definition_locations"},
+            )
+            continue
+
+        existing, field_scores = formulas[formula]
+        existing_locations = cast(list[str], existing["definition_locations"])
+        existing["definition_locations"] = unique(
+            [
+                *existing_locations,
+                *cast(list[str], definition["definition_locations"]),
+            ]
+        )
+        for name, value in definition.items():
+            if name == "definition_locations":
+                continue
+            if richness > field_scores.get(name, -1):
+                existing[name] = value
+                field_scores[name] = richness
+
+    warnings = [
+        (
+            f"Calculated field {next(iter(formulas.values()))[0]['field']} "
+            f"in data source {next(iter(formulas.values()))[0].get('data_source', 'unknown')} "
+            f"has {len(formulas)} conflicting formulas; all definitions were preserved."
+        )
+        for formulas in definitions.values()
+        if len(formulas) > 1
+    ]
+    calculated_fields = [definition for formulas in definitions.values() for definition, _ in formulas.values()]
+    for definition in calculated_fields:
+        definition.setdefault("caption", field_display_name(str(definition["field"])))
+
+    return (
+        calculated_fields,
+        warnings,
+    )
+
+
+def calculated_field_location(
+    column: ElementTree.Element,
+    parents: dict[ElementTree.Element, ElementTree.Element],
+) -> str:
+    worksheet = closest_ancestor(column, "worksheet", parents)
+    if worksheet is not None:
+        return f"worksheet: {attribute(worksheet, 'name') or '(unnamed)'}"
+
+    dashboard = closest_ancestor(column, "dashboard", parents)
+    if dashboard is not None:
+        return f"dashboard: {attribute(dashboard, 'name') or '(unnamed)'}"
+
+    return "datasource" if closest_ancestor(column, "datasource", parents) is not None else "workbook"
+
+
+def extract_custom_sql(workbook: ElementTree.Element) -> list[dict[str, object]]:
+    parents = {child: parent for parent in workbook.iter() for child in parent}
+    definitions: list[dict[str, object]] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    for relation in descendants_named(workbook, "relation"):
+        if attribute(relation, "type").lower() != "text":
+            continue
+        sql = "".join(relation.itertext()).strip()
+        if not sql:
+            continue
+
+        data_source = ancestor_data_source(relation, parents)
+        name = attribute(relation, "name")
+        key = (data_source or "", name, sql)
+        if key in seen:
+            continue
+        seen.add(key)
+        definitions.append(
+            compact(
+                {
+                    "data_source": data_source,
+                    "name": name or None,
+                    "sql": sql,
+                }
+            )
+        )
+
+    return definitions
+
+
+def ancestor_data_source(
+    element: ElementTree.Element,
+    parents: dict[ElementTree.Element, ElementTree.Element],
+) -> str | None:
+    dependencies = closest_ancestor(element, "datasource-dependencies", parents)
+    if dependencies is not None:
+        return attribute(dependencies, "datasource") or None
+
+    data_source = closest_ancestor(element, "datasource", parents)
+    if data_source is None:
+        return None
+    return attribute(data_source, "name") or attribute(data_source, "caption") or None
 
 
 def select_dashboards(
