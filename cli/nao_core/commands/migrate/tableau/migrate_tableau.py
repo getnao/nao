@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import httpx
 from cyclopts import Parameter
+from rich.markup import escape
 
 from nao_core.config import NaoConfig, TableauConfig, resolve_project_path
 from nao_core.tracking import track_command
@@ -500,6 +501,18 @@ def tableau(
     yes: Annotated[bool, Parameter(name=["-y", "--yes"])] = False,
 ) -> None:
     assets_dir = assets_dir or default_assets_directory(workbook, output)
+    existing_paths = []
+    if output is not None and output.exists():
+        existing_paths.append(f"output file {escape(str(output))}")
+    if assets_dir is not None and assets_dir.exists():
+        existing_paths.append(f"assets directory {escape(str(assets_dir))}")
+    if existing_paths:
+        UI.error(
+            f"Migration output already exists: {'; '.join(existing_paths)}. "
+            "Choose new paths or remove the existing paths before retrying."
+        )
+        raise SystemExit(1)
+
     export_result = export_workbook(
         workbook,
         project,
@@ -530,8 +543,24 @@ def tableau(
         print(result)
         return
 
+    if not export_result.get("success"):
+        for error in cast(list[object], export_result.get("errors", [])):
+            UI.error(escape(str(error)))
+    for asset in cast(list[dict[str, object]], export_result.get("worksheet_assets", [])):
+        if not asset.get("success"):
+            worksheet = escape(str(asset.get("worksheet", "unknown worksheet")))
+            for error in cast(list[object], asset.get("errors", [])):
+                UI.error(f'Worksheet "{worksheet}": {escape(str(error))}')
+
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(f"{result}\n", encoding="utf-8")
+    try:
+        with output.open("x", encoding="utf-8") as output_file:
+            output_file.write(f"{result}\n")
+    except FileExistsError:
+        UI.error(
+            f"Output file already exists: {escape(str(output))}. Choose another path or remove it before retrying."
+        )
+        raise SystemExit(1) from None
 
 
 def is_interactive() -> bool:
