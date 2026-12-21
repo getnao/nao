@@ -242,7 +242,7 @@ export function compileRowPolicySample(policy: Extract<UserGroupTablePolicy, { a
 	if (predicate === null) {
 		throw new Error('Invalid SQL row policy.');
 	}
-	assertTemplatesOutsideLiterals(predicate);
+	assertTemplatesOutsideLiterals(predicate, policy.databaseType);
 	return substituteRowSecurityTemplates(predicate, policy.databaseType, 'samples')!;
 }
 
@@ -587,19 +587,25 @@ function resolveOperand(
 	return values.length === 0 ? null : values;
 }
 
-function assertTemplatesOutsideLiterals(predicate: string): void {
+function assertTemplatesOutsideLiterals(predicate: string, databaseType: string): void {
+	const hasBackslashEscapes = BACKSLASH_ESCAPING_DATABASES.has(databaseType.toLowerCase());
 	for (const match of predicate.matchAll(USER_ATTRIBUTE_TEMPLATE)) {
-		const prefix = predicate.slice(0, match.index);
-		if (findOpenQuote(prefix, false) || findOpenQuote(prefix, true)) {
+		if (findOpenQuote(predicate.slice(0, match.index), hasBackslashEscapes)) {
 			throw new Error(`Write ${match[0]} without quotes around it: each value is quoted for you.`);
 		}
 	}
 }
 
-/**
- * The quote still open at the end of `sql`; a doubled quote closes and reopens, so it needs no special case. Some
- * dialects (MySQL, BigQuery, Snowflake…) also escape with a backslash, so callers check both readings.
- */
+const BACKSLASH_ESCAPING_DATABASES = new Set([
+	'bigquery',
+	'clickhouse',
+	'databricks',
+	'mysql',
+	'snowflake',
+	'starrocks',
+]);
+
+/** The quote still open at the end of `sql`; a doubled quote closes and reopens, so it needs no special case. */
 function findOpenQuote(sql: string, hasBackslashEscapes: boolean): string | null {
 	let openQuote: string | null = null;
 	let isEscaped = false;

@@ -615,13 +615,19 @@ describe('user group row security', () => {
 	});
 
 	it.each([
-		"WHERE region = '{{user.region}}'",
-		'WHERE "{{user.region}}" = region',
-		"WHERE region = 'it''s {{user.x}}'",
-		"WHERE region = 'it\\'s' OR id = '{{user.x}}'",
-		"WHERE path = 'C:\\' AND name = '{{user.x}}'",
-	])('rejects a template inside quotes: %s', (predicate) => {
-		expect(() => compileRowPolicySample(sql(predicate).policies[0])).toThrow('without quotes');
+		{ databaseType: 'duckdb', predicate: "WHERE region = '{{user.region}}'" },
+		{ databaseType: 'duckdb', predicate: 'WHERE "{{user.region}}" = region' },
+		{ databaseType: 'duckdb', predicate: "WHERE region = 'it''s {{user.x}}'" },
+		{ databaseType: 'mysql', predicate: "WHERE region = 'it\\'s' OR id = '{{user.x}}'" },
+	])('rejects a template inside quotes on $databaseType: $predicate', ({ databaseType, predicate }) => {
+		const policy = { ...sql(predicate).policies[0], databaseType };
+		expect(() => compileRowPolicySample(policy)).toThrow('without quotes');
+	});
+
+	it('reads a backslash as a plain character where the database does', () => {
+		expect(compileRowPolicySample(sql("WHERE path = 'C:\\' AND tenant_id = {{user.tenant}}").policies[0])).toBe(
+			"path = 'C:\\' AND tenant_id = 'sample'",
+		);
 	});
 });
 
