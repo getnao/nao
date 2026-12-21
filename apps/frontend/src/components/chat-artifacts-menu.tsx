@@ -550,7 +550,7 @@ function ArtifactSection({ section, title, count, defaultCollapsed = false, acti
 					aria-hidden
 					className='flex flex-1 cursor-pointer items-center justify-end gap-1 self-stretch group-hover/section-header:text-foreground'
 				>
-					<span className='tabular-nums'>{count}</span>
+					{count > 0 && <span className='tabular-nums'>{count}</span>}
 					<ChevronDown className={cn('size-3 transition-transform', isCollapsed && '-rotate-90')} />
 				</button>
 			</div>
