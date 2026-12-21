@@ -92,7 +92,7 @@ const DELETE_AUTOMATION_DESCRIPTION =
 
 /** The automation tools follow the app's automation rules, so a user can do exactly what they can do in the app. */
 export function registerAutomationTools(server: McpServer, ctx: McpContext): void {
-	if (!env.BETA_AUTOMATIONS_ENABLED) {
+	if (!env.AUTOMATIONS_ENABLED) {
 		return;
 	}
 	const actor: AutomationActor = { userId: ctx.userId, projectId: ctx.projectId, role: ctx.role };
