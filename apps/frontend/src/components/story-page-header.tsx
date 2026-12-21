@@ -31,7 +31,6 @@ import {
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
-import { HostStoryMenuItems } from '@/components/mcp-app/host-story-menu-items';
 import { StoryChatButton } from '@/components/story-chat-button';
 import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
@@ -61,7 +60,7 @@ import { useTimeAgo } from '@/hooks/use-time-ago';
 import { useMcpAppHost } from '@/lib/mcp-app-session';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
-import { requestAsk, requestAskWithText } from '@/stores/ask-bar';
+import { requestAsk } from '@/stores/ask-bar';
 
 const AUTO_FIX_POLL_INTERVAL_MS = 5_000;
 const FAILED_STORY_POLL_INTERVAL_MS = 30_000;
@@ -140,14 +139,7 @@ export function StoryPageHeader(props: StoryPageHeaderProps) {
 	if (!host) {
 		return <StoryPageHeaderContent {...props} />;
 	}
-	const ownedStoryId = props.storyChat?.isOwner ? (props.storyId ?? props.storyChat.storyId) : null;
-	return (
-		<StoryPageHeaderContent
-			{...withoutConversationRefusals(props, host.canAsk)}
-			isInConversation
-			hostActionsStoryId={host.canAsk ? ownedStoryId : null}
-		/>
-	);
+	return <StoryPageHeaderContent {...withoutConversationRefusals(props, host.canAsk)} isInConversation />;
 }
 
 function StoryPageHeaderContent({
@@ -167,19 +159,12 @@ function StoryPageHeaderContent({
 	versionControls,
 	elementSelection,
 	isInConversation = false,
-	hostActionsStoryId,
-}: StoryPageHeaderProps & { isInConversation?: boolean; hostActionsStoryId?: string | null }) {
-	const pendingHostRequest = useRef<string | null>(null);
+}: StoryPageHeaderProps & { isInConversation?: boolean }) {
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
 	const movableStory = useMovableStory(storyId);
 	const liveMenu = live?.isLive && live.isInActionsMenu ? live : undefined;
 	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
-	const showActionsMenu =
-		(download && canDownloadStory(download)) ||
-		!!storyId ||
-		!!onOpenAnalytics ||
-		!!liveMenu ||
-		!!hostActionsStoryId;
+	const showActionsMenu = (download && canDownloadStory(download)) || !!storyId || !!onOpenAnalytics || !!liveMenu;
 
 	return (
 		<div className='shrink-0'>
@@ -229,17 +214,7 @@ function StoryPageHeaderContent({
 									<Ellipsis className='size-3.5' strokeWidth={2.25} />
 								</Button>
 							</DropdownMenuTrigger>
-							<DropdownMenuContent
-								align='end'
-								className='w-auto min-w-20'
-								onCloseAutoFocus={(event) => {
-									if (pendingHostRequest.current !== null) {
-										event.preventDefault();
-										requestAskWithText(pendingHostRequest.current);
-										pendingHostRequest.current = null;
-									}
-								}}
-							>
+							<DropdownMenuContent align='end' className='w-auto min-w-20'>
 								{download && <StoryDownloadMenu {...download} />}
 								{storyId && !isInConversation && <StoryCertifyMenuItem storyId={storyId} />}
 								{storyId && <StoryFavoriteMenuItem storyId={storyId} />}
@@ -254,13 +229,6 @@ function StoryPageHeaderContent({
 									<StoryDuplicateMenuItem storyId={storyId} versionNumber={viewedVersionNumber} />
 								)}
 								{storyId && <StoryArchiveMenuItem storyId={storyId} />}
-								{hostActionsStoryId && (
-									<HostStoryMenuItems
-										startRequest={(text) => {
-											pendingHostRequest.current = text;
-										}}
-									/>
-								)}
 							</DropdownMenuContent>
 						</DropdownMenu>
 					)}
@@ -284,8 +252,8 @@ function StoryPageHeaderContent({
 }
 
 /**
- * Drops what a conversation refuses: sharing, analytics, the story chat and the full editor. Picking blocks stays when
- * the conversation takes questions, since they are asked there.
+ * Drops what a conversation refuses: sharing, the story chat and the full editor. Picking blocks stays when the
+ * conversation takes questions, since they are asked there.
  */
 function withoutConversationRefusals(props: StoryPageHeaderProps, canAskHost: boolean): StoryPageHeaderProps {
 	const { viewModeControls } = props;
@@ -295,7 +263,6 @@ function withoutConversationRefusals(props: StoryPageHeaderProps, canAskHost: bo
 		storyChat: undefined,
 		live: props.live && { ...props.live, onRefresh: undefined },
 		onShare: undefined,
-		onOpenAnalytics: undefined,
 		elementSelection,
 		viewModeControls:
 			viewModeControls && isCustomStoryViewModeControls(viewModeControls)

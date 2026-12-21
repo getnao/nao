@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDropdownMenu } from '../helpers/dropdown-menu';
 import type { ComponentProps } from 'react';
@@ -8,7 +8,6 @@ import type { ComponentProps } from 'react';
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { setMcpAppSession } from '@/lib/mcp-app-session';
-import { useAskRequest } from '@/stores/ask-bar';
 
 const {
 	favoritesQuery,
@@ -116,6 +115,11 @@ vi.mock('@/main', () => ({
 			},
 			submitStoryFeedback: {
 				mutationOptions: () => ({}),
+			},
+		},
+		monitoring: {
+			getStoryUnseen: {
+				queryOptions: () => ({}),
 			},
 		},
 	},
@@ -336,20 +340,20 @@ describe('StoryPageHeader in a conversation', () => {
 		expect(screen.getByRole('button', { name: 'Good story' })).toBeTruthy();
 	});
 
-	it('starts the request of a story action in the ask bar, for the conversation to run with nao tools', async () => {
+	it('opens the monitoring of the story in the view instead of asking the conversation', () => {
 		setMcpAppSession({
 			token: 'naoapp_token',
 			viewer,
 			projectId: 'project-1',
 			host: { canAsk: true, canDownload: false },
 		});
-		const askRequest = renderHook(() => useAskRequest());
-		renderPageHeader({ title: 'Revenue', storyId: 'story-1', storyChat });
+		const onOpenAnalytics = vi.fn();
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1', storyChat, onOpenAnalytics });
 
 		openDropdownMenu('More actions');
 		fireEvent.click(screen.getByRole('menuitem', { name: 'Monitoring' }));
 
-		await waitFor(() => expect(askRequest.result.current?.prefill).toBe('Show me the monitoring of this story'));
+		expect(onOpenAnalytics).toHaveBeenCalledOnce();
 	});
 });
 
