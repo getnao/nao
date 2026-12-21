@@ -1,6 +1,10 @@
 import { normalizeCitationMarkers } from '@nao/shared';
+import { replaceTableTagLines } from '@nao/shared/story-segments';
+import { selectedTableToMarkdown } from '@nao/shared/story-table-utils';
+import type { ParsedTableBlock } from '@nao/shared/story-segments';
 
 import type { UIMessage, UIMessagePart, UIToolPart } from '@nao/backend/chat';
+import { findLatestExecuteSqlInMessages } from '@/lib/execute-sql-messages';
 
 const BLOCK_SEPARATOR = '\n\n';
 const MESSAGE_SEPARATOR = '\n\n---\n\n';
@@ -12,6 +16,8 @@ export interface SerializeOptions {
 	includeSql?: boolean;
 	/** Include `codemode` scripts (and their output) in the output. On by default. */
 	includeCode?: boolean;
+	/** The chat's messages, whose query results fill the table tags of the text. */
+	messages?: UIMessage[];
 }
 
 export interface ChatMetadata {
@@ -39,7 +45,7 @@ export const getChatMarkdown = (
 	metadata?: ChatMetadata,
 ): string => {
 	const body = messages
-		.map((message) => serializeMessage(message, options))
+		.map((message) => serializeMessage(message, { messages, ...options }))
 		.filter((section): section is string => Boolean(section))
 		.join(MESSAGE_SEPARATOR);
 	const header = metadata ? serializeMetadata(metadata) : null;
@@ -78,7 +84,7 @@ function serializeMessage(message: UIMessage, options: SerializeOptions): string
 function serializePart(part: UIMessagePart, options: SerializeOptions): string | null {
 	switch (part.type) {
 		case 'text':
-			return part.text.trim() ? normalizeCitationMarkers(part.text) : null;
+			return part.text.trim() ? serializeText(part.text, options) : null;
 		case 'tool-execute_sql':
 			return serializeExecuteSql(part, options);
 		case 'tool-display_chart':
@@ -88,6 +94,24 @@ function serializePart(part: UIMessagePart, options: SerializeOptions): string |
 		default:
 			return null;
 	}
+}
+
+function serializeText(text: string, options: SerializeOptions): string {
+	const markdown = normalizeCitationMarkers(text);
+	const messages = options.messages;
+	return messages ? replaceTableTagLines(markdown, (table) => serializeQueryTable(table, messages)) : markdown;
+}
+
+function serializeQueryTable(table: ParsedTableBlock, messages: UIMessage[]): string {
+	const output = findLatestExecuteSqlInMessages(messages, table.queryId)?.output;
+	const title = table.title ? `**${table.title}**` : null;
+	if (!output?.columns?.length) {
+		return [title, `_Table from ${table.queryId}_`].filter(Boolean).join(BLOCK_SEPARATOR);
+	}
+	const rows = output.data as Record<string, unknown>[];
+	const isCut = output.is_preview && (!table.limit || table.limit > rows.length);
+	const cutNote = isCut ? `_First ${rows.length} of ${output.row_count} rows._` : null;
+	return [title, selectedTableToMarkdown(table, output.columns, rows), cutNote].filter(Boolean).join(BLOCK_SEPARATOR);
 }
 
 function serializeExecuteSql(part: UIToolPart<'execute_sql'>, options: SerializeOptions): string | null {

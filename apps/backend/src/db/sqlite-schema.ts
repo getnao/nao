@@ -145,6 +145,7 @@ import {
 import type { StoredUserPreferences } from '../types/usage';
 import { USER_SKILL_SHARE_STATUSES } from '../types/user-skill';
 import type { WarehouseProvider } from '../types/warehouse';
+import type { WrappedDeck, WrappedSummary } from '../wrapped/types';
 import { sqliteEncryptedText } from './encrypted-text';
 
 export const user = sqliteTable('user', {
@@ -284,6 +285,8 @@ export const organization = sqliteTable('organization', {
 	license: text('license'),
 	twoFactorRequired: integer('two_factor_required', { mode: 'boolean' }).default(false).notNull(),
 	twoFactorEmailCodes: integer('two_factor_email_codes', { mode: 'boolean' }).default(true).notNull(),
+	/** Admins of an Enterprise-licensed instance can turn the yearly Wrapped off; without a license it stays on. */
+	wrappedEnabled: integer('wrapped_enabled', { mode: 'boolean' }).default(true).notNull(),
 	/** Set from the cloud backoffice: the organization is hidden and every background run stops. */
 	deactivatedAt: integer('deactivated_at', { mode: 'timestamp_ms' }),
 
@@ -1644,6 +1647,9 @@ export const story = sqliteTable(
 		cacheScheduleDescription: text('cache_schedule_description'),
 		/** Null keeps the default limit; going over it sends the owner a story_health alert once a day. */
 		dailyCostLimitUsd: real('daily_cost_limit_usd'),
+		autoFixRefreshFailures: integer('auto_fix_refresh_failures', { mode: 'boolean' }).default(false).notNull(),
+		/** One automatic fix per failure streak: none until a refresh succeeds after this. */
+		autoFixAttemptedAt: integer('auto_fix_attempted_at', { mode: 'timestamp_ms' }),
 		scheduledJobId: text('scheduled_job_id').references(() => scheduledJob.id, { onDelete: 'set null' }),
 		archivedAt: integer('archived_at', { mode: 'timestamp_ms' }),
 		certifiedAt: integer('certified_at', { mode: 'timestamp_ms' }),
@@ -2930,4 +2936,27 @@ export const agentStreamChunk = sqliteTable(
 			.notNull(),
 	},
 	(t) => [primaryKey({ columns: [t.streamId, t.seq] }), index('agent_stream_chunk_createdAt_idx').on(t.createdAt)],
+);
+
+/** Each member's Wrapped, frozen the first time they open it so their numbers never move afterwards. */
+export const wrappedDeck = sqliteTable(
+	'wrapped_deck',
+	{
+		orgId: text('org_id')
+			.notNull()
+			.references(() => organization.id, { onDelete: 'cascade' }),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		year: integer('year').notNull(),
+		/** The deck counts activity up to this date, excluded: the end of the last full month when it was opened. */
+		windowEnd: integer('window_end', { mode: 'timestamp_ms' }).notNull(),
+		deck: text('deck', { mode: 'json' }).$type<WrappedDeck>().notNull(),
+		/** Written once, when the member first opens their own Wrapped. */
+		summary: text('summary', { mode: 'json' }).$type<WrappedSummary>(),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.orgId, t.userId, t.year] })],
 );

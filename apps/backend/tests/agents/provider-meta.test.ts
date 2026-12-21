@@ -331,6 +331,22 @@ describe('getModelParameterSpec', () => {
 		expect(controlByKey(controls, 'includeThoughts')).toMatchObject({ kind: 'boolean' });
 	});
 
+	it('hides the sampling controls Gemini 4 Neon ignores', () => {
+		const controls = getModelParameterSpec('google', 'gemini-4-neon');
+
+		expect(controls.map((c) => c.key)).toEqual([
+			'reasoningEffort',
+			'maxOutputTokens',
+			'includeThoughts',
+			'safetyThreshold',
+			'mediaResolution',
+			'serviceTier',
+		]);
+		expect(controlByKey(controls, 'reasoningEffort')).toMatchObject({
+			options: ['off', 'low', 'medium', 'high'],
+		});
+	});
+
 	it('offers minimal only on Gemini models that accept it', () => {
 		const flash = getModelParameterSpec('google', 'gemini-3-flash-preview');
 		const custom = getModelParameterSpec('google', 'gemini-9-experimental');

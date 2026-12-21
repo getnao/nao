@@ -41,15 +41,23 @@ describe('compareTestData', () => {
 		expect(verdict.passed).toBe(false);
 	});
 
-	it('rounds floats to two decimals by default', () => {
-		const verdict = compareTestData({
-			actual: [{ value: 1.234, label: 'a' }],
-			expected: [{ value: 1.231, label: 'a' }],
-			expectedColumns: ['value', 'label'],
-		});
+	it.each([
+		{ actual: 1.234, expected: 1.231, passed: true },
+		{ actual: 0.00361, expected: 0.0036, passed: true },
+		{ actual: 0.0036, expected: 0.0012, passed: false },
+		{ actual: 0.0036, expected: 0.0037, passed: false },
+	])(
+		'rounds $actual and $expected to two decimals and two significant digits by default',
+		({ actual, expected, passed }) => {
+			const verdict = compareTestData({
+				actual: [{ value: actual, label: 'a' }],
+				expected: [{ value: expected, label: 'a' }],
+				expectedColumns: ['value', 'label'],
+			});
 
-		expect(verdict.passed).toBe(true);
-	});
+			expect(verdict.passed).toBe(passed);
+		},
+	);
 
 	it('honours a custom number of decimals', () => {
 		const verdict = compareTestData(
@@ -280,8 +288,9 @@ describe('buildTestDataDiff', () => {
 			isTruncated: false,
 			rows: [
 				{ expected: [210, 'feb'], actual: [200, 'feb'], statuses: ['differ', 'match'] },
-				{ expected: [100, 'jan'], actual: [100, 'jan'], statuses: ['match', 'match'] },
+				{ expected: [100, 'jan'], actual: [100.004, 'jan'], statuses: ['match', 'match'] },
 			],
+			tolerances: DEFAULT_TEST_COMPARISON_TOLERANCES,
 		});
 	});
 

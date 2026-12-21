@@ -12,7 +12,7 @@ import { buildAgentPrompt } from '../../services/context-recommendation-prompt';
 import { repairRecommendationTriggerRefs } from '../../services/context-recommendations.service';
 import { CONTEXT_RECOMMENDATION_CATEGORIES, CONTEXT_RECOMMENDATION_STATUSES } from '../../types/context-recommendation';
 import type { McpContext } from '../logging';
-import { jsonToolResult, mcpErrorMessage, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, mcpErrorMessage, NAO_DATA_READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
 
 const LIST_RECOMMENDATIONS_DESCRIPTION =
 	'List the context recommendations nao derived from how people use this project (admins and context admins only).\n\n' +
@@ -120,7 +120,7 @@ export function registerRecommendationTools(server: McpServer, ctx: McpContext):
 function registerListRecommendations(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'list_recommendations',
-		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'List Recommendations',
 		description: LIST_RECOMMENDATIONS_DESCRIPTION,
 		inputSchema: {
@@ -167,7 +167,7 @@ function registerListRecommendations(server: McpServer, ctx: McpContext): void {
 function registerGetRecommendation(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'get_recommendation',
-		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'Get Recommendation',
 		description: GET_RECOMMENDATION_DESCRIPTION,
 		inputSchema: { recommendation_id: RECOMMENDATION_ID_INPUT },

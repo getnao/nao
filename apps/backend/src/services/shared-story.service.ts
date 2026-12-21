@@ -9,6 +9,7 @@ import { withKpiPreviewData } from '../utils/story-query-data';
 import { buildViewerSafeStorySource } from '../utils/story-structure';
 import { extractStorySummary } from '../utils/story-summary';
 import { teardownStoryDelivery } from './story-delivery.service';
+import { withCreationSources } from './story-version-history';
 import { hasEffectiveWarehouseRestrictions } from './user-group-context-access.service';
 
 type StoryShare = Pick<DBSharedStory, 'id' | 'storyId' | 'projectId' | 'userId'>;
@@ -43,7 +44,10 @@ export async function listSharedStoriesForViewer(stories: SharedStoryWithLatest[
 		(story) => story.storyId,
 	);
 	const previewByStoryId = new Map(previewed.map((story) => [story.storyId, story.kpiPreviewData]));
-	return items.map((story) => ({ ...story, kpiPreviewData: previewByStoryId.get(story.storyId) ?? null }));
+	return withCreationSources(
+		items.map((story) => ({ ...story, kpiPreviewData: previewByStoryId.get(story.storyId) ?? null })),
+		(story) => story.storyId,
+	);
 }
 
 /**

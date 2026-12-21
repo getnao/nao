@@ -162,7 +162,7 @@ describe('Telegram user validation', () => {
 			senderUserId: 'user-id',
 			source: 'telegram',
 		});
-		expect(mocks.getChat).toHaveBeenCalledWith('chat-id');
+		expect(mocks.getChat).toHaveBeenCalledWith('chat-id', { queryResultPreviews: true });
 		expect(mocks.createAgent).toHaveBeenCalledWith(
 			expect.objectContaining({ id: 'chat-id', projectId: 'project-id' }),
 			undefined,

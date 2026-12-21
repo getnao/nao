@@ -123,6 +123,22 @@ describe('sharing', () => {
 		expect(await viewerPage.$('[placeholder="Ask a question about this chat"]')).toBeNull();
 	});
 
+	it('shares a chat while its first answer is still running', async () => {
+		const { page } = browser;
+		await signInThroughLoginPage(page, stack.server.baseUrl, owner);
+		const held = stack.llm.hold();
+		await sendChatMessage(page, 'A private question');
+		await held.reached;
+		await page.waitForFunction(() => /^\/[0-9a-f-]{36}$/.test(location.pathname));
+
+		const link = await shareOpenChat(page);
+		held.release();
+		await page.waitForSelector('::-p-text(Private answer.)');
+
+		const memberPage = await openAs(member, link);
+		await memberPage.waitForSelector('::-p-text(Private answer.)');
+	});
+
 	it('keeps a chat shared with specific people from the other members', async () => {
 		const { page } = browser;
 		await openNewChat(page);
@@ -136,12 +152,30 @@ describe('sharing', () => {
 	});
 });
 
+describe('chat details', () => {
+	it('moves its section menu to a right-click made while the menu is open', async () => {
+		const { page } = browser;
+		await openNewChat(page);
+		const chatDetails = await page.$('[aria-label^="Chat details"]');
+		const box = await chatDetails?.boundingBox();
+		if (!box) {
+			throw new Error('Chat details pill did not render');
+		}
+
+		const y = box.y + box.height / 2;
+		for (const x of [box.x + 8, box.x + box.width - 8]) {
+			await page.mouse.click(x, y, { button: 'right' });
+			await waitForMenuAt(page, x, y);
+		}
+	});
+});
+
 async function openNewChat(page: Page): Promise<string> {
 	const { chatId } = await ownerClient.ask({ text: 'A private question' });
 	await signInThroughLoginPage(page, stack.server.baseUrl, owner);
 	await page.goto(`${stack.server.baseUrl}/${chatId}`);
 	await page.waitForSelector(`input[value="${GENERATED_TITLE}"]`);
-	await page.waitForSelector('[aria-label^="Overview"]');
+	await page.waitForSelector('[aria-label^="Chat details"]');
 	return chatId;
 }
 
@@ -174,6 +208,23 @@ async function waitForSelectedTitle(page: Page): Promise<void> {
 		},
 		{},
 		GENERATED_TITLE,
+	);
+}
+
+async function waitForMenuAt(page: Page, x: number, y: number): Promise<void> {
+	await page.waitForFunction(
+		(pointerX, pointerY) => {
+			const menu = document.querySelector('[role="menu"][data-state="open"]');
+			if (!menu) {
+				return false;
+			}
+			const { left, right, top } = menu.getBoundingClientRect();
+			const sideGap = Math.min(Math.abs(left - pointerX), Math.abs(right - pointerX));
+			return sideGap <= 4 && Math.abs(top - pointerY) <= 4;
+		},
+		{ timeout: 5_000 },
+		x,
+		y,
 	);
 }
 

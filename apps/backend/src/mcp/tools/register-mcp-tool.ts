@@ -16,8 +16,8 @@ import { logger } from '../../utils/logger';
 import { type LoggedToolHandler, type McpContext, type ToolHandler, type ToolResult, withLogging } from '../logging';
 import { runAgentTool } from './run-agent-tool';
 
-/** Lets MCP clients skip the approval prompt for tools that only read. */
-export const READ_ONLY_CLOSED_WORLD_TOOL: RequiredToolAnnotations = {
+/** Read-only tools that only touch nao's own data, never the warehouse or outside services. */
+export const NAO_DATA_READ_ONLY_TOOL: RequiredToolAnnotations = {
 	readOnlyHint: true,
 	destructiveHint: false,
 	idempotentHint: true,

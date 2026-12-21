@@ -361,6 +361,18 @@ describe('RunCompaction', () => {
 		expect(secondStep).toHaveLength(3);
 		expect(secondStep[2]).toEqual({ role: 'user', content: 'Current turn' });
 	});
+
+	it('caches tool token estimation across steps within a run when tools reference is unchanged', async () => {
+		const runCompaction = new RunCompaction(compactionService);
+		const sharedTools = {} as AgentTools;
+		const shortConversation = conversationWithCurrentTurn().slice(0, 2);
+
+		await runCompaction.apply({ ...stepOptions(shortConversation), tools: sharedTools });
+		await runCompaction.apply({ ...stepOptions(shortConversation), tools: sharedTools });
+		await runCompaction.apply({ ...stepOptions(shortConversation), tools: sharedTools });
+
+		expect(tokenCounter.estimateTools).toHaveBeenCalledTimes(1);
+	});
 });
 
 function createCompactionService(tokenCounter: ITokenCounter): CompactionService {

@@ -75,7 +75,7 @@ import {
 	mapBlockToInput,
 	splitCodeIntoSegments,
 } from '@nao/shared/story-segments';
-import { formatCellValue, isNumericColumn } from '@nao/shared/story-table-utils';
+import { formatCellValue, formatColumnLabel, isNumericColumn, selectTableData } from '@nao/shared/story-table-utils';
 import { flattenStoryTabs } from '@nao/shared/story-tabs';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 import type { displayChart, displayMap } from '@nao/shared/tools';
@@ -611,9 +611,10 @@ function ChartBlock({ chart: rawChart, queryData }: { chart: ParsedChartBlock; q
 	const dateFormat = useContext(DateFormatContext);
 	const emailSink = useContext(EmailImageSinkContext);
 	const palette = useContext(PaletteContext);
-	const queryRows = queryData?.[rawChart.queryId]?.data as Record<string, unknown>[] | undefined;
+	const query = queryData?.[rawChart.queryId];
+	const queryRows = query?.data as Record<string, unknown>[] | undefined;
 	if (!queryRows?.length) {
-		return <Placeholder label={rawChart.title || 'Chart'} message='Data unavailable' />;
+		return <Placeholder label={rawChart.title || 'Chart'} message={emptyBlockMessage(query)} />;
 	}
 
 	const { chart, rows } = resolveChartData(rawChart, queryRows);
@@ -858,11 +859,10 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 	const palette = useContext(PaletteContext);
 	const qd = queryData?.[table.queryId];
 	if (!qd?.data.length) {
-		return <Placeholder label={table.title || 'Table'} message='Data unavailable' />;
+		return <Placeholder label={table.title || 'Table'} message={emptyBlockMessage(qd)} />;
 	}
 
-	const { columns } = qd;
-	const allRows = qd.data as Record<string, unknown>[];
+	const { columns, rows: allRows } = selectTableData(table, qd.columns, qd.data as Record<string, unknown>[]);
 	const truncated = allRows.length > MAX_TABLE_ROWS;
 	const rows = truncated ? allRows.slice(0, MAX_TABLE_ROWS) : allRows;
 	const numericCols = new Set(columns.filter((c) => isNumericColumn(allRows, c)));
@@ -907,7 +907,7 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 						<tr>
 							{columns.map((col) => (
 								<th key={col} style={thStyle(col)}>
-									{col}
+									{formatColumnLabel(col)}
 								</th>
 							))}
 						</tr>
@@ -938,9 +938,10 @@ function MapBlock({ map, queryData }: { map: ParsedMapBlock; queryData: QueryDat
 	if (map.missingAttributes) {
 		return <Placeholder label={map.title || 'Map'} message={incompleteMapMessage(map)} />;
 	}
-	const rows = queryData?.[map.queryId]?.data as Record<string, unknown>[] | undefined;
+	const query = queryData?.[map.queryId];
+	const rows = query?.data as Record<string, unknown>[] | undefined;
 	if (!rows?.length) {
-		return <Placeholder label={map.title || 'Map'} message='Data unavailable' />;
+		return <Placeholder label={map.title || 'Map'} message={emptyBlockMessage(query)} />;
 	}
 
 	const config = resolveMapConfig(rows, mapBlockToInput(map));
@@ -1913,6 +1914,10 @@ function Placeholder({ label, message }: { label: string; message: string }) {
 			{message}
 		</div>
 	);
+}
+
+function emptyBlockMessage(query: QueryDataMap[string] | undefined): string {
+	return query ? 'No data to display' : 'Data unavailable';
 }
 
 function resolveStoryChartHeight(chart: ParsedChartBlock, rowCount: number): number {

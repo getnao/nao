@@ -33,12 +33,7 @@ import {
 	resolveReadableStory,
 	resolveStory,
 } from './helpers';
-import {
-	mcpErrorMessage,
-	READ_ONLY_CLOSED_WORLD_TOOL,
-	registerAgentToolAsMcp,
-	registerMcpTool,
-} from './register-mcp-tool';
+import { mcpErrorMessage, NAO_DATA_READ_ONLY_TOOL, registerAgentToolAsMcp, registerMcpTool } from './register-mcp-tool';
 import { registerStoryFolderTools } from './story-folders';
 import { STORY_LIST_ITEM_SCHEMA, type StoryAccess, type StoryListItem, toStoryListItem } from './story-list-item';
 import { toStoryLiveOutput } from './story-live-settings';
@@ -320,7 +315,7 @@ function buildMapInvalidKeysResult(error: { invalidKeys: string[]; availableColu
 function registerStoryManagementTools(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'list_stories',
-		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'List Stories',
 		description: LIST_STORIES_DESCRIPTION,
 		inputSchema: {
@@ -350,7 +345,7 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 
 	registerMcpTool(server, ctx, {
 		name: 'get_story',
-		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'Get Story',
 		description: GET_STORY_DESCRIPTION,
 		inputSchema: { story_id: STORY_ID_INPUT },
@@ -373,7 +368,7 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 			}
 			const version = await fetchLatestStoryVersion(story);
 
-			const embedUrl = storyEmbedUrl(story.id, ctx.projectId);
+			const embedUrl = storyEmbedUrl(story.id, ctx.projectId, ctx.userId);
 			const output: StoryMcpToolPayload = {
 				embedUrl,
 				id: story.id,

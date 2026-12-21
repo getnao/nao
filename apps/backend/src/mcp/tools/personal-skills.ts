@@ -8,7 +8,7 @@ import type { McpContext } from '../logging';
 import {
 	jsonToolResult,
 	mcpErrorMessage,
-	READ_ONLY_CLOSED_WORLD_TOOL,
+	NAO_DATA_READ_ONLY_TOOL,
 	registerMcpTool,
 	type RegisterMcpToolOptions,
 } from './register-mcp-tool';
@@ -51,7 +51,7 @@ export function personalSkillMcpTools(author: SkillAuthor): RegisterMcpToolOptio
 function listPersonalSkillsTool(ctx: SkillAuthor): RegisterMcpToolOptions {
 	return {
 		name: 'list_personal_skills',
-		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'List Personal Skills',
 		description: LIST_PERSONAL_SKILLS_DESCRIPTION,
 		inputSchema: {},

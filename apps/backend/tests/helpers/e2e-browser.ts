@@ -14,6 +14,7 @@ export const E2E_ARTIFACTS_DIR = fileURLToPath(new URL('../../.e2e-artifacts', i
 /** `E2E_HEADED=1` shows the Chrome window and slows each action down enough to follow it. */
 const IS_HEADED = process.env.E2E_HEADED === '1';
 const HEADED_SLOW_MO_MS = 20;
+const CHROME_LAUNCH_TIMEOUT_MS = 90_000;
 
 export interface E2eBrowser {
 	page: Page;
@@ -45,6 +46,7 @@ export function useE2eBrowser(): E2eBrowser {
 			headless: !IS_HEADED,
 			slowMo: IS_HEADED ? HEADED_SLOW_MO_MS : 0,
 			args: browserLaunchArgs(),
+			timeout: CHROME_LAUNCH_TIMEOUT_MS,
 		});
 	});
 

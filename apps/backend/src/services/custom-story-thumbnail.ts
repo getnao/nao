@@ -33,7 +33,7 @@ import { getReadableSources } from './source-reader';
 import { hasEffectiveWarehouseRestrictions } from './user-group-context-access.service';
 
 /** Bumped when the same story renders differently, so thumbnails given up on before are tried again. */
-const RENDERER_VERSION = 2;
+const RENDERER_VERSION = 3;
 const THUMBNAIL_VIEWPORT = { width: 1280, height: 980 };
 const THUMBNAIL_WIDTH = 640;
 const THUMBNAIL_QUALITY = 80;

@@ -45,7 +45,13 @@ import {
 	UIMessage,
 	UIMessagePart,
 } from '../types/chat';
-import { applyChatFilters, buildChatGroups, type EnrichedChat, type SourcePlatform } from '../utils/chat-list';
+import {
+	applyChatFilters,
+	buildChatGroups,
+	deriveSourcePlatform,
+	type EnrichedChat,
+	type SourcePlatform,
+} from '../utils/chat-list';
 import { convertDBPartToUIPart, mapUIPartsToDBParts } from '../utils/chat-message-part-mappings';
 import { toContainsLikePattern } from '../utils/like-pattern';
 import { getErrorMessage } from '../utils/utils';
@@ -1705,6 +1711,36 @@ export async function getChatListing(
 	return row ?? null;
 }
 
+export type ChatSourcePlatform = { sourcePlatform: SourcePlatform; isAutomationRun: boolean };
+
+/** Only the bot thread sets the platform, since any chat can later be continued through MCP. */
+export async function listChatSourcePlatforms(chatIds: string[]): Promise<Map<string, ChatSourcePlatform>> {
+	if (chatIds.length === 0) {
+		return new Map();
+	}
+	const rows = await db
+		.select({
+			chatId: s.chat.id,
+			slackThreadId: s.chat.slackThreadId,
+			teamsThreadId: s.chat.teamsThreadId,
+			whatsappThreadId: s.chat.whatsappThreadId,
+			telegramThreadId: s.chat.telegramThreadId,
+			mattermostThreadId: s.chat.mattermostThreadId,
+			discordThreadId: s.chat.discordThreadId,
+			isAutomationRun: sql<boolean>`${s.automationRun.id} is not null`.mapWith(Boolean),
+		})
+		.from(s.chat)
+		.leftJoin(s.automationRun, eq(s.automationRun.chatId, s.chat.id))
+		.where(inArray(s.chat.id, chatIds))
+		.execute();
+	return new Map(
+		rows.map(({ chatId, isAutomationRun, ...threadIds }) => [
+			chatId,
+			{ sourcePlatform: deriveSourcePlatform(threadIds), isAutomationRun },
+		]),
+	);
+}
+
 export async function canUserAccessChat(chatId: string, userId: string): Promise<boolean> {
 	const [owned] = await db
 		.select({ id: s.chat.id })
@@ -1747,4 +1783,21 @@ export async function canUserAccessChat(chatId: string, userId: string): Promise
 		.execute();
 
 	return !!shared;
+}
+
+/** The pages shown with page_render in a chat, oldest first, as stored with their message. */
+export async function listShownPages(chatId: string): Promise<{ toolInput: unknown; toolOutput: unknown }[]> {
+	return db
+		.select({ toolInput: s.messagePart.toolInput, toolOutput: s.messagePart.toolOutput })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				eq(s.chatMessage.chatId, chatId),
+				eq(s.messagePart.type, 'tool-page_render'),
+				isNull(s.chatMessage.supersededAt),
+			),
+		)
+		.orderBy(asc(s.chatMessage.createdAt), asc(s.messagePart.order))
+		.execute();
 }

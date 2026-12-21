@@ -34,6 +34,12 @@ vi.mock('@/components/chat-messages/story-reference-card', () => ({
 	),
 }));
 
+vi.mock('@/components/chat-messages/chat-query-table', () => ({
+	ChatQueryTable: ({ table }: { table: { queryId: string; columns?: string[]; limit?: number } }) => (
+		<div data-testid='query-table'>{`${table.queryId}:${table.columns?.join('+') ?? ''}:${table.limit ?? ''}`}</div>
+	),
+}));
+
 vi.mock('@/hooks/use-attachment-download', () => ({
 	useAttachmentDownload: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 }));
@@ -374,6 +380,34 @@ describe('AssistantTextWithCitation', () => {
 
 		expect(screen.queryByTestId('story-card')).toBeNull();
 		expect(container.querySelector('code')?.textContent).toContain('<story-reference id="story-1">');
+	});
+
+	it.each([false, true])('draws a table tag on its own line from its query while streaming is %s', (isStreaming) => {
+		const { container } = renderAnswer(
+			'Top regions:\n\n<table query_id="query_1" columns="region, revenue" limit="5" />\n\nEU leads.',
+			isStreaming,
+		);
+
+		expect(screen.getByTestId('query-table').textContent).toBe('query_1:region+revenue:5');
+		expect(container.querySelector('table')).toBeNull();
+		expect(container.textContent).toBe('Top regions:query_1:region+revenue:5EU leads.');
+	});
+
+	it.each(['<', '<tab', '<table query_id="query_1" col', '- <table query_id="query_1"'])(
+		'hides the table tag %j while it streams',
+		(partialTag) => {
+			const { container } = renderAnswer(`Top regions:\n\n${partialTag}`, true);
+
+			expect(container.textContent).toBe('Top regions:');
+			expect(container.querySelector('table')).toBeNull();
+		},
+	);
+
+	it('keeps a table tag inside a code block as code', () => {
+		const { container } = renderAnswer('```\n<table query_id="query_1" />\n```');
+
+		expect(screen.queryByTestId('query-table')).toBeNull();
+		expect(container.querySelector('code')?.textContent).toContain('<table query_id="query_1" />');
 	});
 
 	it.each([false, true])('renders Hebrew and Arabic answers right-to-left while streaming is %s', (isStreaming) => {

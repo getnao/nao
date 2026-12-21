@@ -22,7 +22,7 @@ import { CHART_DATA_MODE_ASK_NAO_ADDENDUM, CHART_DATA_MODE_RESULT_NUDGE } from '
 import type { McpContext, ToolResult } from '../logging';
 import { chatUrl, storyUrl } from '../urls';
 import { type AskNaoClarification, type AskNaoResult, askNaoRuns, type AskNaoStory } from './ask-nao-runs';
-import { mcpErrorMessage, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
+import { mcpErrorMessage, NAO_DATA_READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
 
 type Agent = Awaited<ReturnType<typeof agentService.create>>;
 
@@ -226,7 +226,7 @@ export async function registerSubAgentTools(server: McpServer, ctx: McpContext):
 
 	registerMcpTool(server, ctx, {
 		name: 'get_nao_answer',
-		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'Get Nao Answer',
 		description: GET_NAO_ANSWER_DESCRIPTION,
 		inputSchema: {
@@ -391,7 +391,7 @@ async function resolveChatStories(chatId: string): Promise<AskNaoStory[]> {
 }
 
 async function extractAnswerFromChat(chatId: string): Promise<AskNaoAnswer> {
-	const messages = await chatQueries.getChatMessages(chatId);
+	const messages = await chatQueries.getChatMessages(chatId, { queryResultPreviews: true });
 	const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant') ?? null;
 	return extractAnswer(lastAssistant);
 }
@@ -583,7 +583,7 @@ async function buildChatContext(
 		const ownerId = await chatQueries.getChatOwnerId(chatId);
 		const chatProjectId = ownerId === userId ? await chatQueries.getChatProjectId(chatId) : undefined;
 		if (ownerId === userId && chatProjectId === projectId) {
-			const history = await chatQueries.getChatMessages(chatId);
+			const history = await chatQueries.getChatMessages(chatId, { queryResultPreviews: true });
 			await chatQueries.upsertMessage({ ...userMessage, chatId: chatId });
 			return {
 				chat: { id: chatId, projectId, userId },

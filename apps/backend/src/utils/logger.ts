@@ -1,6 +1,6 @@
 import * as logQueries from '../queries/log.queries';
 import type { LogLevel, LogSource } from '../types/log';
-import { redactCredentialedUrls } from './credential-redaction';
+import { redactSecrets } from './credential-redaction';
 import { scheduleTask } from './schedule-task';
 
 interface LogOptions {
@@ -16,11 +16,11 @@ export function serializeError(error: unknown): Record<string, unknown> {
 	if (error instanceof Error) {
 		return {
 			name: error.name,
-			message: redactCredentialedUrls(error.message),
-			stack: error.stack ? redactCredentialedUrls(error.stack) : error.stack,
+			message: redactSecrets(error.message),
+			stack: error.stack ? redactSecrets(error.stack) : error.stack,
 		};
 	}
-	return { value: redactCredentialedUrls(String(error)) };
+	return { value: redactSecrets(String(error)) };
 }
 
 const MAX_CAUSE_DEPTH = 5;
@@ -33,7 +33,7 @@ export function describeError(error: unknown): string {
 	const messages: string[] = [];
 	let current: unknown = error;
 	for (let depth = 0; current !== undefined && current !== null && depth < MAX_CAUSE_DEPTH; depth++) {
-		const message = redactCredentialedUrls(getErrorLikeMessage(current));
+		const message = redactSecrets(getErrorLikeMessage(current));
 		if (!messages.includes(message)) {
 			messages.push(message);
 		}

@@ -29,7 +29,7 @@ import { automationUrl } from '../urls';
 import {
 	errorMessageOf,
 	jsonToolResult,
-	READ_ONLY_CLOSED_WORLD_TOOL,
+	NAO_DATA_READ_ONLY_TOOL,
 	registerMcpTool,
 	type RegisterMcpToolOptions,
 } from './register-mcp-tool';
@@ -113,7 +113,7 @@ function listAutomationsTool(actor: AutomationActor): RegisterMcpToolOptions {
 	return {
 		name: 'list_automations',
 		title: 'List Automations',
-		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		description: LIST_AUTOMATIONS_DESCRIPTION,
 		inputSchema: {},
 		errorMessage: errorMessageOf('list_automations'),
@@ -128,7 +128,7 @@ function getAutomationTool(actor: AutomationActor): RegisterMcpToolOptions {
 	return {
 		name: 'get_automation',
 		title: 'Get Automation',
-		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		description: GET_AUTOMATION_DESCRIPTION,
 		inputSchema: { automation_id: AUTOMATION_ID },
 		errorMessage: errorMessageOf('get_automation'),

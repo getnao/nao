@@ -44,6 +44,7 @@ import {
 } from './handlers/managed-credit-lifecycle.handler';
 import { MCP_QUERY_DATA_CLEANUP_JOB_NAME, mcpQueryDataCleanupHandler } from './handlers/mcp-query-data-cleanup.handler';
 import { SIGNUP_REVIEW_SYNC_JOB_NAME, signupReviewSyncHandler } from './handlers/signup-review.handler';
+import { storyAutoFixHandler } from './handlers/story-auto-fix.handler';
 import { STORY_BLOB_CLEANUP_JOB_NAME, storyBlobCleanupHandler } from './handlers/story-blob-cleanup.handler';
 import { STORY_COST_CHECK_JOB_NAME, storyCostCheckHandler } from './handlers/story-cost-check.handler';
 import {
@@ -51,11 +52,7 @@ import {
 	STORY_DELIVERY_JOB_NAME,
 	storyDeliveryHandler,
 } from './handlers/story-delivery.handler';
-import {
-	resolveStoryRefreshScope,
-	STORY_REFRESH_JOB_NAME,
-	storyRefreshHandler,
-} from './handlers/story-refresh.handler';
+import { resolveStoryRefreshScope, storyRefreshHandler } from './handlers/story-refresh.handler';
 import { STRIPE_WEBHOOK_PROCESS_JOB_NAME, stripeWebhookProcessHandler } from './handlers/stripe-webhook.handler';
 import { flushTelemetry, requestTracingEnabled } from './instrumentation';
 import { mcpServerRoutes } from './mcp/routes';
@@ -111,6 +108,7 @@ import { posthog, PostHogEvent } from './services/posthog';
 import { ensureRecurring, registerJob, startScheduler, stopScheduler } from './services/scheduler.service';
 import { slackService } from './services/slack';
 import { seedSlackConfigFromEnv } from './services/slack-env-seed';
+import { STORY_AUTO_FIX_JOB_NAME, STORY_REFRESH_JOB_NAME } from './services/story-refresh.service';
 import { validateCloudBillingConfiguration } from './services/stripe.service';
 import { startTestRunQueue } from './services/test-runner.service';
 import {
@@ -587,6 +585,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 
 	registerJob(AUTOMATION_JOB_NAME, automationHandler, { resolveScope: resolveAutomationScope });
 	registerJob(STORY_REFRESH_JOB_NAME, storyRefreshHandler, { resolveScope: resolveStoryRefreshScope });
+	registerJob(STORY_AUTO_FIX_JOB_NAME, storyAutoFixHandler, { resolveScope: resolveStoryRefreshScope });
 	registerJob(STORY_DELIVERY_JOB_NAME, storyDeliveryHandler, { resolveScope: resolveStoryDeliveryScope });
 	registerJob(TEST_SCHEDULE_JOB_NAME, runScheduledTests, { resolveScope: resolveTestScheduleScope });
 	registerJob(TEST_SCHEDULE_SYNC_JOB_NAME, syncAllConfiguredTestSchedules);

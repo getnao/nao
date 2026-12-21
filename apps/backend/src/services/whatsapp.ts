@@ -136,7 +136,7 @@ class WhatsappService {
 			await assertProjectCloudBillingAccess(this._projectId);
 			await this._saveOrUpdateUserMessage(ctx);
 
-			const [chat] = await chatQueries.getChat(ctx.chatId);
+			const [chat] = await chatQueries.getChat(ctx.chatId, { queryResultPreviews: true });
 			if (!chat) {
 				throw new Error('Chat not found after saving message');
 			}

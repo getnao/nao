@@ -1,9 +1,9 @@
 import { debounce } from '@nao/shared';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, watch } from 'fs';
-import matter from 'gray-matter';
 import { isAbsolute, join, relative } from 'path';
 
 import * as projectQueries from '../queries/project.queries';
+import { parseFrontMatter } from '../utils/front-matter';
 import { logger } from '../utils/logger';
 import { truncateMiddle } from '../utils/utils';
 
@@ -42,14 +42,14 @@ class SkillService {
 	private _projects = new Map<string, ProjectSkills>();
 	private _initPromises = new Map<string, Promise<void>>();
 
-	public async initializeSkills(projectId: string): Promise<void> {
+	public async initializeSkills(projectId: string, knownProjectPath?: string | null): Promise<void> {
 		if (this._projects.has(projectId)) {
 			return;
 		}
 
 		let initPromise = this._initPromises.get(projectId);
 		if (!initPromise) {
-			initPromise = this._initialize(projectId).catch((err) => {
+			initPromise = this._initialize(projectId, knownProjectPath).catch((err) => {
 				this._initPromises.delete(projectId);
 				throw err;
 			});
@@ -100,7 +100,7 @@ class SkillService {
 		if (!rawContent) {
 			return null;
 		}
-		return matter(rawContent).content.trim() || null;
+		return parseFrontMatter(rawContent).body.trim() || null;
 	}
 
 	/**
@@ -145,9 +145,8 @@ class SkillService {
 			.filter((skill): skill is Skill => skill !== undefined);
 	}
 
-	private async _initialize(projectId: string): Promise<void> {
-		const project = await projectQueries.retrieveProjectById(projectId);
-		const projectPath = project.path || '';
+	private async _initialize(projectId: string, knownProjectPath?: string | null): Promise<void> {
+		const projectPath = knownProjectPath ?? (await projectQueries.retrieveProjectById(projectId)).path ?? '';
 		const skillsFolderPath = join(projectPath, 'agent', 'skills');
 
 		this._projects.set(projectId, {
@@ -214,11 +213,11 @@ class SkillService {
 		}
 
 		try {
-			const { data } = matter(readFileSync(realFilePath, 'utf8'));
+			const { data } = parseFrontMatter(readFileSync(realFilePath, 'utf8'));
 			return {
 				skill: {
 					name: String(data.name || file.replace('.md', '')).trim(),
-					description: data.description || '',
+					description: String(data.description || ''),
 					location,
 				},
 			};

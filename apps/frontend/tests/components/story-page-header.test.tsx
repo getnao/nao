@@ -8,20 +8,34 @@ import type { ComponentProps } from 'react';
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
-const { favoritesQuery, resolvedStoryQuery, movableStory, submitStoryFeedback, archiveStory } = vi.hoisted(() => ({
+const {
+	favoritesQuery,
+	resolvedStoryQuery,
+	autoFixStatusQuery,
+	movableStory,
+	submitStoryFeedback,
+	archiveStory,
+	queryClient,
+} = vi.hoisted(() => ({
 	favoritesQuery: { data: undefined as { storyIds: string[] } | undefined },
 	resolvedStoryQuery: {
 		data: undefined as { isOwner: boolean; isArchived: boolean; projectId: string } | undefined,
 	},
+	autoFixStatusQuery: { data: null as 'waiting' | 'fixing' | null, refetch: vi.fn() },
 	movableStory: { value: undefined as { storyId: string; isOwner: boolean } | undefined },
 	submitStoryFeedback: vi.fn(),
 	archiveStory: vi.fn(),
+	queryClient: { invalidateQueries: vi.fn() },
 }));
 
 vi.mock('@tanstack/react-query', () => ({
+	skipToken: Symbol('skipToken'),
 	useQuery: ({ queryKey }: { queryKey?: string }) => {
 		if (queryKey === 'story.resolve') {
 			return resolvedStoryQuery;
+		}
+		if (queryKey === 'story.getAutoFixStatus') {
+			return autoFixStatusQuery;
 		}
 		if (queryKey === 'project.getCurrent') {
 			return { data: { id: 'project-1' } };
@@ -32,7 +46,7 @@ vi.mock('@tanstack/react-query', () => ({
 		mutate: procedure ? (input: unknown) => archiveStory(procedure, input) : submitStoryFeedback,
 		isPending: false,
 	}),
-	useQueryClient: () => ({}),
+	useQueryClient: () => queryClient,
 }));
 
 vi.mock('@/components/editable-story-title', () => ({
@@ -83,6 +97,10 @@ vi.mock('@/main', () => ({
 			resolve: {
 				queryOptions: () => ({ queryKey: 'story.resolve' }),
 			},
+			getAutoFixStatus: {
+				queryOptions: (input: unknown) =>
+					typeof input === 'symbol' ? { queryKey: 'skipped' } : { queryKey: 'story.getAutoFixStatus' },
+			},
 			archiveShared: {
 				mutationOptions: () => ({ procedure: 'archiveShared' }),
 			},
@@ -121,19 +139,69 @@ describe('StoryPageHeader shared-story refresh control', () => {
 });
 
 describe('StoryPageHeader refresh failure banner', () => {
-	it('shows the refresh failure', () => {
+	it('shows the refresh failure without its full error', () => {
 		renderFailedStory(false);
 
-		expect(screen.getByRole('alert').textContent).toContain('Story refresh failed. No output generated.');
+		const alert = screen.getByRole('alert').textContent;
+		expect(alert).toContain('Story refresh failed.');
+		expect(alert).not.toContain('No output generated.');
 	});
 
 	it('announces the retry while a refresh is running', () => {
 		renderFailedStory(true);
 
 		expect(screen.queryByRole('alert')).toBeNull();
-		expect(screen.getByRole('status').textContent).toContain(
-			'Retrying story refresh… Last attempt failed: No output generated.',
+		expect(screen.getByRole('status').textContent).toContain('Retrying story refresh…');
+	});
+
+	it('waits for unsaved files to be saved or discarded before reloading the fixed story', () => {
+		queryClient.invalidateQueries.mockClear();
+		const renderFixedStory = (autoFix: 'fixing' | null, unsavedCount: number) => {
+			autoFixStatusQuery.data = autoFix;
+			return (
+				<TooltipProvider>
+					<StoryPageHeader
+						title='Revenue'
+						storyId='story-1'
+						live={{ isLive: true, lastRefreshFailure: null }}
+						viewModeControls={{
+							viewMode: 'app',
+							onViewModeChange: vi.fn(),
+							unsavedFiles: { count: unsavedCount, onSave: vi.fn(), onDiscard: vi.fn() },
+						}}
+					/>
+				</TooltipProvider>
+			);
+		};
+		const { rerender } = render(renderFixedStory('fixing', 0));
+		expect(screen.getByRole('status').textContent).toContain('nao is fixing it');
+
+		rerender(renderFixedStory('fixing', 1));
+		rerender(renderFixedStory(null, 1));
+		expect(queryClient.invalidateQueries).not.toHaveBeenCalled();
+
+		rerender(renderFixedStory(null, 0));
+		expect(queryClient.invalidateQueries).toHaveBeenCalledOnce();
+		autoFixStatusQuery.data = null;
+	});
+
+	it('checks for an automatic fix again when a new refresh failure arrives', () => {
+		autoFixStatusQuery.refetch.mockClear();
+		const renderFailure = (failedAt: string) => (
+			<TooltipProvider>
+				<StoryPageHeader
+					title='Revenue'
+					storyId='story-1'
+					live={{ isLive: true, lastRefreshFailure: { errorMessage: 'No output generated.', failedAt } }}
+				/>
+			</TooltipProvider>
 		);
+		const { rerender } = render(renderFailure('2026-12-14T10:00:00Z'));
+		rerender(renderFailure('2026-12-14T10:00:00Z'));
+		expect(autoFixStatusQuery.refetch).not.toHaveBeenCalled();
+
+		rerender(renderFailure('2026-12-14T10:05:00Z'));
+		expect(autoFixStatusQuery.refetch).toHaveBeenCalledOnce();
 	});
 });
 

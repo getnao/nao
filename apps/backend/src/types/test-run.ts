@@ -94,7 +94,10 @@ export interface TestSourceQuery {
 export type TestDataCell = number | string | boolean | null;
 export type TestDataCellStatus = 'match' | 'close' | 'differ';
 
-/** The expected and actual rows side by side, normalized and sorted the way the verdict compares them. */
+/**
+ * The expected and actual rows side by side, normalized and sorted the way the verdict compares them, with floats
+ * shown before they are rounded.
+ */
 export interface TestDataDiff {
 	/** Expected columns, in the order of the reference query. */
 	columns: string[];
@@ -107,6 +110,8 @@ export interface TestDataDiff {
 	rows: TestDataDiffRow[];
 	/** Rows past the stored ones are not compared. */
 	isTruncated: boolean;
+	/** How numbers were rounded and compared. */
+	tolerances: TestComparisonTolerances;
 }
 
 interface TestDataDiffRow {

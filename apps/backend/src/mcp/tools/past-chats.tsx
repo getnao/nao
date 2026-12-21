@@ -1,4 +1,5 @@
 import { pluralize, stripAssistantTags } from '@nao/shared';
+import { type ParsedTableBlock, replaceTableTagLines } from '@nao/shared/story-segments';
 import { z } from 'zod';
 
 import { Block, CodeBlock, ListItem, renderToMarkdown, Span, TitledList, XML } from '../../lib/markdown';
@@ -8,7 +9,7 @@ import type { ToolContext } from '../../types/tools';
 import { joinAllTextParts } from '../../utils/ai';
 import { truncateMiddle } from '../../utils/utils';
 import { chatUrl, sharedChatUrl } from '../urls';
-import { mcpErrorMessage, READ_ONLY_CLOSED_WORLD_TOOL, type RegisterMcpToolOptions } from './register-mcp-tool';
+import { mcpErrorMessage, NAO_DATA_READ_ONLY_TOOL, type RegisterMcpToolOptions } from './register-mcp-tool';
 
 const MAX_KEYWORDS = 8;
 const MAX_MESSAGES = 20;
@@ -70,7 +71,7 @@ function searchPastChatsMcpTool(context: PastChatsContext): RegisterMcpToolOptio
 	return {
 		name: 'search_past_chats',
 		title: 'Search Past Chats',
-		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		description: SEARCH_PAST_CHATS_DESCRIPTION,
 		inputSchema: {
 			query: z
@@ -115,7 +116,7 @@ function readPastChatMcpTool(context: PastChatsContext): RegisterMcpToolOptions 
 	return {
 		name: 'read_past_chat',
 		title: 'Read Past Chat',
-		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		description: READ_PAST_CHAT_DESCRIPTION,
 		inputSchema: {
 			chat_id: z.string().describe('The `chat_id` of a chat returned by search_past_chats.'),
@@ -236,7 +237,7 @@ function toPastMessage(message: UIMessage): PastMessage[] {
 	if (message.role !== 'user' && message.role !== 'assistant') {
 		return [];
 	}
-	const text = stripAssistantTags(joinAllTextParts(message, '\n\n'));
+	const text = stripAssistantTags(replaceTableTagLines(joinAllTextParts(message, '\n\n'), describeQueryTable));
 	const pastMessage: PastMessage = {
 		role: message.role,
 		text: text ? truncateMiddle(text, MAX_TEXT_CHARS, TRUNCATION_MARK) : null,
@@ -245,6 +246,10 @@ function toPastMessage(message: UIMessage): PastMessage[] {
 	};
 	const hasContent = pastMessage.text !== null || pastMessage.queries.length > 0 || pastMessage.charts.length > 0;
 	return hasContent ? [pastMessage] : [];
+}
+
+function describeQueryTable(table: ParsedTableBlock): string {
+	return `[Table${table.title ? ` "${table.title}"` : ''} of ${table.queryId}]`;
 }
 
 function toPastQuery(part: UIMessagePart): PastQuery[] {

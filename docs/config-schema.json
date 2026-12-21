@@ -650,7 +650,7 @@
 				},
 				"decimals": {
 					"default": 2,
-					"description": "Decimals kept when rounding float values before comparing",
+					"description": "Decimals kept when rounding float values before comparing, keeping at least as many significant digits",
 					"minimum": 0,
 					"title": "Decimals",
 					"type": "integer"

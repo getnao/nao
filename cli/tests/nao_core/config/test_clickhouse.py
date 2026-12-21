@@ -358,6 +358,31 @@ class TestColumnMetadata:
         opted_in = _base_config(tolerate_unreadable_system_tables=True)
         assert opted_in.create_context(conn, "analytics", "users")._describe_fallback is True
 
+    def test_concurrent_server_settings_probe_contexts_do_not_serialize(self) -> None:
+        import threading
+
+        barrier = threading.Barrier(2, timeout=2.0)
+        errors: list[BaseException] = []
+
+        with _stubbed_http_client(raise_on=SERVER_SETTINGS_PROBE) as client_cls:
+
+            def worker() -> None:
+                try:
+                    with _server_settings_probe_optional():
+                        barrier.wait()
+                        result = client_cls().query(SERVER_SETTINGS_PROBE)
+                        assert list(result.named_results()) == []
+                except BaseException as exc:
+                    errors.append(exc)
+
+            threads = [threading.Thread(target=worker), threading.Thread(target=worker)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=3.0)
+
+        assert errors == []
+
 
 @contextmanager
 def _stubbed_http_client(raise_on: str) -> Iterator[type[_FakeHttpClient]]:

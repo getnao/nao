@@ -15,7 +15,7 @@ import type {
 	StoryRefreshRun,
 } from '../../types/story-monitoring';
 import type { McpContext } from '../logging';
-import { jsonToolResult, mcpErrorMessage, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, mcpErrorMessage, NAO_DATA_READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
 import { mergeLiveSettings, NOT_LIVE_SETTINGS, STORY_LIVE_INPUT, type StoryLiveInput } from './story-live-settings';
 
 const DEFAULT_STORY_LIMIT = 100;
@@ -73,7 +73,7 @@ export function registerStoryMonitoringTools(server: McpServer, ctx: McpContext)
 
 	registerMcpTool(server, ctx, {
 		name: 'get_stories_monitoring',
-		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'Get Stories Monitoring',
 		description: GET_STORIES_MONITORING_DESCRIPTION,
 		inputSchema: {
@@ -138,7 +138,7 @@ export function registerStoryMonitoringTools(server: McpServer, ctx: McpContext)
 
 	registerMcpTool(server, ctx, {
 		name: 'get_story_monitoring',
-		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'Get Story Monitoring',
 		description: GET_STORY_MONITORING_DESCRIPTION,
 		inputSchema: { story_id: STORY_ID_INPUT },

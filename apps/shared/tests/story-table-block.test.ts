@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import { buildStoryChartBlock, buildStoryTableBlock } from '../src/chart-block';
 import type { ColumnConditionalFormats } from '../src/conditional-formatting';
-import { injectTableFormatting, parseTableBlock, splitCodeIntoSegments } from '../src/story-segments';
+import {
+	injectTableFormatting,
+	parseTableBlock,
+	replaceTableTagLines,
+	splitCodeIntoSegments,
+} from '../src/story-segments';
+import { selectTableData } from '../src/story-table-utils';
 import { displayChart } from '../src/tools';
 
 describe('buildStoryTableBlock', () => {
@@ -42,6 +48,24 @@ describe('buildStoryTableBlock', () => {
 		const segments = splitCodeIntoSegments(block);
 		const table = segments.find((segment) => segment.type === 'table');
 		expect(table?.type === 'table' && table.table.conditionalFormats).toEqual(conditionalFormats);
+	});
+
+	it('round-trips the selected columns and row limit', () => {
+		const block = buildStoryTableBlock({ query_id: 'query_c', columns: ['region', 'revenue'], limit: 5 });
+
+		expect(block).toBe('<table query_id="query_c" columns="region, revenue" limit="5" />');
+		const table = splitCodeIntoSegments(block).find((segment) => segment.type === 'table');
+		expect(table?.type === 'table' && [table.table.columns, table.table.limit]).toEqual([['region', 'revenue'], 5]);
+	});
+
+	it.each([
+		['columns=" , " limit="0"', undefined, undefined],
+		['limit="-2"', undefined, undefined],
+		['limit="2.5"', undefined, undefined],
+		['columns="a,b" limit="3"', ['a', 'b'], 3],
+	])('parses %s', (attributes, columns, limit) => {
+		const parsed = parseTableBlock(`query_id="q" ${attributes}`);
+		expect([parsed?.columns, parsed?.limit]).toEqual([columns, limit]);
 	});
 
 	it('omits the formatting attribute when there are no rules', () => {
@@ -131,9 +155,56 @@ describe('injectTableFormatting', () => {
 		});
 	});
 
+	it('keeps the selected columns and row limit when injecting formatting', () => {
+		const injected = injectTableFormatting('<table query_id="q1" columns="region" limit="3" />', formatsByQueryId);
+		const parsed = splitCodeIntoSegments(injected).find((s) => s.type === 'table');
+		expect(parsed?.type === 'table' && [parsed.table.columns, parsed.table.limit]).toEqual([['region'], 3]);
+		expect(parsed?.type === 'table' && parsed.table.conditionalFormats).toBeDefined();
+	});
+
 	it('is a no-op when the formats map is empty', () => {
 		const original = '<table query_id="q1" />';
 		expect(injectTableFormatting(original, {})).toBe(original);
+	});
+});
+
+describe('replaceTableTagLines', () => {
+	const describeTable = (table: { queryId: string }) => `[${table.queryId}]`;
+
+	it.each([
+		['a tag on its own line', '<table query_id="q1" />', '[q1]'],
+		['a tag in a list item', '- <table query_id="q1" />', '[q1]'],
+		['an indented code example', '    <table query_id="q1" />', '    <table query_id="q1" />'],
+		['a fenced code example', '```\n<table query_id="q1" />\n```', '```\n<table query_id="q1" />\n```'],
+		[
+			'a code example after a shorter fence inside a longer one',
+			'````\n```\n<table query_id="q1" />\n````\n<table query_id="q2" />',
+			'````\n```\n<table query_id="q1" />\n````\n[q2]',
+		],
+		['a tag inside a sentence', 'See <table query_id="q1" /> here', 'See <table query_id="q1" /> here'],
+	])('handles %s', (_, text, expected) => {
+		expect(replaceTableTagLines(text, describeTable)).toBe(expected);
+	});
+});
+
+describe('selectTableData', () => {
+	const columns = ['Region', 'revenue', 'orders'];
+	const rows = [
+		{ Region: 'EU', revenue: 3, orders: 1 },
+		{ Region: 'US', revenue: 2, orders: 4 },
+		{ Region: 'APAC', revenue: 1, orders: 2 },
+	];
+
+	it.each([
+		[{}, columns, 3],
+		[{ columns: ['revenue', 'region'] }, ['revenue', 'Region'], 3],
+		[{ columns: ['missing', 'orders'] }, ['orders'], 3],
+		[{ columns: ['missing'] }, columns, 3],
+		[{ limit: 2 }, columns, 2],
+	])('selects %j', (selection, expectedColumns, expectedRowCount) => {
+		const selected = selectTableData(selection, columns, rows);
+		expect(selected.columns).toEqual(expectedColumns);
+		expect(selected.rows).toHaveLength(expectedRowCount);
 	});
 });
 
