@@ -229,7 +229,6 @@ describe('license.service', () => {
 		process.env.NAO_MODE = 'self-hosted';
 		process.env.AUTOMATIONS_ENABLED = 'false';
 		process.env.CONTEXT_RECOMMENDATIONS_ENABLED = 'true';
-		process.env.BETA_STORY_FILTERS_ENABLED = 'true';
 		process.env.CUSTOM_STORIES_ENABLED = 'true';
 		process.env.SMTP_HOST = 'smtp.example.com';
 		process.env.SMTP_MAIL_FROM = 'hello@example.com';
@@ -256,7 +255,6 @@ describe('license.service', () => {
 			additionalInfo: expect.objectContaining({
 				betaAutomationsEnabled: false,
 				betaContextRecommendationsEnabled: true,
-				betaStoryFiltersEnabled: true,
 				betaCustomStoriesEnabled: true,
 				smtpConfigured: true,
 				loginModesConfigured: {

@@ -146,7 +146,6 @@ jobs:
                           -e "SMTP_SSL=${{ secrets.SMTP_SSL }}" \
                           -e "ENABLE_USER_LOGIN=true" \
                           -e "ENABLE_USER_SIGNUP=true" \
-                          -e "BETA_STORY_FILTERS_ENABLED=true" \
                           -e "BETA_SUBAGENTS_ENABLED=true" \
                           -e "CLOUD_BILLING_ENABLED=true" \
                           -e "STRIPE_SECRET_KEY=${{ secrets.NAOCLOUD_STRIPE_SECRET_KEY }}" \

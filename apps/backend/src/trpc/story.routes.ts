@@ -74,7 +74,6 @@ import {
 	getStoryFilterOptionsByStoryId,
 } from '../services/story-filter-options';
 import {
-	assertStoryFiltersEnabled,
 	getFilteredStoryQueryData,
 	getFilteredStoryQueryDataByStoryId,
 	getStoryFilterTargets,
@@ -1217,7 +1216,6 @@ export const storyRoutes = {
 			}),
 		)
 		.query(async ({ input, ctx }) => {
-			assertStoryFiltersEnabled();
 			const { chatId, storySlug, filterId, ...request } = input;
 			return getStoryFilterOptions(chatId, storySlug, filterId, request, {
 				billingAccessVerifiedProjectId: ctx.projectId,
@@ -1233,7 +1231,6 @@ export const storyRoutes = {
 			}),
 		)
 		.query(async ({ input, ctx }) => {
-			assertStoryFiltersEnabled();
 			return getFilteredStoryQueryData(input.chatId, input.storySlug, input.selections, {
 				billingAccessVerifiedProjectId: ctx.projectId,
 			});
@@ -1244,7 +1241,6 @@ export const storyRoutes = {
 			z.object({ chatId: z.string(), storySlug: z.string(), selections: storyFilterSelectionsInput.default({}) }),
 		)
 		.query(async ({ input }) => {
-			assertStoryFiltersEnabled();
 			return getStoryFilterTargets(input.chatId, input.storySlug, input.selections);
 		}),
 
@@ -1264,7 +1260,6 @@ export const storyRoutes = {
 	getStandaloneFilterOptions: cloudBillingStoryOwnerProjectProcedure
 		.input(z.object({ storyId: z.string(), filterId: z.string(), ...filterOptionsRequestSchema.shape }))
 		.query(async ({ input, ctx }) => {
-			assertStoryFiltersEnabled();
 			const { storyId, filterId, ...request } = input;
 			return getStoryFilterOptionsByStoryId(storyId, filterId, request, {
 				billingAccessVerifiedProjectId: ctx.projectId,
@@ -1274,7 +1269,6 @@ export const storyRoutes = {
 	getStandaloneFilteredQueryData: cloudBillingStoryOwnerProjectProcedure
 		.input(z.object({ storyId: z.string(), selections: storyFilterSelectionsInput }))
 		.query(async ({ input, ctx }) => {
-			assertStoryFiltersEnabled();
 			return getFilteredStoryQueryDataByStoryId(input.storyId, input.selections, {
 				billingAccessVerifiedProjectId: ctx.projectId,
 			});
@@ -1283,7 +1277,6 @@ export const storyRoutes = {
 	getStandaloneFilterTargets: storyOwnerProjectProcedure
 		.input(z.object({ storyId: z.string(), selections: storyFilterSelectionsInput.default({}) }))
 		.query(async ({ input }) => {
-			assertStoryFiltersEnabled();
 			return getStoryFilterTargetsByStoryId(input.storyId, input.selections);
 		}),
 

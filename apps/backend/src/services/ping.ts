@@ -48,7 +48,6 @@ interface StartupAdditionalInfo {
 	tokenCounts: TokenCounts | null;
 	betaAutomationsEnabled: boolean;
 	betaContextRecommendationsEnabled: boolean;
-	betaStoryFiltersEnabled: boolean;
 	betaSubagentsEnabled: boolean;
 	betaCustomStoriesEnabled: boolean;
 	smtpConfigured: boolean;
@@ -89,7 +88,6 @@ async function startupAdditionalInfo(): Promise<StartupAdditionalInfo> {
 		tokenCounts,
 		betaAutomationsEnabled: env.AUTOMATIONS_ENABLED,
 		betaContextRecommendationsEnabled: env.CONTEXT_RECOMMENDATIONS_ENABLED,
-		betaStoryFiltersEnabled: env.BETA_STORY_FILTERS_ENABLED,
 		betaSubagentsEnabled: env.BETA_SUBAGENTS_ENABLED,
 		betaCustomStoriesEnabled: env.CUSTOM_STORIES_ENABLED,
 		smtpConfigured: isSmtpConfigured(),

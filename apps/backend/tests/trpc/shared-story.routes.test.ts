@@ -69,7 +69,6 @@ vi.mock('../../src/services/shareable-user-groups.service', () => ({
 	filterShareableUserGroupIds: vi.fn(async (_projectId: string, groupIds: string[]) => groupIds),
 }));
 vi.mock('../../src/services/story-filters', () => ({
-	assertStoryFiltersEnabled: vi.fn(),
 	getFilteredStoryQueryData: vi.fn(),
 	getStoryFilterOptions: vi.fn(),
 	getStoryQuerySql: vi.fn(),

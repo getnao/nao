@@ -19,7 +19,6 @@ export const systemRoutes = {
 		emailVerificationEnabled: env.NAO_MODE === 'cloud' && emailService.isEnabled(),
 		automationsEnabled: env.AUTOMATIONS_ENABLED,
 		contextRecommendationsEnabled: env.CONTEXT_RECOMMENDATIONS_ENABLED,
-		betaStoryFiltersEnabled: env.BETA_STORY_FILTERS_ENABLED,
 		betaSubagentsEnabled: env.BETA_SUBAGENTS_ENABLED,
 		customStoriesEnabled: env.CUSTOM_STORIES_ENABLED,
 		betaContextGraphEnabled: env.BETA_CONTEXT_GRAPH_ENABLED,
