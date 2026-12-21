@@ -180,22 +180,20 @@ function createIsolatedBackendDirectory() {
 	return { backendDirectory, temporaryDirectory };
 }
 
-describeDeprecatedEnvVariableMigration({
-	title: 'Automations flag environment migration',
-	canonicalName: 'AUTOMATIONS_ENABLED',
-	deprecatedName: 'BETA_AUTOMATIONS_ENABLED',
-	canonicalValue: 'false',
-	deprecatedValue: 'false',
-	ignoredDeprecatedValue: 'true',
-	parse: (value) => value === 'true',
-});
+const deprecatedFeatureFlags = [
+	['Automations', 'AUTOMATIONS_ENABLED'],
+	['Context recommendations', 'CONTEXT_RECOMMENDATIONS_ENABLED'],
+	['Custom stories', 'CUSTOM_STORIES_ENABLED'],
+] as const;
 
-describeDeprecatedEnvVariableMigration({
-	title: 'Context recommendations flag environment migration',
-	canonicalName: 'CONTEXT_RECOMMENDATIONS_ENABLED',
-	deprecatedName: 'BETA_CONTEXT_RECOMMENDATIONS_ENABLED',
-	canonicalValue: 'false',
-	deprecatedValue: 'false',
-	ignoredDeprecatedValue: 'true',
-	parse: (value) => value === 'true',
-});
+for (const [feature, canonicalName] of deprecatedFeatureFlags) {
+	describeDeprecatedEnvVariableMigration({
+		title: `${feature} flag environment migration`,
+		canonicalName,
+		deprecatedName: `BETA_${canonicalName}`,
+		canonicalValue: 'false',
+		deprecatedValue: 'false',
+		ignoredDeprecatedValue: 'true',
+		parse: (value) => value === 'true',
+	});
+}

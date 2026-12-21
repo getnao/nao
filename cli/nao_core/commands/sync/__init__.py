@@ -24,6 +24,8 @@ from .providers import (
 
 console = Console()
 
+DEFAULT_SYNC_THREADS = 4
+
 
 @track_command("sync")
 def sync(
@@ -84,7 +86,7 @@ def sync(
 
     console.print(f"[dim]Project:[/dim] {config.project_name}")
 
-    resolved_threads = threads if threads is not None else config.threads or 1
+    resolved_threads = threads if threads is not None else config.threads or DEFAULT_SYNC_THREADS
     if resolved_threads < 1:
         console.print("[red]Error:[/red] threads must be greater than or equal to 1")
         sys.exit(1)

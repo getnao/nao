@@ -117,7 +117,6 @@ jobs:
                   RUNTIME_SMTP_SSL: ${{ secrets.SMTP_SSL }}
                   RUNTIME_POSTHOG_DISABLED: 'true'
                   RUNTIME_BETA_STORY_FILTERS_ENABLED: 'true'
-                  RUNTIME_BETA_CUSTOM_STORIES_ENABLED: 'true'
               run: |
                   jq -n 'env
                       | with_entries(select((.key | startswith("RUNTIME_")) and .value != ""))

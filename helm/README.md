@@ -132,7 +132,7 @@ projectsPersistence:
 | `config.gitlabBaseUrl` | `""` | Self-hosted GitLab instance URL |
 | `config.automationsEnabled` | `true` | Recurring prompt automations (the deprecated `config.betaAutomationsEnabled` still wins when set) |
 | `config.contextRecommendationsEnabled` | `true` | Context recommendations (the deprecated `config.betaContextRecommendationsEnabled` still wins when set) |
-| `config.betaCustomStoriesEnabled` | `false` | Custom story theming |
+| `config.customStoriesEnabled` | `true` | Custom stories and their theming (the deprecated `config.betaCustomStoriesEnabled` still wins when set) |
 | `existingSecret` | `""` | Load all secret env vars from a pre-existing Secret instead of rendering one (the `secrets.*` block is then ignored). Rotations of that Secret need an external rollout trigger |
 | `extraEnv` | `[]` | Extra env vars appended verbatim to the nao container |
 | `extraEnvFrom` | `[]` | Extra `envFrom` sources appended after the chart's ConfigMap/Secret |

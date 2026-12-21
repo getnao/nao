@@ -44,7 +44,11 @@ data:
   {{- else }}
   CONTEXT_RECOMMENDATIONS_ENABLED: {{ eq (toString .Values.config.contextRecommendationsEnabled) "true" | quote }}
   {{- end }}
+  {{- if hasKey .Values.config "betaCustomStoriesEnabled" }}
   BETA_CUSTOM_STORIES_ENABLED: {{ eq (toString .Values.config.betaCustomStoriesEnabled) "true" | quote }}
+  {{- else }}
+  CUSTOM_STORIES_ENABLED: {{ eq (toString .Values.config.customStoriesEnabled) "true" | quote }}
+  {{- end }}
   DEFAULT_USER_ROLE: {{ .Values.config.defaultUserRole | default "user" | quote }}
   {{- if .Values.config.githubBaseUrl }}
   GITHUB_BASE_URL: {{ .Values.config.githubBaseUrl | quote }}

@@ -147,12 +147,13 @@ config:
   # -- Context recommendations in the project settings.
   # The deprecated betaContextRecommendationsEnabled key still wins when it is set.
   contextRecommendationsEnabled: true
+  # -- Custom stories and their theming in Appearance settings.
+  # The deprecated betaCustomStoriesEnabled key still wins when it is set.
+  customStoriesEnabled: true
 
   # ---------------------------------------------------------------------------
   # Beta feature flags
   # ---------------------------------------------------------------------------
-  # -- Custom story theming in Appearance settings
-  betaCustomStoriesEnabled: false
 
   # ---------------------------------------------------------------------------
   # Git sync — populates the `context` PVC via an initContainer git-clone.

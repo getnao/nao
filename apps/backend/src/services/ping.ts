@@ -91,7 +91,7 @@ async function startupAdditionalInfo(): Promise<StartupAdditionalInfo> {
 		betaContextRecommendationsEnabled: env.CONTEXT_RECOMMENDATIONS_ENABLED,
 		betaStoryFiltersEnabled: env.BETA_STORY_FILTERS_ENABLED,
 		betaSubagentsEnabled: env.BETA_SUBAGENTS_ENABLED,
-		betaCustomStoriesEnabled: env.BETA_CUSTOM_STORIES_ENABLED,
+		betaCustomStoriesEnabled: env.CUSTOM_STORIES_ENABLED,
 		smtpConfigured: isSmtpConfigured(),
 		loginModesConfigured: {
 			google: googleConfigured,

@@ -9,8 +9,6 @@ from pathlib import Path
 from typing import Annotated, cast
 from urllib.parse import urlparse
 
-import numpy as np
-import pandas as pd
 from cyclopts import Parameter
 
 from nao_core import native
@@ -141,6 +139,9 @@ def check_dataframe(
     """
     if verification.data is None:
         return False, verification.error or "no data returned", None
+
+    import numpy as np
+    import pandas as pd
 
     actual = pd.DataFrame(verification.data)
     expected = pd.DataFrame(verification.expectedData)
@@ -545,6 +546,8 @@ def save_results(results: list[TestRunResult], output_dir: Path) -> Path:
 
 def print_run_table(results: list[TestRunResult]) -> None:
     """Print one row per (test, model), aggregating all attempts for that pair."""
+    import pandas as pd
+
     run_dicts = [asdict(r) for r in results]
     rows = []
     for (name, model), group in sorted(group_by_test_and_model(run_dicts).items()):
@@ -572,6 +575,8 @@ def print_run_table(results: list[TestRunResult]) -> None:
 
 def print_legacy_run_table(results: list[TestRunResult]) -> None:
     """Print the original one-row-per-run table used when k equals one."""
+    import pandas as pd
+
     df = pd.DataFrame(
         [
             {
@@ -592,6 +597,8 @@ def print_legacy_run_table(results: list[TestRunResult]) -> None:
 
 def print_model_table(summaries: list[ModelSummary]) -> None:
     """Print the original per-model summary table used when k equals one."""
+    import pandas as pd
+
     df = pd.DataFrame(
         [
             {
@@ -611,6 +618,8 @@ def print_model_table(summaries: list[ModelSummary]) -> None:
 
 def print_summary_table(results: list[TestRunResult]) -> None:
     """Print one totals row across all test/model pairs and attempts."""
+    import pandas as pd
+
     run_dicts = [asdict(r) for r in results]
     groups = group_by_test_and_model(run_dicts)
     total = len(run_dicts)
@@ -632,6 +641,8 @@ def print_summary_table(results: list[TestRunResult]) -> None:
 
 def print_model_matrix(results: list[TestRunResult]) -> None:
     """Print a test × model grid to show which model passes which test."""
+    import pandas as pd
+
     models = list(dict.fromkeys(r.model for r in results))
     statuses: dict[tuple[str, str], list[str]] = {}
     for key, group in group_by_test_and_model([asdict(result) for result in results]).items():
