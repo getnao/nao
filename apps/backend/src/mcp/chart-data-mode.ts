@@ -7,18 +7,22 @@ const DISPLAY_CHART_RETURNS =
 	'it returns the chart config and data rows with rendering instructions so you can render the chart ' +
 	'yourself as an interactive visualization (e.g. a recharts component in a code frame)';
 
+const DISPLAY_CHART_DESCRIPTION_RETURNS =
+	'for supported charts with non-empty results within the inline-data limits, it returns the chart config and data rows with ' +
+	'rendering instructions for an interactive visualization (e.g. a recharts component in a code frame)';
+
 export const CHART_DATA_MODE_SERVER_INSTRUCTIONS =
 	' Chart workflow: when `ask_nao` returns `queries`, call `display_chart` with a `query_id` — ' +
 	`${DISPLAY_CHART_RETURNS} — do not just relay the embed link.`;
 
 export const CHART_DATA_MODE_ASK_NAO_ADDENDUM =
-	'\n\nCHARTS: when the result carries `queries` worth visualizing, follow up with `display_chart` on a ' +
-	`\`queries[].id\` — ${DISPLAY_CHART_RETURNS}.`;
+	'\n\nCHARTS: the result can carry `queries`; each `queries[].id` is accepted by `display_chart` as a ' +
+	`\`query_id\` — ${DISPLAY_CHART_DESCRIPTION_RETURNS}.`;
 
 export const CHART_DATA_MODE_DISPLAY_CHART_ADDENDUM =
-	'\n\nRENDERING: when the result includes the chart config, the data rows and recharts mapping instructions ' +
-	'and your platform can render code-based visualizations (React frames, artifacts, canvases…), render the ' +
-	'chart yourself as an interactive component from them instead of only sharing the embed link.';
+	'\n\nRENDERING: supported charts with non-empty results within the inline-data limits include the chart config, ' +
+	'data rows, and recharts mapping instructions for platforms that support code-based interactive visualizations ' +
+	'such as React frames, artifacts, or canvases. Other results contain the embed link without inline chart data.';
 
 export const CHART_DATA_MODE_RESULT_NUDGE =
 	'If a visualization would help answer the question, call `display_chart` with a `query_id` from `queries` — ' +

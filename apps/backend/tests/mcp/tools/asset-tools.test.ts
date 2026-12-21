@@ -89,7 +89,9 @@ describe('MCP story tools on stories shared with the user', () => {
 		const result = await server.call('get_story', { story_id: 'private-story' });
 
 		expect(result.isError).toBe(true);
-		expect(result.content[0]).toMatchObject({ text: 'Story not found: private-story' });
+		expect(result.content[0]).toMatchObject({
+			text: 'Tool `get_story` failed. Reason: Story not found: private-story Action: Check the story ID and your access to the story, then try again.',
+		});
 	});
 
 	it('gives a viewer with restricted warehouse access no shared story, since it holds the owner rows', async () => {

@@ -26,7 +26,13 @@ import {
 import { canRoleReceiveChatFeedback } from '../../services/automation-feedback-trigger.service';
 import type { McpContext, ToolResult } from '../logging';
 import { automationUrl } from '../urls';
-import { errorMessageOf, jsonToolResult, registerMcpTool, type RegisterMcpToolOptions } from './register-mcp-tool';
+import {
+	errorMessageOf,
+	jsonToolResult,
+	NAO_DATA_READ_ONLY_TOOL,
+	registerMcpTool,
+	type RegisterMcpToolOptions,
+} from './register-mcp-tool';
 
 type AutomationToolInput = z.infer<typeof updateAutomationInputSchema>;
 
@@ -86,7 +92,7 @@ const DELETE_AUTOMATION_DESCRIPTION =
 
 /** The automation tools follow the app's automation rules, so a user can do exactly what they can do in the app. */
 export function registerAutomationTools(server: McpServer, ctx: McpContext): void {
-	if (!env.BETA_AUTOMATIONS_ENABLED) {
+	if (!env.AUTOMATIONS_ENABLED) {
 		return;
 	}
 	const actor: AutomationActor = { userId: ctx.userId, projectId: ctx.projectId, role: ctx.role };
@@ -107,6 +113,7 @@ function listAutomationsTool(actor: AutomationActor): RegisterMcpToolOptions {
 	return {
 		name: 'list_automations',
 		title: 'List Automations',
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		description: LIST_AUTOMATIONS_DESCRIPTION,
 		inputSchema: {},
 		errorMessage: errorMessageOf('list_automations'),
@@ -121,6 +128,7 @@ function getAutomationTool(actor: AutomationActor): RegisterMcpToolOptions {
 	return {
 		name: 'get_automation',
 		title: 'Get Automation',
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		description: GET_AUTOMATION_DESCRIPTION,
 		inputSchema: { automation_id: AUTOMATION_ID },
 		errorMessage: errorMessageOf('get_automation'),
@@ -142,6 +150,12 @@ function createAutomationTool(actor: AutomationActor): RegisterMcpToolOptions {
 	return {
 		name: 'create_automation',
 		title: 'Create Automation',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: false,
+			openWorldHint: true,
+		},
 		description: CREATE_AUTOMATION_DESCRIPTION,
 		inputSchema: createAutomationInputSchema.shape,
 		errorMessage: errorMessageOf('create_automation'),
@@ -156,6 +170,12 @@ function updateAutomationTool(actor: AutomationActor): RegisterMcpToolOptions {
 	return {
 		name: 'update_automation',
 		title: 'Update Automation',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: false,
+			openWorldHint: true,
+		},
 		description: UPDATE_AUTOMATION_DESCRIPTION,
 		inputSchema: { automation_id: AUTOMATION_ID, ...updateAutomationInputSchema.shape },
 		errorMessage: errorMessageOf('update_automation'),
@@ -178,6 +198,12 @@ function setAutomationEnabledTool(actor: AutomationActor): RegisterMcpToolOption
 	return {
 		name: 'set_automation_enabled',
 		title: 'Set Automation Enabled',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: false,
+			openWorldHint: true,
+		},
 		description: SET_AUTOMATION_ENABLED_DESCRIPTION,
 		inputSchema: {
 			automation_id: AUTOMATION_ID,
@@ -202,6 +228,12 @@ function deleteAutomationTool(actor: AutomationActor): RegisterMcpToolOptions {
 	return {
 		name: 'delete_automation',
 		title: 'Delete Automation',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: true,
+			openWorldHint: false,
+		},
 		description: DELETE_AUTOMATION_DESCRIPTION,
 		inputSchema: { automation_id: AUTOMATION_ID },
 		errorMessage: errorMessageOf('delete_automation'),

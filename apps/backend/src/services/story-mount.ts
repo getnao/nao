@@ -38,7 +38,7 @@ interface MountedStory {
 type MountedFile = Pick<DBStoryDraftFile, 'path' | 'content'>;
 
 export const isCustomStoriesEnabled = (): boolean => {
-	return env.BETA_CUSTOM_STORIES_ENABLED;
+	return env.CUSTOM_STORIES_ENABLED;
 };
 
 /** Why the user cannot author custom story source, or null when they can. */

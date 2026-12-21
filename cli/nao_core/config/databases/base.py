@@ -11,7 +11,6 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-import questionary
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from nao_core.config.databases.context import DEFAULT_PREVIEW_MAX_VALUE_LENGTH, MIN_PREVIEW_MAX_VALUE_LENGTH
@@ -20,6 +19,7 @@ if TYPE_CHECKING:
     from concurrent.futures import Executor
 
     import pandas as pd
+    import questionary
     from ibis import BaseBackend
 
     from nao_core.config.databases.ssh_tunnel import SSHTunnelConfig
@@ -62,6 +62,8 @@ class DatabaseType(str, Enum):
     @classmethod
     def choices(cls) -> list[questionary.Choice]:
         """Get questionary choices for all database types."""
+        import questionary
+
         return [questionary.Choice(cls._label(db), value=db.value) for db in cls]
 
 
@@ -393,6 +395,10 @@ class DatabaseConfig(BaseModel, ABC):
 
     def get_catalog_names(self) -> list[str]:
         return [self.get_database_name()]
+
+    def signs_in_interactively(self) -> bool:
+        """Whether each new connection prompts the user (browser sign-in, MFA push)."""
+        return False
 
     def get_default_schema(self) -> str | None:
         """Schema the session resolves unqualified table names in, when the connector controls it."""

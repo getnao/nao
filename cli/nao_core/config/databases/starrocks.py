@@ -119,7 +119,7 @@ class StarRocksDatabaseContext(DatabaseContext):
             return None
         return _extract_table_comment_from_ddl(ddl)
 
-    def description(self) -> str | None:
+    def _fetch_description(self) -> str | None:
         try:
             if desc := self._description_from_information_schema():
                 return desc
@@ -195,13 +195,16 @@ class StarRocksDatabaseContext(DatabaseContext):
             return None
 
     def row_count(self) -> int:
+        if self._row_count_cache is not None:
+            return self._row_count_cache
         try:
             row = self._conn.raw_sql(f"SELECT COUNT(*) FROM {self._qualified_table_sql()}").fetchone()  # type: ignore[union-attr]
-            return int(row[0]) if row and row[0] is not None else 0
+            self._row_count_cache = int(row[0]) if row and row[0] is not None else 0
         except Exception:
-            return 0
+            self._row_count_cache = 0
+        return self._row_count_cache
 
-    def preview(self, limit: int = 10) -> list[dict[str, Any]]:
+    def _fetch_preview(self, limit: int = 10) -> list[dict[str, Any]]:
         safe_limit = max(0, int(limit))
         cursor = self._conn.raw_sql(f"SELECT * FROM {self._qualified_table_sql()} LIMIT {safe_limit}")  # type: ignore[union-attr]
         rows = cursor.fetchall()
@@ -218,7 +221,7 @@ class StarRocksDatabaseContext(DatabaseContext):
     def _build_profiling_query(self, col: dict) -> str:
         col_sql = self._quote(col["name"])
         table_sql = self._qualified_table_sql()
-        partition_filter = self._partition_filter()
+        partition_filter = self._cached_partition_filter()
         where_clause = f"WHERE {partition_filter}" if partition_filter else ""
         frags = self._numeric_agg_fragments(col_sql, col)
         extra_aggs = "".join(f"\n    , {expr} AS {alias}" for alias, expr in frags)
@@ -233,7 +236,7 @@ class StarRocksDatabaseContext(DatabaseContext):
     def _build_top_values_query(self, col: dict) -> str:
         col_sql = self._quote(col["name"])
         table_sql = self._qualified_table_sql()
-        partition_filter = self._partition_filter()
+        partition_filter = self._cached_partition_filter()
         where_clause = f"WHERE {partition_filter}" if partition_filter else ""
         return f"""
             SELECT {col_sql} AS value, COUNT(*) AS cnt

@@ -86,10 +86,10 @@ async function startupAdditionalInfo(): Promise<StartupAdditionalInfo> {
 		storyCount,
 		mcpCallCount,
 		tokenCounts,
-		betaAutomationsEnabled: env.BETA_AUTOMATIONS_ENABLED,
-		betaContextRecommendationsEnabled: env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED,
+		betaAutomationsEnabled: env.AUTOMATIONS_ENABLED,
+		betaContextRecommendationsEnabled: env.CONTEXT_RECOMMENDATIONS_ENABLED,
 		betaSubagentsEnabled: env.BETA_SUBAGENTS_ENABLED,
-		betaCustomStoriesEnabled: env.BETA_CUSTOM_STORIES_ENABLED,
+		betaCustomStoriesEnabled: env.CUSTOM_STORIES_ENABLED,
 		smtpConfigured: isSmtpConfigured(),
 		loginModesConfigured: {
 			google: googleConfigured,

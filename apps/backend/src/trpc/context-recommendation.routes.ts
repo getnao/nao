@@ -316,7 +316,7 @@ export const contextRecommendationRoutes = {
 };
 
 function assertContextRecommendationsEnabled(): void {
-	if (!env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED) {
+	if (!env.CONTEXT_RECOMMENDATIONS_ENABLED) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'Context recommendations are disabled on this instance.' });
 	}
 }

@@ -1,21 +1,31 @@
 from __future__ import annotations
 
+import logging
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal
 
-import questionary
-from pydantic import Field, model_validator
+from pydantic import Field, PrivateAttr, model_validator
 
 from nao_core.config.exceptions import InitError
 from nao_core.ui import ask_confirm, ask_select, ask_text
 
 if TYPE_CHECKING:
+    from concurrent.futures import Executor
+
     import pandas as pd
     from ibis import BaseBackend
 
 from .base import DatabaseConfig
-from .context import DatabaseContext
+from .context import (
+    METADATA_IN_CLAUSE_BATCH_SIZE,
+    DatabaseContext,
+    TableSyncMetadata,
+    chunked,
+    preload_schema_metadata,
+)
 from .ssh_tunnel import SSHTunnelConfig, connect_through_ssh_tunnel
+
+logger = logging.getLogger(__name__)
 
 
 class RedshiftAuthMode(str, Enum):
@@ -27,22 +37,31 @@ class RedshiftAuthMode(str, Enum):
 class RedshiftDatabaseContext(DatabaseContext):
     """Redshift-specific context that bypasses Ibis's problematic pg_enum queries."""
 
-    def columns(self) -> list[dict[str, Any]]:
-        if self._columns_cache is None:
-            col_descs = self._fetch_column_descriptions()
-            rows = self._fetch_local_columns() or self._fetch_all_columns()
+    def __init__(
+        self,
+        conn: BaseBackend,
+        schema: str,
+        table_name: str,
+        metadata: TableSyncMetadata | None = None,
+    ):
+        super().__init__(conn, schema, table_name)
+        self._metadata = metadata
 
-            self._columns_cache = [
-                {
-                    "name": row[0],
-                    "type": self._format_redshift_type(row[1], row[2] == "YES", row[3], row[4], row[5]),
-                    "nullable": row[2] == "YES",
-                    "description": col_descs.get(row[0]) or _clean_remark(row[6] if len(row) > 6 else None),
-                }
-                for row in rows
-            ]
+    def _load_columns(self) -> list[dict[str, Any]]:
+        if self._metadata is not None and self._metadata.columns is not None:
+            return [dict(col) for col in self._metadata.columns]
+        col_descs = self._fetch_column_descriptions()
+        rows = self._fetch_local_columns() or self._fetch_all_columns()
 
-        return self._filter_excluded_columns(self._columns_cache)
+        return [
+            {
+                "name": row[0],
+                "type": self._format_redshift_type(row[1], row[2] == "YES", row[3], row[4], row[5]),
+                "nullable": row[2] == "YES",
+                "description": col_descs.get(row[0]) or _clean_remark(row[6] if len(row) > 6 else None),
+            }
+            for row in rows
+        ]
 
     def _fetch_local_columns(self) -> list[Any]:
         query = f"""
@@ -70,11 +89,11 @@ class RedshiftDatabaseContext(DatabaseContext):
         """
         return list(self._fetchall(self._conn.raw_sql(query)))  # type: ignore[union-attr]
 
-    def clustering_columns(self) -> list[str]:
+    def _fetch_clustering_columns(self) -> list[str]:
+        if self._metadata is not None and self._metadata.clustering_columns is not None:
+            return list(self._metadata.clustering_columns)
         try:
-            return self._filter_excluded_names(
-                _get_redshift_sortkey_columns(self._conn, self._schema, self._table_name)
-            )
+            return _get_redshift_sortkey_columns(self._conn, self._schema, self._table_name)
         except Exception:
             return []
 
@@ -118,7 +137,7 @@ class RedshiftDatabaseContext(DatabaseContext):
             return f"{ibis_type} NOT NULL"
         return ibis_type
 
-    def preview(self, limit: int = 10) -> list[dict[str, Any]]:
+    def _fetch_preview(self, limit: int = 10) -> list[dict[str, Any]]:
         """Return the first N rows as a list of dictionaries."""
         # Use raw SQL to avoid Ibis's pg_enum queries
         schema_sql = self._quote(self._schema)
@@ -161,8 +180,10 @@ class RedshiftDatabaseContext(DatabaseContext):
         except Exception:
             return {}
 
-    def description(self) -> str | None:
+    def _fetch_description(self) -> str | None:
         """Return the table description from pg_catalog."""
+        if self._metadata is not None:
+            return self._metadata.description
         try:
             query = f"""
                 SELECT d.description
@@ -197,6 +218,144 @@ class RedshiftDatabaseContext(DatabaseContext):
 
     def _cast_complex_to_string(self, col_sql: str) -> str:
         return f"JSON_SERIALIZE({col_sql})"
+
+
+def _fetch_redshift_schema_metadata(
+    conn: BaseBackend,
+    schema: str,
+    table_names: list[str],
+) -> dict[str, TableSyncMetadata]:
+    """Bulk-fetch Redshift columns, pg_description comments, and sortkeys per schema."""
+    schema_lit = _quote_literal(schema)
+    table_descriptions: dict[str, str | None] = {}
+    col_descriptions: dict[str, dict[str, str]] = {}
+    sortkeys_map: dict[str, list[str]] = {}
+    columns_map: dict[str, list[dict[str, Any]]] = {}
+
+    for batch in chunked(sorted(table_names), METADATA_IN_CLAUSE_BATCH_SIZE):
+        values = ", ".join(f"'{_quote_literal(t)}'" for t in batch)
+        try:
+            desc_query = f"""
+                SELECT c.relname, d.objsubid, a.attname, d.description
+                FROM pg_catalog.pg_description d
+                JOIN pg_catalog.pg_class c ON c.oid = d.objoid
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                LEFT JOIN pg_catalog.pg_attribute a
+                    ON a.attrelid = c.oid AND a.attnum = d.objsubid AND d.objsubid > 0
+                WHERE n.nspname = '{schema_lit}' AND c.relname IN ({values})
+            """
+            for row in conn.raw_sql(desc_query).fetchall():  # type: ignore[union-attr]
+                tbl, subid, attname, desc = str(row[0]), int(row[1]), row[2], row[3]
+                if not desc:
+                    continue
+                if subid == 0:
+                    table_descriptions[tbl] = str(desc).strip() or None
+                elif attname:
+                    col_descriptions.setdefault(tbl, {})[str(attname)] = str(desc)
+        except Exception:
+            logger.debug("Failed to bulk-fetch Redshift descriptions for schema %s", schema)
+
+        try:
+            sort_query = f"""
+                SELECT c.relname, a.attname
+                FROM pg_attribute a
+                JOIN pg_class c ON c.oid = a.attrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = '{schema_lit}'
+                  AND c.relname IN ({values})
+                  AND a.attsortkeyord > 0
+                ORDER BY c.relname, a.attsortkeyord
+            """
+            for row in conn.raw_sql(sort_query).fetchall():  # type: ignore[union-attr]
+                sortkeys_map.setdefault(str(row[0]), []).append(str(row[1]))
+        except Exception:
+            logger.debug("Failed to bulk-fetch Redshift sortkeys for schema %s", schema)
+
+        try:
+            col_query = f"""
+                SELECT
+                    table_name, column_name, data_type, is_nullable,
+                    character_maximum_length, numeric_precision, numeric_scale
+                FROM information_schema.columns
+                WHERE table_schema = '{schema_lit}' AND table_name IN ({values})
+                ORDER BY table_name, ordinal_position
+            """
+            for row in conn.raw_sql(col_query).fetchall():  # type: ignore[union-attr]
+                tbl = str(row[0])
+                col_name = str(row[1])
+                is_nullable = row[3] == "YES"
+                columns_map.setdefault(tbl, []).append(
+                    {
+                        "name": col_name,
+                        "type": RedshiftDatabaseContext._format_redshift_type(
+                            row[2], is_nullable, row[4], row[5], row[6]
+                        ),
+                        "nullable": is_nullable,
+                        "description": col_descriptions.get(tbl, {}).get(col_name),
+                    }
+                )
+        except Exception:
+            logger.debug("Failed to bulk-fetch Redshift columns for schema %s", schema)
+            return {}
+
+        # Fill any datashare tables missing from information_schema.columns via svv_all_columns
+        missing = [t for t in batch if t not in columns_map]
+        if missing:
+            missing_values = ", ".join(f"'{_quote_literal(t)}'" for t in missing)
+            try:
+                all_col_query = f"""
+                    SELECT
+                        table_name, column_name, data_type, is_nullable,
+                        character_maximum_length, numeric_precision, numeric_scale,
+                        remarks
+                    FROM svv_all_columns
+                    WHERE database_name = current_database()
+                      AND schema_name = '{schema_lit}'
+                      AND table_name IN ({missing_values})
+                    ORDER BY table_name, ordinal_position
+                """
+                for row in conn.raw_sql(all_col_query).fetchall():  # type: ignore[union-attr]
+                    tbl = str(row[0])
+                    col_name = str(row[1])
+                    is_nullable = row[3] == "YES"
+                    columns_map.setdefault(tbl, []).append(
+                        {
+                            "name": col_name,
+                            "type": RedshiftDatabaseContext._format_redshift_type(
+                                row[2], is_nullable, row[4], row[5], row[6]
+                            ),
+                            "nullable": is_nullable,
+                            "description": col_descriptions.get(tbl, {}).get(col_name) or _clean_remark(row[7]),
+                        }
+                    )
+            except Exception:
+                logger.debug("Failed to bulk-fetch Redshift svv_all_columns for schema %s", schema)
+
+        missing_descs = [t for t in batch if t not in table_descriptions]
+        if missing_descs:
+            missing_desc_values = ", ".join(f"'{_quote_literal(t)}'" for t in missing_descs)
+            try:
+                remark_query = f"""
+                    SELECT table_name, remarks
+                    FROM svv_all_tables
+                    WHERE database_name = current_database()
+                      AND schema_name = '{schema_lit}'
+                      AND table_name IN ({missing_desc_values})
+                """
+                for row in conn.raw_sql(remark_query).fetchall():  # type: ignore[union-attr]
+                    table_descriptions[str(row[0])] = _clean_remark(row[1])
+            except Exception:
+                pass
+
+    result: dict[str, TableSyncMetadata] = {}
+    for table_name in table_names:
+        if table_name in columns_map:
+            result[table_name] = TableSyncMetadata(
+                columns=columns_map[table_name],
+                description=table_descriptions.get(table_name),
+                clustering_columns=sortkeys_map.get(table_name, []),
+            )
+    return result
 
 
 class _RedshiftBackend:
@@ -301,6 +460,8 @@ class RedshiftConfig(DatabaseConfig):
     aws_session_token: str | None = Field(default=None, description="AWS session token")
     profile_name: str | None = Field(default=None, description="AWS profile name")
 
+    _schema_metadata: dict[str, dict[str, TableSyncMetadata]] = PrivateAttr(default_factory=dict)
+
     @model_validator(mode="after")
     def validate_credentials(self) -> "RedshiftConfig":
         if self.auth_mode == RedshiftAuthMode.PASSWORD:
@@ -330,6 +491,8 @@ class RedshiftConfig(DatabaseConfig):
     @classmethod
     def promptConfig(cls) -> "RedshiftConfig":
         """Interactively prompt the user for Redshift configuration."""
+        import questionary
+
         name = ask_text("Connection name:", default="redshift-prod") or "redshift-prod"
         host = ask_text("Cluster endpoint (e.g., your-cluster.region.redshift.amazonaws.com):", required_field=True)
         port_str = ask_text("Port:", default="5439") or "5439"
@@ -602,9 +765,25 @@ class RedshiftConfig(DatabaseConfig):
             list_databases = getattr(conn, "list_databases", None)
             return list_databases() if list_databases else ["public"]
 
+    def prepare_sync_metadata(
+        self,
+        conn: BaseBackend,
+        schema_tables: dict[str, list[str]],
+        pool: Executor | None = None,
+    ) -> None:
+        self._schema_metadata = preload_schema_metadata(
+            schema_tables,
+            None,
+            lambda schema, tables: _fetch_redshift_schema_metadata(conn, schema, tables),
+        )
+
+    def clear_sync_metadata(self) -> None:
+        self._schema_metadata = {}
+
     def create_context(self, conn: BaseBackend, schema: str, table_name: str) -> RedshiftDatabaseContext:
         """Create a Redshift-specific database context that avoids pg_enum queries."""
-        return RedshiftDatabaseContext(conn, schema, table_name)
+        metadata = self._schema_metadata.get(schema, {}).get(table_name)
+        return RedshiftDatabaseContext(conn, schema, table_name, metadata=metadata)
 
     def _default_query_history_sql(self, days: int) -> str | None:
         return (
