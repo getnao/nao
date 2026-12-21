@@ -117,6 +117,58 @@ describe('TableFormatEditDialog', () => {
 		expect(screen.getByText('10').style.backgroundColor).toBe('rgb(1, 2, 3)');
 	});
 
+	it('uses the app tab bar when opened only for formatting', async () => {
+		stubResizeObserver();
+		const onSave = vi.fn().mockResolvedValue(undefined);
+
+		render(
+			<TableFormatEditDialog
+				open
+				onOpenChange={vi.fn()}
+				columns={['customer_id', 'revenue']}
+				editableColumns={[{ key: 'customer_id', label: 'Customer ID' }, { key: 'revenue' }]}
+				data={[{ customer_id: 1, revenue: 10 }]}
+				formats={{}}
+				onSave={onSave}
+				editColumns={false}
+			/>,
+		);
+
+		expect(screen.queryByRole('button', { name: 'Reorder customer_id' })).toBeNull();
+		expect(screen.queryByLabelText('Display label for customer_id')).toBeNull();
+		expect(screen.getByRole('tab', { name: 'Customer ID' }).getAttribute('aria-selected')).toBe('true');
+		fireEvent.click(screen.getByRole('tab', { name: 'Revenue' }));
+		expect(screen.getByRole('tab', { name: 'Revenue' }).getAttribute('aria-selected')).toBe('true');
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() => expect(onSave).toHaveBeenCalledWith({}, undefined));
+	});
+
+	it('restores each column formatting state when switching tabs', () => {
+		stubResizeObserver();
+
+		render(
+			<TableFormatEditDialog
+				open
+				onOpenChange={vi.fn()}
+				columns={['customer_id', 'revenue']}
+				editableColumns={[{ key: 'customer_id', label: 'Customer ID' }, { key: 'revenue' }]}
+				data={[{ customer_id: 1, revenue: 10 }]}
+				formats={{ revenue: { type: 'threshold', operator: '>=', value: 5, color: 'rgb(1, 2, 3)' } }}
+				onSave={vi.fn().mockResolvedValue(undefined)}
+				editColumns={false}
+			/>,
+		);
+
+		expect(screen.getAllByRole('combobox')[0].textContent).toContain('None');
+		fireEvent.click(screen.getByRole('tab', { name: 'Revenue' }));
+		expect(screen.getAllByRole('combobox')[0].textContent).toContain('Threshold');
+		fireEvent.click(screen.getByRole('tab', { name: 'Customer ID' }));
+		expect(screen.getAllByRole('combobox')[0].textContent).toContain('None');
+		fireEvent.click(screen.getByRole('tab', { name: 'Revenue' }));
+		expect(screen.getAllByRole('combobox')[0].textContent).toContain('Threshold');
+	});
+
 	it('shows the resolved gradient beside a color-scale picker', () => {
 		stubResizeObserver();
 

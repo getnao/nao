@@ -20,6 +20,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { TabBar, TabPanel } from '../ui/tab-bar';
 import type { DragEndEvent } from '@dnd-kit/core';
 import type {
 	ColumnConditionalFormats,
@@ -83,9 +84,13 @@ export function TableFormatEditDialog({
 }: TableFormatEditDialogProps) {
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className='min-w-0 overflow-x-hidden sm:max-w-4xl max-h-[90vh] overflow-y-auto'>
+			<DialogContent
+				className={`min-w-0 overflow-x-hidden max-h-[90vh] overflow-y-auto ${
+					form.editColumns === false ? 'sm:max-w-xl' : 'sm:max-w-4xl'
+				}`}
+			>
 				<DialogHeader>
-					<DialogTitle>Edit table</DialogTitle>
+					<DialogTitle>{form.editColumns === false ? 'Conditional formatting' : 'Edit table'}</DialogTitle>
 					<DialogDescription className='text-sm text-muted-foreground font-medium'>
 						{description}
 					</DialogDescription>
@@ -104,6 +109,12 @@ export function TableFormatEditDialog({
 
 type EditableColumn = NonNullable<displayChart.TableInput['columns']>[number];
 
+interface FormattableColumn {
+	column: string;
+	label: string;
+	type: FormattableColumnType;
+}
+
 interface TableFormatEditFormProps {
 	columns: string[];
 	editableColumns?: EditableColumn[];
@@ -111,6 +122,7 @@ interface TableFormatEditFormProps {
 	formats: ColumnConditionalFormats;
 	onSave: (formats: ColumnConditionalFormats, columns?: EditableColumn[]) => Promise<void>;
 	isSaving?: boolean;
+	editColumns?: boolean;
 	onCancel: () => void;
 	onSaved: () => void;
 }
@@ -122,6 +134,7 @@ function TableFormatEditForm({
 	formats,
 	onSave,
 	isSaving = false,
+	editColumns = true,
 	onCancel,
 	onSaved,
 }: TableFormatEditFormProps) {
@@ -139,18 +152,11 @@ function TableFormatEditForm({
 				label: label?.trim() || formatColumnLabel(key),
 				type: getFormattableColumnType(data, key),
 			}))
-			.filter(
-				(
-					entry,
-				): entry is {
-					column: string;
-					label: string;
-					type: FormattableColumnType;
-				} => entry.type !== null,
-			);
+			.filter((entry): entry is FormattableColumn => entry.type !== null);
 	}, [columnDraft, columns, data]);
 	const selectedColumn = columnDraft?.find(({ key }) => key === selectedColumnKey);
 	const selectedFormattableColumn = formattableColumns.find(({ column }) => column === selectedColumnKey);
+	const activeFormattingColumnKey = selectedColumnKey ?? (editColumns ? undefined : formattableColumns[0]?.column);
 
 	const setColumnRule = (column: string, rule: ConditionalFormatRule | undefined) => {
 		setFormatDraft((prev) => {
@@ -173,10 +179,12 @@ function TableFormatEditForm({
 		try {
 			await onSave(
 				formatDraft,
-				columnDraft?.map(({ key, label }) => ({
-					key,
-					...(label?.trim() ? { label: label.trim() } : {}),
-				})),
+				editColumns
+					? columnDraft?.map(({ key, label }) => ({
+							key,
+							...(label?.trim() ? { label: label.trim() } : {}),
+						}))
+					: undefined,
 			);
 			onSaved();
 		} catch (err) {
@@ -186,53 +194,66 @@ function TableFormatEditForm({
 
 	return (
 		<form onSubmit={handleSubmit} className='flex min-w-0 max-w-full flex-col gap-3'>
-			{columnDraft && (
-				<section className='flex min-w-0 max-w-full flex-col gap-2'>
-					<div>
-						<h3 className='text-sm font-medium text-foreground'>Preview</h3>
-						<p className='text-xs text-muted-foreground'>
-							Drag headings to reorder. Edit a heading to rename it.
-						</p>
-					</div>
-					<TablePreviewEditor
-						columns={columnDraft}
-						data={data}
-						formats={formatDraft}
-						onChange={setColumnDraft}
-						selectedColumnKey={selectedColumnKey}
-						onSelectColumn={setSelectedColumnKey}
-						disabled={isSaving}
-					/>
-				</section>
-			)}
-			{selectedColumn && (
-				<section className='flex flex-col gap-3 rounded-xl bg-panel p-3'>
-					<div className='flex min-w-0 items-center gap-2'>
-						<Input
-							value={selectedColumn.label ?? formatColumnLabel(selectedColumn.key)}
-							onChange={(event) => setColumnLabel(selectedColumn.key, event.target.value)}
-							aria-label={`Display label for ${selectedColumn.key}`}
-							size={Math.max(
-								8,
-								Math.min(
-									32,
-									(selectedColumn.label ?? formatColumnLabel(selectedColumn.key)).length + 1,
-								),
-							)}
-							className='h-7 w-auto min-w-20 max-w-full rounded-none border-0 border-b border-transparent bg-transparent dark:bg-transparent px-0 text-sm font-medium shadow-none hover:bg-accent/30 focus-visible:border-primary focus-visible:ring-0'
-							disabled={isSaving}
-						/>
-						<code className='text-[10px] text-muted-foreground'>{selectedColumn.key}</code>
-					</div>
-					{selectedFormattableColumn && (
-						<ColumnRuleRow
-							label={selectedFormattableColumn.label}
-							columnType={selectedFormattableColumn.type}
-							rule={formatDraft[selectedFormattableColumn.column]}
-							onChange={(rule) => setColumnRule(selectedFormattableColumn.column, rule)}
-						/>
+			{editColumns ? (
+				<>
+					{columnDraft && (
+						<section className='flex min-w-0 max-w-full flex-col gap-2'>
+							<div>
+								<h3 className='text-sm font-medium text-foreground'>Preview</h3>
+								<p className='text-xs text-muted-foreground'>
+									Drag headings to reorder. Edit a heading to rename it.
+								</p>
+							</div>
+							<TablePreviewEditor
+								columns={columnDraft}
+								data={data}
+								formats={formatDraft}
+								onChange={setColumnDraft}
+								selectedColumnKey={selectedColumnKey}
+								onSelectColumn={setSelectedColumnKey}
+								disabled={isSaving}
+								canReorder={true}
+							/>
+						</section>
 					)}
-				</section>
+					{selectedColumn && (
+						<section className='flex flex-col gap-3 rounded-xl bg-panel p-3'>
+							<div className='flex min-w-0 items-center gap-2'>
+								<Input
+									value={selectedColumn.label ?? formatColumnLabel(selectedColumn.key)}
+									onChange={(event) => setColumnLabel(selectedColumn.key, event.target.value)}
+									aria-label={`Display label for ${selectedColumn.key}`}
+									size={Math.max(
+										8,
+										Math.min(
+											32,
+											(selectedColumn.label ?? formatColumnLabel(selectedColumn.key)).length + 1,
+										),
+									)}
+									className='h-7 w-auto min-w-20 max-w-full rounded-none border-0 border-b border-transparent bg-transparent dark:bg-transparent px-0 text-sm font-medium shadow-none hover:bg-accent/30 focus-visible:border-primary focus-visible:ring-0'
+									disabled={isSaving}
+								/>
+								<code className='text-[10px] text-muted-foreground'>{selectedColumn.key}</code>
+							</div>
+							{selectedFormattableColumn && (
+								<ColumnRuleRow
+									label={selectedFormattableColumn.label}
+									columnType={selectedFormattableColumn.type}
+									rule={formatDraft[selectedFormattableColumn.column]}
+									onChange={(rule) => setColumnRule(selectedFormattableColumn.column, rule)}
+								/>
+							)}
+						</section>
+					)}
+				</>
+			) : (
+				<ColumnFormattingTabs
+					columns={formattableColumns}
+					activeColumnKey={activeFormattingColumnKey}
+					onColumnChange={setSelectedColumnKey}
+					formats={formatDraft}
+					onRuleChange={setColumnRule}
+				/>
 			)}
 
 			{error && <p className='text-xs text-destructive'>{error}</p>}
@@ -255,6 +276,57 @@ function TableFormatEditForm({
 	);
 }
 
+function ColumnFormattingTabs({
+	columns,
+	activeColumnKey,
+	onColumnChange,
+	formats,
+	onRuleChange,
+}: {
+	columns: FormattableColumn[];
+	activeColumnKey?: string;
+	onColumnChange: (column: string) => void;
+	formats: ColumnConditionalFormats;
+	onRuleChange: (column: string, rule: ConditionalFormatRule | undefined) => void;
+}) {
+	const activeColumn = columns.find(({ column }) => column === activeColumnKey);
+	if (!activeColumn) {
+		return <p className='text-sm text-muted-foreground'>No columns support conditional formatting.</p>;
+	}
+
+	return (
+		<section className='flex min-w-0 flex-col'>
+			<div className='min-w-0 overflow-x-auto border-b border-border'>
+				<TabBar
+					tabs={columns.map(({ column, label }) => ({ id: column, label }))}
+					activeTab={activeColumn.column}
+					onTabChange={onColumnChange}
+					idBase='table-format-columns'
+					className='min-w-max overflow-x-auto overflow-y-hidden'
+					label='Table columns'
+				/>
+			</div>
+			<TabPanel
+				key={activeColumn.column}
+				idBase='table-format-columns'
+				tabId={activeColumn.column}
+				className='mt-3 flex flex-col gap-3 rounded-xl bg-panel p-3'
+			>
+				<div className='flex items-baseline gap-2'>
+					<h3 className='text-sm font-medium text-foreground'>{activeColumn.label}</h3>
+					<code className='text-[10px] text-muted-foreground'>{activeColumn.column}</code>
+				</div>
+				<ColumnRuleRow
+					label={activeColumn.label}
+					columnType={activeColumn.type}
+					rule={formats[activeColumn.column]}
+					onChange={(rule) => onRuleChange(activeColumn.column, rule)}
+				/>
+			</TabPanel>
+		</section>
+	);
+}
+
 function TablePreviewEditor({
 	columns,
 	data,
@@ -263,6 +335,7 @@ function TablePreviewEditor({
 	selectedColumnKey,
 	onSelectColumn,
 	disabled,
+	canReorder,
 }: {
 	columns: EditableColumn[];
 	data: Record<string, unknown>[];
@@ -271,6 +344,7 @@ function TablePreviewEditor({
 	selectedColumnKey?: string;
 	onSelectColumn: (column: string) => void;
 	disabled: boolean;
+	canReorder: boolean;
 }) {
 	const sensors = useSensors(
 		useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -278,7 +352,7 @@ function TablePreviewEditor({
 	);
 
 	const handleDragEnd = ({ active, over }: DragEndEvent) => {
-		if (!over || active.id === over.id) {
+		if (!canReorder || !over || active.id === over.id) {
 			return;
 		}
 		const from = columns.findIndex(({ key }) => key === active.id);
@@ -306,6 +380,7 @@ function TablePreviewEditor({
 								selected={selectedColumnKey === column.key}
 								onSelect={() => onSelectColumn(column.key)}
 								disabled={disabled}
+								canReorder={canReorder}
 							/>
 						))}
 					</div>
@@ -322,6 +397,7 @@ function SortablePreviewColumn({
 	selected,
 	onSelect,
 	disabled,
+	canReorder,
 }: {
 	column: EditableColumn;
 	rows: Record<string, unknown>[];
@@ -329,10 +405,11 @@ function SortablePreviewColumn({
 	selected: boolean;
 	onSelect: () => void;
 	disabled: boolean;
+	canReorder: boolean;
 }) {
 	const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
 		id: column.key,
-		disabled,
+		disabled: disabled || !canReorder,
 	});
 	const defaultLabel = formatColumnLabel(column.key);
 	const displayLabel = column.label?.trim() || defaultLabel;
@@ -350,17 +427,21 @@ function SortablePreviewColumn({
 					selected ? 'bg-accent shadow-[inset_0_2px_0_var(--primary)]' : 'bg-panel'
 				}`}
 			>
-				<button
-					ref={setActivatorNodeRef}
-					type='button'
-					aria-label={`Reorder ${column.key}`}
-					className='flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground/50 transition-colors hover:bg-accent/60 hover:text-foreground active:cursor-grabbing disabled:cursor-default'
-					disabled={disabled}
-					{...attributes}
-					{...listeners}
-				>
-					<GripVertical className='size-3.5' />
-				</button>
+				{canReorder ? (
+					<button
+						ref={setActivatorNodeRef}
+						type='button'
+						aria-label={`Reorder ${column.key}`}
+						className='flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground/50 transition-colors hover:bg-accent/60 hover:text-foreground active:cursor-grabbing disabled:cursor-default'
+						disabled={disabled}
+						{...attributes}
+						{...listeners}
+					>
+						<GripVertical className='size-3.5' />
+					</button>
+				) : (
+					<span className='size-1' />
+				)}
 				<span className='flex min-w-0 flex-1 flex-col px-2 py-1'>
 					<span className='truncate text-xs font-semibold tracking-tight text-foreground'>
 						{displayLabel}

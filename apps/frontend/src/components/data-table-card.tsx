@@ -1,9 +1,31 @@
+import {
+	closestCenter,
+	DndContext,
+	DragOverlay,
+	KeyboardSensor,
+	PointerSensor,
+	useSensor,
+	useSensors,
+} from '@dnd-kit/core';
+import {
+	arrayMove,
+	horizontalListSortingStrategy,
+	SortableContext,
+	sortableKeyboardCoordinates,
+	useSortable,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { createCellBackgroundResolver } from '@nao/shared/conditional-formatting';
 import { partAttributes } from '@nao/shared/story-parts';
-import { memo, useState } from 'react';
+import { formatCellValue, formatColumnLabel } from '@nao/shared/story-table-utils';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Copy, Download, Maximize2 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Download, GripVertical, Maximize2 } from 'lucide-react';
+import type { Dispatch, ReactNode, SetStateAction } from 'react';
+import type { DragEndEvent, DragStartEvent } from '@dnd-kit/core';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
+import type { DateFormatSettings } from '@nao/shared/date';
+import type { TableColumnHeaderProps } from '@nao/shared/table-display';
 import type { DataExportFormat } from '@/components/export-data-menu';
 import { ExportDataMenu } from '@/components/export-data-menu';
 import { TableDisplay } from '@/components/tool-calls/display-table';
@@ -13,6 +35,19 @@ import { useDateFormat } from '@/hooks/use-date-format';
 import { tableToTsv } from '@/lib/table-export';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
+
+export interface EditableTableColumn {
+	key: string;
+	label?: string;
+}
+
+interface ColumnEditing {
+	columns: EditableTableColumn[];
+	onChange: (columns: EditableTableColumn[]) => void;
+	onCommit: (columns: EditableTableColumn[]) => void;
+}
+
+type ColumnTransforms = Record<string, { transform: string; transition?: string }>;
 
 interface DataTableCardProps {
 	columns: string[];
@@ -29,6 +64,7 @@ interface DataTableCardProps {
 	headerActions?: ReactNode;
 	/** Shown in place of the rows, such as the query behind them. */
 	replacementBody?: ReactNode;
+	columnEditing?: ColumnEditing;
 }
 
 export const DataTableCard = memo(
@@ -45,10 +81,23 @@ export const DataTableCard = memo(
 		leadingHeader,
 		headerActions,
 		replacementBody,
+		columnEditing,
 	}: DataTableCardProps) => {
 		const [isFullscreen, setIsFullscreen] = useState(false);
+		const [activeColumnKey, setActiveColumnKey] = useState<string>();
+		const [activeColumnWidth, setActiveColumnWidth] = useState(160);
+		const [columnTransforms, setColumnTransforms] = useState<ColumnTransforms>({});
 		const logDownload = useMutation(trpc.analyticsEvent.logChatDownload.mutationOptions());
 		const dateFormat = useDateFormat();
+		const dragStartColumnsRef = useRef<EditableTableColumn[] | undefined>(undefined);
+		const sensors = useSensors(
+			useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+			useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+		);
+		const overlayCellBackground = useMemo(
+			() => createCellBackgroundResolver(data, conditionalFormats),
+			[data, conditionalFormats],
+		);
 
 		const resolvedColumns = columns.length > 0 ? columns : inferColumns(data);
 
@@ -63,6 +112,90 @@ export const DataTableCard = memo(
 				logDownload.mutate({ chatId, format, title });
 			}
 		};
+		const handleDragStart = ({ active }: DragStartEvent) => {
+			if (!columnEditing || !columnEditing.columns.some(({ key }) => key === active.id)) {
+				return;
+			}
+			dragStartColumnsRef.current = columnEditing.columns;
+			setActiveColumnKey(String(active.id));
+			setActiveColumnWidth(active.rect.current.initial?.width ?? 160);
+		};
+		const handleDragEnd = ({ active, over }: DragEndEvent) => {
+			const original = dragStartColumnsRef.current;
+			if (!columnEditing || !original || !over || active.id === over.id) {
+				clearDraggingColumn();
+				return;
+			}
+			const from = original.findIndex(({ key }) => key === active.id);
+			const to = original.findIndex(({ key }) => key === over.id);
+			if (from === -1 || to === -1) {
+				clearDraggingColumn();
+				return;
+			}
+			const next = arrayMove(original, from, to);
+			if (!sameColumns(next, original)) {
+				columnEditing.onChange(next);
+				columnEditing.onCommit(next);
+			}
+			clearDraggingColumn();
+		};
+		const handleDragCancel = () => {
+			clearDraggingColumn();
+		};
+		const clearDraggingColumn = () => {
+			dragStartColumnsRef.current = undefined;
+			setActiveColumnKey(undefined);
+			setColumnTransforms({});
+		};
+		const renderColumnHeader = (header: TableColumnHeaderProps) => {
+			if (!columnEditing) {
+				return null;
+			}
+			const column = columnEditing.columns.find(({ key }) => key === header.column);
+			if (!column) {
+				return header.label;
+			}
+			return (
+				<EditableColumnHeader
+					header={header}
+					column={column}
+					setColumnTransforms={setColumnTransforms}
+					onChange={(label) =>
+						columnEditing.onChange(
+							columnEditing.columns.map((candidate) =>
+								candidate.key === column.key ? { ...candidate, label } : candidate,
+							),
+						)
+					}
+					onCommit={() => columnEditing.onCommit(columnEditing.columns)}
+				/>
+			);
+		};
+		const table = (
+			<TableDisplay
+				data={data}
+				columns={resolvedColumns}
+				columnLabels={columnLabels}
+				tableContainerClassName={tableContainerClassName}
+				maxRowsBeforePagination={maxRowsBeforePagination}
+				compactFooter={true}
+				conditionalFormats={conditionalFormats}
+				humanizeColumnLabels={true}
+				renderColumnHeader={columnEditing ? renderColumnHeader : undefined}
+				columnClassName={
+					activeColumnKey ? (column) => (column === activeColumnKey ? 'opacity-0' : undefined) : undefined
+				}
+				columnStyle={(column) =>
+					column === activeColumnKey
+						? undefined
+						: {
+								transform: columnTransforms[column]?.transform,
+								transition: columnTransforms[column]?.transition,
+							}
+				}
+			/>
+		);
+		const activeColumn = columnEditing?.columns.find(({ key }) => key === activeColumnKey);
 
 		return (
 			<div data-slot='data-table-card' className={cn('flex flex-col gap-2 border rounded-lg pt-2', className)}>
@@ -121,18 +254,36 @@ export const DataTableCard = memo(
 					</div>
 				</div>
 
-				{replacementBody ?? (
-					<TableDisplay
-						data={data}
-						columns={resolvedColumns}
-						columnLabels={columnLabels}
-						tableContainerClassName={tableContainerClassName}
-						maxRowsBeforePagination={maxRowsBeforePagination}
-						compactFooter={true}
-						conditionalFormats={conditionalFormats}
-						humanizeColumnLabels={true}
-					/>
-				)}
+				{replacementBody ??
+					(columnEditing ? (
+						<DndContext
+							sensors={sensors}
+							collisionDetection={closestCenter}
+							onDragStart={handleDragStart}
+							onDragEnd={handleDragEnd}
+							onDragCancel={handleDragCancel}
+						>
+							<SortableContext
+								items={columnEditing.columns.map(({ key }) => key)}
+								strategy={horizontalListSortingStrategy}
+							>
+								{table}
+							</SortableContext>
+							<DragOverlay dropAnimation={null}>
+								{activeColumn ? (
+									<DraggedColumnOverlay
+										column={activeColumn}
+										rows={data.slice(0, maxRowsBeforePagination)}
+										width={activeColumnWidth}
+										dateFormat={dateFormat}
+										cellBackground={overlayCellBackground}
+									/>
+								) : null}
+							</DragOverlay>
+						</DndContext>
+					) : (
+						table
+					))}
 
 				<Dialog open={isFullscreen} onOpenChange={setIsFullscreen}>
 					<DialogContent className='flex max-h-[90vh] w-fit min-w-[32rem] max-w-[95vw] flex-col gap-2 sm:max-w-[95vw]'>
@@ -181,6 +332,146 @@ export const DataTableCard = memo(
 		);
 	},
 );
+
+function EditableColumnHeader({
+	header,
+	column,
+	onChange,
+	onCommit,
+	setColumnTransforms,
+}: {
+	header: TableColumnHeaderProps;
+	column: EditableTableColumn;
+	onChange: (label: string) => void;
+	onCommit: () => void;
+	setColumnTransforms: Dispatch<SetStateAction<ColumnTransforms>>;
+}) {
+	const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } = useSortable({
+		id: column.key,
+	});
+	const transformValue = CSS.Transform.toString(transform);
+	useLayoutEffect(() => {
+		setColumnTransforms((current) => {
+			const previous = current[column.key];
+			if (!transformValue) {
+				if (!previous) {
+					return current;
+				}
+				const next = { ...current };
+				delete next[column.key];
+				return next;
+			}
+			if (previous?.transform === transformValue && previous.transition === transition) {
+				return current;
+			}
+			return {
+				...current,
+				[column.key]: {
+					transform: transformValue,
+					...(transition ? { transition } : {}),
+				},
+			};
+		});
+	}, [column.key, setColumnTransforms, transformValue, transition]);
+	const label = column.label ?? header.label;
+	const labelOnFocusRef = useRef(label);
+	const SortIcon =
+		header.sortDirection === 'asc' ? ArrowUp : header.sortDirection === 'desc' ? ArrowDown : ArrowUpDown;
+
+	return (
+		<div ref={setNodeRef} className='flex w-full min-w-0 items-center gap-0.5'>
+			<button
+				ref={setActivatorNodeRef}
+				type='button'
+				aria-label={`Reorder ${column.key}`}
+				className='flex size-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/60 hover:bg-accent hover:text-foreground active:cursor-grabbing'
+				{...attributes}
+				{...listeners}
+			>
+				<GripVertical className='size-3.5' />
+			</button>
+			<input
+				value={label}
+				style={{ width: `${Math.max(4, Math.min(14, label.length + 1))}ch` }}
+				onChange={(event) => onChange(event.target.value)}
+				onFocus={() => {
+					labelOnFocusRef.current = label;
+				}}
+				onBlur={() => {
+					if (label !== labelOnFocusRef.current) {
+						onCommit();
+					}
+				}}
+				onKeyDown={(event) => {
+					if (event.key === 'Enter') {
+						event.currentTarget.blur();
+					}
+				}}
+				aria-label={`Display label for ${column.key}`}
+				className='h-6 min-w-0 max-w-32 cursor-text border-0 border-b border-transparent bg-transparent px-0.5 text-left text-xs font-medium outline-none focus:border-primary dark:bg-transparent'
+			/>
+			<button
+				type='button'
+				onClick={header.onSort}
+				aria-label={`Sort by ${label}`}
+				className='flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/60 hover:bg-accent hover:text-foreground'
+			>
+				<SortIcon className='size-3' />
+			</button>
+		</div>
+	);
+}
+
+function DraggedColumnOverlay({
+	column,
+	rows,
+	width,
+	dateFormat,
+	cellBackground,
+}: {
+	column: EditableTableColumn;
+	rows: Record<string, unknown>[];
+	width: number;
+	dateFormat: DateFormatSettings;
+	cellBackground: ((column: string, value: unknown) => string | undefined) | undefined;
+}) {
+	const label = column.label?.trim() || formatColumnLabel(column.key);
+
+	return (
+		<div
+			style={{ width }}
+			className='pointer-events-none overflow-hidden rounded-md border bg-background shadow-xl'
+		>
+			<div className='border-b bg-panel px-2 py-1.5'>
+				<div className='truncate text-xs font-medium text-foreground'>{label}</div>
+				<div className='truncate font-mono text-[9px] text-muted-foreground'>{column.key}</div>
+			</div>
+			{rows.map((row, index) => {
+				const value = row[column.key];
+				return (
+					<div
+						key={index}
+						className='h-7 truncate border-b border-border/50 px-3 py-1 font-mono text-[11px] leading-5 last:border-b-0'
+						style={{ backgroundColor: cellBackground?.(column.key, value) }}
+					>
+						{value === null || value === undefined ? (
+							<span className='italic text-muted-foreground/60'>NULL</span>
+						) : (
+							formatCellValue(value, dateFormat)
+						)}
+					</div>
+				);
+			})}
+		</div>
+	);
+}
+
+function sameColumns(left: EditableTableColumn[], right: EditableTableColumn[]): boolean {
+	return (
+		left.length === right.length &&
+		left.every((column, index) => column.key === right[index]?.key && column.label === right[index]?.label)
+	);
+}
 
 function inferColumns(data: Record<string, unknown>[]): string[] {
 	const seen = new Set<string>();

@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type CSSProperties, memo, type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { type ClassNameMerger, joinClassNames } from './class-names';
 import type { DateFormatSettings } from './date';
@@ -35,6 +35,14 @@ export interface TableServerPagination {
 	onSortChange: (sort: TableSort | null) => void;
 }
 
+export interface TableColumnHeaderProps {
+	column: string;
+	label: string;
+	alignRight: boolean;
+	sortDirection: SortDirection | null;
+	onSort: () => void;
+}
+
 export interface TableDisplayProps {
 	data: TableRow[];
 	serverPagination?: TableServerPagination;
@@ -49,7 +57,10 @@ export interface TableDisplayProps {
 	compactFooter?: boolean;
 	cellBackground?: (column: string, value: unknown) => string | undefined;
 	headerBackground?: (column: string) => string | undefined;
+	columnClassName?: (column: string) => string | undefined;
+	columnStyle?: (column: string) => CSSProperties | undefined;
 	humanizeColumnLabels?: boolean;
+	renderColumnHeader?: (header: TableColumnHeaderProps) => ReactNode;
 	dateFormat?: DateFormatSettings | null;
 	renderPagination: (pagination: TablePaginationProps & { compact: boolean }) => ReactNode;
 	cn?: ClassNameMerger;
@@ -85,7 +96,10 @@ export const TableDisplay = memo(function TableDisplay({
 	compactFooter = false,
 	cellBackground,
 	headerBackground,
+	columnClassName,
+	columnStyle,
 	humanizeColumnLabels = false,
+	renderColumnHeader,
 	dateFormat,
 	renderPagination,
 	cn = joinClassNames,
@@ -136,7 +150,10 @@ export const TableDisplay = memo(function TableDisplay({
 								return (
 									<th
 										key={column}
-										style={background ? { backgroundColor: background } : undefined}
+										style={{
+											...(background ? { backgroundColor: background } : {}),
+											...columnStyle?.(column),
+										}}
 										aria-sort={
 											sortDirection
 												? sortDirection === 'asc'
@@ -152,16 +169,29 @@ export const TableDisplay = memo(function TableDisplay({
 										className={cn(
 											'shadow-[inset_-1px_0_0_0_var(--border)] last:shadow-none px-3 py-2 font-medium whitespace-nowrap text-foreground',
 											alignRight && 'nao-table-display__numeric text-right tabular-nums',
+											columnClassName?.(column),
 										)}
 									>
-										<button
-											type='button'
-											onClick={() => paging.toggleSort(column)}
-											className='group flex w-full cursor-pointer items-center justify-between gap-3'
-										>
-											<span className={cn(alignRight && 'ml-auto')}>{columnLabel(column)}</span>
-											<SortIndicator direction={sortDirection} cn={cn} />
-										</button>
+										{renderColumnHeader ? (
+											renderColumnHeader({
+												column,
+												label: columnLabel(column),
+												alignRight,
+												sortDirection,
+												onSort: () => paging.toggleSort(column),
+											})
+										) : (
+											<button
+												type='button'
+												onClick={() => paging.toggleSort(column)}
+												className='group flex w-full cursor-pointer items-center justify-between gap-3'
+											>
+												<span className={cn(alignRight && 'ml-auto')}>
+													{columnLabel(column)}
+												</span>
+												<SortIndicator direction={sortDirection} cn={cn} />
+											</button>
+										)}
 									</th>
 								);
 							})}
@@ -200,11 +230,13 @@ export const TableDisplay = memo(function TableDisplay({
 													style={{
 														minWidth: columnMinWidths[column],
 														...(background ? { backgroundColor: background } : {}),
+														...columnStyle?.(column),
 													}}
 													className={cn(
 														'nao-table-display__cell shadow-[inset_-1px_0_0_0_var(--border)] last:shadow-none px-3 py-1 align-top font-mono text-[11px] leading-5 whitespace-nowrap',
 														numericColumns.has(column) &&
 															'nao-table-display__numeric text-right tabular-nums',
+														columnClassName?.(column),
 													)}
 												>
 													{isNull ? (

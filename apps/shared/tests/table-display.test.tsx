@@ -38,4 +38,19 @@ describe('TableDisplay', () => {
 		expect(markup).not.toContain('Longest region name');
 		expect(markup).toContain('min-width:calc(19ch + 1.5rem)');
 	});
+
+	it('supports custom column headers without changing cell rendering', () => {
+		const markup = renderToStaticMarkup(
+			<TableDisplay
+				data={[{ customer_id: 1 }]}
+				columnLabels={{ customer_id: 'Customer ID' }}
+				renderColumnHeader={({ column, label }) => <input aria-label={`Edit ${column}`} defaultValue={label} />}
+				renderPagination={() => null}
+			/>,
+		);
+
+		expect(markup).toContain('aria-label="Edit customer_id"');
+		expect(markup).toContain('value="Customer ID"');
+		expect(markup).toContain('>1</td>');
+	});
 });

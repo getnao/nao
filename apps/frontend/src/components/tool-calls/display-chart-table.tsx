@@ -1,13 +1,14 @@
 import { sanitizeConditionalFormats } from '@nao/shared/conditional-formatting';
 import { buildStoryTableBlock } from '@nao/shared';
 import { appendBlockToStoryCode } from '@nao/shared/story-tabs';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { FilePlus, Pencil } from 'lucide-react';
+import { FilePlus, Pencil, RotateCcw } from 'lucide-react';
 import { DataTableCard } from '../data-table-card';
 import { Button } from '../ui/button';
 import { ToolCallWrapper } from './tool-call-wrapper';
 import { LazyTableFormatEditDialog } from './lazy-edit-dialogs';
+import type { EditableTableColumn } from '../data-table-card';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type { displayChart } from '@nao/shared/tools';
 import type { UIMessage, UIToolPart } from '@nao/backend/chat';
@@ -37,13 +38,19 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 	const queryClient = useQueryClient();
 	const { open: openSidePanel, getState: getSidePanelState } = useSidePanelActions();
 	const [isEditOpen, setIsEditOpen] = useState(false);
+	const [columnDraft, setColumnDraft] = useState<EditableTableColumn[]>([]);
+	const [pendingSaves, setPendingSaves] = useState(0);
+	const [saveError, setSaveError] = useState<string>();
 
 	const storyIds = useStoryIds();
 	const isEditable = Boolean(agent && !agent.isReadonly && !isAgentRunning);
-	const isPersistingRef = useRef(false);
+	const pendingSavesRef = useRef(0);
+	const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+	const latestConfigRef = useRef(config);
+	const lastPersistedConfigRef = useRef(config);
 	const { sourceData, isLoadingRows } = useSourceQuery(config?.query_id);
 
-	const { mutateAsync: updateChart, isPending: isUpdatingChart } = useMutation(
+	const { mutateAsync: updateChart } = useMutation(
 		trpc.chart.updateConfig.mutationOptions({
 			onSuccess: () => queryClient.invalidateQueries({ queryKey: [['chat', 'get']] }),
 		}),
@@ -75,10 +82,19 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 	} = useAppendCustomStoryBlock();
 	const columns = sourceData?.columns ?? EMPTY_COLUMNS;
 	const rows = (sourceData?.data as Record<string, unknown>[] | undefined) ?? EMPTY_ROWS;
-	const displayedColumns = useMemo(
+	const configuredColumns = useMemo(
 		() => config?.columns ?? columns.map((key) => ({ key, label: undefined })),
 		[config?.columns, columns],
 	);
+	useEffect(() => {
+		if (pendingSavesRef.current > 0) {
+			return;
+		}
+		setColumnDraft((current) => (sameColumns(current, configuredColumns) ? current : configuredColumns));
+		latestConfigRef.current = config;
+		lastPersistedConfigRef.current = config;
+	}, [config, configuredColumns]);
+	const displayedColumns = columnDraft.length > 0 ? columnDraft : configuredColumns;
 	const columnLabels = useMemo(
 		() =>
 			Object.fromEntries(
@@ -90,6 +106,75 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		() => sanitizeConditionalFormats(config?.conditional_formats) ?? {},
 		[config?.conditional_formats],
 	);
+
+	const persistConfig = useCallback(
+		(
+			nextFormats: ColumnConditionalFormats,
+			nextColumns?: NonNullable<displayChart.TableInput['columns']>,
+		): Promise<void> => {
+			const baseConfig = latestConfigRef.current ?? config;
+			if (!baseConfig) {
+				return Promise.resolve();
+			}
+			const nextConfig: displayChart.TableInput = {
+				...baseConfig,
+				columns: nextColumns ?? baseConfig.columns,
+				conditional_formats: nextFormats,
+			};
+			latestConfigRef.current = nextConfig;
+			agent?.setMessages(applyTableConfigToMessages(getMessages(), toolCallId, nextConfig));
+			setSaveError(undefined);
+			pendingSavesRef.current += 1;
+			setPendingSaves(pendingSavesRef.current);
+
+			const save = saveQueueRef.current
+				.catch(() => undefined)
+				.then(async () => {
+					try {
+						await updateChart({ toolCallId, config: nextConfig });
+						lastPersistedConfigRef.current = nextConfig;
+						setSaveError(undefined);
+					} catch (error) {
+						if (latestConfigRef.current === nextConfig) {
+							const rollbackConfig = lastPersistedConfigRef.current;
+							latestConfigRef.current = rollbackConfig;
+							if (rollbackConfig) {
+								setColumnDraft(resolveConfiguredColumns(rollbackConfig, columns));
+								agent?.setMessages(
+									applyTableConfigToMessages(getMessages(), toolCallId, rollbackConfig),
+								);
+							}
+						}
+						setSaveError(error instanceof Error ? error.message : 'Failed to update table.');
+						throw error;
+					} finally {
+						pendingSavesRef.current -= 1;
+						setPendingSaves(pendingSavesRef.current);
+					}
+				});
+			saveQueueRef.current = save;
+			return save;
+		},
+		[agent, columns, config, getMessages, toolCallId, updateChart],
+	);
+
+	const commitColumns = useCallback(
+		(nextColumns: EditableTableColumn[]) => {
+			const normalizedColumns = normalizeColumns(nextColumns);
+			setColumnDraft(normalizedColumns);
+			const nextFormats =
+				sanitizeConditionalFormats(latestConfigRef.current?.conditional_formats) ?? conditionalFormats;
+			void persistConfig(nextFormats, normalizedColumns).catch(() => undefined);
+		},
+		[conditionalFormats, persistConfig],
+	);
+
+	const originalColumns = useMemo(() => columns.map((key) => ({ key })), [columns]);
+	const hasColumnChanges = !sameColumns(normalizeColumns(displayedColumns), originalColumns);
+	const handleRevertColumns = useCallback(() => {
+		setColumnDraft(originalColumns);
+		commitColumns(originalColumns);
+	}, [commitColumns, originalColumns]);
 
 	const handleAddToStory = useCallback(async () => {
 		const { isVisible, currentStorySlug, currentStoryTabIndex } = getSidePanelState();
@@ -177,10 +262,26 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 							size='icon-xs'
 							className='hover:rounded-full hover:bg-accent/70'
 							onClick={handleAddToStory}
-							disabled={isAddingToStory || isAddingToCustomStory}
+							disabled={isAddingToStory || isAddingToCustomStory || pendingSaves > 0}
 							title='Add to story'
 						>
 							<FilePlus className='size-3 text-muted-foreground/70' />
+						</Button>
+					)}
+					{pendingSaves > 0 && (
+						<span role='status' className='px-1 text-[10px] text-muted-foreground'>
+							Saving…
+						</span>
+					)}
+					{hasColumnChanges && (
+						<Button
+							variant='ghost-muted'
+							size='pill'
+							onClick={handleRevertColumns}
+							title='Restore original column names and order'
+						>
+							<RotateCcw className='size-3' />
+							Revert to original
 						</Button>
 					)}
 					<Button
@@ -188,39 +289,24 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 						size='icon-xs'
 						className='hover:rounded-full hover:bg-accent/70'
 						onClick={() => setIsEditOpen(true)}
-						title='Edit table'
+						title='Edit conditional formatting'
+						aria-label='Edit conditional formatting'
 					>
 						<Pencil className='size-3 text-muted-foreground/70' />
 					</Button>
 				</>
 			) : null,
-		[isEditable, storyIds.length, handleAddToStory, isAddingToStory, isAddingToCustomStory],
+		[
+			isEditable,
+			storyIds.length,
+			handleAddToStory,
+			isAddingToStory,
+			isAddingToCustomStory,
+			pendingSaves,
+			hasColumnChanges,
+			handleRevertColumns,
+		],
 	);
-
-	const persistConfig = async (
-		nextFormats: ColumnConditionalFormats,
-		nextColumns?: NonNullable<displayChart.TableInput['columns']>,
-	) => {
-		if (!config || isPersistingRef.current) {
-			return;
-		}
-		isPersistingRef.current = true;
-		const previousMessages = getMessages();
-		const nextConfig: displayChart.TableInput = {
-			...config,
-			columns: nextColumns ?? config.columns,
-			conditional_formats: nextFormats,
-		};
-		agent?.setMessages(applyTableConfigToMessages(previousMessages, toolCallId, nextConfig));
-		try {
-			await updateChart({ toolCallId, config: nextConfig });
-		} catch (err) {
-			agent?.setMessages(previousMessages);
-			throw err;
-		} finally {
-			isPersistingRef.current = false;
-		}
-	};
 
 	if (outputError) {
 		return (
@@ -253,7 +339,22 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 				conditionalFormats={conditionalFormats}
 				headerActions={headerActions}
 				className='-mx-3'
+				columnEditing={
+					isEditable
+						? {
+								columns: displayedColumns,
+								onChange: setColumnDraft,
+								onCommit: commitColumns,
+							}
+						: undefined
+				}
 			/>
+
+			{saveError && (
+				<div className='mt-1 text-xs text-red-400' role='alert'>
+					Could not save table changes: {saveError}
+				</div>
+			)}
 
 			{addToCustomStoryError && (
 				<div className='mt-1 text-xs text-red-400' role='alert'>
@@ -270,11 +371,30 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 					data={rows}
 					formats={conditionalFormats}
 					onSave={persistConfig}
-					isSaving={isUpdatingChart}
-					description='Rename, reorder, and format columns. Changes are saved to the chat.'
+					isSaving={pendingSaves > 0}
+					editColumns={false}
+					description='Apply conditional formatting to table columns. Changes are saved to the chat.'
 				/>
 			)}
 		</div>
+	);
+}
+
+function resolveConfiguredColumns(config: displayChart.TableInput, sourceColumns: string[]): EditableTableColumn[] {
+	return config.columns ?? sourceColumns.map((key) => ({ key }));
+}
+
+function normalizeColumns(columns: EditableTableColumn[]): EditableTableColumn[] {
+	return columns.map(({ key, label }) => ({
+		key,
+		...(label?.trim() ? { label: label.trim() } : {}),
+	}));
+}
+
+function sameColumns(left: EditableTableColumn[], right: EditableTableColumn[]): boolean {
+	return (
+		left.length === right.length &&
+		left.every((column, index) => column.key === right[index]?.key && column.label === right[index]?.label)
 	);
 }
 
