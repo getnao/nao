@@ -135,9 +135,7 @@ const BUN_FETCH_PUT_REDIRECT_CLIENT = `import { installOutboundFetchTlsGroups } 
 
 installOutboundFetchTlsGroups();
 try {
-	const response = await fetch(process.env.FETCH_URL, {
-		method: 'PUT',
-		body: 'update',
+	const response = await fetch(new Request(process.env.FETCH_URL, { method: 'PUT', body: 'update' }), {
 		tls: { rejectUnauthorized: false },
 	});
 	const method = await response.text();

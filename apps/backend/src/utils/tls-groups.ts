@@ -120,7 +120,7 @@ function requestInit(input: RequestInfo | URL, init?: RequestInit): RequestInit 
 	if (!(input instanceof Request)) {
 		return { ...init };
 	}
-	return {
+	const merged: RequestInit = {
 		method: input.method,
 		headers: input.headers,
 		body: input.body,
@@ -133,8 +133,16 @@ function requestInit(input: RequestInfo | URL, init?: RequestInit): RequestInit 
 		referrer: input.referrer,
 		referrerPolicy: input.referrerPolicy,
 		signal: input.signal,
-		...init,
 	};
+	if (!init) {
+		return merged;
+	}
+	for (const [key, value] of Object.entries(init)) {
+		if (value !== undefined) {
+			(merged as Record<string, unknown>)[key] = value;
+		}
+	}
+	return merged;
 }
 
 function redirectedInit(init: RequestInit, status: number, crossesOrigin: boolean): RequestInit {
