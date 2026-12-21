@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Outlet, useBlocker, useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { McpAppHostFeatures } from '@/lib/mcp-app-session';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { openLinkInHost } from '@/lib/mcp-app-host';
+import { openLinkInHost, tellHostAboutStorySave } from '@/lib/mcp-app-host';
 import { setMcpAppSession, takeEntryFromLocation, useMcpAppViewer } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
@@ -61,6 +61,7 @@ function McpAppFrame() {
 	const router = useRouter();
 	const [entryStoryId] = useState(() => storyIdOfPath(window.location.pathname));
 	const currentStoryId = useLocation({ select: (location) => storyIdOfPath(location.pathname) });
+	useTellHostAboutStorySaves(currentStoryId);
 
 	useBlocker({
 		shouldBlockFn: ({ next }) => {
@@ -98,6 +99,21 @@ function McpAppFrame() {
 			<Outlet />
 		</div>
 	);
+}
+
+/** Every save goes through the mutation cache, so the shown story's saves are told to the conversation from here. */
+function useTellHostAboutStorySaves(storyId: string | null) {
+	const queryClient = useQueryClient();
+	useEffect(() => {
+		if (!storyId) {
+			return;
+		}
+		return queryClient.getMutationCache().subscribe((event) => {
+			if (event.type === 'updated' && event.action.type === 'success') {
+				tellHostAboutStorySave(event.mutation.options.mutationKey, storyId);
+			}
+		});
+	}, [queryClient, storyId]);
 }
 
 function storyIdOfPath(pathname: string): string | null {

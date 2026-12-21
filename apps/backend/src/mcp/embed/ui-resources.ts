@@ -586,6 +586,20 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 		);
 	}
 
+	// The host keeps only the last context update, so each one repeats the changes saved since the view opened.
+	function tellHostStoryChanged(text) {
+		if (!hostCapabilities || !hostCapabilities.updateModelContext) return;
+		storyChanges = storyChanges
+			.filter(function (change) {
+				return change !== text;
+			})
+			.concat(text)
+			.slice(-MAX_STORY_CHANGES);
+		var params = { content: [{ type: 'text', text: storyChanges.join('\\n') }] };
+		var request = mcpApp ? mcpApp.updateModelContext(params) : requestHost('ui/update-model-context', params);
+		request.catch(function () {});
+	}
+
 	function requestHost(method, params) {
 		return new Promise(function (resolve, reject) {
 			var requestId = 'nao-shell-' + ++hostRequestCount;
@@ -806,6 +820,9 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 	}
 
 	var MAX_ASK_LENGTH = 8000;
+	var MAX_STORY_CHANGE_LENGTH = 500;
+	var MAX_STORY_CHANGES = 10;
+	var storyChanges = [];
 	var MAX_DOWNLOAD_BASE64_LENGTH = 40 * 1024 * 1024;
 	var DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -851,6 +868,13 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 		if (event.origin !== NAO_APP_ORIGIN) return;
 		if (msg.type === 'nao-ask-host' && typeof msg.text === 'string' && msg.text.length <= MAX_ASK_LENGTH) {
 			askHost(msg.text);
+		}
+		if (
+			msg.type === 'nao-story-changed' &&
+			typeof msg.text === 'string' &&
+			msg.text.length <= MAX_STORY_CHANGE_LENGTH
+		) {
+			tellHostStoryChanged(msg.text);
 		}
 		if (isDownloadRequest(msg)) {
 			downloadInHost(msg.filename, msg.mimeType || 'application/octet-stream', msg.data);

@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CITATION_MENTION_TRIGGER } from '@nao/shared';
-import { askHostAboutStory, downloadInHost } from '@/lib/mcp-app-host';
+import { askHostAboutStory, downloadInHost, tellHostAboutStorySave } from '@/lib/mcp-app-host';
 
 describe('askHostAboutStory', () => {
 	afterEach(() => {
@@ -43,6 +43,37 @@ describe('askHostAboutStory', () => {
 		const file = { size: 31 * 1024 * 1024, type: 'text/csv' } as Blob;
 
 		expect(() => downloadInHost('rows.csv', file)).toThrow('too large');
+		expect(postMessage).not.toHaveBeenCalled();
+	});
+});
+
+describe('tellHostAboutStorySave', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it.each([
+		[['storyFolder', 'moveStory'], 'moved the nao story story-1 to another folder'],
+		[['standaloneCustomStory', 'editBlock'], 'edited the nao story story-1'],
+	])('tells the conversation which story %j changed, by its id only', (path, change) => {
+		const postMessage = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+
+		tellHostAboutStorySave([path], 'story-1');
+
+		expect(postMessage).toHaveBeenCalledWith(
+			{
+				type: 'nao-story-changed',
+				text: `In the nao view, the user ${change}. Read it again before you change it.`,
+			},
+			'*',
+		);
+	});
+
+	it.each([[[['story', 'runCustomStorySql']]], [undefined]])('stays silent after %j, which saves nothing', (key) => {
+		const postMessage = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+
+		tellHostAboutStorySave(key, 'story-1');
+
 		expect(postMessage).not.toHaveBeenCalled();
 	});
 });
