@@ -412,6 +412,7 @@ async function publishResult(
 	);
 	if (attachments.unknownSources.length > 0) {
 		return errorResult(
+			toolName,
 			`"${story.title}" was not published. ${describeUnknownStoryAttachmentsToEditor(attachments.unknownSources)}`,
 		);
 	}
