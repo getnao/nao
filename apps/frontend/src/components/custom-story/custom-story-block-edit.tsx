@@ -228,8 +228,9 @@ function useTableFormatEdit(target: StoryTableFormatEditTarget | null) {
  * Until the story refetches, the frame still sends the version and block props it loaded with: saves run
  * one after the other on the version the previous one published, and on the block as it left it.
  */
-export function useSaveChartSettings(target: StoryEditTargetBase | null) {
-	const { mutateAsync } = useSaveBlockEditMutation({ waitForRefresh: false });
+export function useSaveChartSettings(target: ChartSettingsTarget | null) {
+	const { mutateAsync: saveChatStoryBlock } = useSaveBlockEditMutation({ waitForRefresh: false });
+	const { mutateAsync: saveStandaloneBlock } = useSaveStandaloneBlockEditMutation({ waitForRefresh: false });
 	const unseenSaves = useRef<UnseenSettingsSaves | null>(null);
 	const pendingSave = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -238,22 +239,25 @@ export function useSaveChartSettings(target: StoryEditTargetBase | null) {
 			if (!target) {
 				throw new Error('This story has no version to change yet.');
 			}
-			const storyKey = `${target.chatId}/${target.storySlug}`;
+			const storyKey = 'chatId' in target ? `${target.chatId}/${target.storySlug}` : target.storyId;
 			const unseen = unseenSaves.current;
 			const ahead = unseen?.storyKey === storyKey && unseen.version > target.versionNumber ? unseen : null;
 			const loadedBlockKey = JSON.stringify(block);
 			const currentBlock = ahead?.blocks.get(loadedBlockKey) ?? block;
-			const { version } = await mutateAsync({
-				...target,
+			const edit = {
 				versionNumber: ahead?.version ?? target.versionNumber,
 				block: currentBlock,
 				change: settingsChange(settings),
-			});
+			};
+			const { version } =
+				'chatId' in target
+					? await saveChatStoryBlock({ chatId: target.chatId, storySlug: target.storySlug, ...edit })
+					: await saveStandaloneBlock({ storyId: target.storyId, ...edit });
 			const blocks = new Map(ahead?.blocks);
 			blocks.set(loadedBlockKey, withSettings(currentBlock, settings));
 			unseenSaves.current = { storyKey, version, blocks };
 		},
-		[mutateAsync, target],
+		[saveChatStoryBlock, saveStandaloneBlock, target],
 	);
 
 	return useCallback(
@@ -265,6 +269,9 @@ export function useSaveChartSettings(target: StoryEditTargetBase | null) {
 		[save],
 	);
 }
+
+/** A chat story by its chat and slug, or a story outside any chat by its id. */
+type ChartSettingsTarget = StoryEditTargetBase | { storyId: string; versionNumber: number };
 
 interface UnseenSettingsSaves {
 	storyKey: string;
@@ -302,12 +309,12 @@ function useSaveBlockEdit() {
 	return { save, isPending: mutation.isPending || standaloneMutation.isPending };
 }
 
-function useSaveStandaloneBlockEditMutation() {
+function useSaveStandaloneBlockEditMutation({ waitForRefresh = true }: { waitForRefresh?: boolean } = {}) {
 	const queryClient = useQueryClient();
 	return useMutation(
 		trpc.standaloneCustomStory.editBlock.mutationOptions({
 			onSuccess: async (_result, { storyId }) => {
-				await Promise.all([
+				const refresh = Promise.all([
 					queryClient.invalidateQueries({
 						queryKey: trpc.standaloneCustomStory.listVersions.queryKey({ storyId }),
 					}),
@@ -316,6 +323,9 @@ function useSaveStandaloneBlockEditMutation() {
 					}),
 					queryClient.invalidateQueries({ queryKey: trpc.story.listStandalone.queryKey() }),
 				]);
+				if (waitForRefresh) {
+					await refresh;
+				}
 			},
 		}),
 	);

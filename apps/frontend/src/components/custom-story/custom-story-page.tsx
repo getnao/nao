@@ -301,6 +301,11 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 	});
 	const canEditBlocks = versionNav.isViewingLatest && !isArchived && presence.canEditBlocks;
 	useCloseWhenUneditable(canEditBlocks, blockEdits.closeAll);
+	const chartSettingsTarget = useMemo(
+		() => (versionNumber ? { storyId, versionNumber } : null),
+		[storyId, versionNumber],
+	);
+	const handleSaveChartSettings = useSaveChartSettings(chartSettingsTarget);
 	const isAskInputHidden = viewMode !== 'app';
 	const canAsk = !isArchived && !isAskInputHidden;
 	useOnAskRequest(() => {
@@ -362,6 +367,7 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 							editable={canEditBlocks && viewMode === 'app'}
 							onEditBlock={blockEdits.editBlock}
 							onEditTableFormat={blockEdits.editTableFormat}
+							onSaveChartSettings={handleSaveChartSettings}
 							onAsk={canAsk ? handleAsk : undefined}
 							isSelectingElements={canAsk && isSelectingElements}
 						/>

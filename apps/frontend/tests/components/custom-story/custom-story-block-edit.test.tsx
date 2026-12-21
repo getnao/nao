@@ -10,7 +10,7 @@ import { deferred } from '../../helpers/deferred';
 import type { ReactNode } from 'react';
 import { useSaveChartSettings } from '@/components/custom-story/custom-story-block-edit';
 
-const mocks = vi.hoisted(() => ({ editCustomStoryBlock: vi.fn() }));
+const mocks = vi.hoisted(() => ({ editCustomStoryBlock: vi.fn(), editStandaloneBlock: vi.fn() }));
 
 vi.mock('@/main', () => ({
 	trpc: {
@@ -21,6 +21,14 @@ vi.mock('@/main', () => ({
 			listVersions: { queryKey: (input: object) => ['listVersions', input] },
 			getCustomVersion: { queryKey: (input: object) => ['getCustomVersion', input] },
 			listAll: { queryKey: () => ['listAll'] },
+			listStandalone: { queryKey: () => ['listStandalone'] },
+		},
+		standaloneCustomStory: {
+			editBlock: {
+				mutationOptions: (options: object) => ({ ...options, mutationFn: mocks.editStandaloneBlock }),
+			},
+			listVersions: { queryKey: (input: object) => ['standaloneListVersions', input] },
+			getVersion: { queryKey: (input: object) => ['standaloneGetVersion', input] },
 		},
 	},
 }));
@@ -34,33 +42,49 @@ interface EditInput {
 }
 
 const TARGET = { chatId: 'chat-1', storySlug: 'revenue', versionNumber: 3 };
+const STANDALONE_TARGET = { storyId: 'story-1', versionNumber: 3 };
 const BLOCK = { component: 'Chart' as const, props: { queryId: 'q1', type: 'waterfall' } };
 
 afterEach(() => {
 	cleanup();
 	mocks.editCustomStoryBlock.mockReset();
+	mocks.editStandaloneBlock.mockReset();
 });
 
 describe('useSaveChartSettings', () => {
-	it('resolves once the block is saved, before the refresh replaces the story frame', async () => {
-		const queryClient = createTestQueryClient();
-		const refresh = deferred<void>();
-		const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockReturnValue(refresh.promise);
-		mocks.editCustomStoryBlock.mockResolvedValue({ version: 4 });
-		const { result } = renderHook(() => useSaveChartSettings(TARGET), { wrapper: providerOf(queryClient) });
+	it.each([
+		[
+			'a chat story',
+			TARGET,
+			mocks.editCustomStoryBlock,
+			['getCustomVersion', { chatId: 'chat-1', storySlug: 'revenue' }],
+		],
+		[
+			'a story outside any chat',
+			STANDALONE_TARGET,
+			mocks.editStandaloneBlock,
+			['standaloneGetVersion', { storyId: 'story-1' }],
+		],
+	])(
+		'resolves once the block of %s is saved, before the refresh replaces the story frame',
+		async (_label, target, editBlock, refreshedKey) => {
+			const queryClient = createTestQueryClient();
+			const refresh = deferred<void>();
+			const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockReturnValue(refresh.promise);
+			editBlock.mockResolvedValue({ version: 4 });
+			const { result } = renderHook(() => useSaveChartSettings(target), { wrapper: providerOf(queryClient) });
 
-		await result.current({ block: BLOCK, settings: { palette: 'warm' } });
+			await result.current({ block: BLOCK, settings: { palette: 'warm' } });
 
-		expect(mocks.editCustomStoryBlock.mock.calls[0][0]).toEqual({
-			...TARGET,
-			block: BLOCK,
-			change: { set: { settings: { palette: 'warm' } }, unset: [] },
-		});
-		expect(invalidate).toHaveBeenCalledWith({
-			queryKey: ['getCustomVersion', { chatId: 'chat-1', storySlug: 'revenue' }],
-		});
-		refresh.resolve();
-	});
+			expect(editBlock.mock.calls[0][0]).toEqual({
+				...target,
+				block: BLOCK,
+				change: { set: { settings: { palette: 'warm' } }, unset: [] },
+			});
+			expect(invalidate).toHaveBeenCalledWith({ queryKey: refreshedKey });
+			refresh.resolve();
+		},
+	);
 
 	it('saves in a row on the version and block props the previous save left', async () => {
 		const queryClient = createTestQueryClient();
