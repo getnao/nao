@@ -6,7 +6,7 @@ import { OPEN_APP_TOOL_NAME } from '../embed/ui-resources';
 import type { McpContext, ToolResult } from '../logging';
 import { mcpAppStoryUrl } from '../urls';
 import { resolveReadableStory } from './helpers';
-import { READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
+import { NAO_DATA_READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
 
 /**
  * Lets the nao app view open the real story page signed in, for this user and project only. The link carries a
@@ -15,7 +15,7 @@ import { READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
 export function registerOpenNaoAppTool(server: McpServer, ctx: McpContext) {
 	registerMcpTool(server, ctx, {
 		name: OPEN_APP_TOOL_NAME,
-		annotations: READ_ONLY_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'Open nao App',
 		description: 'Internal to the nao app view, which calls it to open a story in nao. Never call it yourself.',
 		inputSchema: { storyId: z.string().describe('The story id.') },

@@ -431,6 +431,12 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 	registerMcpTool(server, ctx, {
 		name: 'unarchive_story',
 		title: 'Unarchive Story',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: true,
+			openWorldHint: false,
+		},
 		description: UNARCHIVE_STORY_DESCRIPTION,
 		inputSchema: { story_id: STORY_ID_INPUT },
 		outputSchema: {
