@@ -4,6 +4,7 @@ import nodemailer from 'nodemailer';
 import { env } from '../env';
 import type { CreatedEmail } from '../types/email';
 import { logger } from '../utils/logger';
+import { nodemailerTls } from '../utils/tls-groups';
 
 class EmailService {
 	private transporter: Transporter | undefined = undefined;
@@ -25,6 +26,7 @@ class EmailService {
 				host: SMTP_HOST,
 				port: SMTP_PORT,
 				secure: SMTP_SSL,
+				tls: nodemailerTls(),
 				auth: {
 					user: SMTP_USER || SMTP_MAIL_FROM,
 					pass: SMTP_PASSWORD,

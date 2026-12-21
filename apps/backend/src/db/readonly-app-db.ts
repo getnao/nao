@@ -2,6 +2,7 @@ import postgres from 'postgres';
 
 import { env } from '../env';
 import type { CostLookupTuple } from '../queries/usage.queries';
+import { postgresSsl } from '../utils/tls-groups';
 import { getScopedViews } from './app-db-views';
 import dbConfig, { Dialect } from './dbConfig';
 
@@ -94,8 +95,7 @@ async function runPostgres(
 	sql: string,
 	modelCosts: readonly CostLookupTuple[],
 ): Promise<AppDbQueryResult> {
-	const ssl = env.DB_SSL ? 'require' : undefined;
-	const client = postgres(dbConfig.dbUrl, { ssl, max: 1, types: NAIVE_DATE_TYPES });
+	const client = postgres(dbConfig.dbUrl, { ssl: postgresSsl(env.DB_SSL), max: 1, types: NAIVE_DATE_TYPES });
 	try {
 		// Build the project-scoped sandbox in a read-write setup transaction. The temp
 		// objects are session-scoped (no ON COMMIT DROP) so they survive into the
