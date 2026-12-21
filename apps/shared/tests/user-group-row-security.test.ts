@@ -608,12 +608,19 @@ describe('user group row security', () => {
 		).toEqual(['regions', 'id']);
 	});
 
-	it.each(["WHERE region = '{{user.region}}'", 'WHERE "{{user.region}}" = region'])(
-		'rejects a template inside quotes: %s',
-		(predicate) => {
-			expect(() => compileRowPolicySample(sql(predicate).policies[0])).toThrow('without quotes');
-		},
-	);
+	it('accepts a template after a literal holding another kind of quote', () => {
+		expect(
+			compileRowPolicySample(sql(`WHERE region = 'O"Brien' AND tenant_id = {{user.tenant}}`).policies[0]),
+		).toBe(`region = 'O"Brien' AND tenant_id = 'sample'`);
+	});
+
+	it.each([
+		"WHERE region = '{{user.region}}'",
+		'WHERE "{{user.region}}" = region',
+		"WHERE region = 'it''s {{user.x}}'",
+	])('rejects a template inside quotes: %s', (predicate) => {
+		expect(() => compileRowPolicySample(sql(predicate).policies[0])).toThrow('without quotes');
+	});
 });
 
 function expectEnforced(security: WarehouseRowSecurity) {

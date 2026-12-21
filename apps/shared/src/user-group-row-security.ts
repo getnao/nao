@@ -587,14 +587,25 @@ function resolveOperand(
 	return values.length === 0 ? null : values;
 }
 
-/** Quotes come in pairs, even escaped ones, so an odd count before a template means it sits inside a literal. */
 function assertTemplatesOutsideLiterals(predicate: string): void {
 	for (const match of predicate.matchAll(USER_ATTRIBUTE_TEMPLATE)) {
-		const before = predicate.slice(0, match.index);
-		if (["'", '"', '`'].some((quote) => before.split(quote).length % 2 === 0)) {
+		if (findOpenQuote(predicate.slice(0, match.index))) {
 			throw new Error(`Write ${match[0]} without quotes around it: each value is quoted for you.`);
 		}
 	}
+}
+
+/** The quote still open at the end of `sql`; a doubled quote closes and reopens, so escapes need no special case. */
+function findOpenQuote(sql: string): string | null {
+	let openQuote: string | null = null;
+	for (const character of sql) {
+		if (openQuote === null && (character === "'" || character === '"' || character === '`')) {
+			openQuote = character;
+		} else if (character === openQuote) {
+			openQuote = null;
+		}
+	}
+	return openQuote;
 }
 
 function lookupAttribute(attributes: RowSecurityAttributeMode, name: string): readonly string[] | 'placeholder' {

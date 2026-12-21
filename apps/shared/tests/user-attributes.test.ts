@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	normalizeProjectUserAttributes,
-	parseStoredMemberUserAttributes,
+	parseStoredSyncedUserAttributes,
+	parseStoredUserAttributeOverrides,
 	readUserAttributeClaim,
 	resolveUserAttributeValues,
 	type UserAttributeDefinition,
@@ -49,7 +50,7 @@ describe('user attributes', () => {
 		);
 	});
 
-	it('resolves overrides over synced values, keeps one value for single attributes and adds built-ins', () => {
+	it('resolves overrides over synced values, reads synced values by source and claim, and adds built-ins', () => {
 		const definitions = {
 			version: 1 as const,
 			attributes: [
@@ -58,16 +59,17 @@ describe('user attributes', () => {
 				{ name: 'team', kind: 'single' as const, source: 'manual' as const },
 			],
 		};
-		const stored = parseStoredMemberUserAttributes(
-			JSON.stringify({
-				company: { synced: { values: ['acme', 'globex'], syncedAt: '2026-12-01T00:00:00.000Z' } },
-				regions: {
-					synced: { values: ['EU'], syncedAt: '2026-12-01T00:00:00.000Z' },
-					override: { values: ['EU', 'US'], updatedAt: '2026-12-02T00:00:00.000Z' },
-				},
-				removed: { override: { values: ['x'], updatedAt: '2026-12-02T00:00:00.000Z' } },
+		const syncedAt = '2026-12-01T00:00:00.000Z';
+		const stored = {
+			overrides: parseStoredUserAttributeOverrides(
+				JSON.stringify({ regions: { values: ['EU', 'US'], updatedAt: '2026-12-02T00:00:00.000Z' } }),
+			),
+			synced: parseStoredSyncedUserAttributes({
+				'oidc:company': { values: ['acme', 'globex'], syncedAt },
+				'microsoft:regions': { values: ['EU'], syncedAt },
+				'microsoft:company': { values: ['ignored'], syncedAt },
 			}),
-		);
+		};
 
 		expect(resolveUserAttributeValues(definitions, stored, user)).toEqual({
 			email: ['ada@example.com'],
@@ -79,14 +81,30 @@ describe('user attributes', () => {
 		});
 	});
 
+	it('never reads a synced value for an attribute set by an admin', () => {
+		const definitions = {
+			version: 1 as const,
+			attributes: [{ name: 'team', kind: 'single' as const, source: 'manual' as const }],
+		};
+		const stored = { overrides: {}, synced: { 'oidc:team': { values: ['data'], syncedAt: 'now' } } };
+
+		expect(resolveUserAttributeValues(definitions, stored, user)).toMatchObject({ team: [] });
+	});
+
 	it('drops malformed stored entries', () => {
 		expect(
-			parseStoredMemberUserAttributes({
-				'Bad-Name': { synced: { values: ['x'], syncedAt: 'now' } },
-				region: { synced: { values: 'EU', syncedAt: 'now' } },
-				team: { override: { values: [' data ', '', 3], updatedAt: 'now' } },
+			parseStoredUserAttributeOverrides({
+				'Bad-Name': { values: ['x'], updatedAt: 'now' },
+				region: { values: 'EU', updatedAt: 'now' },
+				team: { values: [' data ', '', 3], updatedAt: 'now' },
 			}),
-		).toEqual({ team: { override: { values: ['data', '3'], updatedAt: 'now' } } });
+		).toEqual({ team: { values: ['data', '3'], updatedAt: 'now' } });
+		expect(
+			parseStoredSyncedUserAttributes({
+				'manual:team': { values: ['x'], syncedAt: 'now' },
+				'oidc:org.name': { values: ['acme'], syncedAt: 'now' },
+			}),
+		).toEqual({ 'oidc:org.name': { values: ['acme'], syncedAt: 'now' } });
 	});
 
 	it.each([

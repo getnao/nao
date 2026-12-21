@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import {
+	getUserAttributeSettings,
 	resolveMemberUserAttributeValues,
 	saveUserAttributeDefinitions,
 	setMemberUserAttributeOverride,
@@ -126,12 +127,15 @@ describe('user attribute service', () => {
 		await expect(setMemberUserAttributeOverride(PROJECT_ID, USER_ID, name, values)).rejects.toThrow(error);
 	});
 
-	it('resolves built-ins for a user without a member row but refuses to store values for them', async () => {
+	it('syncs a user without a member row but refuses to store admin values for them', async () => {
 		await db.insert(s.user).values({ id: 'outsider', name: 'Bob', email: 'bob@other.io' }).execute();
+		mocks.readOidcClaims.mockResolvedValueOnce({ status: 'verified', claims: { org: { name: 'globex' } } });
+		await syncUserAttributesFromSso('outsider', 'oidc');
 
 		expect(await resolveMemberUserAttributeValues(PROJECT_ID, 'outsider')).toMatchObject({
 			email: ['bob@other.io'],
 			email_domain: ['other.io'],
+			company: ['globex'],
 			team: [],
 		});
 		await expect(setMemberUserAttributeOverride(PROJECT_ID, 'outsider', 'team', ['data'])).rejects.toThrow(
@@ -139,7 +143,25 @@ describe('user attribute service', () => {
 		);
 	});
 
-	it('only allows removing definitions and resetting nothing without a license', async () => {
+	it('stops reading a synced value once the attribute reads another claim', async () => {
+		mocks.readOidcClaims.mockResolvedValueOnce({ status: 'verified', claims: { org: { name: 'acme' } } });
+		await syncUserAttributesFromSso(USER_ID, 'oidc');
+		const definitions = await getUserAttributeSettings(PROJECT_ID).then((settings) => settings.definitions);
+		const withClaim = (claim: string) => ({
+			version: 1 as const,
+			attributes: definitions.attributes.map((attribute) =>
+				attribute.name === 'company' ? { ...attribute, claim } : attribute,
+			),
+		});
+
+		await saveUserAttributeDefinitions(PROJECT_ID, withClaim('tenant'));
+		expect(await resolveMemberUserAttributeValues(PROJECT_ID, USER_ID)).toMatchObject({ company: [] });
+
+		await saveUserAttributeDefinitions(PROJECT_ID, withClaim('org.name'));
+		expect(await resolveMemberUserAttributeValues(PROJECT_ID, USER_ID)).toMatchObject({ company: ['acme'] });
+	});
+
+	it('only allows removing unchanged definitions without a license', async () => {
 		mocks.hasFeature.mockResolvedValue(false);
 		await expect(setMemberUserAttributeOverride(PROJECT_ID, USER_ID, 'team', ['data'])).rejects.toThrow(
 			'Enterprise license',
@@ -148,6 +170,12 @@ describe('user attribute service', () => {
 			saveUserAttributeDefinitions(PROJECT_ID, {
 				version: 1,
 				attributes: [{ name: 'region', kind: 'single', source: 'manual' }],
+			}),
+		).rejects.toThrow('Enterprise license');
+		await expect(
+			saveUserAttributeDefinitions(PROJECT_ID, {
+				version: 1,
+				attributes: [{ name: 'team', kind: 'list', source: 'manual' }],
 			}),
 		).rejects.toThrow('Enterprise license');
 		await expect(

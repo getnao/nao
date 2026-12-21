@@ -815,6 +815,43 @@ describe('user group routes', () => {
 		);
 	});
 
+	it.each([
+		[{ column: 'tenant_id', operator: 'equals', attribute: 'tenants' }, true],
+		[{ column: 'tenant_id', operator: 'equals', attribute: 'tenants', value: '7' }, false],
+		[{ column: 'tenant_id', operator: 'is-null', attribute: 'tenants' }, false],
+		[{ column: 'tenant_id', operator: 'equals', attribute: 'Tenants' }, false],
+	] as const)('saves guided condition %j: %s', async (condition, isAccepted) => {
+		mockOrdersRowSecurity();
+		const update = caller.update({
+			groupId: 'group-id',
+			featureGrants: [],
+			toolCallDensityPolicy: COMPACT_DENSITY_POLICY,
+			rowPolicies: {
+				version: 1,
+				policies: [
+					{
+						...ORDERS_POLICY_TABLE,
+						access: 'predicate',
+						mode: 'guided',
+						combinator: 'and',
+						conditions: [condition],
+					},
+				],
+			},
+		});
+
+		if (!isAccepted) {
+			await expect(update).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+			return;
+		}
+		await update;
+		expect(mocks.validateWarehouseRowPredicate).toHaveBeenCalledWith(
+			`("tenant_id" = 'sample')`,
+			['tenant_id'],
+			'duckdb',
+		);
+	});
+
 	it('validates SQL templates with sample values and stores the template', async () => {
 		mockOrdersRowSecurity();
 		mocks.validateWarehouseRowPredicate.mockResolvedValue('"tenant_id" IN (\'sample\')');

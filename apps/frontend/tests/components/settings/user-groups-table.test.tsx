@@ -47,6 +47,7 @@ const mocks = vi.hoisted(() => ({
 	mutateAsync: vi.fn(),
 	navigate: vi.fn(),
 	copyText: vi.fn(),
+	memberAttributesQuery: vi.fn(),
 }));
 
 vi.mock('@/hooks/use-license', () => ({ useLicenseFeatures: mocks.useLicenseFeatures }));
@@ -58,7 +59,7 @@ vi.mock('@tanstack/react-query', () => ({
 			return { data: [] };
 		}
 		if (queryKey === 'member-user-attributes') {
-			return { isLoading: false, isError: false, data: [] };
+			return mocks.memberAttributesQuery();
 		}
 		return mocks.useQuery(options);
 	},
@@ -468,6 +469,11 @@ beforeEach(() => {
 	mocks.invalidateQueries.mockReset();
 	mocks.fetchQuery.mockReset();
 	mocks.copyText.mockReset().mockResolvedValue(undefined);
+	mocks.memberAttributesQuery.mockReset().mockReturnValue({
+		isLoading: false,
+		isError: false,
+		data: { attributes: [], canSetValues: true },
+	});
 	stubClipboard(mocks.copyText);
 	mocks.useLicenseFeatures.mockReturnValue({
 		isLoading: false,
@@ -2338,7 +2344,7 @@ describe('UserGroupUserDetail', () => {
 			]),
 		});
 
-		expect(screen.getByText('main.orders')).toBeTruthy();
+		expect(screen.getByText('sales/main/orders')).toBeTruthy();
 		expect(screen.getByText('Only matching records')).toBeTruthy();
 		const sql = screen.getByText(/"tenant_id" = 7/).textContent ?? '';
 		expect(sql).toContain(' OR ');
@@ -2372,6 +2378,18 @@ describe('UserGroupUserDetail', () => {
 		expect(noRowsBadge.classList.contains('text-accent-foreground')).toBe(true);
 		expect(noRowsBadge.classList.contains('bg-destructive')).toBe(false);
 		expect(screen.queryByText('WHERE FALSE')).toBeNull();
+	});
+
+	it('shows a retry when the user attributes fail to load', () => {
+		const refetch = vi.fn();
+		mocks.memberAttributesQuery.mockReturnValue({ isLoading: false, isError: true, refetch });
+		enableRowLevelSecurity();
+		renderUserDetail({ activeTab: 'security', projectRowSecurity: rowSecurityRegistry });
+
+		fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+		expect(screen.getByText('Failed to load user attributes')).toBeTruthy();
+		expect(refetch).toHaveBeenCalledOnce();
 	});
 
 	it('shows an empty state when no protected tables are configured', () => {

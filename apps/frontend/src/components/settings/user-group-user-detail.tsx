@@ -320,7 +320,9 @@ function EffectiveRowSecurity({
 					</div>
 					<UpgradeToEnterprise />
 				</div>
-			) : state === 'loading' || !attributes ? (
+			) : attributes.isError ? (
+				<SecurityStatus message='Failed to load user attributes' onRetry={() => void attributes.refetch()} />
+			) : state === 'loading' || !attributes.values ? (
 				<SecurityStatus message='Loading record access rules...' />
 			) : state === 'error' ? (
 				<SecurityStatus message='Failed to load record access rules' onRetry={onRetry} />
@@ -328,7 +330,11 @@ function EffectiveRowSecurity({
 				<RowSecurityEmptyState message='No tables with record rules are available to this user.' />
 			) : (
 				<ResolvedRowSecurity
-					security={resolveWarehouseRowSecurity(accessibleProjectRowSecurity, groupPolicies, attributes)}
+					security={resolveWarehouseRowSecurity(
+						accessibleProjectRowSecurity,
+						groupPolicies,
+						attributes.values,
+					)}
 				/>
 			)}
 		</div>
@@ -430,8 +436,11 @@ function ResolvedRowSecurity({ security }: { security: WarehouseRowSecurity }) {
 					key={`${table.databaseType}/${table.database}/${table.schema}/${table.table}`}
 					className='flex min-h-10 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5'
 				>
-					<p className='w-56 min-w-0 shrink-0 truncate text-sm'>
-						{table.schema}.{table.table}
+					<p
+						className='w-56 min-w-0 shrink-0 truncate text-sm'
+						title={`${table.database}/${table.schema}/${table.table}`}
+					>
+						{table.database}/{table.schema}/{table.table}
 					</p>
 					<span className='min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground'>
 						{table.access === 'predicate' ? table.predicate : ''}

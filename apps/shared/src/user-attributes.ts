@@ -25,23 +25,33 @@ export interface ProjectUserAttributes {
 	attributes: UserAttributeDefinition[];
 }
 
-export interface MemberUserAttributeValue {
-	synced?: { values: string[]; syncedAt: string };
-	override?: { values: string[]; updatedAt: string };
-}
+/** Values an admin set for one project member, keyed by attribute name. */
+export type UserAttributeOverrides = Record<string, { values: string[]; updatedAt: string }>;
 
-export type MemberUserAttributes = Record<string, MemberUserAttributeValue>;
+/** Values the identity provider sent at the user's last sign-in, shared by every project and keyed by `source:claim`. */
+export type SyncedUserAttributes = Record<string, { values: string[]; syncedAt: string }>;
+
+export interface StoredUserAttributeValues {
+	overrides: UserAttributeOverrides;
+	synced: SyncedUserAttributes;
+}
 
 /** Every value a record rule can reference for one user, keyed by attribute name. */
 export type UserAttributeValues = Readonly<Record<string, readonly string[]>>;
 
 export type StoredProjectUserAttributes = ProjectUserAttributes | Record<string, unknown> | null;
-export type StoredMemberUserAttributes = MemberUserAttributes | Record<string, unknown> | null;
+export type StoredUserAttributeOverrides = UserAttributeOverrides | Record<string, unknown> | null;
+export type StoredSyncedUserAttributes = SyncedUserAttributes | Record<string, unknown> | null;
 
 export const EMPTY_PROJECT_USER_ATTRIBUTES: ProjectUserAttributes = { version: 1, attributes: [] };
 
 export function isBuiltInUserAttribute(name: string): name is BuiltInUserAttribute {
 	return (BUILT_IN_USER_ATTRIBUTES as readonly string[]).includes(name);
+}
+
+/** Where a synced value is stored, so changing an attribute's source or claim never reuses a value read elsewhere. */
+export function userAttributeSyncKey(definition: UserAttributeDefinition): string | null {
+	return definition.source === 'manual' || !definition.claim ? null : `${definition.source}:${definition.claim}`;
 }
 
 export function normalizeProjectUserAttributes(value: ProjectUserAttributes): ProjectUserAttributes {
@@ -68,35 +78,29 @@ export function parseStoredProjectUserAttributes(value: unknown): ProjectUserAtt
 }
 
 /** Drops malformed entries instead of failing: a bad value must never block a member's queries, only match nothing. */
-export function parseStoredMemberUserAttributes(value: unknown): MemberUserAttributes {
-	const parsed = parseJson(value);
-	if (!isRecord(parsed)) {
-		return {};
-	}
-	const attributes: MemberUserAttributes = {};
-	for (const [name, entry] of Object.entries(parsed)) {
-		if (!USER_ATTRIBUTE_NAME_PATTERN.test(name) || !isRecord(entry)) {
-			continue;
-		}
-		const synced = parseStampedValues(entry.synced, 'syncedAt');
-		const override = parseStampedValues(entry.override, 'updatedAt');
-		if (synced || override) {
-			attributes[name] = {
-				...(synced ? { synced: { values: synced.values, syncedAt: synced.stamp } } : {}),
-				...(override ? { override: { values: override.values, updatedAt: override.stamp } } : {}),
-			};
-		}
-	}
-	return attributes;
+export function parseStoredUserAttributeOverrides(value: unknown): UserAttributeOverrides {
+	return Object.fromEntries(
+		parseStampedEntries(value, 'updatedAt', (key) => USER_ATTRIBUTE_NAME_PATTERN.test(key)).map(
+			([key, values, updatedAt]) => [key, { values, updatedAt }],
+		),
+	);
+}
+
+export function parseStoredSyncedUserAttributes(value: unknown): SyncedUserAttributes {
+	return Object.fromEntries(
+		parseStampedEntries(value, 'syncedAt', (key) => /^(oidc|microsoft):./.test(key)).map(
+			([key, values, syncedAt]) => [key, { values, syncedAt }],
+		),
+	);
 }
 
 /**
- * Resolves the values record rules see for one member: an admin override wins over the synced value, attributes the
- * project no longer defines are ignored, and the built-ins always come from the account itself.
+ * Resolves the values record rules see for one user: an admin override wins over the synced value, a manual attribute
+ * only reads overrides, and the built-ins always come from the account itself.
  */
 export function resolveUserAttributeValues(
 	definitions: ProjectUserAttributes,
-	stored: MemberUserAttributes,
+	stored: StoredUserAttributeValues,
 	user: { id: string; email: string },
 ): UserAttributeValues {
 	const values: Record<string, readonly string[]> = {
@@ -105,8 +109,9 @@ export function resolveUserAttributeValues(
 		id: [user.id],
 	};
 	for (const definition of definitions.attributes) {
-		const entry = stored[definition.name];
-		const resolved = entry?.override?.values ?? entry?.synced?.values ?? [];
+		const syncKey = userAttributeSyncKey(definition);
+		const resolved =
+			stored.overrides[definition.name]?.values ?? (syncKey ? stored.synced[syncKey]?.values : undefined) ?? [];
 		values[definition.name] = definition.kind === 'single' ? resolved.slice(0, 1) : resolved;
 	}
 	return values;
@@ -159,11 +164,26 @@ function normalizeDefinition(value: UserAttributeDefinition): UserAttributeDefin
 	return { name, kind: value.kind, source: value.source, claim };
 }
 
-function parseStampedValues(value: unknown, stampKey: string): { values: string[]; stamp: string } | null {
-	if (!isRecord(value) || !Array.isArray(value.values) || typeof value[stampKey] !== 'string') {
-		return null;
+function parseStampedEntries(
+	value: unknown,
+	stampKey: string,
+	isValidKey: (key: string) => boolean,
+): Array<[string, string[], string]> {
+	const parsed = parseJson(value);
+	if (!isRecord(parsed)) {
+		return [];
 	}
-	return { values: normalizeUserAttributeValues(value.values), stamp: value[stampKey] as string };
+	return Object.entries(parsed).flatMap(([key, entry]): Array<[string, string[], string]> => {
+		if (
+			!isValidKey(key) ||
+			!isRecord(entry) ||
+			!Array.isArray(entry.values) ||
+			typeof entry[stampKey] !== 'string'
+		) {
+			return [];
+		}
+		return [[key, normalizeUserAttributeValues(entry.values), entry[stampKey] as string]];
+	});
 }
 
 function parseJson(value: unknown): unknown {

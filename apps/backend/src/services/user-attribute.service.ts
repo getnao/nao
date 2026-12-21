@@ -3,14 +3,15 @@
 import {
 	BUILT_IN_USER_ATTRIBUTES,
 	listRowPolicyAttributes,
-	type MemberUserAttributes,
 	normalizeProjectUserAttributes,
 	normalizeUserAttributeValues,
 	type ProjectUserAttributes,
 	readUserAttributeClaim,
 	resolveUserAttributeValues,
+	type SyncedUserAttributes,
 	type UserAttributeDefinition,
 	type UserAttributeSource,
+	userAttributeSyncKey,
 	type UserAttributeValues,
 } from '@nao/shared';
 
@@ -36,6 +37,11 @@ export interface UserAttributeSettings {
 	definitions: ProjectUserAttributes;
 	usage: Record<string, string[]>;
 	providers: Record<UserAttributeProvider, boolean>;
+}
+
+export interface MemberUserAttributes {
+	attributes: MemberUserAttributeRow[];
+	canSetValues: boolean;
 }
 
 export interface MemberUserAttributeRow {
@@ -80,8 +86,8 @@ export async function saveUserAttributeDefinitions(
 ): Promise<ProjectUserAttributes> {
 	const normalized = normalizeDefinitions(definitions);
 	const current = await userAttributeQueries.getProjectUserAttributes(projectId);
-	const currentNames = new Set(current?.attributes.map((attribute) => attribute.name));
-	const onlyRemoves = normalized.attributes.every((attribute) => currentNames.has(attribute.name));
+	const unchanged = new Set(current?.attributes.map((attribute) => JSON.stringify(attribute)));
+	const onlyRemoves = normalized.attributes.every((attribute) => unchanged.has(JSON.stringify(attribute)));
 	if (!onlyRemoves) {
 		await assertLicensed(projectId);
 	}
@@ -90,26 +96,27 @@ export async function saveUserAttributeDefinitions(
 	return saved;
 }
 
-export async function listMemberUserAttributes(projectId: string, userId: string): Promise<MemberUserAttributeRow[]> {
+export async function listMemberUserAttributes(projectId: string, userId: string): Promise<MemberUserAttributes> {
 	const context = await requireMemberContext(projectId, userId);
 	const resolved = resolveUserAttributeValues(context.definitions, context.stored, context.user);
 	const builtIns = BUILT_IN_USER_ATTRIBUTES.map(
 		(name): MemberUserAttributeRow => ({ name, kind: 'built-in', source: 'account', values: resolved[name] }),
 	);
 	const defined = context.definitions.attributes.map((definition): MemberUserAttributeRow => {
-		const stored = context.stored[definition.name];
+		const syncKey = userAttributeSyncKey(definition);
+		const synced = syncKey ? context.stored.synced[syncKey] : undefined;
 		return {
 			name: definition.name,
 			kind: definition.kind,
 			source: definition.source,
 			claim: definition.claim,
 			values: resolved[definition.name],
-			syncedValues: stored?.synced?.values,
-			syncedAt: stored?.synced?.syncedAt,
-			overriddenAt: stored?.override?.updatedAt,
+			syncedValues: synced?.values,
+			syncedAt: synced?.syncedAt,
+			overriddenAt: context.stored.overrides[definition.name]?.updatedAt,
 		};
 	});
-	return [...defined, ...builtIns];
+	return { attributes: [...defined, ...builtIns], canSetValues: context.isProjectMember };
 }
 
 /** Sets the admin value of one attribute; `null` drops it so the synced value applies again. */
@@ -129,10 +136,9 @@ export async function setMemberUserAttributeOverride(
 	if (normalized && definition.kind === 'single' && normalized.length > 1) {
 		throw new HandlerError('BAD_REQUEST', `The attribute "${name}" takes a single value.`);
 	}
-	const isStored = await userAttributeQueries.updateMemberUserAttributes(projectId, userId, (current) => {
-		const { override: _override, ...rest } = current[name] ?? {};
-		const next = normalized ? { ...rest, override: { values: normalized, updatedAt: now() } } : rest;
-		return { ...current, [name]: next };
+	const isStored = await userAttributeQueries.updateMemberAttributeOverrides(projectId, userId, (current) => {
+		const { [name]: _previous, ...rest } = current;
+		return normalized ? { ...rest, [name]: { values: normalized, updatedAt: now() } } : rest;
 	});
 	if (!isStored) {
 		throw new HandlerError(
@@ -154,35 +160,25 @@ export async function resolveMemberUserAttributeValues(
 }
 
 /**
- * Copies identity provider claims into every project of the user at sign-in. A claim missing from a verified token
- * clears the synced value so rules fail closed; a token that cannot be verified leaves values untouched.
+ * Stores the claims any project reads from this provider at sign-in, on the user so every project they reach sees them.
+ * A claim missing from a verified token clears its value so rules fail closed; a token that cannot be verified leaves
+ * values untouched.
  */
 export async function syncUserAttributesFromSso(userId: string, provider: UserAttributeProvider): Promise<void> {
 	try {
-		const projects = (await userAttributeQueries.listAttributeProjectsOfMember(userId))
-			.map(({ projectId, definitions }) => ({
-				projectId,
-				definitions: definitions.attributes.filter((attribute) => attribute.source === provider),
-			}))
-			.filter(({ definitions }) => definitions.length > 0);
-		if (projects.length === 0) {
+		const definitions = (await userAttributeQueries.listAllUserAttributeDefinitions()).filter(
+			(definition) => definition.source === provider,
+		);
+		if (definitions.length === 0) {
 			return;
 		}
-		const claims = await readProviderClaims(
-			userId,
-			provider,
-			projects.flatMap(({ definitions }) => definitions),
-		);
+		const claims = await readProviderClaims(userId, provider, definitions);
 		if (!claims) {
 			return;
 		}
 		const syncedAt = now();
-		await Promise.all(
-			projects.map(({ projectId, definitions }) =>
-				userAttributeQueries.updateMemberUserAttributes(projectId, userId, (current) =>
-					applySyncedClaims(current, definitions, claims, syncedAt),
-				),
-			),
+		await userAttributeQueries.updateUserSyncedAttributes(userId, (current) =>
+			applySyncedClaims(current, definitions, claims, syncedAt),
 		);
 	} catch (error) {
 		logger.error('Failed to sync user attributes from the identity provider', {
@@ -208,19 +204,18 @@ export async function previewUserAttributeClaim(
 }
 
 function applySyncedClaims(
-	current: MemberUserAttributes,
+	current: SyncedUserAttributes,
 	definitions: readonly UserAttributeDefinition[],
 	claims: ProviderClaims,
 	syncedAt: string,
-): MemberUserAttributes {
+): SyncedUserAttributes {
 	const next = { ...current };
 	for (const definition of definitions) {
-		const claim = definition.claim ?? definition.name;
-		if (claims.unknown.has(claim.split('.')[0])) {
+		const syncKey = userAttributeSyncKey(definition);
+		if (!syncKey || claims.unknown.has(definition.claim!.split('.')[0])) {
 			continue;
 		}
-		const values = readUserAttributeClaim(claims.values, claim) ?? [];
-		next[definition.name] = { ...next[definition.name], synced: { values, syncedAt } };
+		next[syncKey] = { values: readUserAttributeClaim(claims.values, definition.claim!) ?? [], syncedAt };
 	}
 	return next;
 }
@@ -249,7 +244,7 @@ async function readProviderClaims(
 	const missing = [
 		...new Set(
 			definitions
-				.map((definition) => (definition.claim ?? definition.name).split('.')[0])
+				.map((definition) => definition.claim!.split('.')[0])
 				.filter((property) => !(property in token.claims) && GRAPH_PROPERTY_PATTERN.test(property)),
 		),
 	];

@@ -8,10 +8,11 @@ import {
 	type StoredDatabaseContextAccess,
 	type StoredLegacyDatabaseContextAccessV1,
 	type StoredLegacyDatabaseContextAccessV2,
-	type StoredMemberUserAttributes,
 	type StoredProjectColumnSecurity,
 	type StoredProjectRowSecurity,
 	type StoredProjectUserAttributes,
+	type StoredSyncedUserAttributes,
+	type StoredUserAttributeOverrides,
 	type StoredUserGroupColumnPolicies,
 	type StoredUserGroupConfig,
 	type StoredUserGroupContextAccess,
@@ -156,6 +157,7 @@ export const user = sqliteTable('user', {
 	email: text('email').notNull().unique(),
 	emailVerified: integer('email_verified', { mode: 'boolean' }).default(false).notNull(),
 	image: text('image'),
+	syncedAttributes: text('synced_attributes', { mode: 'json' }).$type<StoredSyncedUserAttributes>(),
 	requiresPasswordReset: integer('requires_password_reset', { mode: 'boolean' }).default(false).notNull(),
 	memoryEnabled: integer('memory_enabled', { mode: 'boolean' }).default(true).notNull(),
 	messagingProviderCode: text('messaging_provider_code').unique(),
@@ -787,7 +789,7 @@ export const projectMember = sqliteTable(
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
 		role: text('role', { enum: USER_ROLES }).notNull(),
-		attributes: text('attributes', { mode: 'json' }).$type<StoredMemberUserAttributes>(),
+		attributes: text('attributes', { mode: 'json' }).$type<StoredUserAttributeOverrides>(),
 		createdAt: integer('created_at', { mode: 'timestamp_ms' })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

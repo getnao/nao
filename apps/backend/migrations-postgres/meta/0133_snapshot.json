@@ -1,5 +1,5 @@
 {
-  "id": "596bbcbc-2e1f-4771-a2f7-2e3657810c68",
+  "id": "d0d2262a-38e3-41ed-b25c-a8c0ec8317b4",
   "prevId": "524da460-1d3b-4def-8ead-228fec1792a6",
   "version": "7",
   "dialect": "postgresql",
@@ -12806,6 +12806,12 @@
         "image": {
           "name": "image",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "synced_attributes": {
+          "name": "synced_attributes",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

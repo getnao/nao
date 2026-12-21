@@ -23,13 +23,14 @@ import {
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SettingsCard } from '@/components/ui/settings-card';
+import { Textarea } from '@/components/ui/textarea';
 import { useLicenseFeatures } from '@/hooks/use-license';
-import { formatUsd } from '@/lib/member-budget';
+import { formatUsd, PERIOD_LABELS } from '@/lib/member-budget';
 import { getTimeAgo } from '@/lib/time-ago';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
-type MemberAttributeRow = inferRouterOutputs<TrpcRouter>['userAttribute']['listForMember'][number];
+type MemberAttributeRow = inferRouterOutputs<TrpcRouter>['userAttribute']['listForMember']['attributes'][number];
 type SyncedSource = Exclude<UserAttributeSource, 'manual'>;
 
 const SOURCE_LABELS: Record<UserAttributeSource, string> = {
@@ -160,7 +161,8 @@ export function UserOwnSettings({ userId, isBudgetLicensed }: { userId: string; 
 	const attributes = useQuery(trpc.userAttribute.listForMember.queryOptions({ userId }));
 	const [editedAttribute, setEditedAttribute] = useState<MemberAttributeRow | null>(null);
 	const [isBudgetDialogOpen, setIsBudgetDialogOpen] = useState(false);
-	const definedAttributes = attributes.data?.filter((attribute) => attribute.kind !== 'built-in') ?? [];
+	const definedAttributes = attributes.data?.attributes.filter((attribute) => attribute.kind !== 'built-in') ?? [];
+	const canEditAttributes = isAttributesLicensed && attributes.data?.canSetValues === true;
 
 	return (
 		<section className='flex min-w-0 flex-col gap-2'>
@@ -194,16 +196,24 @@ export function UserOwnSettings({ userId, isBudgetLicensed }: { userId: string; 
 						<span className='text-muted-foreground'>None defined in this project</span>
 					</OwnSettingRow>
 				) : (
-					definedAttributes.map((attribute) => (
-						<OwnSettingRow
-							key={attribute.name}
-							label={attribute.name}
-							source={describeAttributeSource(attribute)}
-							onEdit={isAttributesLicensed ? () => setEditedAttribute(attribute) : undefined}
-						>
-							<AttributeValues values={attribute.values} />
-						</OwnSettingRow>
-					))
+					<>
+						{!attributes.data?.canSetValues && (
+							<p className='px-3 py-2 text-xs text-muted-foreground'>
+								This user reaches the project through their organization role. Add them to the project
+								to set values here.
+							</p>
+						)}
+						{definedAttributes.map((attribute) => (
+							<OwnSettingRow
+								key={attribute.name}
+								label={attribute.name}
+								source={describeAttributeSource(attribute)}
+								onEdit={canEditAttributes ? () => setEditedAttribute(attribute) : undefined}
+							>
+								<AttributeValues values={attribute.values} />
+							</OwnSettingRow>
+						))}
+					</>
 				)}
 				<UserBudgetRow
 					userId={userId}
@@ -221,7 +231,7 @@ export function UserOwnSettings({ userId, isBudgetLicensed }: { userId: string; 
 			<Dialog open={isBudgetDialogOpen} onOpenChange={setIsBudgetDialogOpen}>
 				<DialogContent className='sm:max-w-xl'>
 					<DialogHeader>
-						<DialogTitle>Monthly budget</DialogTitle>
+						<DialogTitle>Personal budget</DialogTitle>
 						<DialogDescription>A personal budget replaces the group and default budgets.</DialogDescription>
 					</DialogHeader>
 					<PersonalBudgetEditor userId={userId} isLicensed={isBudgetLicensed} />
@@ -231,12 +241,16 @@ export function UserOwnSettings({ userId, isBudgetLicensed }: { userId: string; 
 	);
 }
 
-/** The values record row rules resolve against, or `undefined` while it loads. */
-export function useMemberAttributeValues(userId: string): Record<string, readonly string[]> | undefined {
+/** The values record rules resolve against for one user, with the query state to show while they load or fail. */
+export function useMemberAttributeValues(userId: string) {
 	const attributes = useQuery(trpc.userAttribute.listForMember.queryOptions({ userId }));
-	return attributes.data
-		? Object.fromEntries(attributes.data.map((attribute) => [attribute.name, attribute.values]))
-		: undefined;
+	return {
+		values: attributes.data
+			? Object.fromEntries(attributes.data.attributes.map((attribute) => [attribute.name, attribute.values]))
+			: undefined,
+		isError: attributes.isError,
+		refetch: attributes.refetch,
+	};
 }
 
 function AttributeValues({ values }: { values: readonly string[] }) {
@@ -271,7 +285,8 @@ function UserBudgetRow({ userId, isLicensed, onEdit }: { userId: string; isLicen
 		);
 	}
 
-	const { spendUsd, personalLimitUsd, inheritedLimitUsd, inheritedSource } = budget.data;
+	const { spendUsd, personalLimitUsd, inheritedLimitUsd, inheritedSource, period } = budget.data;
+	const periodLabel = PERIOD_LABELS[period].toLowerCase();
 	const limitUsd = personalLimitUsd ?? inheritedLimitUsd;
 	const usedPercent = limitUsd > 0 ? Math.min(100, Math.round((spendUsd / limitUsd) * 100)) : 0;
 	return (
@@ -282,7 +297,8 @@ function UserBudgetRow({ userId, isLicensed, onEdit }: { userId: string; isLicen
 		>
 			<span className='flex flex-wrap items-center gap-x-3 gap-y-1'>
 				<span>
-					{formatUsd(spendUsd, 2)} {limitUsd > 0 ? `of ${formatUsd(limitUsd)}` : 'spent · no limit'} / month
+					{formatUsd(spendUsd, 2)} {limitUsd > 0 ? `of ${formatUsd(limitUsd)}` : 'spent · no limit'} /{' '}
+					{periodLabel}
 				</span>
 				{limitUsd > 0 && (
 					<span className='h-1 w-20 overflow-hidden rounded-full bg-muted'>
@@ -344,7 +360,7 @@ function EditAttributeDialog({
 	const queryClient = useQueryClient();
 	const isSynced = attribute.source === 'oidc' || attribute.source === 'microsoft';
 	const isOverridden = attribute.overriddenAt !== undefined;
-	const [draft, setDraft] = useState(attribute.values.join(', '));
+	const [draft, setDraft] = useState(attribute.values.join('\n'));
 	const overrideMutation = useMutation(
 		trpc.userAttribute.setOverride.mutationOptions({
 			onSuccess: async () => {
@@ -368,14 +384,19 @@ function EditAttributeDialog({
 					</DialogDescription>
 				</DialogHeader>
 				<Field label={isSynced ? 'Override value' : 'Value'}>
-					<Input
-						value={draft}
-						onChange={(event) => setDraft(event.target.value)}
-						placeholder={attribute.kind === 'list' ? 'EU, US' : undefined}
-					/>
+					{attribute.kind === 'list' ? (
+						<Textarea
+							value={draft}
+							onChange={(event) => setDraft(event.target.value)}
+							placeholder={'EU\nUS'}
+							className='min-h-24'
+						/>
+					) : (
+						<Input value={draft} onChange={(event) => setDraft(event.target.value)} />
+					)}
 				</Field>
 				{attribute.kind === 'list' && (
-					<p className='-mt-2 text-xs text-muted-foreground'>Separate values with commas.</p>
+					<p className='-mt-2 text-xs text-muted-foreground'>One value per line.</p>
 				)}
 				{overrideMutation.error && <p className='text-sm text-destructive'>{overrideMutation.error.message}</p>}
 				<DialogFooter className='sm:justify-between'>
@@ -662,7 +683,7 @@ function defaultSource(providers: Record<SyncedSource, boolean>): UserAttributeS
 
 function splitValues(draft: string): string[] {
 	return draft
-		.split(',')
+		.split('\n')
 		.map((value) => value.trim())
 		.filter(Boolean);
 }

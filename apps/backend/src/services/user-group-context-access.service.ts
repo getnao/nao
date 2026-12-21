@@ -243,7 +243,7 @@ async function resolveMemberWarehouseAccess(
 		throw new HandlerError('FORBIDDEN', 'You do not have access to this project.');
 	}
 	const knownProject = options?.project?.id === projectId ? options.project : null;
-	const [effectiveAccess, isLicensed, columnSecurity, rowSecurity, attributes] = await Promise.all([
+	const [effectiveAccess, isLicensed, columnSecurity, rowSecurity] = await Promise.all([
 		resolveAvailableUserGroupAccess(projectId, userId),
 		hasFeature(LICENSE_FEATURES.rowLevelSecurity, { projectId }),
 		knownProject
@@ -252,8 +252,9 @@ async function resolveMemberWarehouseAccess(
 		knownProject
 			? Promise.resolve(parseStoredProjectRowSecurity(knownProject.rowSecurity))
 			: getProjectRowSecurity(projectId),
-		resolveMemberUserAttributeValues(projectId, userId),
 	]);
+	const attributes =
+		isLicensed && rowSecurity.tables.length > 0 ? await resolveMemberUserAttributeValues(projectId, userId) : {};
 	return {
 		effectiveAccess,
 		warehouseColumnSecurity: resolveColumnSecurityAccess(

@@ -1,9 +1,13 @@
 import {
-	type MemberUserAttributes,
 	normalizeProjectUserAttributes,
-	parseStoredMemberUserAttributes,
 	parseStoredProjectUserAttributes,
+	parseStoredSyncedUserAttributes,
+	parseStoredUserAttributeOverrides,
 	type ProjectUserAttributes,
+	type StoredUserAttributeValues,
+	type SyncedUserAttributes,
+	type UserAttributeDefinition,
+	type UserAttributeOverrides,
 } from '@nao/shared';
 import { and, eq, isNotNull } from 'drizzle-orm';
 
@@ -13,8 +17,9 @@ import dbConfig, { Dialect } from '../db/dbConfig';
 
 export interface MemberAttributeContext {
 	definitions: ProjectUserAttributes;
-	stored: MemberUserAttributes;
+	stored: StoredUserAttributeValues;
 	user: { id: string; email: string };
+	isProjectMember: boolean;
 }
 
 export async function getProjectUserAttributes(projectId: string): Promise<ProjectUserAttributes | null> {
@@ -42,7 +47,7 @@ export async function updateProjectUserAttributes(
 
 /**
  * What resolving one user's attribute values needs, or `null` when the project or user does not exist. Org admins reach
- * a project without a member row, so stored values are optional.
+ * a project without a member row, so overrides are optional.
  */
 export async function getMemberAttributeContext(
 	projectId: string,
@@ -51,7 +56,9 @@ export async function getMemberAttributeContext(
 	const [row] = await db
 		.select({
 			definitions: s.project.userAttributes,
-			stored: s.projectMember.attributes,
+			memberId: s.projectMember.userId,
+			overrides: s.projectMember.attributes,
+			synced: s.user.syncedAttributes,
 			email: s.user.email,
 		})
 		.from(s.project)
@@ -65,39 +72,50 @@ export async function getMemberAttributeContext(
 	}
 	return {
 		definitions: parseStoredProjectUserAttributes(row.definitions),
-		stored: parseStoredMemberUserAttributes(row.stored),
+		stored: {
+			overrides: parseStoredUserAttributeOverrides(row.overrides),
+			synced: parseStoredSyncedUserAttributes(row.synced),
+		},
 		user: { id: userId, email: row.email },
+		isProjectMember: row.memberId !== null,
 	};
 }
 
-export async function listAttributeProjectsOfMember(
+/** Every attribute any project defines, so a sign-in stores the claims the user may need in any project. */
+export async function listAllUserAttributeDefinitions(): Promise<UserAttributeDefinition[]> {
+	const rows = await db
+		.select({ definitions: s.project.userAttributes })
+		.from(s.project)
+		.where(isNotNull(s.project.userAttributes))
+		.execute();
+	return rows.flatMap((row) => parseStoredProjectUserAttributes(row.definitions).attributes);
+}
+
+export async function updateUserSyncedAttributes(
 	userId: string,
-): Promise<Array<{ projectId: string; definitions: ProjectUserAttributes }>> {
-	const rows = await db
-		.select({ projectId: s.project.id, definitions: s.project.userAttributes })
-		.from(s.projectMember)
-		.innerJoin(s.project, eq(s.project.id, s.projectMember.projectId))
-		.where(and(eq(s.projectMember.userId, userId), isNotNull(s.project.userAttributes)))
+	update: (current: SyncedUserAttributes) => SyncedUserAttributes,
+): Promise<void> {
+	const [user] = await db
+		.select({ synced: s.user.syncedAttributes })
+		.from(s.user)
+		.where(eq(s.user.id, userId))
+		.limit(1)
 		.execute();
-	return rows
-		.map((row) => ({ projectId: row.projectId, definitions: parseStoredProjectUserAttributes(row.definitions) }))
-		.filter((row) => row.definitions.attributes.length > 0);
+	if (!user) {
+		return;
+	}
+	await db
+		.update(s.user)
+		.set({ syncedAttributes: update(parseStoredSyncedUserAttributes(user.synced)) })
+		.where(eq(s.user.id, userId))
+		.execute();
 }
 
-export async function listProjectMemberIds(projectId: string): Promise<string[]> {
-	const rows = await db
-		.select({ userId: s.projectMember.userId })
-		.from(s.projectMember)
-		.where(eq(s.projectMember.projectId, projectId))
-		.execute();
-	return rows.map((row) => row.userId);
-}
-
-/** Rewrites one member's stored values under a row lock, so a sign-in sync and an admin override never overwrite each other. */
-export async function updateMemberUserAttributes(
+/** Rewrites one member's overrides under a row lock, so two admins saving at once never drop each other's values. */
+export async function updateMemberAttributeOverrides(
 	projectId: string,
 	userId: string,
-	update: (current: MemberUserAttributes) => MemberUserAttributes,
+	update: (current: UserAttributeOverrides) => UserAttributeOverrides,
 ): Promise<boolean> {
 	if (dbConfig.dialect === Dialect.Postgres) {
 		return db.transaction(async (transaction) => {
@@ -112,7 +130,7 @@ export async function updateMemberUserAttributes(
 			}
 			await transaction
 				.update(s.projectMember)
-				.set({ attributes: update(parseStoredMemberUserAttributes(member.attributes)) })
+				.set({ attributes: update(parseStoredUserAttributeOverrides(member.attributes)) })
 				.where(memberFilter(projectId, userId))
 				.execute();
 			return true;
@@ -130,7 +148,7 @@ export async function updateMemberUserAttributes(
 		}
 		transaction
 			.update(s.projectMember)
-			.set({ attributes: update(parseStoredMemberUserAttributes(member.attributes)) })
+			.set({ attributes: update(parseStoredUserAttributeOverrides(member.attributes)) })
 			.where(memberFilter(projectId, userId))
 			.run();
 		return true;

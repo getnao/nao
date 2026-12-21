@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5405120e-776c-492f-bb19-73d36a91fc6f",
+  "id": "4d4ae646-678b-43c7-952b-9475129e8b9c",
   "prevId": "373b4eb8-a55c-4805-855e-e76249fe2bac",
   "tables": {
     "account": {
@@ -11965,6 +11965,13 @@
         },
         "image": {
           "name": "image",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "synced_attributes": {
+          "name": "synced_attributes",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
