@@ -1,13 +1,28 @@
-description: The model reaches its output token limit, once before writing anything and once in the middle of its answer.
+description: The model reaches its output token limit, and the agent asks it to go on up to twice before telling the user.
 messages:
+    - user: Describe the orders at length
+      turns:
+          - thinking: Let me go through the orders one by one.
+            cut_off: true
+          - text: Most orders are comp
+            cut_off: true
+          - text: leted.
     - user: Analyse every order in depth
       turns:
           - thinking: Let me go through the orders one by one.
             cut_off: true
+          - thinking: The first order is completed.
+            cut_off: true
+          - thinking: The second order is completed too.
+            cut_off: true
     - user: Write a long report on orders
       turns:
-          - text: The report starts with completed orders, which
+          - text: 'The report starts with completed orders, '
+            cut_off: true
+          - text: 'goes on with shipped orders, '
+            cut_off: true
+          - text: then with returned orders, which
             cut_off: true
     - user: Continue where you left off.
       turns:
-          - text: are most of them.
+          - text: are only four.

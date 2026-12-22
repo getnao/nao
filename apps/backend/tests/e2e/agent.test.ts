@@ -1,5 +1,6 @@
 import { beforeAll, expect, it } from 'vitest';
 
+import { CONTINUE_AFTER_OUTPUT_LIMIT } from '../../src/agents/output-limit';
 import { useE2eStack } from '../helpers/e2e-server';
 import { readToolResults } from '../helpers/fake-llm-server';
 
@@ -54,4 +55,26 @@ it('sends the error of a failed query back to the model, which corrects it', asy
 	expect(failedQueryResult).toContain('statuz');
 	expect(answer.toolOutputs.get('execute_sql')).toMatchObject({ data: ORDERS_BY_STATUS_ROWS });
 	expect(answer.text).toBe('Fixed the column name.');
+});
+
+it('asks the model to go on when its answer is cut off at the output limit', async () => {
+	const client = stack.client();
+	await client.signIn(user);
+
+	const answer = await client.ask({ text: 'Describe the orders at length' });
+
+	expect(answer.parts.filter((part) => part.type === 'finish')).toEqual([{ type: 'finish', finishReason: 'stop' }]);
+	const lastRequest = stack.llm.agentRequests.at(-1)!;
+	expect(lastRequest.messages.slice(-2)).toEqual([
+		expect.objectContaining({ role: 'assistant', content: 'Most orders are comp' }),
+		expect.objectContaining({ role: 'user', content: CONTINUE_AFTER_OUTPUT_LIMIT }),
+	]);
+	const chat = await client.query<{ messages: { stopReason?: string; parts: { type: string }[] }[] }>('chat.get', {
+		chatId: answer.chatId,
+	});
+	const savedAnswer = chat.messages.at(-1)!;
+	expect(savedAnswer.stopReason).toBe('stop');
+	expect(savedAnswer.parts.filter((part) => part.type === 'text')).toEqual([
+		expect.objectContaining({ text: 'Most orders are completed.' }),
+	]);
 });

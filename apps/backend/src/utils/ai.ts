@@ -29,6 +29,18 @@ export const convertToTokenUsage = (usage: LanguageModelUsage): TokenUsage => ({
 	totalTokens: usage.totalTokens,
 });
 
+export function sumTokenUsages(usages: TokenUsage[]): TokenUsage {
+	return usages.reduce((total, usage) => {
+		const keys = Object.keys(usage) as (keyof TokenUsage)[];
+		const sums = keys.map((key) => [key, addTokens(total[key], usage[key])]);
+		return Object.fromEntries(sums) as TokenUsage;
+	});
+}
+
+function addTokens(left: number | undefined, right: number | undefined): number | undefined {
+	return left === undefined && right === undefined ? undefined : (left ?? 0) + (right ?? 0);
+}
+
 export const convertToCost = (
 	usage: TokenUsage,
 	provider: LlmProvider,

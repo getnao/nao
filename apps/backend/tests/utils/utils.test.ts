@@ -8,6 +8,7 @@ import {
 	MALFORMED_TOOL_INPUT_ERROR_TEXT,
 	recoverMalformedToolInputs,
 	settleInterruptedToolParts,
+	sumTokenUsages,
 } from '../../src/utils/ai';
 import { ManagedCreditsExhaustedError } from '../../src/utils/error';
 import {
@@ -405,5 +406,31 @@ describe('excludeFailedRequests', () => {
 
 	it('keeps the message being answered', () => {
 		expect(excludeFailedRequests([nextMessage, imageMessage])[1]).toBe(imageMessage);
+	});
+});
+
+describe('sumTokenUsages', () => {
+	it('adds each count, and leaves the ones no usage reports undefined', () => {
+		const usage = {
+			inputTotalTokens: 100,
+			inputNoCacheTokens: 40,
+			inputCacheReadTokens: 60,
+			inputCacheWriteTokens: undefined,
+			outputTotalTokens: 30,
+			outputTextTokens: 30,
+			outputReasoningTokens: undefined,
+			totalTokens: 130,
+		};
+
+		expect(sumTokenUsages([usage, { ...usage, outputReasoningTokens: 5 }])).toEqual({
+			inputTotalTokens: 200,
+			inputNoCacheTokens: 80,
+			inputCacheReadTokens: 120,
+			inputCacheWriteTokens: undefined,
+			outputTotalTokens: 60,
+			outputTextTokens: 60,
+			outputReasoningTokens: 5,
+			totalTokens: 260,
+		});
 	});
 });

@@ -40,6 +40,7 @@ import {
 import { Effect } from 'effect';
 
 import type { ManagedAiUsageContext } from '../agents/managed-ai';
+import { continueAfterOutputLimit, MAX_OUTPUT_LIMIT_CONTINUATIONS, writeUntilEnding } from '../agents/output-limit';
 import type { AgentProfile } from '../agents/profiles/types';
 import { getDefaultMaxOutputTokens } from '../agents/provider-meta';
 import {
@@ -54,7 +55,7 @@ import { interactiveStopConditions } from '../agents/stop-conditions';
 import { getSystemPromptOverride, hasNaoPromptPlaceholder, injectNaoPrompt } from '../agents/system-prompts';
 import { llmTelemetry } from '../agents/telemetry';
 import { protectInternalToolResults } from '../agents/tool-result-clearing';
-import { getTools, uiToolset } from '../agents/tools';
+import { uiToolset } from '../agents/tools';
 import { createWebSearchTools } from '../agents/tools/web-search';
 import { getConnections, getTableColumnsContent, getUserRules, listSchemaTableFqdns } from '../agents/user-rules';
 import { ChatForkContextPrompt, MessagingProviderSystemPrompt, SystemPrompt } from '../components/ai';
@@ -87,6 +88,7 @@ import {
 	findLastUserMessage,
 	getLastUserMessageText,
 	settleToolParts,
+	sumTokenUsages,
 } from '../utils/ai';
 import { assertBudgetNotExceeded } from '../utils/budget';
 import { normalizeCitationMarkersStream } from '../utils/citation-markers-stream';
@@ -616,6 +618,14 @@ export class AgentService {
 
 export const MAX_OUTPUT_TOKENS = 16_000;
 
+type AgentStreamResult = StreamTextResult<AgentTools, OutputInterface>;
+
+/** Only an answer can go on: a step that ends on a tool call is the agent loop's to handle. */
+async function isAnswerCutOff(result: AgentStreamResult): Promise<boolean> {
+	const lastStep = (await result.steps).at(-1);
+	return lastStep?.finishReason === 'length' && lastStep.toolCalls.length === 0;
+}
+
 export class AgentManager {
 	private readonly _agent: ToolLoopAgent<never, AgentTools, OutputInterface>;
 	private readonly _finished: Promise<void>;
@@ -625,7 +635,8 @@ export class AgentManager {
 	private _runCompaction = new RunCompaction(compactionService);
 	private _pendingSteers: SteerPart[] = [];
 	private _steers: AnchoredSteer[] = [];
-	private _streamResult?: StreamTextResult<AgentTools, OutputInterface>;
+	/** One result per agent loop: the first, then one for each continuation of a cut-off answer. */
+	private _streamResults: AgentStreamResult[] = [];
 	private _streamError: unknown;
 
 	constructor(
@@ -800,11 +811,11 @@ export class AgentManager {
 		} = {},
 	): ReadableStream<InferUIMessageChunk<UIMessage>> {
 		let error: unknown = undefined;
-		let result: StreamTextResult<AgentTools, OutputInterface> | undefined;
 		const assistantMessageId = crypto.randomUUID();
 		this._usageContext.messageId = assistantMessageId;
 		const toolErrors = new Set<unknown>();
 		this._streamError = undefined;
+		this._streamResults = [];
 		const handleError = (err: unknown): string => {
 			error = err;
 			this._streamError ??= err;
@@ -850,12 +861,16 @@ export class AgentManager {
 					opts.storyFilters,
 				);
 
-				result = await this._agent.stream({
-					messages,
-					abortSignal: this._abortController.signal,
-					experimental_transform: [normalizeCitationMarkersStream(), collectToolErrors(toolErrors)],
-				});
-				this._streamResult = result;
+				const streamAgent = async (agentMessages: ModelMessage[]): Promise<AgentStreamResult> => {
+					const result = await this._agent.stream({
+						messages: agentMessages,
+						abortSignal: this._abortController.signal,
+						experimental_transform: [normalizeCitationMarkersStream(), collectToolErrors(toolErrors)],
+					});
+					this._streamResults.push(result);
+					return result;
+				};
+				const result = await streamAgent(messages);
 
 				// Extract memory immediately after the request to the agent is sent
 				if (!this._profile.excludesMemories) {
@@ -866,18 +881,13 @@ export class AgentManager {
 					this._scheduleTitleGeneration(getLastUserMessageText(uiMessages));
 				}
 
-				writer.merge(
-					result.toUIMessageStream({
-						sendStart: false,
-						onError: handleStreamPartError,
-					}),
-				);
+				await this._writeAnswer(writer, { messages, result, streamAgent, onError: handleStreamPartError });
 			},
 			onError: handleError,
 			onFinish: async (e) => {
 				try {
 					const stopReason = e.isAborted ? 'interrupted' : e.finishReason;
-					const tokenUsage = await this._getTotalUsage(result);
+					const tokenUsage = await this._getTotalUsage();
 					const [settledMessage] = await settleToolParts([e.responseMessage]);
 					if (opts.tracking) {
 						this._trackMessageSent(opts.tracking, settledMessage, stopReason, error);
@@ -899,6 +909,41 @@ export class AgentManager {
 				}
 			},
 		});
+	}
+
+	/** Writes the answer, asking the model for the rest each time it stops at the output limit. */
+	private async _writeAnswer(
+		writer: UIMessageStreamWriter<UIMessage>,
+		{
+			messages,
+			result,
+			streamAgent,
+			onError,
+		}: {
+			messages: ModelMessage[];
+			result: AgentStreamResult;
+			streamAgent: (messages: ModelMessage[]) => Promise<AgentStreamResult>;
+			onError: (error: unknown) => string;
+		},
+	): Promise<void> {
+		let cutOffTextId: string | undefined;
+		for (let continuations = 0; ; continuations++) {
+			const stream = result.toUIMessageStream<UIMessage>({ sendStart: false, onError });
+			const ending = await writeUntilEnding(stream, (chunk) => writer.write(chunk), cutOffTextId);
+			const hasFinished = ending.at(-1)?.type === 'finish';
+			if (!hasFinished || continuations >= this._maxContinuations || !(await isAnswerCutOff(result))) {
+				ending.forEach((chunk) => writer.write(chunk));
+				return;
+			}
+			cutOffTextId = ending.find((chunk) => chunk.type === 'text-end')?.id;
+			messages = continueAfterOutputLimit(messages, (await result.response).messages);
+			result = await streamAgent(messages);
+		}
+	}
+
+	/** A profile that caps its output or wants a structured one is told about the cut-off instead. */
+	private get _maxContinuations(): number {
+		return this._profile.output || this._profile.maxOutputTokens ? 0 : MAX_OUTPUT_LIMIT_CONTINUATIONS;
 	}
 
 	/** A web message a quick-answer gate covers, such as a chart restyle, is answered by the decision model, without the LLM. */
@@ -1205,16 +1250,11 @@ export class AgentManager {
 		});
 	}
 
-	private async _getTotalUsage(
-		result: StreamTextResult<ReturnType<typeof getTools>, never> | undefined,
-	): Promise<TokenUsage | undefined> {
-		if (!result) {
-			return undefined;
-		}
-
+	private async _getTotalUsage(): Promise<TokenUsage | undefined> {
 		try {
 			// totalUsage promise will throw if an error occured during the streaming
-			return convertToTokenUsage(await result.totalUsage);
+			const usages = await Promise.all(this._streamResults.map((result) => result.totalUsage));
+			return usages.length > 0 ? sumTokenUsages(usages.map(convertToTokenUsage)) : undefined;
 		} catch (error) {
 			void error;
 			return undefined;
@@ -1264,28 +1304,28 @@ export class AgentManager {
 		await drainUIMessageStream(this.stream(uiMessages));
 		await this.waitUntilFinished();
 
-		const result = this._streamResult;
-		if (!result) {
+		const lastResult = this._streamResults.at(-1);
+		if (!lastResult) {
 			throw new Error('The agent run did not start.');
 		}
-		const [text, totalUsage, finishReason, steps, response, output] = await Promise.all([
-			result.text,
-			result.totalUsage,
-			result.finishReason,
-			result.steps,
-			result.response,
-			this._profile.output ? result.output : undefined,
+		const [texts, totalUsages, finishReason, steps, responses, output] = await Promise.all([
+			Promise.all(this._streamResults.map((result) => result.text)),
+			Promise.all(this._streamResults.map((result) => result.totalUsage)),
+			lastResult.finishReason,
+			Promise.all(this._streamResults.map((result) => result.steps)),
+			Promise.all(this._streamResults.map((result) => result.response)),
+			this._profile.output ? lastResult.output : undefined,
 		]);
-		const usage = convertToTokenUsage(totalUsage);
+		const usage = sumTokenUsages(totalUsages.map(convertToTokenUsage));
 
 		return {
-			text: normalizeCitationMarkers(text),
+			text: normalizeCitationMarkers(texts.join('')),
 			usage,
 			cost: await this._computeCost(usage),
 			finishReason: finishReason ?? 'stop',
 			durationMs: Math.round(performance.now() - startTime),
-			responseMessages: response.messages,
-			steps: steps as AgentRunResult['steps'],
+			responseMessages: responses.flatMap((response) => response.messages),
+			steps: steps.flat() as AgentRunResult['steps'],
 			responseParts: [],
 			queryResults: this._toolContext.queryResults,
 			...(this._profile.output && { output }),
