@@ -152,12 +152,18 @@ export async function tryCreateRun(input: {
 	});
 }
 
-export async function setRunChat(runId: string, chatId: string, executor: DBExecutor = db): Promise<void> {
-	await executor
+export function withRecommendationRunLock<T>(projectId: string, runId: string, work: () => Promise<T>): Promise<T> {
+	return withKeyedLock(`context-recommendations:run:${projectId}:${runId}`, work);
+}
+
+export async function setRunChat(runId: string, chatId: string): Promise<boolean> {
+	const [run] = await db
 		.update(s.contextRecommendationRun)
 		.set({ chatId })
-		.where(eq(s.contextRecommendationRun.id, runId))
+		.where(and(eq(s.contextRecommendationRun.id, runId), eq(s.contextRecommendationRun.status, 'running')))
+		.returning({ id: s.contextRecommendationRun.id })
 		.execute();
+	return Boolean(run);
 }
 
 export async function completeRun(
@@ -171,39 +177,46 @@ export async function completeRun(
 		llmConfigId?: string;
 	} = {},
 	executor: DBExecutor = db,
-): Promise<void> {
-	await executor
+): Promise<boolean> {
+	const [run] = await executor
 		.update(s.contextRecommendationRun)
 		.set({ status: 'completed', completedAt: new Date(), ...patch })
 		.where(and(eq(s.contextRecommendationRun.id, runId), eq(s.contextRecommendationRun.status, 'running')))
+		.returning({ id: s.contextRecommendationRun.id })
 		.execute();
+	return Boolean(run);
 }
 
-export async function failRun(runId: string, errorMessage: string): Promise<void> {
-	await db
+export async function failRun(runId: string, errorMessage: string): Promise<boolean> {
+	const [run] = await db
 		.update(s.contextRecommendationRun)
 		.set({ status: 'failed', completedAt: new Date(), errorMessage })
 		.where(and(eq(s.contextRecommendationRun.id, runId), eq(s.contextRecommendationRun.status, 'running')))
-		.execute();
-}
-
-/**
- * Flips a running context recommendations run to `cancelled`. Guarded by
- * `status = 'running'` so it's idempotent and safely no-ops on already-terminal
- * runs (including those completed concurrently by the agent loop).
- */
-export async function cancelRun(runId: string): Promise<boolean> {
-	const rows = await db
-		.update(s.contextRecommendationRun)
-		.set({
-			status: 'cancelled',
-			completedAt: new Date(),
-			errorMessage: CONTEXT_RECOMMENDATION_RUN_CANCELLED_MESSAGE,
-		})
-		.where(and(eq(s.contextRecommendationRun.id, runId), eq(s.contextRecommendationRun.status, 'running')))
 		.returning({ id: s.contextRecommendationRun.id })
 		.execute();
-	return rows.length > 0;
+	return Boolean(run);
+}
+
+export async function cancelRun(projectId: string, runId: string): Promise<DBContextRecommendationRun | null> {
+	return withRecommendationRunLock(projectId, runId, async () => {
+		const [run] = await db
+			.update(s.contextRecommendationRun)
+			.set({
+				status: 'cancelled',
+				completedAt: new Date(),
+				errorMessage: CONTEXT_RECOMMENDATION_RUN_CANCELLED_MESSAGE,
+			})
+			.where(
+				and(
+					eq(s.contextRecommendationRun.id, runId),
+					eq(s.contextRecommendationRun.projectId, projectId),
+					eq(s.contextRecommendationRun.status, 'running'),
+				),
+			)
+			.returning()
+			.execute();
+		return run ?? null;
+	});
 }
 
 export async function failStaleRuns(projectId: string): Promise<number> {

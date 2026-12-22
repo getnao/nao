@@ -1391,8 +1391,8 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 						<div>
 							<div className='text-sm'>Run frequency</div>
 							<div className='text-xs text-muted-foreground'>
-								Runs at {localRunTime()} your time. Recommendations run only when there’s enough new
-								activity.
+								Runs at {localRunTime()} your time. Scheduled recommendations run only when there’s
+								enough new activity.
 							</div>
 						</div>
 						<div className='w-72'>

@@ -105,6 +105,9 @@ async function executeContextRecommendations({
 	billingAccessVerifiedProjectId?: string;
 }): Promise<void> {
 	try {
+		if (!(await isRunActive(run))) {
+			return;
+		}
 		const project = await projectQueries.getProjectById(projectId);
 		const projectContext = project?.path ? readProjectContext(project.path) : undefined;
 		const linkedRepos = projectContext?.repos ?? [];
@@ -140,7 +143,10 @@ async function executeContextRecommendations({
 				source: 'contextRecommendations',
 			},
 		);
-		await crQueries.setRunChat(run.id, chat.id);
+		if (!(await crQueries.setRunChat(run.id, chat.id))) {
+			await chatQueries.deleteChat(chat.id);
+			return;
+		}
 
 		const [uiChat] = await chatQueries.getChat(chat.id);
 		if (!uiChat) {
@@ -165,12 +171,19 @@ async function executeContextRecommendations({
 				propose_manual_fix: fixCollector.manualFixTool,
 			}),
 		};
+		if (!(await isRunActive(run))) {
+			return;
+		}
 		const agent = await agentService.create(
 			{ ...uiChat, id: chat.id, projectId, userId },
 			model,
 			contextRecommendationsAgent(systemPrompt, recommendationTools),
 			{ billingAccessVerifiedProjectId },
 		);
+		if (!(await isRunActive(run))) {
+			await agentService.dispose(chat.id);
+			return;
+		}
 
 		await drainAgentStream(agent, uiChat.messages ?? []);
 
@@ -185,43 +198,56 @@ async function executeContextRecommendations({
 			impactFloor: IMPACT_FLOOR,
 		});
 
-		const tokens = await crQueries.getChatTokenTotals(chat.id);
-		await db.transaction(async (tx) => {
-			await applyActions({ projectId, runId: run.id, model, actions, existing, fixCollector }, tx);
-		});
+		const completed = await crQueries.withRecommendationRunLock(projectId, run.id, async () => {
+			if (!(await isRunActive(run))) {
+				return false;
+			}
+			const tokens = await crQueries.getChatTokenTotals(chat.id);
+			await db.transaction(async (tx) => {
+				await applyActions({ projectId, runId: run.id, model, actions, existing, fixCollector }, tx);
+			});
 
-		await ensureFeedbackCoverage(projectId, run.id, model, {
-			existing: existing.map(toExistingRec),
-			dismissedFingerprints,
-			userId,
-		});
-
-		await normalizeFeedbackLinks(projectId);
-
-		// YOLO mode: open PRs for the top recommendations before the run is marked
-		// completed, so the UI refresh at completion already shows them as applied.
-		if (proposeFixes && config?.autoCreatePrs) {
-			await autoCreateRecommendationPullRequests(
-				projectId,
+			await ensureFeedbackCoverage(projectId, run.id, model, {
+				existing: existing.map(toExistingRec),
+				dismissedFingerprints,
 				userId,
-				config.maxAutoPrsPerRun ?? DEFAULT_MAX_AUTO_PRS_PER_RUN,
-			);
-		}
+			});
 
-		await crQueries.completeRun(run.id, {
-			...tokens,
-			llmProvider: model.provider,
-			llmModelId: model.modelId,
-			llmConfigId: model.llmConfigId,
+			await normalizeFeedbackLinks(projectId);
+
+			// YOLO mode: open PRs for the top recommendations before the run is marked
+			// completed, so the UI refresh at completion already shows them as applied.
+			if (proposeFixes && config?.autoCreatePrs) {
+				await autoCreateRecommendationPullRequests(
+					projectId,
+					userId,
+					config.maxAutoPrsPerRun ?? DEFAULT_MAX_AUTO_PRS_PER_RUN,
+				);
+			}
+
+			return crQueries.completeRun(run.id, {
+				...tokens,
+				llmProvider: model.provider,
+				llmModelId: model.modelId,
+				llmConfigId: model.llmConfigId,
+			});
 		});
-		await triggerRecommendationRunAutomations(projectId, run.id, countResolved(actions));
+		if (completed) {
+			await triggerRecommendationRunAutomations(projectId, run.id, countResolved(actions));
+		}
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
+		if (!(await crQueries.failRun(run.id, message))) {
+			return;
+		}
 		logger.error(`Context recommendations run failed: ${message}`, { source: 'agent' });
-		await crQueries.failRun(run.id, message);
 		await triggerRecommendationRunAutomations(projectId, run.id, 0);
 		throw err;
 	}
+}
+
+async function isRunActive(run: DBContextRecommendationRun): Promise<boolean> {
+	return (await crQueries.getRunById(run.projectId, run.id))?.status === 'running';
 }
 
 /**

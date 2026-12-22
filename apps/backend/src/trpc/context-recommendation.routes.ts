@@ -89,11 +89,15 @@ export const contextRecommendationRoutes = {
 	),
 
 	run: recommendationMutationProcedure.mutation(async ({ ctx }) => {
-		const run = await startContextRecommendations(ctx.project.id, {
-			billingAccessVerifiedProjectId: ctx.project.id,
-			trigger: 'manual',
-			triggeredByUserId: ctx.user.id,
-		});
+		const latestRun = await crQueries.getLatestRun(ctx.project.id);
+		const run =
+			latestRun?.status === 'running'
+				? null
+				: await startContextRecommendations(ctx.project.id, {
+						billingAccessVerifiedProjectId: ctx.project.id,
+						trigger: 'manual',
+						triggeredByUserId: ctx.user.id,
+					});
 		if (!run) {
 			throw new TRPCError({ code: 'CONFLICT', message: 'A recommendations run is already in progress.' });
 		}
@@ -104,22 +108,15 @@ export const contextRecommendationRoutes = {
 	}),
 
 	cancelRun: recommendationsProcedure.input(z.object({ runId: z.string() })).mutation(async ({ ctx, input }) => {
-		const run = await crQueries.getRunById(ctx.project.id, input.runId);
+		const cancelled = await crQueries.cancelRun(ctx.project.id, input.runId);
+		const run = cancelled ?? (await crQueries.getRunById(ctx.project.id, input.runId));
 		if (!run) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: `Recommendations run not found: ${input.runId}` });
 		}
-		if (run.status !== 'running') {
-			return { ...run, alreadyTerminal: true as const };
+		if (cancelled?.chatId) {
+			agentService.get(cancelled.chatId)?.stop();
 		}
-		if (run.chatId) {
-			agentService.get(run.chatId)?.stop();
-		}
-		const cancelled = await crQueries.cancelRun(input.runId);
-		const fresh = await crQueries.getRunById(ctx.project.id, input.runId);
-		if (!fresh) {
-			throw new TRPCError({ code: 'NOT_FOUND', message: `Recommendations run not found: ${input.runId}` });
-		}
-		return { ...fresh, alreadyTerminal: !cancelled };
+		return { ...run, alreadyTerminal: !cancelled };
 	}),
 
 	listAvailableModels: recommendationsProcedure.query(async ({ ctx }) => {
