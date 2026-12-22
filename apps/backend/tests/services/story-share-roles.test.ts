@@ -508,14 +508,23 @@ describe('story edit rights shared through roles', () => {
 			actor: ADMIN,
 			expected: 'approved',
 		},
+		{
+			name: 'keeps it when the owner narrows a project-wide share to members who already had it',
+			approvedShare: { visibility: 'project' as const },
+			change: { users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity: true },
+			expected: 'approved',
+		},
 		{ name: 'drops it once turned off', change: { bypassRowSecurity: false }, expected: null },
-	])("$name after an admin approved the owner's row-level data rights", async ({ change, actor, expected }) => {
-		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true }, ADMIN);
+	])(
+		"$name after an admin approved the owner's row-level data rights",
+		async ({ approvedShare, change, actor, expected }) => {
+			await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true, ...approvedShare }, ADMIN);
 
-		await save({ users: [viewer(VIEWER_ID)], ...change }, actor);
+			await save({ users: [viewer(VIEWER_ID)], ...change }, actor);
 
-		expect(await rowSecurityBypass()).toBe(expected);
-	});
+			expect(await rowSecurityBypass()).toBe(expected);
+		},
+	);
 
 	it('lets an admin review a pending request only once, and tells the owner', async () => {
 		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });

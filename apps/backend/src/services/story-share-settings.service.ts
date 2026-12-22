@@ -358,14 +358,17 @@ async function assertProjectHasRowPolicies(projectId: string): Promise<void> {
 	}
 }
 
-/** In a project-wide share, people named on it only get another role: they already had access. */
+/** A project-wide share already reaches every member: naming people on it, or narrowing it to them, reaches nobody new. */
 function reachesNewPeople(
 	existingShare: StoryShareRow | null,
 	change: StoryShareChange,
 	newRecipients: sharedStoryQueries.ShareRecipients,
 ): boolean {
+	if (existingShare?.visibility === 'project') {
+		return false;
+	}
 	if (change.visibility === 'project') {
-		return existingShare?.visibility !== 'project';
+		return true;
 	}
 	return newRecipients.userIds.length > 0 || newRecipients.groupIds.length > 0;
 }
