@@ -34,7 +34,7 @@ export function MentionOriginPreview({ owner, origins }: MentionOriginPreviewPro
 
 	return createPortal(
 		<div
-			className='pointer-events-none fixed z-[201] rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg'
+			className='pointer-events-none fixed z-[201] rounded-xl border bg-popover p-1 text-popover-foreground shadow-(--menu-shadow)'
 			style={position}
 		>
 			{origin.map((node, depth) => (

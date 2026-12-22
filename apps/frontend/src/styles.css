@@ -246,6 +246,9 @@ code.dollar:before {
 	--input: oklch(0 0 0 / 0.1);
 	--ring: oklch(0 0 0 / 0.2);
 	--violet: oklch(0.5077 0.281 277.89);
+	--menu-hover: oklch(0 0 0 / 0.045);
+	--menu-muted: oklch(0 0 0 / 0.65);
+	--menu-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -4px rgb(0 0 0 / 0.1);
 
 	--gradient-brand: linear-gradient(180deg, #522bff 0%, #6441ff 100%);
 	--gradient-brand-hover: linear-gradient(180deg, #6441ff 0%, #7858ff 100%);
@@ -276,6 +279,9 @@ code.dollar:before {
 
 .dark {
 	color-scheme: dark;
+	--menu-hover: oklch(1 0 0 / 0.07);
+	--menu-muted: oklch(0.74 0.012 270);
+	--menu-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 28px -4px rgb(0 0 0 / 0.5);
 	--background: oklch(0.145 0.005 270);
 	--panel: oklch(0.21 0.008 270);
 	--foreground: oklch(0.984 0.003 247.858);
@@ -815,7 +821,7 @@ code.dollar:before {
 	max-height: var(--prompt-max-height, none);
 }
 
-/* Mention pills: coloured inline text, the icon flows with the label so both share the text baseline */
+/* Mention pills: coloured inline text, the icon flows with the label, centred on its capital letters */
 .prompt-container .mention-pill,
 .message-container .mention-pill {
 	margin: 0;
@@ -849,7 +855,7 @@ code.dollar:before {
 	top: auto;
 	left: auto;
 	transform: none;
-	vertical-align: middle;
+	vertical-align: -0.07em;
 	width: 0.85em;
 	height: 0.85em;
 	margin-right: 0.2em;
@@ -871,26 +877,35 @@ code.dollar:before {
 	transition: none;
 }
 
-/* Mention menu: match select dropdown styling */
+/* Mention menu: same look as components/ui/menu-styles.ts */
+body > .prompt-container {
+	--muted-foreground: var(--menu-muted);
+}
+
 .prompt-container .mention-menu {
-	border-radius: var(--radius-lg);
+	border-radius: var(--radius-xl);
 	padding: calc(var(--spacing) * 1);
-	box-shadow:
-		0 10px 15px -3px rgb(0 0 0 / 0.1),
-		0 4px 6px -4px rgb(0 0 0 / 0.1);
+	box-shadow: var(--menu-shadow);
+}
+
+.prompt-container .mention-menu-divider {
+	left: 0;
+	width: auto;
+	margin: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
+	background: color-mix(in oklch, var(--border) 70%, transparent);
 }
 
 .mention-menu .mention-menu-item {
-	border-radius: var(--radius-md);
-	padding: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
+	border-radius: var(--radius-lg);
+	padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
+	line-height: 20px;
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
 	grid-template-areas:
 		'icon label'
 		'. label-right';
 	align-items: center;
-	column-gap: calc(var(--spacing) * 1.5);
-	row-gap: calc(var(--spacing) * 0.25);
+	gap: 0 calc(var(--spacing) * 2.5);
 }
 
 .mention-menu .mention-menu-item-has-children {
@@ -907,8 +922,13 @@ code.dollar:before {
 }
 
 .mention-menu .mention-menu-item-icon svg {
-	stroke-width: 1.2;
-	width: 14px;
+	stroke-width: 1.75;
+	width: 16px;
+	height: 16px;
+}
+
+.mention-menu .mention-menu-item-icon svg:not([class*='text-']) {
+	color: var(--muted-foreground);
 }
 
 .mention-menu .mention-menu-item-label {
