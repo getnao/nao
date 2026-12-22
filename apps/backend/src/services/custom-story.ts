@@ -17,6 +17,7 @@ import * as storyQueries from '../queries/story.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
 import * as storyThemeQueries from '../queries/story-theme.queries';
 import { isViewableStoryFile } from '../utils/story-file-path';
+import { extractStoryNarrativeIds } from '../utils/story-kit-narratives';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { storyHasLocalState, storyUsesState } from '../utils/story-state-usage';
 import { CustomStoryQueryNotAllowedError, listCustomStoryQueryIds } from './custom-story-query-access';
@@ -480,9 +481,16 @@ export async function getStoredCustomStoryQueryData(storyId: string, queryId: st
 	return result;
 }
 
-/** The narratives already saved for the story, without refreshing it. */
+/**
+ * The narratives already saved for the story, without refreshing it. Publishing leaves a live story's cache untouched,
+ * so a narrative removed from the latest version is dropped here rather than served until the next refresh.
+ */
 export async function getStoredCustomStoryNarrativesByStoryId(storyId: string): Promise<StoryNarratives> {
 	const story = await getCustomStoryById(storyId);
+	return keepLatestVersionNarratives(story.id, await readStoredNarratives(story));
+}
+
+async function readStoredNarratives(story: DBStory): Promise<StoryNarratives> {
 	if (story.chatId && !story.isLive) {
 		return getFrozenNarratives(story.id);
 	}
@@ -490,6 +498,18 @@ export async function getStoredCustomStoryNarrativesByStoryId(storyId: string): 
 		return {};
 	}
 	return (await storyQueries.getStoryDataCacheByStoryId(story.id))?.analysisResults ?? {};
+}
+
+async function keepLatestVersionNarratives(storyId: string, narratives: StoryNarratives): Promise<StoryNarratives> {
+	if (Object.keys(narratives).length === 0) {
+		return narratives;
+	}
+	const version = await storyQueries.getLatestVersionByStoryId(storyId);
+	if (!version) {
+		return {};
+	}
+	const narrativeIds = new Set(extractStoryNarrativeIds(await storyFileQueries.listVersionFiles(version.id)));
+	return Object.fromEntries(Object.entries(narratives).filter(([id]) => narrativeIds.has(id)));
 }
 
 async function getFrozenNarratives(storyId: string): Promise<StoryNarratives> {

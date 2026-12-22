@@ -3,6 +3,7 @@ import { STORY_NARRATIVES_REDACT_MISSING_KEY } from '@nao/shared/story-app';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+	getStoryById: vi.fn(),
 	getStoryByChatAndSlug: vi.fn(),
 	getLatestVersionByChatAndSlug: vi.fn(),
 	getLatestVersionByStoryId: vi.fn(),
@@ -21,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../src/env', () => ({ env: { CUSTOM_STORIES_ENABLED: false } }));
 vi.mock('../../src/queries/story.queries', () => ({
+	getStoryById: mocks.getStoryById,
 	getStoryByChatAndSlug: mocks.getStoryByChatAndSlug,
 	getLatestVersionByChatAndSlug: mocks.getLatestVersionByChatAndSlug,
 	getLatestVersionByStoryId: mocks.getLatestVersionByStoryId,
@@ -56,6 +58,7 @@ import {
 	getCustomStoryQueryData,
 	getCustomStoryVersion,
 	getSharedCustomStoryQueryData,
+	getStoredCustomStoryNarrativesByStoryId,
 } from '../../src/services/custom-story';
 import type { ViewerStorySnapshot } from '../../src/services/live-story';
 
@@ -315,6 +318,32 @@ describe('custom story narratives once the story is not live', () => {
 
 		expect(mocks.blankViewerNarratives).toHaveBeenCalledWith('version-1');
 		expect(mocks.getStoryDataCacheByStoryId).not.toHaveBeenCalled();
+	});
+});
+
+describe('saved custom story narratives', () => {
+	beforeEach(() => {
+		vi.resetAllMocks();
+	});
+
+	it('drops a cached narrative the latest version no longer shows', async () => {
+		mocks.getStoryById.mockResolvedValue({ ...DYNAMIC_TEXT_STORY, chatId: 'chat-1' });
+		mocks.getStoryDataCacheByStoryId.mockResolvedValue({
+			analysisResults: { summary: 'Usage grew 12%', salaries: 'Top salary is 410k' },
+		});
+		mocks.getLatestVersionByStoryId.mockResolvedValue({ id: 'version-2' });
+		mocks.listVersionFiles.mockResolvedValue([
+			{
+				path: 'App.tsx',
+				content: `import { Narrative } from '@nao/story-kit';\nexport default () => <Narrative id="summary">Usage</Narrative>;`,
+			},
+		]);
+
+		await expect(getStoredCustomStoryNarrativesByStoryId('story-1')).resolves.toEqual({
+			summary: 'Usage grew 12%',
+		});
+
+		expect(mocks.listVersionFiles).toHaveBeenCalledWith('version-2');
 	});
 });
 
