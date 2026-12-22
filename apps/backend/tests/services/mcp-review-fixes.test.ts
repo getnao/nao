@@ -234,7 +234,7 @@ describe('MCP discovery ownership', () => {
 	});
 });
 
-describe('MCP auth-required tool output', () => {
+describe('MCP call tool output', () => {
 	it('does not treat colliding remote payloads as internal auth sentinels', () => {
 		const tool = createMcpCallTool(null) as unknown as {
 			toModelOutput: (args: { output: unknown }) => { value: string };
@@ -244,6 +244,21 @@ describe('MCP auth-required tool output', () => {
 
 		expect(output.value).not.toContain('AUTH_REQUIRED');
 		expect(output.value).toContain('"mcpAuthRequired":true');
+	});
+
+	it.each([
+		{ codemode: true, advice: 'codemode script' },
+		{ codemode: false, advice: 'narrow the arguments' },
+	])('cuts an oversized result and tells the model how to get less (codemode: $codemode)', ({ codemode, advice }) => {
+		const tool = createMcpCallTool(null, { codemode }) as unknown as {
+			toModelOutput: (args: { output: unknown }) => { value: string };
+		};
+
+		const output = tool.toModelOutput({ output: `HEAD${'x'.repeat(100_000)}TAIL` });
+
+		expect(output.value.length).toBeLessThanOrEqual(40_000);
+		expect(output.value).toMatch(/^HEAD[\s\S]*TAIL$/);
+		expect(output.value).toContain(advice);
 	});
 });
 

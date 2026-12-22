@@ -22,6 +22,7 @@ import {
 	toStorageScope,
 	toStorageVirtualPath,
 } from '../../utils/tools';
+import { truncateMiddle } from '../../utils/utils';
 
 const boxliteModule = sandboxRuntime;
 
@@ -31,6 +32,10 @@ const WORKING_DIR = '/root';
 const SANDBOX_TTL_MS = 5 * 60 * 1000;
 /** Same interpreter boxlite's `CodeBox.run` uses; called through `exec` so secrets can be passed as env. */
 const PYTHON_BIN = '/usr/local/bin/python';
+/** The UI and the stored message keep the full streams; only what the model reads is cut. */
+const MAX_MODEL_STREAM_CHARS = 20_000;
+const TRUNCATED_STREAM_NOTICE =
+	'\n... [truncated: print less, aggregate in the code, or write the full output to a file] ...\n';
 
 type CodeBox = InstanceType<NonNullable<typeof boxliteModule>['CodeBox']>;
 interface CopyInOptions {
@@ -641,5 +646,14 @@ export default boxliteModule
 			execute: async (input, context) => {
 				return executeSandboxedCode(input, context);
 			},
+			toModelOutput: ({ output }) => ({ type: 'json', value: truncateStreams(output) }),
 		})
 	: null;
+
+function truncateStreams(output: schemas.Output): schemas.Output {
+	return {
+		...output,
+		stdout: truncateMiddle(output.stdout, MAX_MODEL_STREAM_CHARS, TRUNCATED_STREAM_NOTICE),
+		stderr: truncateMiddle(output.stderr, MAX_MODEL_STREAM_CHARS, TRUNCATED_STREAM_NOTICE),
+	};
+}

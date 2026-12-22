@@ -290,6 +290,28 @@ describe('execute_sandboxed_code secrets', () => {
 	});
 });
 
+describe('execute_sandboxed_code model output', () => {
+	it('cuts an oversized stream in the middle and leaves a short one as it is', async () => {
+		const stdout = `HEAD${'x'.repeat(50_000)}TAIL`;
+		sandbox.codeExec.mockResolvedValue({ stdout, stderr: 'warning', exitCode: 0 });
+		const output = await runSandbox({ code: 'print(df)' });
+
+		const tool = sandboxTool as Tool<executeSandboxedCode.Input, executeSandboxedCode.Output>;
+		const modelOutput = (await tool.toModelOutput!({
+			toolCallId: 'call-1',
+			input: undefined as never,
+			output,
+		})) as {
+			value: executeSandboxedCode.Output;
+		};
+
+		expect(output.stdout).toBe(stdout);
+		expect(modelOutput.value.stdout.length).toBeLessThanOrEqual(20_000);
+		expect(modelOutput.value.stdout).toMatch(/^HEAD[\s\S]*\[truncated: [\s\S]*TAIL$/);
+		expect(modelOutput.value.stderr).toBe('warning');
+	});
+});
+
 function runSandbox(
 	overrides: Pick<executeSandboxedCode.Input, 'code'> & Partial<executeSandboxedCode.Input>,
 	contextOverrides: Partial<ToolContext> = {},
