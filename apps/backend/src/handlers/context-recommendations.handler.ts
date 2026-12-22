@@ -1,7 +1,7 @@
 import { env } from '../env';
 import * as crQueries from '../queries/context-recommendation.queries';
 import * as scheduledJobQueries from '../queries/scheduled-job.queries';
-import { runContextRecommendations } from '../services/context-recommendations.service';
+import { startContextRecommendations } from '../services/context-recommendations.service';
 import { ensureRecurring, JobHandler, type JobScope } from '../services/scheduler.service';
 import {
 	CONTEXT_RECOMMENDATION_FREQUENCY_CRON,
@@ -11,6 +11,8 @@ import {
 import { logger } from '../utils/logger';
 
 export const CONTEXT_RECOMMENDATIONS_JOB_NAME = 'context.recommendations';
+
+const FIRST_RUN_MINIMUM_ACTIVE_DAYS = 3;
 
 interface ContextRecommendationsJobPayload {
 	projectId?: unknown;
@@ -28,7 +30,18 @@ export const contextRecommendationsHandler: JobHandler<ContextRecommendationsJob
 		);
 		return;
 	}
-	await runContextRecommendations(payload.projectId, { billingAccessVerifiedProjectId: payload.projectId });
+	const { start, end, isFirstRun } = await crQueries.getAnalysisPeriod(payload.projectId, new Date());
+	const eligible = isFirstRun
+		? await crQueries.hasActiveDays(payload.projectId, start, end, FIRST_RUN_MINIMUM_ACTIVE_DAYS)
+		: await crQueries.hasNewConversation(payload.projectId, start, end);
+	if (!eligible) {
+		return;
+	}
+	const run = await startContextRecommendations(payload.projectId, {
+		billingAccessVerifiedProjectId: payload.projectId,
+		period: { start, end },
+	});
+	await run?.completion;
 };
 
 export async function resolveContextRecommendationsScope(payload: ContextRecommendationsJobPayload): Promise<JobScope> {

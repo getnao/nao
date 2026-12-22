@@ -21,7 +21,7 @@ import { applyRecommendationToChanges } from '../services/context-recommendation
 import { buildAgentPrompt } from '../services/context-recommendation-prompt';
 import {
 	repairRecommendationTriggerRefs,
-	runContextRecommendations,
+	startContextRecommendations,
 } from '../services/context-recommendations.service';
 import * as github from '../services/github';
 import * as gitlabService from '../services/gitlab';
@@ -89,15 +89,15 @@ export const contextRecommendationRoutes = {
 	),
 
 	run: recommendationMutationProcedure.mutation(async ({ ctx }) => {
-		const latestRun = await crQueries.getLatestRun(ctx.project.id);
-		if (latestRun?.status === 'running') {
-			throw new TRPCError({ code: 'CONFLICT', message: 'A recommendations run is already in progress.' });
-		}
-		void runContextRecommendations(ctx.project.id, {
+		const run = await startContextRecommendations(ctx.project.id, {
 			billingAccessVerifiedProjectId: ctx.project.id,
 			trigger: 'manual',
 			triggeredByUserId: ctx.user.id,
-		}).catch((err) => {
+		});
+		if (!run) {
+			throw new TRPCError({ code: 'CONFLICT', message: 'A recommendations run is already in progress.' });
+		}
+		void run.completion.catch((err) => {
 			logger.error(`Manual context recommendations run failed: ${String(err)}`, { source: 'agent' });
 		});
 		return { started: true };

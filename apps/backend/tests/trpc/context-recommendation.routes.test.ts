@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 	getProjectAvailableModels: vi.fn(),
 	getProjectByUserId: vi.fn(),
 	getUserRoleInProject: vi.fn(),
-	runContextRecommendations: vi.fn(),
+	startContextRecommendations: vi.fn(),
 	updateConfig: vi.fn(),
 }));
 
@@ -59,7 +59,7 @@ vi.mock('../../src/services/context-recommendation-apply.service', () => ({
 vi.mock('../../src/services/context-recommendation-prompt', () => ({ buildAgentPrompt: vi.fn() }));
 vi.mock('../../src/services/context-recommendations.service', () => ({
 	repairRecommendationTriggerRefs: vi.fn(),
-	runContextRecommendations: mocks.runContextRecommendations,
+	startContextRecommendations: mocks.startContextRecommendations,
 }));
 vi.mock('../../src/services/github', () => ({}));
 vi.mock('../../src/services/gitlab', () => ({}));
@@ -103,7 +103,7 @@ describe('context recommendation routes', () => {
 			message: 'Cloud billing access is restricted',
 		});
 
-		expect(mocks.runContextRecommendations).not.toHaveBeenCalled();
+		expect(mocks.startContextRecommendations).not.toHaveBeenCalled();
 	});
 
 	it('never sends the saved GitHub access token to the browser', async () => {
@@ -137,17 +137,25 @@ describe('context recommendation routes', () => {
 		expect(mocks.getProjectAvailableModels).toHaveBeenCalledWith('project-id', 'user-id');
 	});
 
-	it('attributes manual runs to the user who triggered them', async () => {
+	it('attributes manual runs to the caller and returns before completion', async () => {
 		mocks.assertOrganizationCloudBillingAccess.mockResolvedValue(undefined);
-		mocks.runContextRecommendations.mockResolvedValue({ runId: 'run-id' });
+		const { promise, resolve } = Promise.withResolvers<void>();
+		mocks.startContextRecommendations.mockResolvedValue({ completion: promise });
 
 		await expect(caller.contextRecommendation.run()).resolves.toEqual({ started: true });
+		resolve();
 
-		expect(mocks.runContextRecommendations).toHaveBeenCalledWith('project-id', {
+		expect(mocks.startContextRecommendations).toHaveBeenCalledWith('project-id', {
 			billingAccessVerifiedProjectId: 'project-id',
 			trigger: 'manual',
 			triggeredByUserId: 'user-id',
 		});
+	});
+
+	it('reports a conflict when the run claim is already taken', async () => {
+		mocks.startContextRecommendations.mockResolvedValue(null);
+
+		await expect(caller.contextRecommendation.run()).rejects.toMatchObject({ code: 'CONFLICT' });
 	});
 
 	it('applies a recommendation in the changes of the user who asked', async () => {

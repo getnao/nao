@@ -1,5 +1,21 @@
 import { readFile } from '@nao/shared/tools';
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm';
+import {
+	aliasedTable,
+	and,
+	asc,
+	desc,
+	eq,
+	gte,
+	inArray,
+	isNotNull,
+	isNull,
+	lt,
+	lte,
+	notExists,
+	notInArray,
+	or,
+	sql,
+} from 'drizzle-orm';
 
 import s, {
 	DBContextRecommendation,
@@ -10,6 +26,7 @@ import s, {
 } from '../db/abstractSchema';
 import { db, type DBExecutor } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
+import { CHAT_ACTIVITY_SOURCES } from '../types/chat';
 import {
 	ContextFileReadCost,
 	ContextRecommendationRunStatus,
@@ -17,7 +34,9 @@ import {
 	RecommendationInsight,
 	WindowTotals,
 } from '../types/context-recommendation';
+import { withKeyedLock } from '../utils/keyed-lock';
 import { isNotTestChat } from './chat.queries';
+import { getDateExpr } from './usage.queries';
 
 export interface FeedbackLink {
 	recommendationId: string;
@@ -46,6 +65,7 @@ export interface MessageRecommendationLink {
 const CONTEXT_RECOMMENDATION_RUN_STALE_MS = 10 * 60 * 1_000;
 const CONTEXT_RECOMMENDATION_RUN_STALE_MESSAGE = 'Context recommendations run did not finish before the timeout.';
 const CONTEXT_RECOMMENDATION_RUN_CANCELLED_MESSAGE = 'Cancelled by user.';
+const DEFAULT_LOOKBACK_MS = 90 * 24 * 60 * 60 * 1_000;
 
 /**
  * Statuses the reconciler must see, i.e. everything except `dismissed` (handled
@@ -102,7 +122,7 @@ export async function updateConfig(
 	return config;
 }
 
-export async function createRun(input: {
+export async function tryCreateRun(input: {
 	projectId: string;
 	trigger: 'schedule' | 'manual';
 	windowStart?: Date;
@@ -110,9 +130,26 @@ export async function createRun(input: {
 	llmProvider?: DBContextRecommendationRun['llmProvider'];
 	llmModelId?: string;
 	llmConfigId?: string;
-}): Promise<DBContextRecommendationRun> {
-	const [run] = await db.insert(s.contextRecommendationRun).values(input).returning().execute();
-	return run;
+}): Promise<DBContextRecommendationRun | null> {
+	return withKeyedLock(`context-recommendations:start:${input.projectId}`, async () => {
+		await failStaleRuns(input.projectId);
+		const [running] = await db
+			.select({ id: s.contextRecommendationRun.id })
+			.from(s.contextRecommendationRun)
+			.where(
+				and(
+					eq(s.contextRecommendationRun.projectId, input.projectId),
+					eq(s.contextRecommendationRun.status, 'running'),
+				),
+			)
+			.limit(1)
+			.execute();
+		if (running) {
+			return null;
+		}
+		const [run] = await db.insert(s.contextRecommendationRun).values(input).returning().execute();
+		return run;
+	});
 }
 
 export async function setRunChat(runId: string, chatId: string, executor: DBExecutor = db): Promise<void> {
@@ -314,6 +351,67 @@ export async function getLatestSuccessfulRun(projectId: string): Promise<DBConte
 		.limit(1)
 		.execute();
 	return run ?? null;
+}
+
+export async function getAnalysisPeriod(projectId: string, end: Date) {
+	const last = await getLatestSuccessfulRun(projectId);
+	return {
+		start: last?.windowEnd ?? last?.completedAt ?? new Date(end.getTime() - DEFAULT_LOOKBACK_MS),
+		end,
+		isFirstRun: !last,
+	};
+}
+
+export async function hasActiveDays(projectId: string, start: Date, end: Date, minimumDays: number): Promise<boolean> {
+	const days = await db
+		.selectDistinct({ day: getDateExpr(s.chatMessage.createdAt, 'day') })
+		.from(s.chatMessage)
+		.innerJoin(s.chat, eq(s.chat.id, s.chatMessage.chatId))
+		.where(activityInPeriod(projectId, start, end))
+		.limit(minimumDays)
+		.execute();
+	return days.length >= minimumDays;
+}
+
+export async function hasNewConversation(projectId: string, start: Date, end: Date): Promise<boolean> {
+	const earlier = aliasedTable(s.chatMessage, 'earlier_prompt');
+	const [chat] = await db
+		.select({ id: s.chat.id })
+		.from(s.chatMessage)
+		.innerJoin(s.chat, eq(s.chat.id, s.chatMessage.chatId))
+		.where(
+			and(
+				activityInPeriod(projectId, start, end),
+				notExists(
+					db
+						.select({ id: earlier.id })
+						.from(earlier)
+						.where(and(eq(earlier.chatId, s.chat.id), lt(earlier.createdAt, start), isUserPrompt(earlier))),
+				),
+			),
+		)
+		.limit(1)
+		.execute();
+	return Boolean(chat);
+}
+
+function activityInPeriod(projectId: string, start: Date, end: Date) {
+	return and(
+		eq(s.chat.projectId, projectId),
+		isNull(s.chat.deletedAt),
+		isNull(s.chatMessage.supersededAt),
+		isUserPrompt(s.chatMessage),
+		gte(s.chatMessage.createdAt, start),
+		lt(s.chatMessage.createdAt, end),
+	);
+}
+
+function isUserPrompt(message: typeof s.chatMessage) {
+	return and(
+		eq(message.role, 'user'),
+		inArray(message.source, CHAT_ACTIVITY_SOURCES),
+		or(isNull(message.isForked), eq(message.isForked, false)),
+	);
 }
 
 export async function getRunById(projectId: string, runId: string): Promise<DBContextRecommendationRun | null> {

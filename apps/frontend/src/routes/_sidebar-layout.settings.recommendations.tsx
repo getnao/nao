@@ -1390,7 +1390,10 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 					<div className='flex items-center justify-between gap-4'>
 						<div>
 							<div className='text-sm'>Run frequency</div>
-							<div className='text-xs text-muted-foreground'>Runs at {localRunTime()} your time</div>
+							<div className='text-xs text-muted-foreground'>
+								Runs at {localRunTime()} your time. Recommendations run only when there’s enough new
+								activity.
+							</div>
 						</div>
 						<div className='w-72'>
 							<Select
