@@ -27,6 +27,7 @@ export const OutputSchema = z.object({
 		.optional()
 		.describe('Height of the page at a few widths, so the chat reserves its space before it loads.'),
 	code: z.string().optional().describe('The source of the page, kept so it can be saved as a story.'),
+	revision: z.number().int().optional().describe('Goes up each time the user edits a block of the shown page.'),
 });
 
 export type Input = z.infer<typeof InputSchema>;

@@ -14,11 +14,13 @@ import {
 	getLatestContextEditChatId,
 	getPastChatSummary,
 	getQueryResultByQueryId,
+	getShownPage,
 	listGroupedChats,
 	type PastChatFilters,
 	saveEditedMessage,
 	searchPastChats,
 	softDeleteChat,
+	updateShownPage,
 	upsertMessage,
 } from '../../src/queries/chat.queries';
 import type { UIMessagePart } from '../../src/types/chat';
@@ -278,6 +280,47 @@ describe('snapshots of an answer still streaming', () => {
 
 		const messages = await getChatMessages(chatId);
 		expect(messages.find((message) => message.id === id)?.parts.map(textOf)).toEqual(expected);
+	});
+});
+
+describe('a page shown in a chat', () => {
+	const chatId = 'shown-page-chat';
+	const output = { _version: '1' as const, errors: [], code: 'first' };
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'shown-page-user', name: 'User', email: 'shown-page@example.com' });
+		await db.insert(s.project).values({ id: 'shown-page-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'shown-page-user', projectId: 'shown-page-project', title: 'Sales' });
+		for (const id of ['first-page', 'second-page']) {
+			const part = {
+				type: 'tool-page_render',
+				toolCallId: 'functions.page_render:0',
+				state: 'output-available',
+				input: { title: 'Sales', preview_id: id },
+				output: { ...output, code: id },
+			} as UIMessagePart;
+			await upsertMessage({ id, chatId, role: 'assistant', parts: [part], stopReason: 'stop' });
+		}
+	});
+
+	it.each(['first-page', 'second-page'])(
+		'is found in its message %s when tool call ids repeat',
+		async (messageId) => {
+			const shown = await getShownPage({ chatId, messageId, toolCallId: 'functions.page_render:0' });
+
+			expect(shown?.toolOutput).toMatchObject({ code: messageId });
+		},
+	);
+
+	it('is replaced only by an edit made on its latest state', async () => {
+		const page = { chatId, messageId: 'first-page', toolCallId: 'functions.page_render:0' };
+		const shown = (await getShownPage(page))!;
+
+		expect(await updateShownPage(shown, { ...output, code: 'edited' })).toBe(true);
+		expect(await updateShownPage(shown, { ...output, code: 'overlapping edit' })).toBe(false);
+		expect((await getShownPage(page))?.toolOutput).toMatchObject({ code: 'edited' });
 	});
 });
 

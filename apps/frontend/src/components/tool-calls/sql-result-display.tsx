@@ -1,18 +1,14 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
 import { TableDisplay } from './display-table';
 import type { CSSProperties } from 'react';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type { executeSql } from '@nao/shared/tools';
 import type { QueryRowsSource } from '@/hooks/use-query-rows';
+import { useFittingRows } from '@/hooks/use-fitting-rows';
 import { useFullQueryOutput, useServerPaginatedRows } from '@/hooks/use-query-rows';
 import { cn } from '@/lib/utils';
 
 const PAGE_SIZE = 10;
-
-/** Pixel heights of the shared table's header, rows and compact footer. */
-const TABLE_HEADER_HEIGHT = 37;
-const TABLE_ROW_HEIGHT = 29;
-const TABLE_FOOTER_HEIGHT = 41;
 
 interface SqlResultDisplayProps {
 	output: executeSql.Output;
@@ -64,27 +60,4 @@ export function SqlResultDisplay({
 			/>
 		</div>
 	);
-}
-
-function useFittingRows(containerRef: React.RefObject<HTMLDivElement | null>, enabled: boolean) {
-	const [height, setHeight] = useState(0);
-
-	useLayoutEffect(() => {
-		const container = containerRef.current;
-		if (!enabled || !container) {
-			return;
-		}
-		const measure = () => setHeight(container.clientHeight);
-		measure();
-		const observer = new ResizeObserver(measure);
-		observer.observe(container);
-		return () => observer.disconnect();
-	}, [containerRef, enabled]);
-
-	if (!enabled || height === 0) {
-		return undefined;
-	}
-	const rowsHeight = height - TABLE_HEADER_HEIGHT - TABLE_FOOTER_HEIGHT;
-	const pageSize = Math.max(1, Math.floor(rowsHeight / TABLE_ROW_HEIGHT));
-	return { pageSize, rowHeight: Math.max(TABLE_ROW_HEIGHT, rowsHeight / pageSize) };
 }

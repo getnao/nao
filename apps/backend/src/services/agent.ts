@@ -1627,6 +1627,9 @@ function describeCitation({ start, end, text, storySlug, block, intent }: Citati
 		const quote = text && text !== block.title ? `:\n"${text}"` : '';
 		return `[The user is asking about ${describeStoryElement(block)} of ${describeStory(storySlug)}${quote}]`;
 	}
+	if (!storySlug) {
+		return `[The user is referring to ${describeStoryElement(block)} of an inline page shown in this chat. Apply their request to that block in the page's app.jsx, then show the page again with page_preview and page_render.]`;
+	}
 	return `[The user is referring to ${describeStoryElement(block)} of ${describeStory(storySlug)}. Apply their request to that block in the story's source and publish again.]`;
 }
 

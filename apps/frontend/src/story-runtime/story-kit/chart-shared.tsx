@@ -92,6 +92,7 @@ export function ChartBlock({
 			className={className}
 			style={style}
 			edit={edit}
+			source={source}
 		>
 			<BlockState data={source}>
 				{(rows) =>

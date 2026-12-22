@@ -25,7 +25,9 @@ import type { StoryTheme } from '@nao/shared/story-theme';
 import type { StoryBlockReference } from '@nao/shared/types';
 import type {
 	StoryAppKind,
+	StoryBlockEditPayload,
 	StoryBlockEditRequest,
+	StoryBlockMenuRequest,
 	StoryChartSettingsSave,
 	StoryElementAsk,
 	StoryTableFormatEditRequest,
@@ -363,15 +365,31 @@ export function subscribeToEditing(listener: () => void): () => void {
 	};
 }
 
-export function requestBlockEdit({ block, config, columns, rows }: StoryBlockEditRequest): void {
+export function requestBlockEdit(request: StoryBlockEditRequest): void {
+	send({ type: 'nao-story:edit-block', ...toEditPayload(request) });
+}
+
+export function requestBlockMenu({
+	edit,
+	rows,
+	...menu
+}: Omit<StoryBlockMenuRequest, 'edit'> & { edit?: StoryBlockEditRequest }): void {
 	send({
-		type: 'nao-story:edit-block',
+		type: 'nao-story:block-menu',
+		...menu,
+		rows: toJsonSafe(rows),
+		edit: edit && toEditPayload(edit),
+	});
+}
+
+function toEditPayload({ block, config, columns, rows }: StoryBlockEditRequest): StoryBlockEditPayload {
+	return {
 		block: { component: block.component, props: toJsonSafe(block.props) },
 		config,
 		columns,
 		rows: toJsonSafe(rows),
 		colors: resolveBlockColors(config),
-	});
+	};
 }
 
 export function requestTableFormatEdit({ block, formats, columns, rows }: StoryTableFormatEditRequest): void {
