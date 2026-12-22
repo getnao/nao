@@ -14,20 +14,35 @@ export interface SqlFilePathAccess {
 const FILE_READER_CALL =
 	/\b(?:read_(?:blob|csv(?:_auto)?|json(?:_auto|_objects)?|ndjson(?:_auto|_objects)?|parquet|text|xlsx))\s*\(/gi;
 const FILE_PATH_MARKER = '__nao_file_path__';
+const EMPTY_LITERAL = "''";
+const REMOTE_URL = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 /**
  * Rewrites the virtual paths in a query's string literals to the real paths DuckDB has to open.
+ * A project path may stand for several files, so that a glob can become the list of its matches.
  *
- * Only literals are touched, and only ones addressing `/home`. Security does not rest on this
- * being exhaustive — DuckDB is confined to an allowlist of directories, so a literal this misses
- * fails to open rather than reaching somewhere it should not.
+ * Only literals naming a file are touched. Security does not rest on this being exhaustive —
+ * DuckDB is confined to an allowlist of files and directories, so a literal this misses fails to
+ * open rather than reaching somewhere it should not.
  */
-export const rewriteStorageLiterals = (sql: string, toRealPath: (relativePath: string) => string): RewrittenSql => {
+export const rewriteFileLiterals = (
+	sql: string,
+	toRealStoragePath: (relativePath: string) => string,
+	toRealProjectPaths: (projectPath: string) => string[] = (projectPath) => [projectPath],
+): RewrittenSql => {
 	const storagePaths: string[] = [];
 
 	const rewritten = mapStringLiterals(sql, (literal, beforeLiteral) => {
-		if (!isStoragePath(literal) || !isFilePathArgument(beforeLiteral)) {
-			return literal;
+		const position = filePathPosition(beforeLiteral);
+		if (!position) {
+			return quoteLiteral(literal);
+		}
+		if (isProjectFileLiteral(literal)) {
+			const paths = toRealProjectPaths(literal).map(quoteLiteral);
+			return position === 'argument' && paths.length > 1 ? `[${paths.join(', ')}]` : paths.join(', ');
+		}
+		if (!isStoragePath(literal)) {
+			return quoteLiteral(literal);
 		}
 
 		const relativePath = toStorageRelativePath(literal);
@@ -38,7 +53,7 @@ export const rewriteStorageLiterals = (sql: string, toRealPath: (relativePath: s
 		}
 
 		storagePaths.push(relativePath);
-		return toRealPath(relativePath);
+		return quoteLiteral(toRealStoragePath(relativePath));
 	});
 
 	return { sql: rewritten, storagePaths };
@@ -46,17 +61,22 @@ export const rewriteStorageLiterals = (sql: string, toRealPath: (relativePath: s
 
 /** The saved files a query asks for, as paths inside the user's storage space. */
 export const storagePathsIn = (sql: string): string[] => {
-	return rewriteStorageLiterals(sql, (relativePath) => relativePath).storagePaths;
+	return rewriteFileLiterals(sql, (relativePath) => relativePath).storagePaths;
+};
+
+/** Neither a saved file nor a remote URL: what is left can only name a file of the project. */
+export const isProjectFileLiteral = (literal: string): boolean => {
+	return !isStoragePath(literal) && !REMOTE_URL.test(literal);
 };
 
 export const filePathAccessIn = (sql: string): SqlFilePathAccess => {
 	const paths: string[] = [];
 	const masked = mapStringLiterals(sql, (literal, beforeLiteral) => {
-		if (!isFilePathArgument(beforeLiteral)) {
-			return '';
+		if (!filePathPosition(beforeLiteral)) {
+			return EMPTY_LITERAL;
 		}
 		paths.push(literal);
-		return FILE_PATH_MARKER;
+		return quoteLiteral(FILE_PATH_MARKER);
 	});
 	const withoutComments = stripSqlComments(masked);
 	const calls = [...withoutComments.matchAll(FILE_READER_CALL)];
@@ -72,14 +92,15 @@ export const filePathAccessIn = (sql: string): SqlFilePathAccess => {
  * that an id appearing inside a file path is not mistaken for a table.
  */
 export const referencedQueryIds = (sql: string): string[] => {
-	const withoutLiterals = mapStringLiterals(sql, () => '');
+	const withoutLiterals = mapStringLiterals(sql, () => EMPTY_LITERAL);
 	const withoutComments = stripSqlComments(withoutLiterals);
 	return [...new Set(withoutComments.match(/\bquery_[A-Za-z0-9_]+/g) ?? [])];
 };
 
 /**
- * Walks single-quoted literals, honouring the doubled-quote escape. Dollar-quoted strings are
- * left alone: they are vanishingly rare in a path argument, and leaving one is the safe failure.
+ * Replaces each single-quoted literal with the SQL `map` returns for it, honouring the
+ * doubled-quote escape. Dollar-quoted strings are left alone: they are vanishingly rare in a path
+ * argument, and leaving one is the safe failure.
  */
 const mapStringLiterals = (sql: string, map: (literal: string, beforeLiteral: string) => string): string => {
 	let result = '';
@@ -118,25 +139,29 @@ const mapStringLiterals = (sql: string, map: (literal: string, beforeLiteral: st
 			break;
 		}
 
-		result += `'${escapeLiteral(map(literal.value, result))}'`;
+		result += map(literal.value, result);
 		index = literal.endIndex;
 	}
 
 	return result;
 };
 
-const isFilePathArgument = (beforeLiteral: string): boolean => {
-	const withoutLiterals = mapStringLiterals(beforeLiteral, () => '');
+/** Whether a literal is a file reader's path argument itself, an item of its list of paths, or neither. */
+const filePathPosition = (beforeLiteral: string): 'argument' | 'list-item' | null => {
+	const withoutLiterals = mapStringLiterals(beforeLiteral, () => EMPTY_LITERAL);
 	const withoutComments = stripSqlComments(withoutLiterals);
 	const calls = [...withoutComments.matchAll(FILE_READER_CALL)];
 	const latest = calls.at(-1);
 	if (latest?.index === undefined) {
-		return false;
+		return null;
 	}
 
 	const afterOpenParen = withoutComments.slice(latest.index + latest[0].length);
 	const structure = afterOpenParen.replaceAll("''", '');
-	return /^\s*$/.test(structure) || /^\s*\[\s*(?:,\s*)*$/.test(structure);
+	if (/^\s*$/.test(structure)) {
+		return 'argument';
+	}
+	return /^\s*\[\s*(?:,\s*)*$/.test(structure) ? 'list-item' : null;
 };
 
 const hasKnownFilePathArgument = (sql: string, call: RegExpMatchArray): boolean => {
@@ -179,6 +204,6 @@ const readLiteral = (sql: string, openIndex: number): { value: string; endIndex:
 	return null;
 };
 
-const escapeLiteral = (value: string): string => {
-	return value.replaceAll("'", "''");
+const quoteLiteral = (value: string): string => {
+	return `'${value.replaceAll("'", "''")}'`;
 };
