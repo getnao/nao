@@ -45,6 +45,7 @@ import {
 } from '@/components/story-header-actions';
 import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
+import { StoryRenameDialog, StoryRenameMenuItem } from '@/components/story-rename';
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
 import { Button } from '@/components/ui/button';
 import {
@@ -161,6 +162,7 @@ function StoryPageHeaderContent({
 	isInConversation = false,
 }: StoryPageHeaderProps & { isInConversation?: boolean }) {
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
+	const [isRenaming, setIsRenaming] = useState(false);
 	const movableStory = useMovableStory(storyId);
 	const liveMenu = live?.isLive && live.isInActionsMenu ? live : undefined;
 	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
@@ -218,6 +220,7 @@ function StoryPageHeaderContent({
 								{download && <StoryDownloadMenu {...download} />}
 								{storyId && !isInConversation && <StoryCertifyMenuItem storyId={storyId} />}
 								{storyId && <StoryFavoriteMenuItem storyId={storyId} />}
+								{canRename && storyId && <StoryRenameMenuItem onSelect={() => setIsRenaming(true)} />}
 								{movableStory && (
 									<StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />
 								)}
@@ -246,6 +249,9 @@ function StoryPageHeaderContent({
 			<StorySubHeader viewModeControls={viewModeControls} versionControls={versionControls} />
 			{movableStory && isFolderPickerOpen && (
 				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
+			)}
+			{storyId && isRenaming && (
+				<StoryRenameDialog storyId={storyId} title={title} onClose={() => setIsRenaming(false)} />
 			)}
 		</div>
 	);

@@ -48,6 +48,7 @@ import {
 	StoryFeedbackButtons,
 } from '@/components/story-header-actions';
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
+import { StoryRenameDialog, StoryRenameMenuItem } from '@/components/story-rename';
 import { EditableStoryTitle } from '@/components/editable-story-title';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverAnchor, PopoverArrow, PopoverContent } from '@/components/ui/popover';
@@ -155,6 +156,7 @@ export const StoryHeader = memo(function StoryHeader({
 	const { viewMode } = viewModeControls;
 	const isMobile = useIsMobile();
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
+	const [isRenaming, setIsRenaming] = useState(false);
 	const movableStory = useMovableStory(storyId);
 	const { customStoryCreationEnabled } = useEffectiveUserGroupFeatures();
 	const { otherStories, switchToStory, mentionedStories, openMentionedStory } = useSwitchableStories({
@@ -169,12 +171,14 @@ export const StoryHeader = memo(function StoryHeader({
 	const customUnsaved = isCustomStoryViewModeControls(viewModeControls) ? viewModeControls.unsavedFiles : undefined;
 	const showSubHeader = isEditing || Boolean(customUnsaved) || !isViewingLatest;
 
+	const canRename = !isReadonlyMode && !isEditLocked;
+
 	const titleElement = hasMultiple ? (
 		<div className='flex min-w-20 flex-1 items-center gap-1'>
 			<EditableStoryTitle
 				storyId={storyId}
 				title={title}
-				canEdit={!isReadonlyMode && !isEditLocked}
+				canEdit={canRename}
 				heading='h3'
 				className='min-w-0 truncate text-sm font-medium'
 				inputClassName='text-sm font-medium'
@@ -216,7 +220,7 @@ export const StoryHeader = memo(function StoryHeader({
 			<EditableStoryTitle
 				storyId={storyId}
 				title={title}
-				canEdit={!isReadonlyMode && !isEditLocked}
+				canEdit={canRename}
 				heading='h3'
 				className='truncate text-sm font-medium'
 				inputClassName='text-sm font-medium'
@@ -354,6 +358,7 @@ export const StoryHeader = memo(function StoryHeader({
 			<DropdownMenuContent align='end' className='w-auto min-w-20'>
 				<StoryDownloadMenu {...downloadOptions} isAgentRunning={isAgentRunning} isSaving={isSaving} />
 				{canFavorite && <StoryFavoriteMenuItem storyId={storyId} />}
+				{canRename && storyId && <StoryRenameMenuItem onSelect={() => setIsRenaming(true)} />}
 				{movableStory && <StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />}
 				{!isReadonlyMode && (
 					<>
@@ -481,6 +486,9 @@ export const StoryHeader = memo(function StoryHeader({
 			)}
 			{movableStory && isFolderPickerOpen && (
 				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
+			)}
+			{storyId && isRenaming && (
+				<StoryRenameDialog storyId={storyId} title={title} onClose={() => setIsRenaming(false)} />
 			)}
 		</div>
 	);
