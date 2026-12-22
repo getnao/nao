@@ -19,7 +19,7 @@ import * as projectQueries from '../queries/project.queries';
 import type { UIMessage as ChatUIMessage } from '../types/chat';
 import { DEFAULT_MAX_AUTO_PRS_PER_RUN, RecommendationInsight } from '../types/context-recommendation';
 import { resolveDefaultModelSelection } from '../utils/llm';
-import { logger } from '../utils/logger';
+import { describeError, logger } from '../utils/logger';
 import { readProjectContext } from '../utils/nao-config';
 import { type AgentManager, agentService } from './agent';
 import { triggerRecommendationRunAutomations } from './automation-event-triggers.service';
@@ -48,7 +48,7 @@ export async function startContextRecommendations(
 		triggeredByUserId?: string;
 		period?: { start?: Date; end?: Date };
 	},
-): Promise<{ completion: Promise<void> } | null> {
+): Promise<(() => Promise<void>) | null> {
 	const period = options?.period;
 	const periodEnd = period?.end ?? new Date();
 	const periodStart = period?.start ?? (await crQueries.getAnalysisPeriod(projectId, periodEnd)).start;
@@ -71,8 +71,8 @@ export async function startContextRecommendations(
 		return null;
 	}
 
-	return {
-		completion: executeContextRecommendations({
+	return () =>
+		executeContextRecommendations({
 			projectId,
 			userId,
 			run,
@@ -81,8 +81,7 @@ export async function startContextRecommendations(
 			config,
 			model,
 			billingAccessVerifiedProjectId: options?.billingAccessVerifiedProjectId,
-		}),
-	};
+		});
 }
 
 async function executeContextRecommendations({
@@ -104,6 +103,7 @@ async function executeContextRecommendations({
 	model: LlmSelectedModel;
 	billingAccessVerifiedProjectId?: string;
 }): Promise<void> {
+	let publicationFailureRecorded = false;
 	try {
 		if (!(await isRunActive(run))) {
 			return;
@@ -198,7 +198,7 @@ async function executeContextRecommendations({
 			impactFloor: IMPACT_FLOOR,
 		});
 
-		const completed = await crQueries.withRecommendationRunLock(projectId, run.id, async () => {
+		const publish = async () => {
 			if (!(await isRunActive(run))) {
 				return false;
 			}
@@ -231,13 +231,19 @@ async function executeContextRecommendations({
 				llmModelId: model.modelId,
 				llmConfigId: model.llmConfigId,
 			});
-		});
+		};
+		const completed = await crQueries.withRecommendationRunLock(projectId, run.id, () =>
+			publish().catch(async (err) => {
+				publicationFailureRecorded = await crQueries.failRun(run.id, describeError(err));
+				throw err;
+			}),
+		);
 		if (completed) {
 			await triggerRecommendationRunAutomations(projectId, run.id, countResolved(actions));
 		}
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
-		if (!(await crQueries.failRun(run.id, message))) {
+		const message = describeError(err);
+		if (!publicationFailureRecorded && !(await crQueries.failRun(run.id, message))) {
 			return;
 		}
 		logger.error(`Context recommendations run failed: ${message}`, { source: 'agent' });

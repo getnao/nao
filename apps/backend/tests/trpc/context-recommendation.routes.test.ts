@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 	getProjectAvailableModels: vi.fn(),
 	getProjectByUserId: vi.fn(),
 	getUserRoleInProject: vi.fn(),
+	logError: vi.fn(),
 	startContextRecommendations: vi.fn(),
 	updateConfig: vi.fn(),
 }));
@@ -77,7 +78,7 @@ vi.mock('../../src/services/sso-group-mapping.service', () => ({
 	isOrganizationRoleMappingActive: vi.fn(),
 }));
 vi.mock('../../src/utils/llm', () => ({ getProjectAvailableModels: mocks.getProjectAvailableModels }));
-vi.mock('../../src/utils/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn() } }));
+vi.mock('../../src/utils/logger', () => ({ logger: { error: mocks.logError, warn: vi.fn() } }));
 vi.mock('../../src/utils/nao-config', () => ({ extractConfiguredRepos: vi.fn() }));
 
 import { contextRecommendationRoutes } from '../../src/trpc/context-recommendation.routes';
@@ -140,19 +141,28 @@ describe('context recommendation routes', () => {
 		expect(mocks.getProjectAvailableModels).toHaveBeenCalledWith('project-id', 'user-id');
 	});
 
-	it('attributes manual runs to the caller and returns before completion', async () => {
+	it('attributes manual runs to the caller, returns before completion, and logs background failures', async () => {
 		mocks.assertOrganizationCloudBillingAccess.mockResolvedValue(undefined);
-		const { promise, resolve } = Promise.withResolvers<void>();
-		mocks.startContextRecommendations.mockResolvedValue({ completion: promise });
+		const { promise, reject } = Promise.withResolvers<void>();
+		const execute = vi.fn(() => promise);
+		mocks.startContextRecommendations.mockResolvedValue(execute);
 
 		await expect(caller.contextRecommendation.run()).resolves.toEqual({ started: true });
-		resolve();
-
 		expect(mocks.startContextRecommendations).toHaveBeenCalledWith('project-id', {
 			billingAccessVerifiedProjectId: 'project-id',
 			trigger: 'manual',
 			triggeredByUserId: 'user-id',
 		});
+		await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+		reject(new Error('Model unavailable'));
+		await vi.waitFor(() =>
+			expect(mocks.logError).toHaveBeenCalledWith(
+				'Manual context recommendations run failed: Error: Model unavailable',
+				{
+					source: 'agent',
+				},
+			),
+		);
 	});
 
 	it('reports an active run without attempting startup', async () => {

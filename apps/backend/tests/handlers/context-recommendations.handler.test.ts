@@ -12,6 +12,7 @@ import {
 const mocks = vi.hoisted(() => ({
 	deleteJobByUniqueKey: vi.fn(),
 	ensureRecurring: vi.fn(),
+	execute: vi.fn(),
 	getAnalysisPeriod: vi.fn(),
 	getFirstProjectAdminUserId: vi.fn(),
 	getLatestRun: vi.fn(),
@@ -50,7 +51,8 @@ describe('context recommendations scheduling', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mocks.getLatestRun.mockResolvedValue(null);
-		mocks.startContextRecommendations.mockResolvedValue({ completion: Promise.resolve() });
+		mocks.execute.mockResolvedValue(undefined);
+		mocks.startContextRecommendations.mockResolvedValue(mocks.execute);
 	});
 
 	it('uses one recurring job key per project', async () => {
@@ -128,9 +130,19 @@ describe('context recommendations scheduling', () => {
 				billingAccessVerifiedProjectId: 'project-1',
 				period: { start, end },
 			});
+			expect(mocks.execute).toHaveBeenCalledOnce();
 		} else {
 			expect(mocks.startContextRecommendations).not.toHaveBeenCalled();
 		}
+	});
+
+	it('propagates analysis failures so the scheduler can retry', async () => {
+		const failure = new Error('Model unavailable');
+		mocks.getAnalysisPeriod.mockResolvedValue({ start: new Date(), end: new Date(), isFirstRun: false });
+		mocks.hasNewUserTurn.mockResolvedValue(true);
+		mocks.execute.mockRejectedValueOnce(failure);
+
+		await expect(contextRecommendationsHandler({ projectId: 'project-1' }, {} as never)).rejects.toBe(failure);
 	});
 
 	it('scopes the scheduled run to the admin it runs as, so it pauses while they have no seat', async () => {

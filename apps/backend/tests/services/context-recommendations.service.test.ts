@@ -119,29 +119,41 @@ describe('context recommendation run cancellation', () => {
 		},
 	);
 
-	it('does not mark a run cancelled once publication has started', async () => {
+	it.each(['completed', 'failed'] as const)('preserves a %s publication over queued cancellation', async (status) => {
 		const publishing = Promise.withResolvers<void>();
 		const resume = Promise.withResolvers<void>();
+		const failure = new Error('Publication failed');
 		mocks.ensureFeedbackCoverage.mockImplementationOnce(async () => {
 			publishing.resolve();
 			await resume.promise;
+			if (status === 'failed') {
+				throw failure;
+			}
 		});
 		const execution = await startRun();
 		await publishing.promise;
 		const cancellation = cancelRun(PROJECT_ID, execution.runId);
-		resume.resolve();
+		const result =
+			status === 'failed'
+				? expect(execution.completion).rejects.toBe(failure)
+				: expect(execution.completion).resolves.toBeUndefined();
 
-		await execution.completion;
+		resume.resolve();
+		await result;
 		await expect(cancellation).resolves.toBeNull();
-		await expect(getLatestRun(PROJECT_ID)).resolves.toMatchObject({ status: 'completed' });
+		await expect(getLatestRun(PROJECT_ID)).resolves.toMatchObject({
+			status,
+			errorMessage: status === 'failed' ? failure.message : null,
+		});
+		expect(mocks.triggerAutomations).toHaveBeenCalledOnce();
 	});
 });
 
 async function startRun() {
-	const execution = await startContextRecommendations(PROJECT_ID, { trigger: 'manual', triggeredByUserId: USER_ID });
+	const execute = await startContextRecommendations(PROJECT_ID, { trigger: 'manual', triggeredByUserId: USER_ID });
 	const run = await getLatestRun(PROJECT_ID);
-	if (!execution || !run) {
+	if (!execute || !run) {
 		throw new Error('Expected a running recommendation run');
 	}
-	return { runId: run.id, completion: execution.completion };
+	return { runId: run.id, completion: execute() };
 }

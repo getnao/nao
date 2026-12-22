@@ -37,11 +37,11 @@ export const contextRecommendationsHandler: JobHandler<ContextRecommendationsJob
 	if (!eligible) {
 		return;
 	}
-	const run = await startContextRecommendations(payload.projectId, {
+	const execute = await startContextRecommendations(payload.projectId, {
 		billingAccessVerifiedProjectId: payload.projectId,
 		period: { start, end },
 	});
-	await run?.completion;
+	await execute?.();
 };
 
 export async function resolveContextRecommendationsScope(payload: ContextRecommendationsJobPayload): Promise<JobScope> {
