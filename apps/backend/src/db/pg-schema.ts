@@ -643,6 +643,7 @@ export const chatMessage = pgTable(
 		isForked: boolean('isForked'),
 		citations: jsonb('citations').$type<CitationData[]>(),
 		discordMessageId: text('discord_message_id'),
+		slackMessageKey: text('slack_message_key'),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 
 		// Token usage columns

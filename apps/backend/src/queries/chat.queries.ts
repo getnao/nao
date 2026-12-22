@@ -707,6 +707,7 @@ export const createChat = async (
 		text: string;
 		source?: UIMessage['source'];
 		citations?: CitationData[];
+		slackMessageKey?: string;
 	},
 	additionalParts: UIMessagePart[] = [],
 ): Promise<[DBChat, DBChatMessage]> => {
@@ -724,6 +725,7 @@ export const createChat = async (
 					role: 'user',
 					source: newUserMessage.source,
 					citations: newUserMessage.citations ?? null,
+					slackMessageKey: newUserMessage.slackMessageKey,
 					versionGroupId: messageId,
 				})
 				.returning(),
@@ -808,6 +810,7 @@ type UpsertedMessage = Omit<UIMessage, 'id'> & {
 	llmModelId?: string;
 	llmConfigId?: string;
 	versionGroupId?: string;
+	slackMessageKey?: string;
 };
 
 type UpsertMessageOptions = {
@@ -840,6 +843,7 @@ function* upsertMessageSteps(
 		source: message.source,
 		isForked: message.isForked,
 		citations: message.citations ?? null,
+		slackMessageKey: message.slackMessageKey,
 		versionGroupId: message.versionGroupId ?? (message.role === 'user' ? messageId : undefined),
 		...message.tokenUsage,
 	};
@@ -1124,6 +1128,18 @@ export const getChatBySlackThread = async (
 		.limit(1)
 		.execute();
 	return result.at(0) || null;
+};
+
+export const getSavedSlackMessageKeys = async (chatId: string, keys: string[]): Promise<Set<string>> => {
+	if (keys.length === 0) {
+		return new Set();
+	}
+	const matches = await db
+		.select({ key: s.chatMessage.slackMessageKey })
+		.from(s.chatMessage)
+		.where(and(eq(s.chatMessage.chatId, chatId), inArray(s.chatMessage.slackMessageKey, keys)))
+		.execute();
+	return new Set(matches.map(({ key }) => key).filter((key) => key !== null));
 };
 
 export const attachSlackThread = async (chatId: string, slackThreadId: string): Promise<void> => {

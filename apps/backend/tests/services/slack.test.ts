@@ -2,15 +2,21 @@ import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_IMAGE_SIZE_MB } from '@nao/shared/atta
 import { Message, parseMarkdown } from 'chat';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { conversationsReplies, createChat, getChatBySlackThread, saveImageAttachmentParts, upsertMessage } = vi.hoisted(
-	() => ({
-		conversationsReplies: vi.fn(),
-		createChat: vi.fn(),
-		getChatBySlackThread: vi.fn(),
-		saveImageAttachmentParts: vi.fn(),
-		upsertMessage: vi.fn(),
-	}),
-);
+const {
+	conversationsReplies,
+	createChat,
+	getChatBySlackThread,
+	getSavedSlackMessageKeys,
+	saveImageAttachmentParts,
+	upsertMessage,
+} = vi.hoisted(() => ({
+	conversationsReplies: vi.fn(),
+	createChat: vi.fn(),
+	getChatBySlackThread: vi.fn(),
+	getSavedSlackMessageKeys: vi.fn(),
+	saveImageAttachmentParts: vi.fn(),
+	upsertMessage: vi.fn(),
+}));
 
 vi.mock('@slack/web-api', () => ({
 	WebClient: class {
@@ -22,6 +28,7 @@ vi.mock('../../src/db/db', () => ({ db: {} }));
 vi.mock('../../src/queries/chat.queries', () => ({
 	createChat,
 	getChatBySlackThread,
+	getSavedSlackMessageKeys,
 	upsertMessage,
 }));
 vi.mock('../../src/utils/messaging-image-attachments', async (importOriginal) => ({
@@ -67,6 +74,7 @@ describe('ProjectSlackBot user message images', () => {
 		conversationsReplies.mockReset();
 		createChat.mockReset();
 		getChatBySlackThread.mockReset();
+		getSavedSlackMessageKeys.mockReset().mockResolvedValue(new Set<string>());
 		saveImageAttachmentParts.mockReset();
 		upsertMessage.mockReset();
 		saveImageAttachmentParts.mockResolvedValue([IMAGE_PART]);
@@ -82,7 +90,11 @@ describe('ProjectSlackBot user message images', () => {
 		expect(saveImageAttachmentParts).toHaveBeenCalledWith(ctx.userMessage);
 		expect(createChat).toHaveBeenCalledWith(
 			expect.objectContaining({ slackThreadId: ctx.thread.id, lastProcessedSlackTs: ctx.userMessage.id }),
-			{ text: 'what is in this image?', source: 'slack' },
+			{
+				text: 'what is in this image?',
+				source: 'slack',
+				slackMessageKey: `${ctx.thread.id}:${ctx.userMessage.id}`,
+			},
 			[IMAGE_PART],
 		);
 		expect(ctx.chatId).toBe('chat-1');
@@ -102,6 +114,7 @@ describe('ProjectSlackBot user message images', () => {
 				chatId: 'chat-1',
 				senderUserId: 'user-1',
 				source: 'slack',
+				slackMessageKey: `${ctx.thread.id}:${ctx.userMessage.id}`,
 			},
 			{ slackCursor: { threadId: ctx.thread.id, messageTs: ctx.userMessage.id } },
 		);
@@ -161,7 +174,7 @@ describe('ProjectSlackBot user message images', () => {
 
 		expect(createChat).toHaveBeenCalledWith(
 			expect.objectContaining({ lastProcessedSlackTs: null, slackHistoryRetryTs: ctx.userMessage.id }),
-			{ text: ctx.userMessage.text, source: 'slack' },
+			{ text: ctx.userMessage.text, source: 'slack', slackMessageKey: `${ctx.thread.id}:${ctx.userMessage.id}` },
 			[IMAGE_PART],
 		);
 	});
@@ -190,6 +203,7 @@ describe('ProjectSlackBot user message images', () => {
 			{
 				text: `[Previous messages in this Slack thread]\nAlice: ${imageNote}\n\n[Your message]\n${ctx.userMessage.text}`,
 				source: 'slack',
+				slackMessageKey: `${ctx.thread.id}:${ctx.userMessage.id}`,
 			},
 			downloadSucceeds ? [HISTORY_IMAGE_PART, IMAGE_PART] : [IMAGE_PART],
 		);
@@ -281,19 +295,34 @@ describe('ProjectSlackBot user message images', () => {
 		{ lastProcessedSlackTs: '1700000000.000100', slackHistoryRetryTs: '1700000000.000125' },
 		{ lastProcessedSlackTs: null, slackHistoryRetryTs: '1700000000.000125' },
 	])(
-		'recovers a screenshot posted before a completion card ($lastProcessedSlackTs, $slackHistoryRetryTs)',
+		'recovers an earlier screenshot without re-importing saved turns ($lastProcessedSlackTs, $slackHistoryRetryTs)',
 		async (checkpoint) => {
 			const ctx = createContext();
 			const bot = new ProjectSlackBot(createSlackConfig());
 			vi.spyOn(bot['_bot'].getAdapter('slack'), 'botUserId', 'get').mockReturnValue(BOT_USER_ID);
 			getChatBySlackThread.mockResolvedValue({ id: 'chat-1', ...checkpoint });
+			const savedMessageTimestamps = checkpoint.slackHistoryRetryTs
+				? ['1700000000.000123', checkpoint.slackHistoryRetryTs]
+				: [];
+			getSavedSlackMessageKeys.mockResolvedValue(
+				new Set(savedMessageTimestamps.map((ts) => `${ctx.thread.id}:${ts}`)),
+			);
+			const alreadySavedFiles = Array.from({ length: MAX_ATTACHMENTS_PER_MESSAGE }, (_, index) => ({
+				...SLACK_IMAGE_FILE,
+				url_private: `https://files.slack.com/files-pri/already-saved-${index}.png`,
+			}));
 			ctx.userMessage.attachments = [];
-			saveImageAttachmentParts.mockResolvedValueOnce([]).mockResolvedValueOnce([HISTORY_IMAGE_PART]);
+			saveImageAttachmentParts
+				.mockResolvedValueOnce([])
+				.mockImplementation(async ({ attachments }) =>
+					attachments[0]?.url === SLACK_IMAGE_FILE.url_private ? [HISTORY_IMAGE_PART] : [IMAGE_PART],
+				);
 			conversationsReplies.mockResolvedValue({
 				messages: [
 					{ ts: '1700000000.000100', user: BOT_USER_ID, text: 'Previous answer' },
 					{ ts: '1700000000.000110', user: BOT_USER_ID, text: 'nao is answering' },
 					{ ts: '1700000000.000120', user: 'U_ALICE', files: [SLACK_IMAGE_FILE] },
+					...savedMessageTimestamps.map((ts) => ({ ts, user: 'U_ALICE', files: alreadySavedFiles })),
 					{ ts: '1700000000.000130', user: BOT_USER_ID, text: 'Feedback and chat link' },
 					{ ts: ctx.userMessage.id, user: 'U_ALICE', text: ctx.userMessage.text },
 				],
@@ -301,6 +330,13 @@ describe('ProjectSlackBot user message images', () => {
 
 			await bot['_saveOrUpdateUserMessage'](ctx, !checkpoint.slackHistoryRetryTs);
 
+			if (checkpoint.slackHistoryRetryTs) {
+				expect(getSavedSlackMessageKeys).toHaveBeenCalledWith(
+					'chat-1',
+					['1700000000.000120', ...savedMessageTimestamps].map((ts) => `${ctx.thread.id}:${ts}`),
+				);
+			}
+			expect(saveImageAttachmentParts).toHaveBeenCalledTimes(2);
 			expect(upsertMessage).toHaveBeenCalledWith(
 				expect.objectContaining({
 					parts: [

@@ -673,6 +673,7 @@ export const chatMessage = sqliteTable(
 		isForked: integer('isForked', { mode: 'boolean' }),
 		citations: text('citations', { mode: 'json' }).$type<CitationData[]>(),
 		discordMessageId: text('discord_message_id'),
+		slackMessageKey: text('slack_message_key'),
 		createdAt: integer('created_at', { mode: 'timestamp_ms' })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

@@ -1988,6 +1988,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "slack_message_key": {
+          "name": "slack_message_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",

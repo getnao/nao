@@ -16,6 +16,7 @@ import {
 	getLatestContextEditChatId,
 	getPastChatSummary,
 	getQueryResultByQueryId,
+	getSavedSlackMessageKeys,
 	listGroupedChats,
 	type PastChatFilters,
 	saveEditedMessage,
@@ -413,7 +414,27 @@ describe('chat saves', () => {
 		expect(await chatsOf(owner.userId)).toEqual(before);
 	});
 
-	it('keeps the Slack history retry pending until the missing range is read', async () => {
+	it('finds saved Slack turns only in the chat being recovered', async () => {
+		const firstKey = `${threadId}:1700000000.000100`;
+		const nextKey = `${threadId}:1700000000.000200`;
+		const [chat] = await createChat(
+			{ ...owner, title: 'Slack recovery' },
+			{ text: 'First question', source: 'slack', slackMessageKey: firstKey },
+		);
+		await upsertMessage({
+			chatId: chat.id,
+			role: 'user',
+			source: 'slack',
+			parts: [{ type: 'text', text: 'Follow-up' }],
+			slackMessageKey: nextKey,
+		});
+
+		const candidates = [firstKey, nextKey, `${threadId}:1700000000.000300`];
+		await expect(getSavedSlackMessageKeys(chat.id, candidates)).resolves.toEqual(new Set([firstKey, nextKey]));
+		await expect(getSavedSlackMessageKeys(chatId, candidates)).resolves.toEqual(new Set());
+	});
+
+	it('tracks Slack history retries and cursors for the attached thread only', async () => {
 		const slackThreadId = 'slack:C456:1700000001.000100';
 		const [chat] = await createChat(
 			{ ...owner, slackThreadId, lastProcessedSlackTs: '1700000001.000100' },
@@ -425,37 +446,49 @@ describe('chat saves', () => {
 			source: 'slack',
 			parts: [{ type: 'text', text: 'Follow-up' }],
 		} satisfies Parameters<typeof upsertMessage>[0];
-		const saveTurn = (messageTs: string, historyFailed = false) =>
-			upsertMessage(message, { slackCursor: { threadId: slackThreadId, messageTs, historyFailed } });
+		const saveTurn = (threadId: string, messageTs: string, historyFailed = false) =>
+			upsertMessage(message, { slackCursor: { threadId, messageTs, historyFailed } });
 
-		await saveTurn('1700000001.000400', true);
+		await saveTurn(slackThreadId, '1700000001.000400', true);
 		await expect(getChatBySlackThread(slackThreadId)).resolves.toMatchObject({
 			lastProcessedSlackTs: '1700000001.000100',
 			slackHistoryRetryTs: '1700000001.000400',
 		});
 
-		await saveTurn('1700000001.000300');
-		await saveTurn('1700000001.000200', true);
+		await saveTurn(slackThreadId, '1700000001.000300');
+		await saveTurn(slackThreadId, '1700000001.000200', true);
 		await attachSlackThread(chat.id, slackThreadId);
 		await expect(getChatBySlackThread(slackThreadId)).resolves.toMatchObject({
 			lastProcessedSlackTs: '1700000001.000300',
 			slackHistoryRetryTs: '1700000001.000400',
 		});
 
-		await saveTurn('1700000001.000500');
-		await saveTurn('1700000001.000450');
+		await saveTurn(slackThreadId, '1700000001.000500');
+		await saveTurn(slackThreadId, '1700000001.000450');
 		await expect(getChatBySlackThread(slackThreadId)).resolves.toMatchObject({
 			lastProcessedSlackTs: '1700000001.000500',
 			slackHistoryRetryTs: null,
 		});
 
-		await saveTurn('1700000001.000600', true);
+		await saveTurn(slackThreadId, '1700000001.000600', true);
 		const newThreadId = 'slack:C456:1700000001.000700';
 		await attachSlackThread(chat.id, newThreadId);
-		await saveTurn('1700000001.000800', true);
-		await saveTurn('1700000001.000900');
+		await saveTurn(slackThreadId, '1700000001.000800', true);
+		await saveTurn(slackThreadId, '1700000001.000900');
 		await expect(getChatBySlackThread(newThreadId)).resolves.toMatchObject({
 			lastProcessedSlackTs: null,
+			slackHistoryRetryTs: null,
+		});
+
+		await saveTurn(newThreadId, '1700000001.001000', true);
+		await expect(getChatBySlackThread(newThreadId)).resolves.toMatchObject({
+			lastProcessedSlackTs: null,
+			slackHistoryRetryTs: '1700000001.001000',
+		});
+
+		await saveTurn(newThreadId, '1700000001.001100');
+		await expect(getChatBySlackThread(newThreadId)).resolves.toMatchObject({
+			lastProcessedSlackTs: '1700000001.001100',
 			slackHistoryRetryTs: null,
 		});
 	});
