@@ -126,6 +126,27 @@ describe('AutomationsFeed', () => {
 		);
 	});
 
+	it.each([
+		{ ownerName: 'Marc', rows: 'your' },
+		{ ownerName: 'Ada', rows: "Ada's" },
+	])('tells a waiting requester whose rows, $ownerName, the request would share', ({ ownerName, rows }) => {
+		render(
+			<TooltipProvider>
+				<AutomationsFeed
+					items={[rowSecurityRequestItem('notification-1', { role: 'requester', ownerName })]}
+					isLoading={false}
+					hasAutomations={false}
+					canCreateAutomation={false}
+				/>
+			</TooltipProvider>,
+		);
+
+		const sentences = screen.getAllByText(/Waiting for an admin/).map((sentence) => sentence.textContent);
+		expect(new Set(sentences)).toEqual(
+			new Set([`Waiting for an admin to approve sharing with ${rows} row-level data rights.`]),
+		);
+	});
+
 	it('describes a decided request in the reading pane as asked, not as a new request', () => {
 		render(
 			<TooltipProvider>

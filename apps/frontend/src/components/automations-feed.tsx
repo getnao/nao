@@ -1310,7 +1310,7 @@ function getNotificationPresentation(
 
 function RequestSentence({ payload }: { payload: RowSecurityReviewNotificationPayload }) {
 	if (payload.role === 'requester' && payload.status === 'pending') {
-		return <p>Waiting for an admin to approve sharing with your row-level data rights.</p>;
+		return <p>{waitingForApprovalText(payload)}</p>;
 	}
 	if (payload.status === 'approved' && payload.decidedByName) {
 		return (
@@ -1337,7 +1337,7 @@ function RequestSentence({ payload }: { payload: RowSecurityReviewNotificationPa
 
 function RequestPaneSentence({ payload }: { payload: RowSecurityReviewNotificationPayload }) {
 	if (payload.role === 'requester' && payload.status === 'pending') {
-		return <>Waiting for an admin to approve sharing with your row-level data rights.</>;
+		return <>{waitingForApprovalText(payload)}</>;
 	}
 	const possessive = dataRightsPossessive(payload);
 	const requester = <span className='font-medium text-foreground'>{payload.requesterName}</span>;
@@ -1356,8 +1356,17 @@ function RequestPaneSentence({ payload }: { payload: RowSecurityReviewNotificati
 	);
 }
 
+function waitingForApprovalText(payload: RowSecurityReviewNotificationPayload): string {
+	const possessive = isRequesterTheOwner(payload) ? 'your' : `${payload.ownerName}'s`;
+	return `Waiting for an admin to approve sharing with ${possessive} row-level data rights.`;
+}
+
 function dataRightsPossessive(payload: RowSecurityReviewNotificationPayload): string {
-	return payload.ownerName === payload.requesterName ? 'their' : `${payload.ownerName}'s`;
+	return isRequesterTheOwner(payload) ? 'their' : `${payload.ownerName}'s`;
+}
+
+function isRequesterTheOwner(payload: RowSecurityReviewNotificationPayload): boolean {
+	return payload.ownerName === payload.requesterName;
 }
 
 function StoryTransferSentence({ payload }: { payload: StoryTransferNotificationPayload }) {
