@@ -10,6 +10,7 @@ import {
 } from './readable-source';
 import type { StoryApp, StoryQueryResult } from './story-app';
 import { type Segment, splitCodeIntoSegments } from './story-segments';
+import { parseStoryTabs, stripStoryTabsMarkup } from './story-tabs';
 
 export type StoryImageResult = { dataUri: string } | { error: string };
 
@@ -90,7 +91,7 @@ export function findStoryAttachmentIds(code: string[]): string[] {
  */
 export function findMarkdownImageSources(code: string): string[] {
 	const sources = new Set<string>();
-	for (const markdown of markdownSegmentContents(splitCodeIntoSegments(code))) {
+	for (const markdown of renderedMarkdownBlocks(code)) {
 		marked.walkTokens(marked.lexer(markdown), (token) => {
 			if (token.type === 'image') {
 				sources.add(token.href.trim());
@@ -317,6 +318,13 @@ function chunkStoryImageSources(sources: string[]): string[][] {
 		chunkChars += source.length;
 	}
 	return chunks;
+}
+
+/** Each tab is split into blocks on its own, as the story page shows one tab at a time. */
+function renderedMarkdownBlocks(code: string): string[] {
+	const tabs = parseStoryTabs(code);
+	const views = tabs?.length ? tabs.map((tab) => tab.innerCode) : [stripStoryTabsMarkup(code)];
+	return views.flatMap((view) => markdownSegmentContents(splitCodeIntoSegments(view)));
 }
 
 function markdownSegmentContents(segments: Segment[]): string[] {
