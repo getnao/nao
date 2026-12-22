@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
 import type { KeyboardEvent, MouseEvent } from 'react';
 
-import { invalidateStoryTitleCaches } from '@/lib/stories-cache';
+import { useRenameStory } from '@/hooks/use-rename-story';
 import { cn } from '@/lib/utils';
-import { trpc } from '@/main';
 
 interface EditableStoryTitleProps {
 	storyId?: string | null;
@@ -30,13 +28,7 @@ export function EditableStoryTitle({
 	const [displayTitle, setDisplayTitle] = useState(currentTitle);
 	const [draft, setDraft] = useState(currentTitle);
 
-	const renameStory = useMutation(
-		trpc.story.rename.mutationOptions({
-			onSuccess: (_data, _variables, _result, context) => {
-				invalidateStoryTitleCaches(context.client);
-			},
-		}),
-	);
+	const renameStory = useRenameStory();
 
 	useEffect(() => {
 		if (!isEditingRef.current) {
