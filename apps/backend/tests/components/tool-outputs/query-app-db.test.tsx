@@ -29,15 +29,10 @@ describe('QueryAppDbOutput', () => {
 
 ## Rows (2)
 
-\`\`\`#1
-chat_id: chat-1
-role: user
-\`\`\`
-
-\`\`\`#2
-chat_id: chat-1
-role: assistant
-\`\`\``,
+| # | chat_id | role |
+| --- | --- | --- |
+| 1 | chat-1 | user |
+| 2 | chat-1 | assistant |`,
 		);
 	});
 
@@ -52,8 +47,8 @@ role: assistant
 		const result = renderToMarkdown(<QueryAppDbOutput output={buildResult(rows)} maxRows={2} />);
 
 		expect(result).toContain('## Rows (5)');
-		expect(result).toContain('#2');
-		expect(result).not.toContain('#3');
+		expect(result).toContain('| 2 |');
+		expect(result).not.toContain('| 3 |');
 		expect(result).toContain('3 more rows not shown');
 	});
 
@@ -70,8 +65,8 @@ role: assistant
 		const rows = Array.from({ length: 50 }, () => ({ text: 'y'.repeat(900) }));
 		const result = renderToMarkdown(<QueryAppDbOutput output={buildResult(rows)} maxRowsCharacters={2_000} />);
 
-		expect(result).toContain('#2');
-		expect(result).not.toContain('#3');
+		expect(result).toContain('| 2 |');
+		expect(result).not.toContain('| 3 |');
 		expect(result).toContain('48 more rows not shown');
 		expect(result.length).toBeLessThan(3_000);
 	});
@@ -82,10 +77,10 @@ role: assistant
 			<QueryAppDbOutput output={buildResult([wideRow, wideRow])} maxRowsCharacters={10_000} />,
 		);
 
-		expect(result).toContain('#1');
-		expect(result).not.toContain('#2');
+		expect(result).toContain('| 1 |');
+		expect(result).not.toContain('| 2 |');
 		expect(result).toContain('1 more rows not shown');
-		expect(result).toContain('Values longer than 94 characters are truncated');
+		expect(result).toContain('Values longer than 97 characters are truncated');
 		expect(result.length).toBeLessThan(13_000);
 	});
 });

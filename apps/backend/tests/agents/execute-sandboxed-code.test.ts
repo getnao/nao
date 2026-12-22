@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import type { executeSandboxedCode } from '@nao/shared/tools';
+import { type executeSandboxedCode, readFile } from '@nao/shared/tools';
 import type { Tool } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -287,6 +287,30 @@ describe('execute_sandboxed_code secrets', () => {
 		const result = await runSandbox({ code: 'print(1)', language: 'python' });
 		expect(result.exitCode).toBe(1);
 		expect(result.stderr).toBe('boom [REDACTED:OPENWEATHER_API_KEY]');
+	});
+});
+
+describe('execute_sandboxed_code model output', () => {
+	it('cuts an oversized stream in the middle and leaves a short one as it is', async () => {
+		const stdout = `HEAD${'x'.repeat(50_000)}TAIL`;
+		sandbox.codeExec.mockResolvedValue({ stdout, stderr: 'warning', exitCode: 0 });
+		const output = await runSandbox({ code: 'print(df)' });
+
+		const tool = sandboxTool as Tool<executeSandboxedCode.Input, executeSandboxedCode.Output>;
+		const modelOutput = (await tool.toModelOutput!({
+			toolCallId: 'call-1',
+			input: undefined as never,
+			output,
+		})) as {
+			value: executeSandboxedCode.Output;
+		};
+
+		expect(output.stdout).toBe(stdout);
+		expect(modelOutput.value.stdout.length + modelOutput.value.stderr.length).toBeLessThanOrEqual(
+			readFile.MODEL_OUTPUT_MAX_CHARS,
+		);
+		expect(modelOutput.value.stdout).toMatch(/^HEAD[\s\S]*\[truncated: [\s\S]*TAIL$/);
+		expect(modelOutput.value.stderr).toBe('warning');
 	});
 });
 

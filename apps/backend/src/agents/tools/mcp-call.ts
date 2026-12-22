@@ -1,10 +1,14 @@
 import { NAO_INTERNAL_MCP_SERVER } from '@nao/shared';
-import { mcpCall } from '@nao/shared/tools';
+import { mcpCall, readFile } from '@nao/shared/tools';
 
 import { McpArgsValidationError, mcpService } from '../../services/mcp';
 import { McpAuthRequiredError } from '../../services/mcp-oauth';
 import { callNaoInternalMcpTool } from '../../services/nao-internal-mcp';
 import { createTool } from '../../utils/tools';
+import { truncateMiddle } from '../../utils/utils';
+
+/** The UI and the stored message keep the full result; only what the model reads shares the read tool's budget. */
+const MAX_MODEL_OUTPUT_CHARS = readFile.MODEL_OUTPUT_MAX_CHARS;
 
 function buildDescription({ codemode }: { codemode: boolean }): string {
 	return [
@@ -139,8 +143,18 @@ export const createMcpCallTool = (allowedServers: string[] | null, { codemode = 
 				throw error;
 			}
 		},
-		toModelOutput: ({ output }) => ({ type: 'text', value: extractText(output) }),
+		toModelOutput: ({ output }) => ({
+			type: 'text',
+			value: truncateMiddle(extractText(output), MAX_MODEL_OUTPUT_CHARS, truncatedNotice({ codemode })),
+		}),
 	});
+
+function truncatedNotice({ codemode }: { codemode: boolean }): string {
+	const advice = codemode
+		? 'call the tool from a codemode script and return only the part you need'
+		: 'narrow the arguments (filters, limit, fields) to get a smaller result';
+	return `\n... [truncated: ${advice}] ...\n`;
+}
 
 /** Runs restricted to some servers, such as automations, reach nao's own server only when it is one of them. */
 export function assertServerAllowed(server: string, allowedServers: string[] | null): void {

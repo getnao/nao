@@ -39,27 +39,27 @@ Columns (4):
 
 ## Rows (3)
 
-\`\`\`#1
-id: 1
-name: Alice
-email: alice@example.com
-created_at: 2025-01-15T10:00:00Z
-\`\`\`
-
-\`\`\`#2
-id: 2
-name: Bob
-email: bob@example.com
-created_at: 2025-02-20T14:30:00Z
-\`\`\`
-
-\`\`\`#3
-id: 3
-name: Charlie
-email: charlie@example.com
-created_at: 2025-03-10T09:15:00Z
-\`\`\``,
+| # | id | name | email | created_at |
+| --- | --- | --- | --- | --- |
+| 1 | 1 | Alice | alice@example.com | 2025-01-15T10:00:00Z |
+| 2 | 2 | Bob | bob@example.com | 2025-02-20T14:30:00Z |
+| 3 | 3 | Charlie | charlie@example.com | 2025-03-10T09:15:00Z |`,
 		);
+	});
+
+	it('escapes pipes and line breaks so a value stays in its cell', () => {
+		const result = renderToMarkdown(
+			<ExecuteSqlOutput
+				output={{
+					id: 'query_escape',
+					columns: ['note'],
+					row_count: 1,
+					data: [{ note: 'a | b\nc' }],
+				}}
+			/>,
+		);
+
+		expect(result).toContain('| 1 | a \\| b\\nc |');
 	});
 
 	it('renders the query id and empty result message when no rows', () => {
@@ -156,15 +156,10 @@ Columns (2):
 
 ## Rows (3)
 
-\`\`\`#1
-id: 1
-name: Alice
-\`\`\`
-
-\`\`\`#2
-id: 2
-name: Bob
-\`\`\`
+| # | id | name |
+| --- | --- | --- |
+| 1 | 1 | Alice |
+| 2 | 2 | Bob |
 
 ...(1 more — call page_query_result with query_id "query_1" and offset 2 to see more)`,
 		);
