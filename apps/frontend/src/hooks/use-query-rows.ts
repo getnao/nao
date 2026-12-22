@@ -17,6 +17,7 @@ export interface QueryRowsSource {
 
 interface TablePageState {
 	toolCallId: string | undefined;
+	initialPageSize: number;
 	pageIndex: number;
 	pageSize: number;
 	sort: TableSort | null;
@@ -75,9 +76,16 @@ export function useServerPaginatedRows(
 	initialPageSize: number,
 ): { rows: QueryRow[]; isLoadingRows: boolean; serverPagination: TableServerPagination | undefined } {
 	const toolCallId = source?.toolCallId;
-	const firstPage: TablePageState = { toolCallId, pageIndex: 0, pageSize: initialPageSize, sort: null };
+	const firstPage: TablePageState = {
+		toolCallId,
+		initialPageSize,
+		pageIndex: 0,
+		pageSize: initialPageSize,
+		sort: null,
+	};
 	const [storedPage, setStoredPage] = useState<TablePageState>(firstPage);
-	const page = storedPage.toolCallId === toolCallId ? storedPage : firstPage;
+	const isSameTable = storedPage.toolCallId === toolCallId && storedPage.initialPageSize === initialPageSize;
+	const page = isSameTable ? storedPage : firstPage;
 	const updatePage = (changes: Partial<TablePageState>) => setStoredPage({ ...page, ...changes });
 	const offset = page.pageIndex * page.pageSize;
 	const isWithinPreview = !page.sort && offset + page.pageSize <= previewRows.length;

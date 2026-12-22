@@ -26,12 +26,14 @@ export function SqlQueryDisplay({ query, className }: SqlQueryDisplayProps) {
 		}
 		setLines(null);
 		let active = true;
-		void tokenizeSql(trimmed).then((tokenized) => {
-			cacheTokens(trimmed, tokenized);
-			if (active) {
-				setLines(tokenized);
-			}
-		});
+		void layOutQuery(trimmed)
+			.then(tokenizeSql)
+			.then((tokenized) => {
+				cacheTokens(trimmed, tokenized);
+				if (active) {
+					setLines(tokenized);
+				}
+			});
 		return () => {
 			active = false;
 		};
@@ -40,26 +42,50 @@ export function SqlQueryDisplay({ query, className }: SqlQueryDisplayProps) {
 	const renderedLines = lines ?? toPlainLines(trimmed);
 
 	return (
-		<div className={cn('overflow-auto max-h-80 hide-code-header px-3 py-2', className)}>
-			<pre className='sql-query-display m-0 font-mono text-xs leading-5' dir='ltr'>
-				<code className='block'>
-					{renderedLines.map((line, lineIndex) => (
-						<span key={lineIndex} className='block min-h-5 whitespace-pre'>
-							{line.map((token, tokenIndex) => (
-								<span
-									key={tokenIndex}
-									style={token.style as CSSProperties}
-									className='text-[var(--shiki-light)] dark:text-[var(--shiki-dark)]'
-								>
-									{token.content}
-								</span>
-							))}
+		<div className={cn('overflow-auto max-h-80 hide-code-header', className)}>
+			<pre
+				className='sql-query-display m-0 flex min-h-full w-max min-w-full font-mono text-xs leading-5'
+				dir='ltr'
+			>
+				<span
+					aria-hidden
+					className='sticky left-0 shrink-0 select-none border-r border-border bg-panel px-3 py-2 text-right text-muted-foreground/60'
+				>
+					{renderedLines.map((_, lineIndex) => (
+						<span key={lineIndex} className='block'>
+							{lineIndex + 1}
 						</span>
 					))}
-				</code>
+				</span>
+				<span className='px-3 py-2'>
+					<code className='block'>
+						{renderedLines.map((line, lineIndex) => (
+							<span key={lineIndex} className='block min-h-5 whitespace-pre'>
+								{line.map((token, tokenIndex) => (
+									<span
+										key={tokenIndex}
+										style={token.style as CSSProperties}
+										className='text-[var(--shiki-light)] dark:text-[var(--shiki-dark)]'
+									>
+										{token.content}
+									</span>
+								))}
+							</span>
+						))}
+					</code>
+				</span>
 			</pre>
 		</div>
 	);
+}
+
+/** Templated queries are shown as written, since the formatter rewrites the spacing of their tags. */
+async function layOutQuery(query: string): Promise<string> {
+	if (/\{[{%]/.test(query)) {
+		return query;
+	}
+	const { formatSQLInAnyDialect } = await import('@/lib/sql-formatter');
+	return formatSQLInAnyDialect(query);
 }
 
 function cacheTokens(query: string, lines: SqlToken[][]) {
