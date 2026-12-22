@@ -57,7 +57,17 @@ it('signs in, charts the answer to a question, and shows it again after a reload
 	);
 
 	expect(await revealHighlightedSqlQuery(page)).toBe(
-		'SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status',
+		[
+			'SELECT',
+			'  status,',
+			'  count(*) AS orders',
+			'FROM',
+			'  orders',
+			'GROUP BY',
+			'  status',
+			'ORDER BY',
+			'  status',
+		].join('\n'),
 	);
 });
 
@@ -284,5 +294,7 @@ async function revealHighlightedSqlQuery(page: Page): Promise<string> {
 	await sqlElement.hover();
 	await page.locator('button[title="View query"]').click();
 	await page.waitForSelector('pre.sql-query-display span[style*="--shiki-light"]');
-	return page.evaluate(() => document.querySelector('pre.sql-query-display')?.textContent?.trim() ?? '');
+	return page.evaluate(
+		() => document.querySelector<HTMLElement>('pre.sql-query-display code')?.innerText.trim() ?? '',
+	);
 }
