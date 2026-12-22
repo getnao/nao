@@ -12,6 +12,7 @@ import {
 	count,
 	desc,
 	eq,
+	exists,
 	getTableColumns,
 	gte,
 	inArray,
@@ -1128,6 +1129,35 @@ export const getChatBySlackThread = async (
 		.limit(1)
 		.execute();
 	return result.at(0) || null;
+};
+
+export const getFirstSavedSlackTsForLegacyChat = async (chatId: string, threadId: string): Promise<string | null> => {
+	const legacyTurns = db
+		.select({ id: s.chatMessage.id })
+		.from(s.chatMessage)
+		.where(
+			and(
+				eq(s.chatMessage.chatId, chatId),
+				eq(s.chatMessage.role, 'user'),
+				eq(s.chatMessage.source, 'slack'),
+				isNull(s.chatMessage.slackMessageKey),
+			),
+		);
+	const prefix = `${threadId}:`;
+	const [first] = await db
+		.select({ key: s.chatMessage.slackMessageKey })
+		.from(s.chatMessage)
+		.where(
+			and(
+				eq(s.chatMessage.chatId, chatId),
+				like(s.chatMessage.slackMessageKey, `${prefix}%`),
+				exists(legacyTurns),
+			),
+		)
+		.orderBy(asc(s.chatMessage.slackMessageKey))
+		.limit(1)
+		.execute();
+	return first?.key?.slice(prefix.length) ?? null;
 };
 
 export const getSavedSlackMessageKeys = async (chatId: string, keys: string[]): Promise<Set<string>> => {

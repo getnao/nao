@@ -13,6 +13,7 @@ import {
 	getChat,
 	getChatBySlackThread,
 	getChatMessages,
+	getFirstSavedSlackTsForLegacyChat,
 	getLatestContextEditChatId,
 	getPastChatSummary,
 	getQueryResultByQueryId,
@@ -432,6 +433,34 @@ describe('chat saves', () => {
 		const candidates = [firstKey, nextKey, `${threadId}:1700000000.000300`];
 		await expect(getSavedSlackMessageKeys(chat.id, candidates)).resolves.toEqual(new Set([firstKey, nextKey]));
 		await expect(getSavedSlackMessageKeys(chatId, candidates)).resolves.toEqual(new Set());
+	});
+
+	it('finds the first keyed turn of the requested thread only for chats with legacy Slack turns', async () => {
+		const firstTs = '1700000000.000200';
+		const [legacyChat] = await createChat(
+			{ ...owner, title: 'Legacy Slack chat' },
+			{ text: 'Before upgrade', source: 'slack' },
+		);
+		const [newChat] = await createChat(
+			{ ...owner, title: 'New Slack chat' },
+			{ text: 'After upgrade', source: 'slack', slackMessageKey: `${threadId}:${firstTs}` },
+		);
+		for (const key of [
+			`${threadId}:1700000000.000300`,
+			`${threadId}:${firstTs}`,
+			'slack:C123:1699999999.000100:1699999999.000200',
+		]) {
+			await upsertMessage({
+				chatId: legacyChat.id,
+				role: 'user',
+				source: 'slack',
+				parts: [{ type: 'text', text: 'Follow-up' }],
+				slackMessageKey: key,
+			});
+		}
+
+		await expect(getFirstSavedSlackTsForLegacyChat(legacyChat.id, threadId)).resolves.toBe(firstTs);
+		await expect(getFirstSavedSlackTsForLegacyChat(newChat.id, threadId)).resolves.toBeNull();
 	});
 
 	it('tracks Slack history retries and cursors for the attached thread only', async () => {

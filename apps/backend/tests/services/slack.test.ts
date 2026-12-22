@@ -6,6 +6,7 @@ const {
 	conversationsReplies,
 	createChat,
 	getChatBySlackThread,
+	getFirstSavedSlackTsForLegacyChat,
 	getSavedSlackMessageKeys,
 	saveImageAttachmentParts,
 	upsertMessage,
@@ -13,6 +14,7 @@ const {
 	conversationsReplies: vi.fn(),
 	createChat: vi.fn(),
 	getChatBySlackThread: vi.fn(),
+	getFirstSavedSlackTsForLegacyChat: vi.fn(),
 	getSavedSlackMessageKeys: vi.fn(),
 	saveImageAttachmentParts: vi.fn(),
 	upsertMessage: vi.fn(),
@@ -28,6 +30,7 @@ vi.mock('../../src/db/db', () => ({ db: {} }));
 vi.mock('../../src/queries/chat.queries', () => ({
 	createChat,
 	getChatBySlackThread,
+	getFirstSavedSlackTsForLegacyChat,
 	getSavedSlackMessageKeys,
 	upsertMessage,
 }));
@@ -74,6 +77,7 @@ describe('ProjectSlackBot user message images', () => {
 		conversationsReplies.mockReset();
 		createChat.mockReset();
 		getChatBySlackThread.mockReset();
+		getFirstSavedSlackTsForLegacyChat.mockReset().mockResolvedValue(null);
 		getSavedSlackMessageKeys.mockReset().mockResolvedValue(new Set<string>());
 		saveImageAttachmentParts.mockReset();
 		upsertMessage.mockReset();
@@ -351,6 +355,51 @@ describe('ProjectSlackBot user message images', () => {
 			);
 		},
 	);
+
+	it('recovers screenshots after the last pre-upgrade reply, even after multiple failed fetches', async () => {
+		const ctx = createContext();
+		ctx.userMessage.attachments = [];
+		const bot = new ProjectSlackBot(createSlackConfig());
+		vi.spyOn(bot['_bot'].getAdapter('slack'), 'botUserId', 'get').mockReturnValue(BOT_USER_ID);
+		const latestFailedTs = '1700000000.000150';
+		getChatBySlackThread.mockResolvedValue({
+			id: 'chat-1',
+			lastProcessedSlackTs: null,
+			slackHistoryRetryTs: latestFailedTs,
+		});
+		getFirstSavedSlackTsForLegacyChat.mockResolvedValue('1700000000.000125');
+		const oldFiles = Array.from({ length: MAX_ATTACHMENTS_PER_MESSAGE }, (_, index) => ({
+			...SLACK_IMAGE_FILE,
+			url_private: `https://files.slack.com/files-pri/old-${index}.png`,
+		}));
+		conversationsReplies.mockResolvedValue({
+			messages: [
+				{ ts: '1700000000.000100', user: 'U_ALICE', files: oldFiles, text: 'Old Slack question' },
+				{ ts: '1700000000.000110', user: BOT_USER_ID, text: 'Pre-upgrade answer' },
+				{ ts: '1700000000.000120', user: 'U_ALICE', files: [SLACK_IMAGE_FILE] },
+				{ ts: '1700000000.000130', user: BOT_USER_ID, text: 'Answer after the first failed fetch' },
+				{ ts: latestFailedTs, user: 'U_ALICE', text: 'Second saved question' },
+				{ ts: ctx.userMessage.id, user: 'U_ALICE', text: ctx.userMessage.text },
+			],
+		});
+		saveImageAttachmentParts.mockResolvedValueOnce([]).mockResolvedValue([HISTORY_IMAGE_PART]);
+
+		await bot['_saveOrUpdateUserMessage'](ctx, false);
+
+		expect(saveImageAttachmentParts).toHaveBeenCalledTimes(2);
+		expect(upsertMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				parts: [
+					{
+						type: 'text',
+						text: `[Previous messages in this Slack thread]\nAlice: [Attached images: 1]\n\n[Your message]\n${ctx.userMessage.text}`,
+					},
+					HISTORY_IMAGE_PART,
+				],
+			}),
+			{ slackCursor: { threadId: ctx.thread.id, messageTs: ctx.userMessage.id } },
+		);
+	});
 });
 
 function createBotWithImageHistory(ctx: ConversationContext): ProjectSlackBot {

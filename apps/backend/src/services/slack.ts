@@ -1276,7 +1276,16 @@ export class ProjectSlackBot {
 				channel: channelId,
 				ts: threadTs,
 			});
-			let messages = this._extractUnseenMessages(result?.messages ?? [], currentMessageId, existingChat);
+			const firstSavedSlackTs =
+				existingChat?.slackHistoryRetryTs && !existingChat.lastProcessedSlackTs
+					? await chatQueries.getFirstSavedSlackTsForLegacyChat(existingChat.id, threadId)
+					: null;
+			let messages = this._extractUnseenMessages(
+				result?.messages ?? [],
+				currentMessageId,
+				existingChat,
+				firstSavedSlackTs,
+			);
 			if (!messages) {
 				return null;
 			}
@@ -1302,6 +1311,7 @@ export class ProjectSlackBot {
 		allMessages: SlackReplyMessage[],
 		currentMessageId: string,
 		existingChat: SlackHistoryCheckpoint | null,
+		firstSavedSlackTs: string | null = null,
 	): SlackReplyMessage[] | null {
 		const currentIndex = allMessages.findIndex((msg) => msg.ts === currentMessageId);
 		if (currentIndex === -1) {
@@ -1313,11 +1323,16 @@ export class ProjectSlackBot {
 		}
 		const { lastProcessedSlackTs, slackHistoryRetryTs } = existingChat;
 		if (lastProcessedSlackTs || slackHistoryRetryTs) {
+			const boundary =
+				lastProcessedSlackTs ??
+				(firstSavedSlackTs
+					? priorMessages[this._findLastOwnMessageIndex(priorMessages, firstSavedSlackTs)]?.ts
+					: null);
 			return priorMessages.filter(
 				(msg) =>
 					msg.ts &&
 					msg.ts !== slackHistoryRetryTs &&
-					(!lastProcessedSlackTs || msg.ts > lastProcessedSlackTs) &&
+					(!boundary || msg.ts > boundary) &&
 					!this._isOwnMessage(msg),
 			);
 		}
@@ -1325,9 +1340,10 @@ export class ProjectSlackBot {
 		return priorMessages.slice(lastOwnIndex + 1);
 	}
 
-	private _findLastOwnMessageIndex(messages: SlackReplyMessage[]): number {
+	private _findLastOwnMessageIndex(messages: SlackReplyMessage[], beforeTs?: string): number {
 		for (let i = messages.length - 1; i >= 0; i--) {
-			if (this._isOwnMessage(messages[i])) {
+			const message = messages[i];
+			if ((!beforeTs || (message.ts && message.ts < beforeTs)) && this._isOwnMessage(message)) {
 				return i;
 			}
 		}
