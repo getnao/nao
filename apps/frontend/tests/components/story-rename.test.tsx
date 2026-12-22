@@ -4,6 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { deferred } from '../helpers/deferred';
 import { createTestQueryClient } from '../helpers/query-client';
 import { StoryRenameDialog } from '@/components/story-rename';
 
@@ -51,6 +52,28 @@ describe('StoryRenameDialog', () => {
 		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
 		expect(onClose).not.toHaveBeenCalled();
 		expect(mocks.rename).not.toHaveBeenCalled();
+	});
+
+	it('stays open while the rename is running', async () => {
+		const save = deferred<void>();
+		mocks.rename.mockReturnValue(save.promise);
+		const onClose = renderDialog();
+
+		submitName('Revenue 2026');
+		await waitFor(() => expect(mocks.rename).toHaveBeenCalledOnce());
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		expect(onClose).not.toHaveBeenCalled();
+
+		save.resolve();
+		await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+	});
+
+	it('closes on Escape when nothing is being saved', () => {
+		const onClose = renderDialog();
+
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+		expect(onClose).toHaveBeenCalledOnce();
 	});
 
 	it('stays open with the error when the rename fails', async () => {

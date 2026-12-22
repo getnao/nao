@@ -31,7 +31,7 @@ export function StoryRenameDialog({
 	const newTitle = draft.trim();
 
 	function handleOpenChange(open: boolean) {
-		if (!open) {
+		if (!open && !renameStory.isPending) {
 			onClose();
 		}
 	}
