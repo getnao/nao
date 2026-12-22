@@ -22,7 +22,7 @@ Do not search for or call Power BI or Fabric MCP tools. The nao CLI owns Power B
 
 Do not read, print, return, or ask the user to paste Power BI credentials or `nao_config.yaml` contents. If the CLI reports that Power BI is not configured, stop and tell the user:
 
-> Power BI access is not configured. Add a `powerbi` section with `tenant_id`, `client_id`, and `client_secret` to `nao_config.yaml`, using `${{ env('...') }}` references so the secret stays in `.env`. The service principal needs Contributor access to the report's workspace. Then tell me when configuration is complete. Do not paste credential values into chat.
+> Power BI access is not configured. In a terminal at the nao project root, run `nao migrate powerbi configure` and complete its secure prompts. The service principal needs Contributor access to the report's workspace. Then tell me when configuration is complete. Do not paste credential values into chat.
 
 If the CLI reports an access error, relay its message unchanged: it names the missing tenant setting, permission, or row-level security problem.
 

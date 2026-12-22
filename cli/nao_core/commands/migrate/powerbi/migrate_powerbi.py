@@ -20,10 +20,7 @@ from .report import parse_report
 
 GUID = r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}"
 REPORT_URL = re.compile(rf"/groups/({GUID}|me)/reports/({GUID})(?:/([^/?#]+))?")
-NOT_CONFIGURED = (
-    "Power BI is not configured. Add a `powerbi` section with tenant_id, client_id and client_secret to "
-    "nao_config.yaml, using ${{ env('...') }} references to keep the secrets in .env."
-)
+NOT_CONFIGURED = "Power BI is not configured. Run `nao migrate powerbi configure` from your nao project."
 
 
 @dataclass(frozen=True)
