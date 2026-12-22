@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { deferred } from '../../helpers/deferred';
 import { createTestQueryClient } from '../../helpers/query-client';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { DisplayChartTable } from '@/components/tool-calls/display-chart-table';
 
 const mocks = vi.hoisted(() => ({
@@ -82,8 +82,8 @@ vi.mock('@/components/data-table-card', () => ({
 				<button
 					type='button'
 					onClick={() => {
-						const columns = columnEditing.columns.map((column) =>
-							column.key === 'customer_id' ? { ...column, label: 'Customer ID' } : column,
+						const columns = columnEditing.columns.map((column, index) =>
+							index === 0 ? { ...column, label: 'Customer ID' } : column,
 						);
 						columnEditing.onChange(columns);
 						columnEditing.onCommit(columns);
@@ -107,6 +107,8 @@ vi.mock('@/components/data-table-card', () => ({
 }));
 
 describe('DisplayChartTable', () => {
+	afterEach(cleanup);
+
 	it('queues direct column edits and persists the latest complete configuration', async () => {
 		const firstSave = deferred<void>();
 		const secondSave = deferred<void>();
@@ -131,12 +133,35 @@ describe('DisplayChartTable', () => {
 
 		secondSave.resolve();
 	});
+
+	it('reverts to the initial configured subset and labels', async () => {
+		mocks.updateChart.mockReset().mockResolvedValue(undefined);
+
+		renderTable({
+			chart_type: 'table',
+			query_id: 'query-1',
+			columns: [{ key: 'revenue', label: 'Sales' }],
+		});
+
+		expect(screen.queryByRole('button', { name: 'Revert to original' })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Revert to original' })).toBeTruthy());
+		fireEvent.click(screen.getByRole('button', { name: 'Revert to original' }));
+
+		await waitFor(() => expect(mocks.updateChart).toHaveBeenCalledTimes(2));
+		expect(mocks.updateChart.mock.calls[1]?.[0].config.columns).toEqual([{ key: 'revenue', label: 'Sales' }]);
+	});
 });
 
-function renderTable() {
+function renderTable(
+	config: ComponentProps<typeof DisplayChartTable>['config'] = {
+		chart_type: 'table',
+		query_id: 'query-1',
+	},
+) {
 	return render(
 		<QueryClientProvider client={createTestQueryClient()}>
-			<DisplayChartTable toolCallId='tool-1' config={{ chart_type: 'table', query_id: 'query-1' }} />
+			<DisplayChartTable toolCallId='tool-1' config={config} />
 		</QueryClientProvider>,
 	);
 }

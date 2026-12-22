@@ -16,6 +16,10 @@ const escapeCsvCell = (value: string, preserveNegativeNumericValue = false) => {
 	return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 
+function getColumnLabel(column: string, columnLabels?: Record<string, string>): string {
+	return columnLabels && Object.hasOwn(columnLabels, column) ? columnLabels[column] : column;
+}
+
 export function tableToCsv(
 	columns: string[],
 	rows: TableRow[],
@@ -23,7 +27,7 @@ export function tableToCsv(
 	columnLabels?: Record<string, string>,
 ): string {
 	return [
-		columns.map((column) => escapeCsvCell(columnLabels?.[column] ?? column)).join(','),
+		columns.map((column) => escapeCsvCell(getColumnLabel(column, columnLabels))).join(','),
 		...rows.map((row) =>
 			columns
 				.map((column) => {
@@ -44,7 +48,7 @@ export function tableToTsv(
 	const clean = (value: string, preserveNegativeNumericValue = false) =>
 		neutralizeFormula(value, preserveNegativeNumericValue).replace(/[\t\n]/g, ' ');
 	return [
-		columns.map((column) => clean(columnLabels?.[column] ?? column)).join('\t'),
+		columns.map((column) => clean(getColumnLabel(column, columnLabels))).join('\t'),
 		...rows.map((row) =>
 			columns
 				.map((column) => {
@@ -67,7 +71,7 @@ async function tableToXlsxBlob(
 	columnLabels?: Record<string, string>,
 ): Promise<Blob> {
 	const { default: writeXlsxFile } = await import('write-excel-file/universal');
-	const header: Row = columns.map((column) => ({ value: columnLabels?.[column] ?? column, fontWeight: 'bold' }));
+	const header: Row = columns.map((column) => ({ value: getColumnLabel(column, columnLabels), fontWeight: 'bold' }));
 	const body: Row[] = rows.map((row) => columns.map((column) => toXlsxCell(row[column], dateFormat)));
 	return writeXlsxFile([header, ...body]).toBlob();
 }

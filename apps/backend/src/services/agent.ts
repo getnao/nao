@@ -1057,6 +1057,7 @@ export class AgentManager {
 					canMakeStoriesLive:
 						mcpServers.includes(NAO_INTERNAL_MCP_SERVER) &&
 						this._toolContext.userGroupFeatures.includes('storyCreation'),
+					canRenderTableToolCalls: provider === undefined,
 				},
 			}),
 		);

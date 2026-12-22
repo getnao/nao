@@ -39,6 +39,10 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 	const { open: openSidePanel, getState: getSidePanelState } = useSidePanelActions();
 	const [isEditOpen, setIsEditOpen] = useState(false);
 	const [columnDraft, setColumnDraft] = useState<EditableTableColumn[]>([]);
+	const [originalColumnsSnapshot, setOriginalColumnsSnapshot] = useState<{
+		toolCallId: string;
+		columns: EditableTableColumn[];
+	}>();
 	const [pendingSaves, setPendingSaves] = useState(0);
 	const [saveError, setSaveError] = useState<string>();
 
@@ -86,6 +90,14 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		() => config?.columns ?? columns.map((key) => ({ key, label: undefined })),
 		[config?.columns, columns],
 	);
+	useEffect(() => {
+		if (configuredColumns.length === 0) {
+			return;
+		}
+		setOriginalColumnsSnapshot((current) =>
+			current?.toolCallId === toolCallId ? current : { toolCallId, columns: normalizeColumns(configuredColumns) },
+		);
+	}, [configuredColumns, toolCallId]);
 	useEffect(() => {
 		if (pendingSavesRef.current > 0) {
 			return;
@@ -169,7 +181,8 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		[conditionalFormats, persistConfig],
 	);
 
-	const originalColumns = useMemo(() => columns.map((key) => ({ key })), [columns]);
+	const originalColumns =
+		originalColumnsSnapshot?.toolCallId === toolCallId ? originalColumnsSnapshot.columns : configuredColumns;
 	const hasColumnChanges = !sameColumns(normalizeColumns(displayedColumns), originalColumns);
 	const handleRevertColumns = useCallback(() => {
 		setColumnDraft(originalColumns);

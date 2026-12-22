@@ -17,17 +17,21 @@ describe('TableFormatEditDialog', () => {
 			<TableFormatEditDialog
 				open
 				onOpenChange={vi.fn()}
-				columns={['customer_id', 'revenue']}
-				columnLabels={{ customer_id: 'Customer ID' }}
-				data={[{ customer_id: 1, revenue: 10 }]}
+				columns={['customer id', 'revenue']}
+				columnLabels={{ 'customer id': 'Customer ID' }}
+				data={[{ 'customer id': 1, revenue: 10 }]}
 				formats={{}}
 				onSave={onSave}
 			/>,
 		);
 
-		expect(screen.queryByRole('button', { name: 'Reorder customer_id' })).toBeNull();
-		expect(screen.queryByLabelText('Display label for customer_id')).toBeNull();
-		expect(screen.getByRole('tab', { name: 'Customer ID' }).getAttribute('aria-selected')).toBe('true');
+		expect(screen.queryByRole('button', { name: 'Reorder customer id' })).toBeNull();
+		expect(screen.queryByLabelText('Display label for customer id')).toBeNull();
+		const customerTab = screen.getByRole('tab', { name: 'Customer ID' });
+		const customerPanel = screen.getByRole('tabpanel');
+		expect(customerTab.getAttribute('aria-selected')).toBe('true');
+		expect(customerTab.getAttribute('aria-controls')).toBe(customerPanel.id);
+		expect(`${customerTab.id}${customerPanel.id}`).not.toMatch(/\s/);
 		fireEvent.click(screen.getByRole('tab', { name: 'Revenue' }));
 		expect(screen.getByRole('tab', { name: 'Revenue' }).getAttribute('aria-selected')).toBe('true');
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));

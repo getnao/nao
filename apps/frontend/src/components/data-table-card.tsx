@@ -87,6 +87,7 @@ export const DataTableCard = memo(
 		const [activeColumnKey, setActiveColumnKey] = useState<string>();
 		const [activeColumnWidth, setActiveColumnWidth] = useState(160);
 		const [columnTransforms, setColumnTransforms] = useState<ColumnTransforms>({});
+		const [visibleRows, setVisibleRows] = useState(() => data.slice(0, maxRowsBeforePagination));
 		const logDownload = useMutation(trpc.analyticsEvent.logChatDownload.mutationOptions());
 		const dateFormat = useDateFormat();
 		const dragStartColumnsRef = useRef<EditableTableColumn[] | undefined>(undefined);
@@ -181,6 +182,7 @@ export const DataTableCard = memo(
 				compactFooter={true}
 				conditionalFormats={conditionalFormats}
 				humanizeColumnLabels={true}
+				onVisibleRowsChange={columnEditing ? setVisibleRows : undefined}
 				renderColumnHeader={columnEditing ? renderColumnHeader : undefined}
 				columnClassName={
 					activeColumnKey ? (column) => (column === activeColumnKey ? 'opacity-0' : undefined) : undefined
@@ -273,7 +275,7 @@ export const DataTableCard = memo(
 								{activeColumn ? (
 									<DraggedColumnOverlay
 										column={activeColumn}
-										rows={data.slice(0, maxRowsBeforePagination)}
+										rows={visibleRows}
 										width={activeColumnWidth}
 										dateFormat={dateFormat}
 										cellBackground={overlayCellBackground}

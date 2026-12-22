@@ -245,8 +245,17 @@ const KpiCardInputSchema = ChartInputObjectSchema.extend({
 	.refine(rightYAxisBoundsValid, RIGHT_Y_AXIS_BOUNDS_MESSAGE);
 
 const TableColumnSchema = z.object({
-	key: z.string().min(1).describe('Original query-result column name.'),
-	label: z.string().min(1).describe('Displayed column heading.').optional(),
+	key: z
+		.string()
+		.min(1)
+		.refine((value) => value.trim().length > 0)
+		.describe('Original query-result column name.'),
+	label: z
+		.string()
+		.min(1)
+		.refine((value) => value.trim().length > 0)
+		.describe('Displayed column heading.')
+		.optional(),
 });
 
 const TableColumnsSchema = z

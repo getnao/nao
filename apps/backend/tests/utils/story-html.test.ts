@@ -251,6 +251,7 @@ describe('generateStoryHtml table formatting', () => {
 
 		expect(html).toContain('Order count');
 		expect(html).toContain('Jan');
+		expect(html).toContain('>3<');
 		expect(html).not.toContain('>Orders<');
 	});
 });

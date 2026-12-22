@@ -50,20 +50,7 @@ describe('DataTableCard', () => {
 	});
 
 	it('moves the whole table column order and commits it after keyboard dragging', async () => {
-		vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-			const left = this.textContent?.includes('Revenue') ? 160 : 0;
-			return {
-				x: left,
-				y: 0,
-				top: 0,
-				left,
-				right: left + 160,
-				bottom: 40,
-				width: 160,
-				height: 40,
-				toJSON: () => ({}),
-			};
-		});
+		stubColumnRects();
 		const onCommit = vi.fn();
 		renderCard(<EditableTableHarness onCommit={onCommit} />);
 
@@ -89,6 +76,34 @@ describe('DataTableCard', () => {
 		);
 		expect(onCommit).toHaveBeenCalledWith([{ key: 'revenue', label: 'Revenue' }, { key: 'customer_id' }]);
 	});
+
+	it('uses the sorted visible rows in the dragged column', async () => {
+		stubColumnRects();
+		const columns = [{ key: 'customer_id' }, { key: 'revenue', label: 'Revenue' }];
+		renderCard(
+			<DataTableCard
+				columns={columns.map(({ key }) => key)}
+				data={[
+					{ customer_id: 1, revenue: 10 },
+					{ customer_id: 2, revenue: 20 },
+				]}
+				maxRowsBeforePagination={1}
+				columnEditing={{ columns, onChange: vi.fn(), onCommit: vi.fn() }}
+			/>,
+		);
+
+		const sortRevenue = screen.getByRole('button', { name: 'Sort by Revenue' });
+		fireEvent.click(sortRevenue);
+		fireEvent.click(sortRevenue);
+		await waitFor(() => expect(screen.getByText('20')).toBeTruthy());
+
+		const revenueHeader = screen.getByRole('button', { name: 'Reorder revenue' });
+		revenueHeader.focus();
+		fireEvent.keyDown(revenueHeader, { key: ' ', code: 'Space' });
+
+		await waitFor(() => expect(screen.getAllByText('20')).toHaveLength(2));
+		expect(screen.queryByText('10')).toBeNull();
+	});
 });
 
 function EditableTableHarness({ onCommit }: { onCommit: (columns: EditableTableColumn[]) => void }) {
@@ -111,4 +126,21 @@ function EditableTableHarness({ onCommit }: { onCommit: (columns: EditableTableC
 
 function renderCard(children: ReactNode) {
 	return render(<QueryClientProvider client={createTestQueryClient()}>{children}</QueryClientProvider>);
+}
+
+function stubColumnRects() {
+	vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+		const left = this.textContent?.includes('Revenue') ? 160 : 0;
+		return {
+			x: left,
+			y: 0,
+			top: 0,
+			left,
+			right: left + 160,
+			bottom: 40,
+			width: 160,
+			height: 40,
+			toJSON: () => ({}),
+		};
+	});
 }

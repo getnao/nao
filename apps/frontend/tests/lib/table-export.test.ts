@@ -43,6 +43,12 @@ describe('tableToCsv', () => {
 			'Launch day,Event\n15/03/2024,launch',
 		);
 	});
+
+	it('does not use inherited object properties as display labels', () => {
+		expect(tableToCsv(['toString', 'constructor'], [{ toString: 'method', constructor: 'class' }], null, {})).toBe(
+			'toString,constructor\nmethod,class',
+		);
+	});
 });
 
 describe('tableToTsv', () => {
@@ -57,6 +63,10 @@ describe('tableToTsv', () => {
 
 	it('uses display labels for copied headers', () => {
 		expect(tableToTsv(columns, rows, null, { day: 'Launch day' })).toBe('Launch day\tlabel\n15/03/2024\tlaunch');
+	});
+
+	it('does not use inherited object properties as copied labels', () => {
+		expect(tableToTsv(['toString'], [{ toString: 'method' }], null, {})).toBe('toString\nmethod');
 	});
 });
 
@@ -82,6 +92,17 @@ describe('downloadXlsx', () => {
 		);
 
 		expect(await readXlsxText(blob)).toContain('Launch day');
+	});
+
+	it('does not use inherited object properties as workbook labels', async () => {
+		const inheritedLabels = Object.create({ day: 'Inherited label' }) as Record<string, string>;
+		const blob = await captureDownloadedBlob(() =>
+			downloadXlsx('table.xlsx', ['day'], [{ day: '2024-03-15' }], null, inheritedLabels),
+		);
+		const content = await readXlsxText(blob);
+
+		expect(content).toContain('day');
+		expect(content).not.toContain('Inherited label');
 	});
 });
 

@@ -56,6 +56,7 @@ export interface TableDisplayProps {
 	maxRowsBeforePagination?: number;
 	compactFooter?: boolean;
 	cellBackground?: (column: string, value: unknown) => string | undefined;
+	onVisibleRowsChange?: (rows: TableRow[]) => void;
 	headerBackground?: (column: string) => string | undefined;
 	columnClassName?: (column: string) => string | undefined;
 	columnStyle?: (column: string) => CSSProperties | undefined;
@@ -95,6 +96,7 @@ export const TableDisplay = memo(function TableDisplay({
 	maxRowsBeforePagination = 100,
 	compactFooter = false,
 	cellBackground,
+	onVisibleRowsChange,
 	headerBackground,
 	columnClassName,
 	columnStyle,
@@ -119,6 +121,8 @@ export const TableDisplay = memo(function TableDisplay({
 	const hasRows = data.length > 0;
 	const paging = useTablePaging(data, resolvedColumns, maxRowsBeforePagination, serverPagination);
 	const { pageData, pageIndex, pageSize, sort: activeSort } = paging;
+
+	useEffect(() => onVisibleRowsChange?.(pageData), [onVisibleRowsChange, pageData]);
 
 	const columnMinWidths = useMemo(
 		() => computeColumnMinWidths(sampleRows, resolvedColumns, dateFormat),

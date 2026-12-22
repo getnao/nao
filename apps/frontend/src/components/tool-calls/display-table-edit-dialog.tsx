@@ -201,13 +201,28 @@ function ColumnFormattingTabs({
 		return <p className='text-sm text-muted-foreground'>No columns support conditional formatting.</p>;
 	}
 
+	const tabs = columns.map(({ column, label }, index) => ({
+		id: `column-${index}`,
+		label,
+		column,
+	}));
+	const activeTabId = tabs.find(({ column }) => column === activeColumn.column)?.id;
+	if (!activeTabId) {
+		return null;
+	}
+
 	return (
 		<section className='flex min-w-0 flex-col'>
 			<div className='min-w-0 overflow-x-auto border-b border-border'>
 				<TabBar
-					tabs={columns.map(({ column, label }) => ({ id: column, label }))}
-					activeTab={activeColumn.column}
-					onTabChange={onColumnChange}
+					tabs={tabs}
+					activeTab={activeTabId}
+					onTabChange={(tabId) => {
+						const column = tabs.find(({ id }) => id === tabId)?.column;
+						if (column !== undefined) {
+							onColumnChange(column);
+						}
+					}}
 					idBase='table-format-columns'
 					className='min-w-max overflow-x-auto overflow-y-hidden'
 					label='Table columns'
@@ -216,7 +231,7 @@ function ColumnFormattingTabs({
 			<TabPanel
 				key={activeColumn.column}
 				idBase='table-format-columns'
-				tabId={activeColumn.column}
+				tabId={activeTabId}
 				className='mt-3 flex flex-col gap-3 rounded-xl bg-panel p-3'
 			>
 				<div className='flex items-baseline gap-2'>
@@ -308,22 +323,22 @@ function ColumnRuleRow({ label, columnType, rule, onChange }: ColumnRuleRowProps
 
 				{rule?.type === 'boolean' && (
 					<div className='flex min-w-0 items-center gap-4'>
-						<label className='flex items-center gap-2 text-xs text-muted-foreground'>
+						<span className='flex items-center gap-2 text-xs text-muted-foreground'>
 							True
 							<ColorSwatch
 								ariaLabel={`True color for ${label}`}
 								value={toHexColor(rule.trueColor, DEFAULT_TRUE_HEX)}
 								onChange={(color) => onChange({ ...rule, trueColor: color })}
 							/>
-						</label>
-						<label className='flex items-center gap-2 text-xs text-muted-foreground'>
+						</span>
+						<span className='flex items-center gap-2 text-xs text-muted-foreground'>
 							False
 							<ColorSwatch
 								ariaLabel={`False color for ${label}`}
 								value={toHexColor(rule.falseColor, DEFAULT_FALSE_HEX)}
 								onChange={(color) => onChange({ ...rule, falseColor: color })}
 							/>
-						</label>
+						</span>
 					</div>
 				)}
 

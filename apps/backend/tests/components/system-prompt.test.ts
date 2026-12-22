@@ -300,6 +300,19 @@ describe('SystemPrompt query tables', () => {
 		const markdown = renderToMarkdown(SystemPrompt({ toolNames }));
 		expect(markdown.includes('When the user asks for a table')).toBe(expected);
 	});
+
+	it('uses a text fallback when the client cannot render table tool calls', () => {
+		const markdown = renderToMarkdown(
+			SystemPrompt({
+				toolNames: ['execute_sql', 'display_chart'],
+				options: { canRenderTableToolCalls: false },
+			}),
+		);
+
+		expect(markdown).not.toContain('When the user asks for a table or you need to show rows');
+		expect(markdown).toContain('do not use **chart_type: "table"**');
+		expect(markdown).toContain('include a concise selection of the result directly in the final response');
+	});
 });
 
 describe('SystemPrompt saved files rules', () => {

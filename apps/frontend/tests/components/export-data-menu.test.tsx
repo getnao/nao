@@ -39,7 +39,7 @@ describe('ExportDataMenu', () => {
 		renderMenu();
 		await selectMenuItem('Excel (XLSX)');
 
-		expect(downloadXlsx).toHaveBeenCalledWith('sales.xlsx', columns, data, { preset: 'american' });
+		expect(downloadXlsx).toHaveBeenCalledWith('sales.xlsx', columns, data, { preset: 'american' }, undefined);
 	});
 });
 

@@ -86,6 +86,8 @@ type SystemPromptOptions = {
 	dbtChartsEnabled?: boolean;
 	/** True when the agent can turn the user's stories live through nao's internal MCP server. */
 	canMakeStoriesLive?: boolean;
+	/** False when the client cannot render display_chart table tool calls. */
+	canRenderTableToolCalls?: boolean;
 };
 
 export const MEMORY_TOKEN_LIMIT = 1000;
@@ -122,6 +124,7 @@ export function SystemPrompt({
 		customStoriesEnabled = false,
 		dbtChartsEnabled = false,
 		canMakeStoriesLive = false,
+		canRenderTableToolCalls = true,
 	} = options;
 	const hasTool = (name: string) => !toolNames || toolNames.includes(name);
 	const hasStoryLibrary = hasTool('list') && hasTool('read');
@@ -315,20 +318,27 @@ export function SystemPrompt({
 					Use "mixed" to show multiple metrics on different scales in one chart: give each series its own
 					"series_type" and "y_axis".
 				</ListItem>
-				{hasTool('display_chart') && (
-					<ListItem>
-						When the user asks for a table or you need to show rows of a query result, use the{' '}
-						<Bold>display_chart</Bold> tool with <Bold>{'chart_type: "table"'}</Bold>. Never write a{' '}
-						<Bold>{'<table query_id="…">'}</Bold> tag in an ordinary chat answer or copy query results into
-						a Markdown table; table tags are only for story content. Sort, filter and rename columns in SQL.
-						When the user asks to conditionally format, color, or highlight cells, pass conditional
-						formatting to display_chart.{' '}
-						<Bold>
-							Never fake it with emoji (🟥🟨🟩) or by adding an extra status/label column to the data
-						</Bold>
-						.
-					</ListItem>
-				)}
+				{hasTool('display_chart') &&
+					(canRenderTableToolCalls ? (
+						<ListItem>
+							When the user asks for a table or you need to show rows of a query result, use the{' '}
+							<Bold>display_chart</Bold> tool with <Bold>{'chart_type: "table"'}</Bold>. Never write a{' '}
+							<Bold>{'<table query_id="…">'}</Bold> tag in an ordinary chat answer or copy query results
+							into a Markdown table; table tags are only for story content. Sort, filter and rename
+							columns in SQL. When the user asks to conditionally format, color, or highlight cells, pass
+							conditional formatting to display_chart.{' '}
+							<Bold>
+								Never fake it with emoji (🟥🟨🟩) or by adding an extra status/label column to the data
+							</Bold>
+							.
+						</ListItem>
+					) : (
+						<ListItem>
+							This client cannot render <Bold>display_chart</Bold> table calls, so do not use{' '}
+							<Bold>{'chart_type: "table"'}</Bold>. When the user asks to see rows or a table, include a
+							concise selection of the result directly in the final response as text or a compact list.
+						</ListItem>
+					))}
 				{hasTool('display_map') && (
 					<ListItem>
 						For spatial data, use <Bold>display_map</Bold> instead of display_chart:
