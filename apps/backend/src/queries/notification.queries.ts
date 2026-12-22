@@ -1,5 +1,5 @@
 import type { StoryHealthNotificationPayload } from '@nao/shared/types';
-import { and, count, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, count, desc, eq, exists, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 
 import s, { DBNotification, NewNotification } from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -28,7 +28,13 @@ const listNewestNotifications = (userId: string, projectId: string, limit: numbe
 	db
 		.select()
 		.from(s.notification)
-		.where(and(eq(s.notification.userId, userId), eq(s.notification.projectId, projectId)))
+		.where(
+			and(
+				eq(s.notification.userId, userId),
+				eq(s.notification.projectId, projectId),
+				isNotRequestOfDeletedStory(),
+			),
+		)
 		.orderBy(desc(s.notification.createdAt))
 		.limit(limit)
 		.execute();
@@ -42,6 +48,7 @@ const listWaitingNotifications = (userId: string, projectId: string) =>
 			and(
 				eq(s.notification.userId, userId),
 				eq(s.notification.projectId, projectId),
+				isNotRequestOfDeletedStory(),
 				or(
 					and(
 						eq(s.notification.category, 'request'),
@@ -70,6 +77,7 @@ export const countUnread = async (userId: string, projectId: string): Promise<nu
 				eq(s.notification.userId, userId),
 				eq(s.notification.projectId, projectId),
 				isNull(s.notification.readAt),
+				isNotRequestOfDeletedStory(),
 			),
 		)
 		.execute();
@@ -150,7 +158,20 @@ export const hasStoryHealthAlert = async (
 	});
 };
 
-function payloadField(field: 'kind' | 'role' | 'status') {
+/** A request only makes sense with its story, which can be deleted by many paths without withdrawing it. */
+function isNotRequestOfDeletedStory() {
+	return or(
+		ne(s.notification.category, 'request'),
+		exists(
+			db
+				.select({ id: s.story.id })
+				.from(s.story)
+				.where(eq(s.story.id, payloadField('storyId'))),
+		),
+	);
+}
+
+function payloadField(field: 'kind' | 'role' | 'status' | 'storyId') {
 	return dbConfig.dialect === Dialect.Postgres
 		? sql<string | null>`${s.notification.payload}->>${field}`
 		: sql<string | null>`json_extract(${s.notification.payload}, ${`$.${field}`})`;

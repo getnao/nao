@@ -18,6 +18,11 @@ const OLDER_NOTIFICATIONS: Array<Pick<NewNotification, 'id' | 'category' | 'payl
 	{ id: 'read-pending-review', category: 'request', payload: review('approver', 'pending'), readAt: new Date() },
 	{ id: 'decided-review', category: 'request', payload: review('approver', 'approved') },
 	{ id: 'own-pending-request', category: 'request', payload: review('requester', 'pending') },
+	{
+		id: 'deleted-story-review',
+		category: 'request',
+		payload: { ...review('approver', 'pending'), storyId: 'deleted-story' },
+	},
 	{ id: 'unread-problem', category: 'story_health' },
 	{ id: 'read-problem', category: 'story_health', readAt: new Date() },
 	{ id: 'failed-refresh', category: 'story_refresh', payload: { status: 'failed' } },
@@ -33,6 +38,9 @@ describe('listNotifications', () => {
 			.values({ id: PROJECT_ID, orgId: 'inbox-org', name: 'Inbox Project', type: 'local', path: '/tmp' });
 		await db.insert(s.user).values({ id: USER_ID, name: 'Admin', email: 'inbox@example.com' });
 		await db
+			.insert(s.story)
+			.values({ id: 'story-1', projectId: PROJECT_ID, userId: USER_ID, slug: 'sales', title: 'Sales' });
+		await db
 			.insert(s.notification)
 			.values([
 				...OLDER_NOTIFICATIONS.map((notification, index) => notificationAt(index, notification)),
@@ -41,7 +49,7 @@ describe('listNotifications', () => {
 			]);
 	});
 
-	it('returns the newest notifications, then older ones still waiting for the user', async () => {
+	it('returns the newest notifications, then older ones still waiting for the user, except requests of deleted stories', async () => {
 		const notifications = await listNotifications(USER_ID, PROJECT_ID, 2);
 
 		expect(notifications.map((notification) => notification.id)).toEqual([
