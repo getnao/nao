@@ -100,6 +100,17 @@ describe('Block', () => {
 		expect(host.requestQueryData).toHaveBeenCalledWith('query_own_rows', expect.anything());
 	});
 
+	it('leaves a table, which has its own toolbar, without views of the unfiltered query', () => {
+		render(
+			<Block kind='data-table' queryId='query_table' title='Orders'>
+				<p>the table</p>
+			</Block>,
+		);
+
+		expect(screen.queryAllByRole('button')).toHaveLength(0);
+		expect(host.requestQueryData).not.toHaveBeenCalled();
+	});
+
 	it('exports the rows it draws', () => {
 		render(
 			<Block kind='chart' title='Revenue' source={READY_ROWS}>

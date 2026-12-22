@@ -13,6 +13,7 @@ import { StoryViewer } from '@/components/side-panel/story-viewer';
 import { Button } from '@/components/ui/button';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import { useAgentRunning, useOptionalAgentActions } from '@/contexts/agent.provider';
+import { useAssistantMessage } from '@/contexts/assistant-message';
 import { useSidePanel } from '@/contexts/side-panel';
 import { useToolCallContext } from '@/contexts/tool-call';
 import { useChatId } from '@/hooks/use-chat-id';
@@ -27,6 +28,7 @@ const PAGE_ACTION_ICON_CLASS = 'size-3 text-muted-foreground/70';
 export const PageRenderToolCall = ({ toolPart }: ToolCallComponentProps<'page_render'>) => {
 	const sidePanel = useSidePanel();
 	const { isSettled } = useToolCallContext();
+	const { messageId } = useAssistantMessage();
 	const conversationChatId = useChatId();
 	const agent = useOptionalAgentActions();
 	const isAgentRunning = useAgentRunning();
@@ -48,7 +50,9 @@ export const PageRenderToolCall = ({ toolPart }: ToolCallComponentProps<'page_re
 	}
 
 	const expand = () => sidePanel.open(<InlinePagePanel app={app} chatId={chatId} title={title} />);
-	const isEditable = Boolean(code && conversationChatId && agent && !agent.isReadonly && !isAgentRunning);
+	const isEditable = Boolean(
+		code && messageId && conversationChatId && agent && !agent.isReadonly && !isAgentRunning,
+	);
 	const canSave = Boolean(code && conversationChatId && !sidePanel.isReadonlyMode);
 
 	return (
@@ -75,9 +79,10 @@ export const PageRenderToolCall = ({ toolPart }: ToolCallComponentProps<'page_re
 				fitContent
 				onEdit={isEditable ? setEdit : undefined}
 			/>
-			{isEditable && edit && (
+			{isEditable && messageId && edit && (
 				<InlinePageEditDialog
 					chatId={chatId}
+					messageId={messageId}
 					toolCallId={toolPart.toolCallId}
 					edit={edit}
 					onClose={() => setEdit(null)}
@@ -108,10 +113,13 @@ function SaveAsStoryButton({ chatId, title, code }: { chatId: string; title: str
 				size='icon-xs'
 				aria-label='Save as story'
 				disabled={save.isPending}
-				className={cn(PAGE_ACTION_CLASS, save.isError && 'text-destructive')}
+				className={PAGE_ACTION_CLASS}
 				onClick={() => save.mutate({ chatId, title, code })}
 			>
-				<BookmarkPlus className={PAGE_ACTION_ICON_CLASS} strokeWidth={2.25} />
+				<BookmarkPlus
+					className={cn(PAGE_ACTION_ICON_CLASS, save.isError && 'text-destructive')}
+					strokeWidth={2.25}
+				/>
 			</Button>
 		</SimpleTooltip>
 	);

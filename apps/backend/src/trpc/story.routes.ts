@@ -954,6 +954,7 @@ export const storyRoutes = {
 		.input(
 			z.object({
 				chatId: z.string(),
+				messageId: z.string(),
 				toolCallId: z.string(),
 				block: storyKitBlockRef,
 				change: storyKitBlockChange,

@@ -172,6 +172,7 @@ describe('editInlinePageBlock', () => {
 	const edit = {
 		chatId: 'chat-1',
 		projectId: 'project-1',
+		messageId: 'message-1',
 		toolCallId: 'call-1',
 		block,
 		change: { set: { type: 'line' }, unset: [] },
@@ -187,7 +188,7 @@ describe('editInlinePageBlock', () => {
 	beforeEach(() => {
 		vi.mocked(renderStoryScreenshot).mockReset().mockResolvedValue(CLEAN_RENDER);
 		vi.mocked(chatQueries.getShownPage).mockReset().mockResolvedValue({ partId: 'part-1', toolOutput: shownPage });
-		vi.mocked(chatQueries.updateShownPage).mockClear();
+		vi.mocked(chatQueries.updateShownPage).mockReset().mockResolvedValue(true);
 	});
 
 	it('stores the page rebuilt from its changed code, with its new heights', async () => {
@@ -200,7 +201,13 @@ describe('editInlinePageBlock', () => {
 			[720, 320],
 		]);
 		expect(output.revision).toBe(1);
-		expect(chatQueries.updateShownPage).toHaveBeenCalledWith('part-1', output);
+		expect(chatQueries.updateShownPage).toHaveBeenCalledWith({ partId: 'part-1', toolOutput: shownPage }, output);
+	});
+
+	it('refuses an edit when another one was saved meanwhile', async () => {
+		vi.mocked(chatQueries.updateShownPage).mockResolvedValue(false);
+
+		await expect(editInlinePageBlock(edit)).rejects.toThrow(StoryBlockEditError);
 	});
 
 	it('keeps the previous heights when the page cannot be measured', async () => {

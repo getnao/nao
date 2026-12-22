@@ -84,9 +84,10 @@ export function Block({
 	const [alternateViewSize, setAlternateViewSize] = useState<CSSProperties>();
 	const isSmall = useIsSmallBlock(blockRef);
 	const isInteractive = !isStoryExport() && !isPrintMode();
-	const canViewQuery = isInteractive && queryId !== undefined && kind !== 'data-table';
-	const queryRows = useQueryData(queryId ?? '', { enabled: isInteractive && !source && queryId !== undefined });
-	const blockRows = isInteractive ? readBlockRows(source ?? fromQueryData(queryRows)) : null;
+	const offersViews = isInteractive && kind !== 'data-table';
+	const canViewQuery = offersViews && queryId !== undefined;
+	const queryRows = useQueryData(queryId ?? '', { enabled: canViewQuery && !source });
+	const blockRows = offersViews ? readBlockRows(source ?? fromQueryData(queryRows)) : null;
 	const hasViews = canViewQuery || blockRows !== null;
 	const canEdit = editingEnabled && kind !== 'data-table';
 	const shownView = resolveShownView(view, blockRows, canViewQuery);
@@ -298,7 +299,7 @@ function BlockAction({ label, onClick, pressed, children }: BlockActionProps) {
 
 /** The table or SQL takes the place of the visual without moving the page or growing a block sized by its content. */
 function measureVisualSize(block: HTMLElement | null): CSSProperties | undefined {
-	return block ? { width: block.offsetWidth, height: block.offsetHeight } : undefined;
+	return block ? { width: block.offsetWidth, maxWidth: '100%', height: block.offsetHeight } : undefined;
 }
 
 function useIsSmallBlock(blockRef: RefObject<HTMLElement | null>): boolean {

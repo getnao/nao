@@ -44,14 +44,18 @@ const draft = {
 	series: [{ data_key: 'revenue', label: 'Revenue' }],
 };
 
-function renderPreview(previewDraft: Parameters<typeof summarizeChartSelection>[0] = draft, isKitBlock = false) {
+function renderPreview(
+	previewDraft: Parameters<typeof summarizeChartSelection>[0] = draft,
+	isKitBlock = false,
+	data = rows,
+) {
 	return render(
 		<TooltipProvider>
 			<ChartEditorPreview
 				draft={previewDraft}
-				data={rows}
+				data={data}
 				columns={columns}
-				summary={summarizeChartSelection(previewDraft, rows, ['#123456'])}
+				summary={summarizeChartSelection(previewDraft, data, ['#123456'])}
 				isKitBlock={isKitBlock}
 			/>
 		</TooltipProvider>,
@@ -77,6 +81,12 @@ describe('ChartEditorPreview', () => {
 
 		expect(screen.getByText(shown)).toBeDefined();
 		expect(screen.queryByText(hidden)).toBeNull();
+	});
+
+	it('shows the latest period of a kit KPI, whatever the order of its rows', () => {
+		renderPreview(draft, true, [...rows].reverse());
+
+		expect(screen.getByText('250')).toBeDefined();
 	});
 
 	it('switches to the table and to the split view', () => {

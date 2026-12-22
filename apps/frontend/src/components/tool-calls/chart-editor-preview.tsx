@@ -127,10 +127,10 @@ function LiveChart({ draft, data, hasSeries, isKitBlock }: LiveChartProps) {
 	const isKitKpi = isKitBlock && draft.chart_type === 'kpi_card';
 	const chartData = useMemo(
 		() =>
-			draft.x_axis_type === 'date' && draft.x_axis_key
+			(isKitKpi || draft.x_axis_type === 'date') && draft.x_axis_key
 				? sortByDateKey(data, resolveDataKey(data, draft.x_axis_key))
 				: data,
-		[data, draft.x_axis_type, draft.x_axis_key],
+		[data, isKitKpi, draft.x_axis_type, draft.x_axis_key],
 	);
 
 	if (data.length === 0 || !hasSeries) {

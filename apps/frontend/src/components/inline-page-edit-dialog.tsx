@@ -16,13 +16,14 @@ export type InlinePageEdit =
 
 interface InlinePageEditDialogProps {
 	chatId: string;
+	messageId: string;
 	toolCallId: string;
 	edit: InlinePageEdit;
 	onClose: () => void;
 }
 
 /** Edits a block of a page shown in the chat: the page is rebuilt from its changed app.jsx and replaced in its message. */
-export function InlinePageEditDialog({ chatId, toolCallId, edit, onClose }: InlinePageEditDialogProps) {
+export function InlinePageEditDialog({ chatId, messageId, toolCallId, edit, onClose }: InlinePageEditDialogProps) {
 	const queryClient = useQueryClient();
 	const agent = useOptionalAgentActions();
 	const getMessages = useAgentMessagesGetter();
@@ -30,14 +31,14 @@ export function InlinePageEditDialog({ chatId, toolCallId, edit, onClose }: Inli
 	const { mutateAsync, isPending } = useMutation(
 		trpc.story.editInlinePageBlock.mutationOptions({
 			onSuccess: (output) => {
-				agent?.setMessages(withPageOutput(getMessages(), toolCallId, output));
+				agent?.setMessages(withPageOutput(getMessages(), { messageId, toolCallId }, output));
 				void queryClient.invalidateQueries({ queryKey: [['chat', 'get']] });
 			},
 		}),
 	);
 	const dialog = {
 		onSaveChange: (change: StoryKitBlockChange) =>
-			mutateAsync({ chatId, toolCallId, block: edit.request.block, change }),
+			mutateAsync({ chatId, messageId, toolCallId, block: edit.request.block, change }),
 		isSaving: isPending,
 		description: DESCRIPTION,
 		onClose,
@@ -50,11 +51,15 @@ export function InlinePageEditDialog({ chatId, toolCallId, edit, onClose }: Inli
 	);
 }
 
-function withPageOutput(messages: UIMessage[], toolCallId: string, output: pageRender.Output): UIMessage[] {
+function withPageOutput(
+	messages: UIMessage[],
+	page: { messageId: string; toolCallId: string },
+	output: pageRender.Output,
+): UIMessage[] {
 	const isPage = (part: UIMessage['parts'][number]): part is UIToolPart<'page_render'> =>
-		part.type === 'tool-page_render' && part.toolCallId === toolCallId;
+		part.type === 'tool-page_render' && part.toolCallId === page.toolCallId;
 	return messages.map((message) =>
-		message.parts.some(isPage)
+		message.id === page.messageId
 			? {
 					...message,
 					parts: message.parts.map((part) => (isPage(part) ? ({ ...part, output } as typeof part) : part)),

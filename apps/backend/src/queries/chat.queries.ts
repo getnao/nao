@@ -934,9 +934,13 @@ function* remapToolCallIdsCollidingWithOtherMessages(
 	const collidingIds = new Set(existing.map((row) => row.toolCallId));
 	return parts.map((part) =>
 		part.toolCallId && collidingIds.has(part.toolCallId)
-			? { ...part, toolCallId: `${messageId}:${part.toolCallId}` }
+			? { ...part, toolCallId: namespaceToolCallId(messageId, part.toolCallId) }
 			: part,
 	);
+}
+
+function namespaceToolCallId(messageId: string, toolCallId: string): string {
+	return `${messageId}:${toolCallId}`;
 }
 
 function stripUndefined<T extends Record<string, unknown>>(value: T): Partial<T> {
@@ -1819,28 +1823,45 @@ export async function listShownPages(chatId: string): Promise<{ toolInput: unkno
 		.execute();
 }
 
-/** A page shown in a chat, found with its chat: a forked chat keeps the tool call ids of the original. */
-export async function getShownPage(
-	chatId: string,
-	toolCallId: string,
-): Promise<{ partId: string; toolOutput: unknown } | null> {
-	const [page] = await db
+export interface ShownPage {
+	partId: string;
+	toolOutput: unknown;
+}
+
+/** A page shown in a chat, found with its message: the id of its tool call may be saved namespaced with it. */
+export async function getShownPage(page: {
+	chatId: string;
+	messageId: string;
+	toolCallId: string;
+}): Promise<ShownPage | null> {
+	const [shown] = await db
 		.select({ partId: s.messagePart.id, toolOutput: s.messagePart.toolOutput })
 		.from(s.messagePart)
 		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
 		.where(
 			and(
-				eq(s.chatMessage.chatId, chatId),
-				eq(s.messagePart.toolCallId, toolCallId),
+				eq(s.chatMessage.chatId, page.chatId),
+				eq(s.chatMessage.id, page.messageId),
+				inArray(s.messagePart.toolCallId, [
+					page.toolCallId,
+					namespaceToolCallId(page.messageId, page.toolCallId),
+				]),
 				eq(s.messagePart.type, 'tool-page_render'),
 				isNull(s.chatMessage.supersededAt),
 			),
 		)
 		.limit(1)
 		.execute();
-	return page ?? null;
+	return shown ?? null;
 }
 
-export async function updateShownPage(partId: string, toolOutput: pageRender.Output): Promise<void> {
-	await db.update(s.messagePart).set({ toolOutput }).where(eq(s.messagePart.id, partId)).execute();
+/** Replaces a page unless it changed since it was read, so that overlapping edits never erase one another. */
+export async function updateShownPage(shown: ShownPage, toolOutput: pageRender.Output): Promise<boolean> {
+	const updated = await db
+		.update(s.messagePart)
+		.set({ toolOutput })
+		.where(and(eq(s.messagePart.id, shown.partId), eq(s.messagePart.toolOutput, shown.toolOutput)))
+		.returning({ id: s.messagePart.id })
+		.execute();
+	return updated.length > 0;
 }

@@ -129,11 +129,12 @@ export async function findPageCode(chatId: string, previewId: string): Promise<s
 export async function editInlinePageBlock(edit: {
 	chatId: string;
 	projectId: string;
+	messageId: string;
 	toolCallId: string;
 	block: StoryKitBlockRef;
 	change: StoryKitBlockChange;
 }): Promise<pageRender.Output> {
-	const shown = await getShownPage(edit.chatId, edit.toolCallId);
+	const shown = await getShownPage(edit);
 	const page = pageRender.OutputSchema.safeParse(shown?.toolOutput);
 	if (!shown || !page.success || !page.data.code) {
 		throw new StoryBlockEditError('This page is no longer in the chat.');
@@ -156,7 +157,9 @@ export async function editInlinePageBlock(edit: {
 		heights: (await measureShownPage(edit, edited)) ?? page.data.heights,
 		revision: (page.data.revision ?? 0) + 1,
 	};
-	await updateShownPage(shown.partId, output);
+	if (!(await updateShownPage(shown, output))) {
+		throw new StoryBlockEditError('This page was changed by another edit in the meantime. Save again.');
+	}
 	return output;
 }
 
