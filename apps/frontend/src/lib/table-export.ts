@@ -13,7 +13,7 @@ const neutralizeFormula = (value: string, preserveNegativeNumericValue = false) 
 
 const escapeCsvCell = (value: string, preserveNegativeNumericValue = false) => {
 	const safe = neutralizeFormula(value, preserveNegativeNumericValue);
-	return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+	return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 
 export function tableToCsv(columns: string[], rows: TableRow[], dateFormat: DateFormatSettings | null): string {
@@ -32,7 +32,7 @@ export function tableToCsv(columns: string[], rows: TableRow[], dateFormat: Date
 
 export function tableToTsv(columns: string[], rows: TableRow[], dateFormat: DateFormatSettings | null): string {
 	const clean = (value: string, preserveNegativeNumericValue = false) =>
-		neutralizeFormula(value, preserveNegativeNumericValue).replace(/[\t\n]/g, ' ');
+		neutralizeFormula(value, preserveNegativeNumericValue).replace(/\r\n|[\t\r\n]/g, ' ');
 	return [
 		columns.map((column) => clean(column)).join('\t'),
 		...rows.map((row) =>
