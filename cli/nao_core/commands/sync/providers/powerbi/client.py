@@ -89,8 +89,12 @@ class PowerBIClient:
             json={"queries": [{"query": query}], "serializerSettings": {"includeNulls": True}},
             access_hint=EXECUTE_QUERIES_ACCESS_HINT,
         )
-        tables = (response.json().get("results") or [{}])[0].get("tables") or [{}]
-        return tables[0].get("rows") or []
+        body = response.json()
+        result = (body.get("results") or [{}])[0]
+        table = (result.get("tables") or [{}])[0]
+        if error := body.get("error") or result.get("error") or table.get("error"):
+            raise PowerBIError(f"Power BI returned an incomplete result: {_powerbi_error_detail(error)}")
+        return table.get("rows") or []
 
     def _definition_parts(self, item_path: str, workspace_id: str, params: dict[str, str]) -> dict[str, bytes]:
         response = self._client.post(f"{FABRIC_API}/workspaces/{workspace_id}/{item_path}/getDefinition", params=params)
@@ -178,14 +182,20 @@ def _error_detail(response: httpx.Response) -> str:
     body = _json_body(response)
     nested = body.get("error")
     if isinstance(nested, dict):
-        details = (nested.get("pbi.error") or {}).get("details") or []
-        messages = [item["detail"]["value"] for item in details if item.get("code") == "DetailsMessage"]
-        code, message = nested.get("code"), " ".join(messages) or nested.get("message")
+        detail = _powerbi_error_detail(nested)
     else:
-        code = body.get("errorCode") or nested
-        message = body.get("message") or body.get("error_description")
-    detail = " - ".join(str(value) for value in (code, message) if value)
-    return OII_TAGS.sub("", detail) or response.text or response.reason_phrase
+        detail = _join_detail(body.get("errorCode") or nested, body.get("message") or body.get("error_description"))
+    return detail or response.text or response.reason_phrase
+
+
+def _powerbi_error_detail(error: dict) -> str:
+    details = (error.get("pbi.error") or {}).get("details") or []
+    messages = [item["detail"]["value"] for item in details if item.get("code") == "DetailsMessage"]
+    return _join_detail(error.get("code"), " ".join(messages) or error.get("message"))
+
+
+def _join_detail(code: str | None, message: str | None) -> str:
+    return OII_TAGS.sub("", " - ".join(str(value) for value in (code, message) if value))
 
 
 def _json_body(response: httpx.Response) -> dict:

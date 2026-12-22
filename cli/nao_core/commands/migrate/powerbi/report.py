@@ -136,6 +136,14 @@ def visual_kind(visual_type: str, fields: dict[str, list]) -> str:
 
 
 def parse_field(field: dict, aliases: dict[str, str] | None = None) -> dict[str, Any]:
+    """The field an expression points at; one nao cannot read is kept raw, so it only fails its own visual."""
+    try:
+        return decode_field(field, aliases)
+    except KeyError:
+        return {"kind": "unsupported", "raw": field}
+
+
+def decode_field(field: dict, aliases: dict[str, str] | None) -> dict[str, Any]:
     if "Column" in field or "Measure" in field:
         kind = "column" if "Column" in field else "measure"
         reference = field["Column"] if kind == "column" else field["Measure"]
@@ -145,17 +153,22 @@ def parse_field(field: dict, aliases: dict[str, str] | None = None) -> dict[str,
             parsed["report_measure"] = True
         return parsed
     if "Aggregation" in field:
-        column = parse_field(field["Aggregation"]["Expression"], aliases)
+        column = decode_field(field["Aggregation"]["Expression"], aliases)
         function = AGGREGATIONS.get(field["Aggregation"].get("Function"), "Unknown")
-        return {"kind": "aggregation", "function": function, "table": column.get("table"), "name": column.get("name")}
+        return {"kind": "aggregation", "function": function, "table": column["table"], "name": column["name"]}
     if "HierarchyLevel" in field:
         hierarchy = field["HierarchyLevel"]["Expression"]["Hierarchy"]
-        return {
+        date_column = hierarchy["Expression"].get("PropertyVariationSource")
+        source = date_column["Expression"] if date_column else hierarchy["Expression"]
+        parsed = {
             "kind": "hierarchy_level",
-            "table": entity(hierarchy["Expression"]["SourceRef"], aliases),
+            "table": entity(source["SourceRef"], aliases),
             "hierarchy": hierarchy["Hierarchy"],
             "name": field["HierarchyLevel"]["Level"],
         }
+        if date_column:
+            parsed["date_column"] = date_column["Property"]
+        return parsed
     return {"kind": "unsupported", "raw": field}
 
 
@@ -178,10 +191,16 @@ def parse_filter(entry: dict) -> dict[str, Any]:
 
 
 def conditions(semantic_filter: dict | None) -> list[dict[str, Any]]:
-    """The `Where` conditions of a filter, decoded; an empty list means the filter selects nothing yet."""
+    """The `Where` conditions of a filter, decoded; an empty list means the filter selects nothing yet.
+
+    A Top N filter compares with a subquery: it is kept whole, since its limit and order are in that subquery.
+    """
     if not semantic_filter:
         return []
-    aliases = {item["Name"]: item["Entity"] for item in semantic_filter.get("From", [])}
+    sources = semantic_filter.get("From", [])
+    if any("Entity" not in item for item in sources):
+        return [{"operator": "unsupported", "raw": semantic_filter}]
+    aliases = {item["Name"]: item["Entity"] for item in sources}
     return [decode_condition(item["Condition"], aliases) for item in semantic_filter.get("Where", [])]
 
 

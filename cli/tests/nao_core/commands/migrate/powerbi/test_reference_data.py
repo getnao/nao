@@ -6,7 +6,15 @@ ORDER_DATE = {"kind": "column", "table": "orders", "name": "order_date"}
 STATUS = {"kind": "column", "table": "orders", "name": "status"}
 MONTH_LEVEL = {"kind": "hierarchy_level", "table": "Dates", "hierarchy": "Calendar", "name": "Month"}
 AMOUNT_SUM = {"kind": "aggregation", "function": "Sum", "table": "orders", "name": "amount"}
-HIERARCHY_COLUMNS = {("Dates", "Calendar", "Month"): "Month Name"}
+UNKNOWN_DATE_LEVEL = {
+    "kind": "hierarchy_level",
+    "table": "orders",
+    "hierarchy": "Date Hierarchy",
+    "name": "Year",
+    "date_column": "order_date",
+}
+UNSUPPORTED_FIELD = {"kind": "unsupported", "raw": {}}
+HIERARCHY_COLUMNS = {("Dates", None, "Calendar", "Month"): ("Dates", "Month Name")}
 
 
 def query_for(conditions: list[dict], fields: dict | None = None):
@@ -60,17 +68,28 @@ def test_build_query_translates_filter_conditions_to_dax(conditions: list[dict],
 
 
 @pytest.mark.parametrize(
-    "conditions",
+    "conditions, reason",
     [
-        [
-            {"operator": "in", "field": STATUS, "values": ["placed"]},
-            {"operator": ">", "field": ORDER_DATE, "values": [1]},
-        ],
-        [{"operator": "unsupported", "raw": {}}],
+        (
+            [
+                {"operator": "in", "field": STATUS, "values": ["placed"]},
+                {"operator": ">", "field": ORDER_DATE, "values": [1]},
+            ],
+            "it combines several fields or has an unsupported condition",
+        ),
+        ([{"operator": "unsupported", "raw": {}}], "it combines several fields or has an unsupported condition"),
+        (
+            [{"operator": "=", "field": UNSUPPORTED_FIELD, "values": [1]}],
+            "it combines several fields or has an unsupported condition",
+        ),
+        (
+            [{"operator": "=", "field": UNKNOWN_DATE_LEVEL, "values": [2018]}],
+            "The semantic model has no Year level for the date hierarchy of orders[order_date].",
+        ),
     ],
 )
-def test_build_query_lists_filters_it_cannot_translate(conditions: list[dict]):
+def test_build_query_lists_filters_it_cannot_translate(conditions: list[dict], reason: str):
     query = query_for(conditions)
 
     assert "FILTER(" not in query.text
-    assert query.unapplied_filters == ["Advanced filter f: it combines several fields or has an unsupported condition"]
+    assert query.unapplied_filters == [f"Advanced filter f: {reason}"]

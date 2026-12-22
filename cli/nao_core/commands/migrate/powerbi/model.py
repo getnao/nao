@@ -15,7 +15,14 @@ TABLE_LINE = re.compile(r"^table\s+('(?:[^']|'')*'|\S+)", re.MULTILINE)
 # `'Sales Territory'[Region]`, `orders[amount]` or a bare `[Net Revenue]`.
 DAX_REFERENCE = re.compile(r"(?:'((?:[^']|'')+)'|([A-Za-z_][\w.]*))?\[((?:[^\]]|\]\])+)\]")
 RELATIONSHIP_END = re.compile(r"^\s*(fromColumn|toColumn):\s*('(?:[^']|'')*'|[^.\s]+)\.", re.MULTILINE)
-HIERARCHY_LEVEL = re.compile(r"^\s*level\s+('(?:[^']|'')*'|\S+)\s*\n\s*column:\s*('(?:[^']|'')*'|\S+)", re.MULTILINE)
+HIERARCHY_LEVEL = re.compile(
+    r"^\s*level\s+('(?:[^']|'')*'|\S+)\s*\n(?:(?!\s*level\s).*\n)*?\s*column:\s*('(?:[^']|'')*'|\S+)", re.MULTILINE
+)
+# A date column points at the hidden date table Power BI generated for it: `LocalDateTable_1a2b.'Date Hierarchy'`.
+DATE_HIERARCHY = re.compile(r"^\s*defaultHierarchy:\s*('(?:[^']|'')*'|[^.\s]+)\.('(?:[^']|'')*'|\S+)", re.MULTILINE)
+
+# The (table, column) behind a level, by (table, date column of an automatic date hierarchy, hierarchy, level).
+HierarchyColumns = dict[tuple[str, str | None, str, str], tuple[str, str]]
 
 
 @dataclass
@@ -24,7 +31,7 @@ class ModelContext:
     calculated_columns: list[dict[str, Any]] = field(default_factory=list)
     tables: list[dict[str, Any]] = field(default_factory=list)
     relationships: list[str] = field(default_factory=list)
-    hierarchy_columns: dict[tuple[str, str, str], str] = field(default_factory=dict)
+    hierarchy_columns: HierarchyColumns = field(default_factory=dict)
 
     def manifest(self) -> dict[str, Any]:
         return {
@@ -100,7 +107,7 @@ def field_references(node: Any) -> Iterator[dict[str, Any]]:
             yield {
                 "kind": "measure" if node["kind"] == "measure" else "column",
                 "table": node.get("table"),
-                "name": node["name"],
+                "name": node.get("date_column") or node["name"],
             }
         for value in node.values():
             yield from field_references(value)
@@ -152,11 +159,22 @@ def related(model_files: dict[str, str], tables: set[str]) -> list[str]:
     ]
 
 
-def hierarchy_columns(tables: dict[str, list[TmdlObject]]) -> dict[tuple[str, str, str], str]:
-    return {
-        (table, item.name, unquote_name(level)): unquote_name(column)
+def hierarchy_columns(tables: dict[str, list[TmdlObject]]) -> HierarchyColumns:
+    levels = {
+        (table, item.name): [(unquote_name(level), unquote_name(column)) for level, column in found]
         for table, objects in tables.items()
         for item in objects
-        if item.kind == "hierarchy"
-        for level, column in HIERARCHY_LEVEL.findall(item.text)
+        if item.kind == "hierarchy" and (found := HIERARCHY_LEVEL.findall(item.text))
     }
+    columns: HierarchyColumns = {
+        (table, None, hierarchy, level): (table, column)
+        for (table, hierarchy), entries in levels.items()
+        for level, column in entries
+    }
+    for table, objects in tables.items():
+        for item in objects:
+            if item.kind == "column" and (match := DATE_HIERARCHY.search(item.text)):
+                date_table, hierarchy = (unquote_name(name) for name in match.groups())
+                for level, column in levels.get((date_table, hierarchy), []):
+                    columns[(table, item.name, hierarchy, level)] = (date_table, column)
+    return columns

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from nao_core.commands.migrate.powerbi.report import conditions, parse_report
+from nao_core.commands.migrate.powerbi.report import conditions, parse_field, parse_report
 
 STATUS = {"Column": {"Expression": {"SourceRef": {"Source": "o"}}, "Property": "status"}}
 AMOUNT = {"Column": {"Expression": {"SourceRef": {"Source": "o"}}, "Property": "amount"}}
@@ -75,6 +75,22 @@ def test_conditions_decode_power_bi_filter_expressions(condition: dict, expected
     semantic_filter = {"From": [{"Name": "o", "Entity": "orders"}], "Where": [{"Condition": condition}]}
 
     assert conditions(semantic_filter) == [expected]
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        {"Column": {"Expression": {"TransformTableRef": {"Source": "t"}}, "Property": "amount"}},
+        {
+            "Aggregation": {
+                "Expression": {"Arithmetic": {"Left": AMOUNT, "Right": AMOUNT, "Operator": 2}},
+                "Function": 0,
+            }
+        },
+    ],
+)
+def test_parse_field_keeps_the_expressions_it_cannot_read(expression: dict):
+    assert parse_field(expression) == {"kind": "unsupported", "raw": expression}
 
 
 def test_parse_report_rejects_the_legacy_format():

@@ -8,6 +8,8 @@ from typing import Any
 
 from nao_core.commands.sync.providers.powerbi.client import PowerBIClient, PowerBIError
 
+from .model import HierarchyColumns
+
 # ponytail: one DAX query per visual, capped at ROW_LIMIT rows; a visual needing more is flagged as truncated.
 ROW_LIMIT = 5000
 # Small results go inline in the manifest, so an agent that can read the JSON but not the CSV can still validate.
@@ -34,7 +36,7 @@ ISO_DATETIME = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})")
 UNSAFE_FILENAME = re.compile(r"[^a-z0-9]+")
 
 
-class UnsupportedFilter(Exception):
+class UnsupportedFilter(ValueError):
     pass
 
 
@@ -49,7 +51,7 @@ def export_visual_data(
     workspace_id: str,
     semantic_model_id: str,
     report: dict[str, Any],
-    hierarchy_columns: dict[tuple[str, str, str], str],
+    hierarchy_columns: HierarchyColumns,
     directory: Path,
 ) -> list[dict[str, Any]]:
     definitions = report_measure_definitions(report["extension_measures"])
@@ -103,7 +105,7 @@ def reference_fingerprint(rows: list[dict[str, Any]]) -> dict[str, Any]:
 def build_query(
     visual: dict[str, Any],
     filters: list[dict[str, Any]],
-    hierarchy_columns: dict[tuple[str, str, str], str],
+    hierarchy_columns: HierarchyColumns,
     report_measures: str = "",
 ) -> VisualQuery:
     group_by: list[str] = []
@@ -113,7 +115,10 @@ def build_query(
             if field["kind"] in ("column", "hierarchy_level"):
                 group_by.append(column_reference(field, hierarchy_columns))
             elif field["kind"] in ("measure", "aggregation"):
-                values.setdefault(value_label(field), value_expression(field))
+                label, expression = value_label(field), value_expression(field)
+                if values.get(label, expression) != expression:
+                    label = f"{label} ({field['table']})"
+                values[label] = expression
             else:
                 raise ValueError(f"The visual uses a field nao cannot query: {field.get('raw')}")
     group_by = list(dict.fromkeys(group_by))
@@ -126,7 +131,7 @@ def build_query(
             continue
         try:
             filter_tables.append(filter_table(item, hierarchy_columns))
-        except UnsupportedFilter as reason:
+        except ValueError as reason:
             unapplied.append(f"{item['type']} filter {item['name']}: {reason}")
 
     arguments = (
@@ -148,7 +153,7 @@ def report_measure_definitions(measures: list[dict[str, Any]]) -> str:
     return "DEFINE\n" + "\n".join(lines) + "\n"
 
 
-def filter_table(item: dict[str, Any], hierarchy_columns: dict[tuple[str, str, str], str]) -> str:
+def filter_table(item: dict[str, Any], hierarchy_columns: HierarchyColumns) -> str:
     fields = {condition_field_key(condition) for condition in item["conditions"]}
     field = first_field(item["conditions"][0])
     if field is None or len(fields) != 1 or None in fields:
@@ -162,9 +167,13 @@ def filter_table(item: dict[str, Any], hierarchy_columns: dict[tuple[str, str, s
 
 def condition_field_key(condition: dict[str, Any]) -> str | None:
     field = first_field(condition)
-    if field is None or (condition["operator"] in ("and", "or") and not same_field(condition)):
+    if (
+        field is None
+        or field["kind"] == "unsupported"
+        or (condition["operator"] in ("and", "or") and not same_field(condition))
+    ):
         return None
-    return f"{field['kind']}:{field.get('table')}:{field.get('hierarchy')}:{field['name']}"
+    return ":".join(str(field.get(key)) for key in ("kind", "table", "date_column", "hierarchy", "name"))
 
 
 def same_field(condition: dict[str, Any]) -> bool:
@@ -213,11 +222,17 @@ def dax_literal(value: Any) -> str:
     raise UnsupportedFilter("it compares with a value that is not a literal")
 
 
-def column_reference(field: dict[str, Any], hierarchy_columns: dict[tuple[str, str, str], str]) -> str:
-    name = field["name"]
+def column_reference(field: dict[str, Any], hierarchy_columns: HierarchyColumns) -> str:
+    table, name = field["table"], field["name"]
     if field["kind"] == "hierarchy_level":
-        name = hierarchy_columns.get((field["table"], field["hierarchy"], field["name"]), name)
-    return f"{table_reference(field['table'])}[{escape_name(name)}]"
+        date_column = field.get("date_column")
+        level = (table, date_column, field["hierarchy"], name)
+        if date_column and level not in hierarchy_columns:
+            raise ValueError(
+                f"The semantic model has no {name} level for the date hierarchy of {table}[{date_column}]."
+            )
+        table, name = hierarchy_columns.get(level, (table, name))
+    return f"{table_reference(table)}[{escape_name(name)}]"
 
 
 def value_label(field: dict[str, Any]) -> str:

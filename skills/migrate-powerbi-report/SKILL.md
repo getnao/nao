@@ -101,8 +101,9 @@ When a measure cannot be translated faithfully, skip the visuals that use it and
 - Match each data visual to its `visual_data` entry by page and visual name. Read its CSV from `data_path`; its headers are Power BI's own, such as `orders[Order Size]` for a column and `[Net Revenue]` for a measure.
 - Build the SQL from the visual's `fields`. Columns in category, axis, legend, row, and column roles become `GROUP BY` columns. Measures and aggregations in value roles become aggregates.
 - Apply these filters as always-on SQL predicates, before aggregation: `report.filters`, the page's `filters`, the visual's `filters`, and the `selection` of every slicer on the same page.
-- A filter listed in `unapplied_filters` was not applied to the reference CSV. It usually filters on a measure result, so apply it with `HAVING` in SQL and compare against the CSV after applying the same condition to it.
-- Follow `sort`; otherwise sort category axes the way the CSV is ordered.
+- A filter listed in `unapplied_filters` was not applied to the reference CSV. It usually filters on a measure result, so apply it with `HAVING` in SQL and compare against the CSV after applying the same condition to it. A `TopN` filter is never applied either: validate the SQL without it, then add the `ORDER BY` and `LIMIT` read from the filter's `raw` condition.
+- A field with a `date_column` is a level of Power BI's automatic date hierarchy. Compute it from that column in SQL, for example the year of `orders.order_date`; the `LocalDateTable_...` in `dax_query` has no warehouse equivalent.
+- Follow `sort`; otherwise sort category axes the way the CSV is ordered, except month and quarter names, which sort by calendar.
 - Alias every chart-ready SQL column to a machine-safe lowercase snake-case identifier. Use the Power BI display names as human-readable labels in the chart configuration.
 - Preserve a Power BI chart as a chart. Use a table only for `tableEx` and `pivotTable` visuals or when the user asks for one.
 - If `truncated` is true, the CSV holds only the first 5,000 rows. Compare totals and a sample instead of every row.

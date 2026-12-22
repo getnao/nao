@@ -22,9 +22,45 @@ ORDERS_TMDL = """table orders
 \tcolumn 'Order Size' = IF(orders[amount] >= 30, "Large", "Small")
 \tcolumn amount
 \t\tdataType: double
+\tcolumn order_date
+\t\tdataType: dateTime
+\t\tvariation Variation
+\t\t\tisDefault
+\t\t\trelationship: 0f1e2d3c
+\t\t\tdefaultHierarchy: LocalDateTable_1a2b.'Date Hierarchy'
 \tpartition orders = m
 \t\tsource = #table({"amount"}, {{10}})
 """
+# Power BI generates one hidden table like this per date column.
+DATE_TABLE_TMDL = """table LocalDateTable_1a2b
+\tcolumn Year = YEAR([Date])
+\thierarchy 'Date Hierarchy'
+\t\tlineageTag: 4d5e
+\t\tlevel Year
+\t\t\tlineageTag: 6f7a
+\t\t\tcolumn: Year
+"""
+DATE_YEAR = {
+    "HierarchyLevel": {
+        "Expression": {
+            "Hierarchy": {
+                "Expression": {
+                    "PropertyVariationSource": {
+                        "Expression": {"SourceRef": {"Entity": "orders"}},
+                        "Name": "Variation",
+                        "Property": "order_date",
+                    }
+                },
+                "Hierarchy": "Date Hierarchy",
+            }
+        },
+        "Level": "Year",
+    }
+}
+
+
+def amount_sum(table: str) -> dict:
+    return {"Aggregation": {"Expression": column("amount", {"Entity": table}), "Function": 0}}
 
 
 def column(name: str, source: dict | None = None) -> dict:
@@ -75,7 +111,35 @@ def report_files() -> dict[str, str]:
             }
         ),
     }
+    top_sizes_filter = {
+        "name": "top_sizes",
+        "type": "TopN",
+        "field": column("Order Size"),
+        "filter": {
+            "From": [
+                {"Name": "subquery", "Expression": {"Subquery": {"Query": {"Top": 10}}}, "Type": 2},
+                {"Name": "o", "Entity": "orders", "Type": 0},
+            ],
+            "Where": [
+                {
+                    "Condition": {
+                        "In": {
+                            "Expressions": [column("Order Size", {"Source": "o"})],
+                            "Table": {"SourceRef": {"Source": "subquery"}},
+                        }
+                    }
+                }
+            ],
+        },
+    }
     visuals = [
+        visual(
+            "trend",
+            "lineChart",
+            600,
+            {"Category": [DATE_YEAR], "Y": [amount_sum("orders"), amount_sum("refunds")]},
+            filterConfig={"filters": [top_sizes_filter]},
+        ),
         visual(
             "chart",
             "columnChart",
@@ -144,7 +208,10 @@ def test_export_report_returns_the_model_context_and_each_visual_data(tmp_path: 
         path = request.url.path
         if request.url.host == "api.fabric.microsoft.com":
             assert request.headers["Authorization"] == "Bearer fabric"
-            model = {"definition/tables/orders.tmdl": ORDERS_TMDL}
+            model = {
+                "definition/tables/orders.tmdl": ORDERS_TMDL,
+                "definition/tables/LocalDateTable_1a2b.tmdl": DATE_TABLE_TMDL,
+            }
             return httpx.Response(200, json=definition(report_files() if "/reports/" in path else model))
 
         assert request.headers["Authorization"] == "Bearer powerbi"
@@ -181,8 +248,8 @@ def test_export_report_returns_the_model_context_and_each_visual_data(tmp_path: 
     assert [item["name"] for item in result["calculated_columns"]] == ["Order Size"]
     assert "#table" in result["tables"][0]["source"]
 
-    chart, card = result["visual_data"]
-    assert len(queries) == 2
+    chart, card, trend = result["visual_data"]
+    assert len(queries) == 3
     assert "NOT 'orders'[status] IN {\"return_pending\"}" in chart["dax_query"]
     assert "'orders'[status] IN {\"completed\"}" in chart["dax_query"]
     assert chart["unapplied_filters"] == [
@@ -197,6 +264,24 @@ def test_export_report_returns_the_model_context_and_each_visual_data(tmp_path: 
     assert chart["rows"][1] == {"orders[Order Size]": "Small", "[Average Order Value]": 2.5}
     assert "MEASURE 'orders'[Orders per Customer] = DIVIDE([Order Count], 2)" in card["dax_query"]
     assert card["errors"] == ["Power BI API returned 400: DatasetExecuteQueriesError - The measure Order Count failed."]
+
+    assert "    'LocalDateTable_1a2b'[Year],\n" in trend["dax_query"]
+    assert "\"Sum of amount\", SUM('orders'[amount])" in trend["dax_query"]
+    assert "\"Sum of amount (refunds)\", SUM('refunds'[amount])" in trend["dax_query"]
+    assert trend["unapplied_filters"] == [
+        "TopN filter top_sizes: it combines several fields or has an unsupported condition"
+    ]
+    trend_visual = result["report"]["pages"][0]["visuals"][-1]
+    assert trend_visual["fields"]["Category"] == [
+        {
+            "kind": "hierarchy_level",
+            "table": "orders",
+            "hierarchy": "Date Hierarchy",
+            "name": "Year",
+            "date_column": "order_date",
+        }
+    ]
+    assert '"Top": 10' in json.dumps(trend_visual["filters"])
 
 
 @pytest.mark.parametrize(
