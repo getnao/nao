@@ -38,6 +38,14 @@ describe('buildContextHubContent', () => {
 		]);
 	});
 
+	it('keeps dot-prefixed paths in existing doc sections searchable', () => {
+		const path = '/docs/.drafts/plan.md';
+		const { docs } = buildContextHubContent(tree([path]));
+		expect(docs).toEqual([{ path, title: 'plan', section: 'docs', folder: '.drafts' }]);
+		expect(matchesContextHubDoc(docs[0], 'plan')).toBe(true);
+		expect(isListedInContextHub(path)).toBe(true);
+	});
+
 	it('derives root sections from Markdown files and removes sections without files', () => {
 		const { docs } = buildContextHubContent(tree(['/context/faraz.md', '/playbooks/nested/start.md']));
 		expect(getContextHubDocSections(docs).filter(({ key }) => key.startsWith('folder:'))).toEqual([

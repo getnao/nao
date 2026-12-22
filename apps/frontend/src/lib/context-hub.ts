@@ -284,10 +284,6 @@ function toContextHubDoc(path: string): ContextHubDoc | null {
 	if (!DOC_EXTENSIONS.test(path)) {
 		return null;
 	}
-	const segments = path.split('/');
-	if (segments.some((segment) => segment.startsWith('.'))) {
-		return null;
-	}
 	if (path.startsWith('docs/')) {
 		return toFolderDoc(path, 'docs/', 'docs');
 	}
@@ -296,6 +292,10 @@ function toContextHubDoc(path: string): ContextHubDoc | null {
 	}
 	if (path.startsWith('agent/skills/')) {
 		return toSkillDoc(path);
+	}
+	const segments = path.split('/');
+	if (segments.some((segment) => segment.startsWith('.'))) {
+		return null;
 	}
 	if (segments.length > 1 && !['databases', 'tests', 'templates', 'repos', 'agent'].includes(segments[0])) {
 		return toFolderDoc(path, '', `folder:${segments[0]}`);
