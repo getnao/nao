@@ -55,6 +55,7 @@ describe('findMarkdownImageSources', () => {
 		[`![Logo][logo]\n\n[logo]: attachment://${IMAGE_ID}`, [`attachment://${IMAGE_ID}`]],
 		['![Chart](https://cdn.acme.com/brand/chart_(v2).png)', ['https://cdn.acme.com/brand/chart_(v2).png']],
 		['`![a](gs://acme-assets/a.png)`\n\n```\n![b](gs://acme-assets/b.png)\n```', []],
+		['<grid cols="2">\nOur team\n![Team](gs://acme-assets/team.png)\n</grid>', ['gs://acme-assets/team.png']],
 	])('%s', (code, expected) => {
 		expect(findMarkdownImageSources(code)).toEqual(expected);
 	});

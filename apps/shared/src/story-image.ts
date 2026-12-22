@@ -9,6 +9,7 @@ import {
 	parseSourceLocation,
 } from './readable-source';
 import type { StoryApp, StoryQueryResult } from './story-app';
+import { type Segment, splitCodeIntoSegments } from './story-segments';
 
 export type StoryImageResult = { dataUri: string } | { error: string };
 
@@ -83,14 +84,19 @@ export function findStoryAttachmentIds(code: string[]): string[] {
 	return [...new Set(imageIds)];
 }
 
-/** The images a classic story shows in markdown, read as a markdown renderer does: references count, code does not. */
+/**
+ * The images a classic story shows in markdown, read as the story renders it: each markdown block on its own, layout
+ * tags set aside, references count, code does not.
+ */
 export function findMarkdownImageSources(code: string): string[] {
 	const sources = new Set<string>();
-	marked.walkTokens(marked.lexer(code), (token) => {
-		if (token.type === 'image') {
-			sources.add(token.href.trim());
-		}
-	});
+	for (const markdown of markdownSegmentContents(splitCodeIntoSegments(code))) {
+		marked.walkTokens(marked.lexer(markdown), (token) => {
+			if (token.type === 'image') {
+				sources.add(token.href.trim());
+			}
+		});
+	}
 	return [...sources];
 }
 
@@ -311,4 +317,13 @@ function chunkStoryImageSources(sources: string[]): string[][] {
 		chunkChars += source.length;
 	}
 	return chunks;
+}
+
+function markdownSegmentContents(segments: Segment[]): string[] {
+	return segments.flatMap((segment) => {
+		if (segment.type === 'markdown') {
+			return [segment.content];
+		}
+		return segment.type === 'grid' ? markdownSegmentContents(segment.children) : [];
+	});
 }
