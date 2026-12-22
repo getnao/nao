@@ -18,6 +18,7 @@ import { ensureStoryChat } from '../../src/services/editable-story';
 import {
 	askAdminsToReviewRowSecurity,
 	notifyRowSecurityBypassDecided,
+	notifyRowSecurityBypassRequested,
 	notifySharedItem,
 	withdrawRowSecurityReviews,
 } from '../../src/services/notification.service';
@@ -46,7 +47,9 @@ vi.mock('../../src/services/activity', () => ({ logActivity: vi.fn() }));
 vi.mock('../../src/services/notification.service', () => ({
 	notifySharedItem: vi.fn(async () => undefined),
 	askAdminsToReviewRowSecurity: vi.fn(),
+	describeStoryAudience: vi.fn(async () => '1 person'),
 	notifyRowSecurityBypassDecided: vi.fn(async () => undefined),
+	notifyRowSecurityBypassRequested: vi.fn(async () => undefined),
 	withdrawRowSecurityReviews: vi.fn(async () => undefined),
 }));
 vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
@@ -420,6 +423,23 @@ describe('story edit rights shared through roles', () => {
 			requesterId: ADMIN.id,
 			storyIds: [STORY_ID],
 		});
+	});
+
+	it('refuses an approval made on an audience that changed since, and shows the request again', async () => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+
+		await expect(
+			reviewRowSecurityBypass(await story(), ADMIN, true, null, 'Everyone in the project'),
+		).rejects.toMatchObject({ code: 'CONFLICT' });
+
+		expect(await rowSecurityBypass()).toBe('pending');
+		expect(notifyRowSecurityBypassRequested).toHaveBeenCalledWith({
+			projectId: PROJECT_ID,
+			requesterId: OWNER_ID,
+			storyIds: [STORY_ID],
+		});
+		await reviewRowSecurityBypass(await story(), ADMIN, true, null, '1 person');
+		expect(await rowSecurityBypass()).toBe('approved');
 	});
 
 	it("approves the owner's row-level data rights at once when an admin turns them on, and tells the owner", async () => {

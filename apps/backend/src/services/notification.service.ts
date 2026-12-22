@@ -809,7 +809,7 @@ async function listRowSecurityReviews(projectId: string, storyIds: string[]): Pr
 	);
 }
 
-async function describeStoryAudience(projectId: string, storyId: string): Promise<string | null> {
+export async function describeStoryAudience(projectId: string, storyId: string): Promise<string | null> {
 	const access = await sharedStoryQueries.getStoryShareAccess(storyId, projectId);
 	if (!access) {
 		return null;

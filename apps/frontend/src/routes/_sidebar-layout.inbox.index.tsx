@@ -159,7 +159,12 @@ function InboxPage() {
 			if (!review || isReviewPending) {
 				return;
 			}
-			mutateReview({ storyId: review.storyId, isApproved, note });
+			mutateReview({
+				storyId: review.storyId,
+				isApproved,
+				note,
+				audienceLabel: review.audienceLabel ?? undefined,
+			});
 		},
 		[isReviewPending, mutateReview],
 	);

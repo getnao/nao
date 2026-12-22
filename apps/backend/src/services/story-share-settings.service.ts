@@ -16,7 +16,9 @@ import * as userGroupQueries from '../queries/user-group.queries';
 import { logActivity } from './activity';
 import {
 	askAdminsToReviewRowSecurity,
+	describeStoryAudience,
 	notifyRowSecurityBypassDecided,
+	notifyRowSecurityBypassRequested,
 	notifySharedItem,
 	withdrawRowSecurityReviews,
 } from './notification.service';
@@ -190,17 +192,22 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 	}
 }
 
+/** An approval made on an audience the admin no longer sees is refused, and the request shows the current one again. */
 export async function reviewRowSecurityBypass(
 	story: DBStory,
 	actor: ShareActor,
 	isApproved: boolean,
 	note?: string | null,
+	seenAudienceLabel?: string,
 ): Promise<void> {
 	if (actor.role !== 'admin') {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'Only an admin can review this request.' });
 	}
 	if (isApproved) {
 		await assertProjectHasRowPolicies(actor.projectId);
+	}
+	if (isApproved && seenAudienceLabel !== undefined) {
+		await assertAudienceUnchanged(story, actor, seenAudienceLabel);
 	}
 	const share = await sharedStoryQueries.getSharedStoryInfo(story.id, actor.projectId);
 	if (!share || !(await sharedStoryQueries.decidePendingRowSecurityBypass(share.id, isApproved))) {
@@ -325,6 +332,24 @@ async function resolveRowSecurityBypass(
 	}
 	await assertProjectHasRowPolicies(actor.projectId);
 	return actor.role === 'admin' ? 'approved' : 'pending';
+}
+
+async function assertAudienceUnchanged(story: DBStory, actor: ShareActor, seenAudienceLabel: string): Promise<void> {
+	if ((await describeStoryAudience(actor.projectId, story.id)) === seenAudienceLabel) {
+		return;
+	}
+	const ownerId = await storyQueries.getStoryOwnerId(story.id);
+	await notifyRowSecurityBypassRequested({
+		projectId: actor.projectId,
+		requesterId: ownerId ?? actor.id,
+		storyIds: [story.id],
+	}).catch((error) => {
+		console.error('Failed to refresh a row-level data rights request', error);
+	});
+	throw new TRPCError({
+		code: 'CONFLICT',
+		message: 'Who this story is shared with changed meanwhile. Check it again before approving.',
+	});
 }
 
 async function assertProjectHasRowPolicies(projectId: string): Promise<void> {
