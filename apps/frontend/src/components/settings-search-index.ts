@@ -101,6 +101,8 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'chat details',
 			'panel',
 			'stories',
+			'charts',
+			'maps',
 			'queries',
 			'files',
 			'context window',

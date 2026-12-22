@@ -3,10 +3,8 @@ import {
 	CITATION_MENTION_TRIGGER,
 	type CustomBoundarySet,
 	getSchemaKeyFromMentionId,
-	isSchemaMentionId,
 	isSkillGranted,
-	isStoryFolderMentionId,
-	isStoryReferenceMentionId,
+	isTableMentionId,
 	NAO_INTERNAL_MCP_SERVER,
 	normalizeCitationMarkers,
 	quoteCitationTokens,
@@ -117,7 +115,12 @@ import { replaceForeignWebToolParts } from '../utils/web-tool-parts';
 import { assertUserIsActive } from './account-status.service';
 import { resolveUserBackgroundModel } from './background-model.service';
 import { listChartPlugins } from './chart-plugin';
-import { appendChatArtifacts, collapseStoryToolOutputs, safeGetChatArtifacts } from './chat-artifacts';
+import {
+	appendChatArtifacts,
+	collapseStoryToolOutputs,
+	describeChartAndQueryMentions,
+	safeGetChatArtifacts,
+} from './chat-artifacts';
 import { assertProjectCloudBillingAccess, assertProjectUserHasSeat } from './cloud-billing-access.service';
 import { compactionService, RunCompaction } from './compaction';
 import { assertManagedAiCreditsAvailable } from './credit-wallet.service';
@@ -939,7 +942,11 @@ export class AgentManager {
 		const uiMessagesWithCitation = this._addCitationContext(uiMessagesWithSkills);
 		const uiMessagesWithStoryFilters = await this._addStoryFilterContext(uiMessagesWithCitation, storyFilters);
 		const uiMessagesWithDbContext = this._addDatabaseContext(uiMessagesWithStoryFilters, mentions);
-		const uiMessagesWithStoryQuestion = addStoryQuestionReference(uiMessagesWithDbContext, this.chat.forkMetadata);
+		const uiMessagesWithChartAndQueryMentions = describeChartAndQueryMentions(uiMessagesWithDbContext);
+		const uiMessagesWithStoryQuestion = addStoryQuestionReference(
+			uiMessagesWithChartAndQueryMentions,
+			this.chat.forkMetadata,
+		);
 		const uiMessagesWithCompaction = keepStoryReferencesThroughCompaction(
 			uiMessagesWithStoryQuestion,
 			compactionService.useLastCompaction(uiMessagesWithStoryQuestion),
@@ -1707,10 +1714,6 @@ async function safeInitializeProjectState(projectId: string, knownProjectPath?: 
 			logger.warn(`Failed to initialize MCP for project ${projectId}: ${String(error)}`, { source: 'agent' });
 		}),
 	]);
-}
-
-function isTableMentionId(mentionId: string): boolean {
-	return !isStoryReferenceMentionId(mentionId) && !isStoryFolderMentionId(mentionId) && !isSchemaMentionId(mentionId);
 }
 
 // Singleton instance of the agent service

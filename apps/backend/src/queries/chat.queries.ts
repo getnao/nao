@@ -1,3 +1,4 @@
+import { replaceChartAndQueryReferences, toChartMentionId, toQueryMentionId } from '@nao/shared';
 import type {
 	ChatFilterType,
 	ChatGroupBy,
@@ -771,8 +772,8 @@ export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UI
 
 		yield* write((executor) => executor.insert(s.chatMessage).values([...messageRows, ...failedReplyRows]));
 
-		const allParts = messages.flatMap((message, i) =>
-			remapToolCallIds(mapUIPartsToDBParts(message.parts, messageRows[i].id)),
+		const allParts = remapToolCallIds(
+			messages.flatMap((message, i) => mapUIPartsToDBParts(message.parts, messageRows[i].id)),
 		);
 
 		if (allParts.length > 0) {
@@ -783,10 +784,13 @@ export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UI
 	});
 };
 
-/** Assigns fresh tool call IDs so forked parts don't collide with the source chat's unique constraint. */
+/**
+ * Assigns fresh tool call IDs so forked parts don't collide with the source chat's unique constraint, and points
+ * the chart mentions of the messages at the copies.
+ */
 const remapToolCallIds = (parts: NewMessagePart[]): NewMessagePart[] => {
 	const idMap = new Map<string, string>();
-	return parts.map((part) => {
+	const remappedParts = parts.map((part) => {
 		if (!part.toolCallId) {
 			return part;
 		}
@@ -795,7 +799,19 @@ const remapToolCallIds = (parts: NewMessagePart[]): NewMessagePart[] => {
 		}
 		return { ...part, toolCallId: idMap.get(part.toolCallId) };
 	});
+	return remappedParts.map((part) => (part.type === 'text' ? remapChartMentions(part, idMap) : part));
 };
+
+function remapChartMentions(part: NewMessagePart, idMap: Map<string, string>): NewMessagePart {
+	if (!part.text) {
+		return part;
+	}
+	const text = replaceChartAndQueryReferences(part.text, {
+		chart: (toolCallId) => `@[${toChartMentionId(idMap.get(toolCallId) ?? toolCallId)}]`,
+		query: (queryId) => `@[${toQueryMentionId(queryId)}]`,
+	});
+	return { ...part, text };
+}
 
 type UpsertedMessage = Omit<UIMessage, 'id'> & {
 	id?: string;

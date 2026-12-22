@@ -25,6 +25,7 @@ import {
 	DATABASE_MENTION_TRIGGER,
 	openMentionMenuAtEnd,
 	openReferenceMenuAtEnd,
+	readPromptMessage,
 	SKILL_MENTION_TRIGGER,
 	STORY_REFERENCE_MENTION_TRIGGER,
 	useStoryMentionOptions,
@@ -88,7 +89,13 @@ import {
 } from '@/lib/reference-mention-menu';
 import { hasAnyStoryReference, mayCarryStories, readDroppedReferences } from '@/lib/story-reference';
 import { takePendingStoryReferences, usePendingStoryReferences } from '@/stores/story-references';
+import { fetchFileFromUrl, isStoredFilePath } from '@/lib/attachments';
 import { messageQueueStore } from '@/stores/chat-message-queue';
+import {
+	takeChatInputAttachRequest,
+	toStoredDocument,
+	useChatInputAttachRequest,
+} from '@/stores/chat-input-attachments';
 import { chatInputRestoreStore, useChatInputRestore } from '@/stores/chat-input-restore';
 import { useChatInputFocusRequest } from '@/stores/chat-input-focus';
 import { EMPTY_CHAT_DRAFT } from '@/stores/chat-drafts';
@@ -343,6 +350,9 @@ function ChatInputBase({
 	const allowanceExhaustedScope = usesChatAllowance(hasProject, mode)
 		? parseChatAllowanceExhaustedError(error)
 		: null;
+	const attachRequest = useChatInputAttachRequest(
+		!!allowQueueing && !allowanceExhaustedScope && !isManagedCreditsBlocked,
+	);
 	const isSendBlocked =
 		!!parseBudgetError(error) ||
 		!!allowanceExhaustedScope ||
@@ -516,16 +526,39 @@ function ChatInputBase({
 		attachmentUpload.restoreDocuments(chatInputRestore.documents);
 
 		const restoreImages = async () => {
-			const files = await Promise.all(
-				chatInputRestore.images.map(({ url, mediaType }, index) =>
-					dataUrlToFile(url, mediaType, `image-${index + 1}`),
-				),
+			const downloads = await Promise.allSettled(
+				chatInputRestore.images.map(({ url }, index) => fetchFileFromUrl(url, `image-${index + 1}`)),
 			);
+			const files = downloads.flatMap((download) => (download.status === 'fulfilled' ? [download.value] : []));
 			await attachmentUpload.addFiles(files);
 			requestAnimationFrame(() => promptRef.current?.focus());
 		};
 		restoreImages();
 	}, [allowQueueing, chatInputRestore]); // eslint-disable-line react-hooks/exhaustive-deps
+
+	useEffect(() => {
+		if (!attachRequest) {
+			return;
+		}
+		const request = takeChatInputAttachRequest();
+		if (!request) {
+			return;
+		}
+		attachmentUpload.attachStoredDocuments(request.documents);
+		requestAnimationFrame(() => promptRef.current?.focus());
+	}, [attachRequest]); // eslint-disable-line react-hooks/exhaustive-deps
+
+	const { attachStoredDocuments, attachImageFromUrl } = attachmentUpload;
+	const attachMentionedFile = useCallback(
+		(file: { path: string; filename: string }) => {
+			if (isStoredFilePath(file.path)) {
+				attachStoredDocuments([toStoredDocument(file)]);
+				return;
+			}
+			attachImageFromUrl(file.path, file.filename);
+		},
+		[attachStoredDocuments, attachImageFromUrl],
+	);
 
 	useEffect(() => {
 		const el = dropZoneRef.current;
@@ -703,8 +736,10 @@ function ChatInputBase({
 
 	const handleSubmitMessage = async (e: FormEvent) => {
 		e.preventDefault();
-		const mentions = promptRef.current?.getMentions() ?? [];
-		await submitMessage(promptRef.current?.getValue() ?? inputTextRef.current, mentions);
+		const message = promptRef.current
+			? readPromptMessage(promptRef.current)
+			: { text: inputTextRef.current, mentions: [] };
+		await submitMessage(message.text, message.mentions);
 	};
 	const pendingCitations = useChatPendingCitations(citationStore, citationScope);
 	const removePendingCitation = useCallback(
@@ -900,6 +935,7 @@ function ChatInputBase({
 						onChange={handlePromptChange}
 						onEnter={submitMessage}
 						onMentionDeleted={citationPills.handleMentionDeleted}
+						onFileMentioned={attachMentionedFile}
 						newSkillDialog={newSkillDialog}
 					/>
 
@@ -1037,12 +1073,6 @@ function ChatAllowanceExhausted({ scope }: { scope: ChatAllowanceExhaustedScope 
 			<ContactSupportButton>Contact support</ContactSupportButton>
 		</Callout>
 	);
-}
-
-async function dataUrlToFile(url: string, mediaType: string, name: string): Promise<File> {
-	const response = await fetch(url);
-	const blob = await response.blob();
-	return new File([blob], name, { type: mediaType });
 }
 
 function ChatInputAdminBadge() {

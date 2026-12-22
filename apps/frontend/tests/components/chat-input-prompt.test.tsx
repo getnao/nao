@@ -4,12 +4,21 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { stubLocalStorage } from '../helpers/browser-stubs';
+import type { SelectedMention } from 'prompt-mentions';
 import { ChatPrompt } from '@/components/chat-input-prompt';
 import { setActiveProjectId } from '@/lib/active-project';
+
+type PromptProps = {
+	mentionConfigs: { options: { id: string; label: string }[] }[];
+	onChange: (value: string, mentions: SelectedMention[]) => void;
+	onEnter?: (value: string, mentions: SelectedMention[]) => void;
+	onMentionAdded: (mention: SelectedMention) => void;
+};
 
 const mocks = vi.hoisted(() => ({
 	project: null as { id: string } | null,
 	canCreateSkill: false,
+	promptProps: null as PromptProps | null,
 }));
 
 vi.mock('@tanstack/react-query', () => ({
@@ -63,17 +72,20 @@ vi.mock('@/components/personal-skills', async (importOriginal) => ({
 }));
 
 vi.mock('prompt-mentions', () => ({
-	Prompt: ({ mentionConfigs }: { mentionConfigs: { options: { id: string; label: string }[] }[] }) => (
-		<div>
-			{mentionConfigs.flatMap((config) =>
-				config.options.map((option) => (
-					<span key={option.id} data-testid={`mention-${option.id}`}>
-						{option.label}
-					</span>
-				)),
-			)}
-		</div>
-	),
+	Prompt: (props: PromptProps) => {
+		mocks.promptProps = props;
+		return (
+			<div>
+				{props.mentionConfigs.flatMap((config) =>
+					config.options.map((option) => (
+						<span key={option.id} data-testid={`mention-${option.id}`}>
+							{option.label}
+						</span>
+					)),
+				)}
+			</div>
+		);
+	},
 }));
 
 vi.mock('@/hooks/use-custom-stories-enabled', () => ({
@@ -160,4 +172,31 @@ it('ends the skills with "Create a skill" for people who can create one', () => 
 	mocks.canCreateSkill = false;
 	render(<ChatPrompt promptRef={{ current: null }} placeholder='' storyCreationEnabled={false} onChange={vi.fn()} />);
 	expect(screen.queryByTestId('mention-:create-skill')).toBeNull();
+});
+
+it('attaches a file picked with @ instead of sending it as a mention', () => {
+	const onChange = vi.fn();
+	const onEnter = vi.fn();
+	const onFileMentioned = vi.fn();
+	render(
+		<ChatPrompt
+			promptRef={{ current: null }}
+			placeholder=''
+			storyCreationEnabled={false}
+			onChange={onChange}
+			onEnter={onEnter}
+			onFileMentioned={onFileMentioned}
+		/>,
+	);
+	const file = { id: 'file:/home/churn.xlsx', label: 'churn.xlsx', trigger: '@' };
+	const table = { id: 'old.public.orders', label: 'orders', trigger: '@' };
+	const value = 'Compare @[file:/home/churn.xlsx]with @[old.public.orders]';
+
+	act(() => mocks.promptProps?.onMentionAdded(file));
+	act(() => mocks.promptProps?.onChange(value, [file, table]));
+	act(() => mocks.promptProps?.onEnter?.(value, [file, table]));
+
+	expect(onFileMentioned).toHaveBeenCalledWith({ path: '/home/churn.xlsx', filename: 'churn.xlsx' });
+	expect(onChange).toHaveBeenCalledWith('Compare with @[old.public.orders]', [table]);
+	expect(onEnter).toHaveBeenCalledWith('Compare with @[old.public.orders]', [table]);
 });

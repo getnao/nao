@@ -16,7 +16,7 @@ import { useClickOutside } from '@/hooks/use-click-outside';
 import { ChatInputInline } from '@/components/chat-input';
 import { FileChip } from '@/components/file-chip';
 import { ImageLightbox } from '@/components/image-lightbox';
-import { getMessageText, getMessageImages, getMessageDocuments } from '@/lib/ai';
+import { getAttachmentRevealTargetId, getMessageText, getMessageImages, getMessageDocuments } from '@/lib/ai';
 import { parseChatMessageCitation } from '@/lib/chat-messages-citation-parser';
 import { CITATION_MENTION_TRIGGER, placeCitationsInline, toSentCitationOptions } from '@/lib/citation-mention';
 import { useOpenCitation } from '@/hooks/use-open-citation';
@@ -172,6 +172,7 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 							type='button'
 							onClick={() => setLightboxSrc(img.url)}
 							className='cursor-pointer'
+							data-replay-target-id={getAttachmentRevealTargetId(message.id, 'image', idx)}
 						>
 							<img src={img.url} alt='' className='max-w-48 max-h-48 rounded-lg object-cover' />
 						</button>
@@ -180,8 +181,14 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 			)}
 			{documents.length > 0 && (
 				<div className='flex gap-1.5 flex-wrap mb-2 justify-end'>
-					{documents.map((document) => (
-						<FileChip key={document.path} path={document.path} label={document.filename} />
+					{documents.map((document, index) => (
+						<span
+							key={document.path}
+							className='flex'
+							data-replay-target-id={getAttachmentRevealTargetId(message.id, 'document', index)}
+						>
+							<FileChip path={document.path} label={document.filename} />
+						</span>
 					))}
 				</div>
 			)}
