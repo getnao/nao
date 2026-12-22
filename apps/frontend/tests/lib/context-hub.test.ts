@@ -6,6 +6,7 @@ import {
 	findContextHubItem,
 	findTableOfPath,
 	formatTableLocation,
+	getContextHubDocSections,
 	getWarehouseConnectionLabels,
 	groupTablesByLocation,
 	isListedInContextHub,
@@ -18,6 +19,37 @@ import {
 const TABLE_FOLDER = '/databases/type=duckdb/database=shop/schema=main/table=orders';
 
 describe('buildContextHubContent', () => {
+	it('lists Markdown in other root folders', () => {
+		const path = '/context/faraz.md';
+		expect(buildContextHubContent(tree([path])).docs).toEqual([
+			{ path, title: 'faraz', section: 'folder:context', folder: 'context' },
+		]);
+		expect(isListedInContextHub(path)).toBe(true);
+	});
+
+	it('preserves nested folders for other Markdown files', () => {
+		expect(buildContextHubContent(tree(['/research/finance/overview.mdx'])).docs).toEqual([
+			{
+				path: '/research/finance/overview.mdx',
+				title: 'overview',
+				section: 'folder:research',
+				folder: 'research/finance',
+			},
+		]);
+	});
+
+	it('derives root sections from Markdown files and removes sections without files', () => {
+		const { docs } = buildContextHubContent(tree(['/context/faraz.md', '/playbooks/nested/start.md']));
+		expect(getContextHubDocSections(docs).filter(({ key }) => key.startsWith('folder:'))).toEqual([
+			{ key: 'folder:context', label: 'context' },
+			{ key: 'folder:playbooks', label: 'playbooks' },
+		]);
+		expect(docs.find((doc) => doc.title === 'start')?.section).toBe('folder:playbooks');
+		expect(matchesContextHubDoc(docs[1], 'playbooks')).toBe(true);
+		const remaining = buildContextHubContent(tree(['/context/faraz.md']));
+		expect(getContextHubDocSections(remaining.docs).some(({ key }) => key === 'folder:playbooks')).toBe(false);
+	});
+
 	it('groups the files of each table and orders its pages', () => {
 		const { tables } = buildContextHubContent(
 			tree([
@@ -69,6 +101,12 @@ describe('buildContextHubContent', () => {
 		'/docs/diagram.png',
 		'/docs/notes.txt',
 		'/README.md',
+		'/tests/notes.md',
+		'/repos/dbt/notes.md',
+		'/agent/rules.md',
+		'/context/.hidden/notes.md',
+		'/.private/notes.md',
+		'/context/notes.txt',
 	])('leaves %s out of the hub', (path) => {
 		expect(buildContextHubContent(tree([path]))).toEqual({ tables: [], docs: [] });
 		expect(isListedInContextHub(path)).toBe(false);

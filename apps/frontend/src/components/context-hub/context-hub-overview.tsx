@@ -14,7 +14,13 @@ import { ContextHubSectionIcon } from '@/components/context-hub/context-hub-sect
 import { Skeleton } from '@/components/ui/skeleton';
 import { useOpenRecommendationsByFile } from '@/hooks/use-context-recommendations';
 import { useSession } from '@/lib/auth-client';
-import { CONTEXT_HUB_DOC_SECTIONS, findContextHubItem, toThumbnailLines } from '@/lib/context-hub';
+import {
+	findContextHubItem,
+	getContextHubDocSections,
+	getContextHubSectionLabel,
+	isFolderSection,
+	toThumbnailLines,
+} from '@/lib/context-hub';
 import { formatRelativeDate } from '@/lib/time-ago';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
@@ -37,8 +43,7 @@ const LIST_LIMIT = 10;
 const THUMBNAIL_LIMIT = 12;
 const RULES_DESCRIPTION =
 	'The main orchestrator. The agent reads it at the start of every conversation: it sets how to answer and points to the tables, docs and skills to read for each topic.';
-const BROWSED_SECTIONS: ReadonlyArray<Exclude<ContextHubDocSection, 'rules'>> = ['docs', 'metrics', 'skills'];
-const SECTION_NOUNS: Record<Exclude<ContextHubDocSection, 'rules'>, string> = {
+const SECTION_NOUNS: Record<'docs' | 'metrics' | 'skills', string> = {
 	docs: 'doc',
 	metrics: 'metric',
 	skills: 'skill',
@@ -91,16 +96,19 @@ export function ContextHubOverview({
 					/>
 					<SuggestedChanges content={content} onOpenFile={onOpenFile} />
 				</div>
-				{BROWSED_SECTIONS.map((section) => (
-					<ThumbnailSection
-						key={section}
-						section={section}
-						docs={content.docs.filter((doc) => doc.section === section)}
-						summariesByPath={summariesByPath}
-						onOpenFile={onOpenFile}
-						onNewSkill={section === 'skills' ? onNewSkill : undefined}
-					/>
-				))}
+				{getContextHubDocSections(content.docs)
+					.map(({ key: section }) => section)
+					.filter((section) => section !== 'rules')
+					.map((section) => (
+						<ThumbnailSection
+							key={section}
+							section={section}
+							docs={content.docs.filter((doc) => doc.section === section)}
+							summariesByPath={summariesByPath}
+							onOpenFile={onOpenFile}
+							onNewSkill={section === 'skills' ? onNewSkill : undefined}
+						/>
+					))}
 			</div>
 		</div>
 	);
@@ -109,9 +117,10 @@ export function ContextHubOverview({
 function OverviewHeader({ content }: { content: ContextHubContent }) {
 	const counts = [
 		formatCount(content.tables.length, 'table'),
-		...BROWSED_SECTIONS.map((section) =>
+		...(['docs', 'metrics', 'skills'] as const).map((section) =>
 			formatCount(content.docs.filter((doc) => doc.section === section).length, SECTION_NOUNS[section]),
 		),
+		formatCount(content.docs.filter((doc) => isFolderSection(doc.section)).length, 'file'),
 	];
 
 	return (
@@ -438,7 +447,7 @@ function useMostReadFiles(content: ContextHubContent) {
 }
 
 function getSectionLabel(section: ContextHubSection): string {
-	return CONTEXT_HUB_DOC_SECTIONS.find((docSection) => docSection.key === section)?.label ?? 'Tables';
+	return getContextHubSectionLabel(section);
 }
 
 function formatCount(count: number, noun: string): string {

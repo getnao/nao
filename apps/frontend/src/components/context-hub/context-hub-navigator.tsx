@@ -9,12 +9,16 @@ import type { SkillPage } from '@/components/context-hub/context-hub-skill-page'
 import type { PersonalSkill, ShareRequest } from '@/components/personal-skills';
 import type { TestDefinition } from '@/components/settings/test-run-types';
 import type { ContextHubDoc, ContextHubTable, ContextHubTableFolder } from '@/lib/context-hub';
-import { CONTEXT_HUB_SECTION_STYLES, TESTS_SECTION_STYLE } from '@/components/context-hub/context-hub-section-icon';
+import {
+	CONTEXT_HUB_SECTION_STYLES,
+	getContextHubSectionStyle,
+	TESTS_SECTION_STYLE,
+} from '@/components/context-hub/context-hub-section-icon';
 import { isSameSkillPage } from '@/components/context-hub/context-hub-skill-page';
 import { PERSONAL_ICON_CLASS_NAME } from '@/components/personal-skills';
 import { Button } from '@/components/ui/button';
 import { SearchField } from '@/components/ui/search-field';
-import { CONTEXT_HUB_DOC_SECTIONS, formatTableLocation } from '@/lib/context-hub';
+import { formatTableLocation, getContextHubDocSections } from '@/lib/context-hub';
 import { getTreeNodePadding } from '@/lib/tree-expansion';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
@@ -140,11 +144,11 @@ export function ContextHubNavigator({
 						),
 					)}
 				</NavigatorSection>
-				{CONTEXT_HUB_DOC_SECTIONS.map((section) => {
+				{getContextHubDocSections(docs).map((section) => {
 					const items = docs
 						.filter((doc) => doc.section === section.key)
 						.map((doc) => toDocItem(doc, selectedPath));
-					const sectionStyle = CONTEXT_HUB_SECTION_STYLES[section.key];
+					const sectionStyle = getContextHubSectionStyle(section.key);
 					const isSkills = section.key === 'skills';
 					return (
 						<NavigatorSection

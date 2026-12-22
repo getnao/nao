@@ -14,7 +14,7 @@ export interface ContextHubTableFile {
 	label: string;
 }
 
-export type ContextHubDocSection = 'rules' | 'docs' | 'metrics' | 'skills';
+export type ContextHubDocSection = 'rules' | 'docs' | 'metrics' | 'skills' | `folder:${string}`;
 
 export type ContextHubSection = 'credentials' | 'tables' | ContextHubDocSection;
 
@@ -61,6 +61,24 @@ export const CONTEXT_HUB_DOC_SECTIONS: ReadonlyArray<{ key: ContextHubDocSection
 	{ key: 'metrics', label: 'Metrics & definitions' },
 	{ key: 'skills', label: 'Skills' },
 ];
+
+export function isFolderSection(section: ContextHubSection): section is `folder:${string}` {
+	return section.startsWith('folder:');
+}
+
+export function getContextHubDocSections(docs: readonly ContextHubDoc[]) {
+	const folders = [...new Set(docs.map((doc) => doc.section).filter(isFolderSection))].sort((a, b) =>
+		a.localeCompare(b),
+	);
+	return [...CONTEXT_HUB_DOC_SECTIONS, ...folders.map((key) => ({ key, label: key.slice('folder:'.length) }))];
+}
+
+export function getContextHubSectionLabel(section: ContextHubSection): string {
+	if (isFolderSection(section)) {
+		return section.slice('folder:'.length);
+	}
+	return CONTEXT_HUB_DOC_SECTIONS.find((item) => item.key === section)?.label ?? 'Tables';
+}
 
 const TABLE_LOCATION_PARTS: ReadonlyArray<(table: ContextHubTable) => string | null> = [
 	(table) => table.connection,
@@ -208,7 +226,7 @@ export function matchesContextHubTable(table: ContextHubTable, query: string): b
 }
 
 export function matchesContextHubDoc(doc: ContextHubDoc, query: string): boolean {
-	return matchesQuery([doc.title, doc.folder, doc.path], query);
+	return matchesQuery([doc.title, doc.folder, doc.path, getContextHubSectionLabel(doc.section)], query);
 }
 
 export function matchesContextHubTest(
@@ -266,6 +284,10 @@ function toContextHubDoc(path: string): ContextHubDoc | null {
 	if (!DOC_EXTENSIONS.test(path)) {
 		return null;
 	}
+	const segments = path.split('/');
+	if (segments.some((segment) => segment.startsWith('.'))) {
+		return null;
+	}
 	if (path.startsWith('docs/')) {
 		return toFolderDoc(path, 'docs/', 'docs');
 	}
@@ -274,6 +296,9 @@ function toContextHubDoc(path: string): ContextHubDoc | null {
 	}
 	if (path.startsWith('agent/skills/')) {
 		return toSkillDoc(path);
+	}
+	if (segments.length > 1 && !['databases', 'tests', 'templates', 'repos', 'agent'].includes(segments[0])) {
+		return toFolderDoc(path, '', `folder:${segments[0]}`);
 	}
 	return null;
 }

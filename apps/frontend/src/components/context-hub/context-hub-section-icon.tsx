@@ -1,7 +1,8 @@
-import { FileText, FlaskConical, Hammer, ScrollText, Sigma, Table2, Cog } from 'lucide-react';
+import { Cog, FileText, FlaskConical, Folder, Hammer, ScrollText, Sigma, Table2 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 import type { ContextHubSection } from '@/lib/context-hub';
+import { isFolderSection } from '@/lib/context-hub';
 import { cn } from '@/lib/utils';
 
 export interface ContextHubSectionStyle {
@@ -11,7 +12,10 @@ export interface ContextHubSectionStyle {
 	tileClassName: string;
 }
 
-export const CONTEXT_HUB_SECTION_STYLES: Record<ContextHubSection, ContextHubSectionStyle> = {
+export const CONTEXT_HUB_SECTION_STYLES: Record<
+	Exclude<ContextHubSection, `folder:${string}`>,
+	ContextHubSectionStyle
+> = {
 	credentials: {
 		icon: Cog,
 		iconClassName: 'text-pink-600 dark:text-pink-400',
@@ -44,6 +48,16 @@ export const CONTEXT_HUB_SECTION_STYLES: Record<ContextHubSection, ContextHubSec
 	},
 };
 
+const FOLDER_SECTION_STYLE: ContextHubSectionStyle = {
+	icon: Folder,
+	iconClassName: 'text-slate-600 dark:text-slate-400',
+	tileClassName: 'bg-slate-500/12 dark:bg-slate-400/15',
+};
+
+export function getContextHubSectionStyle(section: ContextHubSection): ContextHubSectionStyle {
+	return isFolderSection(section) ? FOLDER_SECTION_STYLE : CONTEXT_HUB_SECTION_STYLES[section];
+}
+
 /** The tests are no context of the agent, so they have a section of the sidebar but no place among its files. */
 export const TESTS_SECTION_STYLE: ContextHubSectionStyle = {
 	icon: FlaskConical,
@@ -63,7 +77,7 @@ export function ContextHubSectionIcon({
 		icon: Icon,
 		iconClassName,
 		tileClassName,
-	} = section === 'tests' ? TESTS_SECTION_STYLE : CONTEXT_HUB_SECTION_STYLES[section];
+	} = section === 'tests' ? TESTS_SECTION_STYLE : getContextHubSectionStyle(section);
 
 	return (
 		<span
