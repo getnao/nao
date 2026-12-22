@@ -43,6 +43,15 @@ export function sumTokenUsages(usages: TokenUsage[]): TokenUsage {
 	});
 }
 
+/** Leaves out the runs that failed before their provider reported a usage, whose promise rejects. */
+export async function sumReportedUsages(usages: PromiseLike<LanguageModelUsage>[]): Promise<TokenUsage | undefined> {
+	const settled = await Promise.allSettled(usages);
+	const reported = settled.flatMap((usage) =>
+		usage.status === 'fulfilled' ? [convertToTokenUsage(usage.value)] : [],
+	);
+	return reported.length > 0 ? sumTokenUsages(reported) : undefined;
+}
+
 function addTokens(left: number | undefined, right: number | undefined): number | undefined {
 	return left === undefined && right === undefined ? undefined : (left ?? 0) + (right ?? 0);
 }

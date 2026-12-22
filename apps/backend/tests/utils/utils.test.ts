@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import type { LanguageModelUsage } from 'ai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { UIMessage, UIMessagePart } from '../../src/types/chat';
@@ -8,6 +9,7 @@ import {
 	MALFORMED_TOOL_INPUT_ERROR_TEXT,
 	recoverMalformedToolInputs,
 	settleInterruptedToolParts,
+	sumReportedUsages,
 	sumTokenUsages,
 } from '../../src/utils/ai';
 import { ManagedCreditsExhaustedError } from '../../src/utils/error';
@@ -432,5 +434,27 @@ describe('sumTokenUsages', () => {
 			outputReasoningTokens: 5,
 			totalTokens: 260,
 		});
+	});
+});
+
+describe('sumReportedUsages', () => {
+	const usage: LanguageModelUsage = {
+		inputTokens: 100,
+		inputTokenDetails: { noCacheTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0 },
+		outputTokens: 30,
+		outputTokenDetails: { textTokens: 30, reasoningTokens: 0 },
+		totalTokens: 130,
+	};
+	const failed = () => Promise.reject(new Error('No output generated.'));
+
+	it('keeps the usage of the runs that finished when a later one fails', async () => {
+		expect(await sumReportedUsages([Promise.resolve(usage), Promise.resolve(usage), failed()])).toMatchObject({
+			outputTotalTokens: 60,
+			totalTokens: 260,
+		});
+	});
+
+	it('is undefined when no run reported a usage', async () => {
+		expect(await sumReportedUsages([failed()])).toBeUndefined();
 	});
 });

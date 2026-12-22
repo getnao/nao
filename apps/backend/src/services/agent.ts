@@ -51,7 +51,7 @@ import {
 	ProviderOptionsMap,
 	withPromptCacheKey,
 } from '../agents/providers';
-import { interactiveStopConditions } from '../agents/stop-conditions';
+import { INTERACTIVE_MAX_STEPS, interactiveStopConditions } from '../agents/stop-conditions';
 import { getSystemPromptOverride, hasNaoPromptPlaceholder, injectNaoPrompt } from '../agents/system-prompts';
 import { llmTelemetry } from '../agents/telemetry';
 import { protectInternalToolResults } from '../agents/tool-result-clearing';
@@ -88,6 +88,7 @@ import {
 	findLastUserMessage,
 	getLastUserMessageText,
 	settleToolParts,
+	sumReportedUsages,
 	sumTokenUsages,
 } from '../utils/ai';
 import { assertBudgetNotExceeded } from '../utils/budget';
@@ -637,6 +638,8 @@ export class AgentManager {
 	private _steers: AnchoredSteer[] = [];
 	/** One result per agent loop: the first, then one for each continuation of a cut-off answer. */
 	private _streamResults: AgentStreamResult[] = [];
+	/** The steps of the runs before a continuation, so the limits of a turn hold across them. */
+	private _earlierSteps: StepResult<AgentTools>[] = [];
 	private _streamError: unknown;
 
 	constructor(
@@ -672,8 +675,12 @@ export class AgentManager {
 				...args,
 				instructions: cachedSystemInstructions(this._systemPrompt, this._modelSelection),
 			}),
-			prepareStep: async ({ messages, steps }) => this._prepareStep(messages, steps),
-			stopWhen: this._stopConditions,
+			prepareStep: async ({ messages, steps }) => this._prepareStep(messages, [...this._earlierSteps, ...steps]),
+			stopWhen: this._stopConditions.map(
+				(isMet): StopCondition<AgentTools> =>
+					({ steps }) =>
+						isMet({ steps: [...this._earlierSteps, ...steps] }),
+			),
 			experimental_context: this._toolContext,
 			experimental_telemetry: llmTelemetry('nao-agent', {
 				sessionId: this.chat.id,
@@ -816,6 +823,7 @@ export class AgentManager {
 		const toolErrors = new Set<unknown>();
 		this._streamError = undefined;
 		this._streamResults = [];
+		this._earlierSteps = [];
 		const handleError = (err: unknown): string => {
 			error = err;
 			this._streamError ??= err;
@@ -927,18 +935,29 @@ export class AgentManager {
 		},
 	): Promise<void> {
 		let cutOffTextId: string | undefined;
-		for (let continuations = 0; ; continuations++) {
+		while (true) {
 			const stream = result.toUIMessageStream<UIMessage>({ sendStart: false, onError });
 			const ending = await writeUntilEnding(stream, (chunk) => writer.write(chunk), cutOffTextId);
 			const hasFinished = ending.at(-1)?.type === 'finish';
-			if (!hasFinished || continuations >= this._maxContinuations || !(await isAnswerCutOff(result))) {
+			if (!hasFinished || !(await this._canContinue(result))) {
 				ending.forEach((chunk) => writer.write(chunk));
 				return;
 			}
+			this._earlierSteps.push(...(await result.steps));
 			cutOffTextId = ending.find((chunk) => chunk.type === 'text-end')?.id;
 			messages = continueAfterOutputLimit(messages, (await result.response).messages);
 			result = await streamAgent(messages);
 		}
+	}
+
+	private async _canContinue(result: AgentStreamResult): Promise<boolean> {
+		const continuations = this._streamResults.length - 1;
+		const stepCount = this._earlierSteps.length + (await result.steps).length;
+		return (
+			continuations < this._maxContinuations &&
+			stepCount < (this._profile.maxSteps ?? INTERACTIVE_MAX_STEPS) &&
+			(await isAnswerCutOff(result))
+		);
 	}
 
 	/** A profile that caps its output or wants a structured one is told about the cut-off instead. */
@@ -1251,14 +1270,7 @@ export class AgentManager {
 	}
 
 	private async _getTotalUsage(): Promise<TokenUsage | undefined> {
-		try {
-			// totalUsage promise will throw if an error occured during the streaming
-			const usages = await Promise.all(this._streamResults.map((result) => result.totalUsage));
-			return usages.length > 0 ? sumTokenUsages(usages.map(convertToTokenUsage)) : undefined;
-		} catch (error) {
-			void error;
-			return undefined;
-		}
+		return sumReportedUsages(this._streamResults.map((result) => result.totalUsage));
 	}
 
 	async generate(

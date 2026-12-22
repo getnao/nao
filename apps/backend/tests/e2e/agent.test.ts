@@ -78,3 +78,13 @@ it('asks the model to go on when its answer is cut off at the output limit', asy
 		expect.objectContaining({ text: 'Most orders are completed.' }),
 	]);
 });
+
+it('counts the steps before a cut-off answer when it looks for a stuck loop', async () => {
+	const client = stack.client();
+	await client.signIn(user);
+
+	const answer = await client.ask({ text: 'Count the orders again and again' });
+
+	expect(answer.text).toBe('Let me check ');
+	expect(readToolResults(stack.llm.agentRequests.at(-1)!, 'execute_sql')).toHaveLength(2);
+});
