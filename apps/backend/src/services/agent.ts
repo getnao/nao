@@ -40,7 +40,13 @@ import {
 import { Effect } from 'effect';
 
 import type { ManagedAiUsageContext } from '../agents/managed-ai';
-import { continueAfterOutputLimit, MAX_OUTPUT_LIMIT_CONTINUATIONS, writeUntilEnding } from '../agents/output-limit';
+import {
+	continueAfterOutputLimit,
+	explainCutOffToolCalls,
+	isCutOff,
+	MAX_OUTPUT_LIMIT_CONTINUATIONS,
+	writeUntilEnding,
+} from '../agents/output-limit';
 import type { AgentProfile } from '../agents/profiles/types';
 import { getDefaultMaxOutputTokens } from '../agents/provider-meta';
 import {
@@ -621,12 +627,6 @@ export const MAX_OUTPUT_TOKENS = 16_000;
 
 type AgentStreamResult = StreamTextResult<AgentTools, OutputInterface>;
 
-/** Only an answer can go on: a step that ends on a tool call is the agent loop's to handle. */
-async function isAnswerCutOff(result: AgentStreamResult): Promise<boolean> {
-	const lastStep = (await result.steps).at(-1);
-	return lastStep?.finishReason === 'length' && lastStep.toolCalls.length === 0;
-}
-
 export class AgentManager {
 	private readonly _agent: ToolLoopAgent<never, AgentTools, OutputInterface>;
 	private readonly _finished: Promise<void>;
@@ -873,7 +873,11 @@ export class AgentManager {
 					const result = await this._agent.stream({
 						messages: agentMessages,
 						abortSignal: this._abortController.signal,
-						experimental_transform: [normalizeCitationMarkersStream(), collectToolErrors(toolErrors)],
+						experimental_transform: [
+							normalizeCitationMarkersStream(),
+							explainCutOffToolCalls(),
+							collectToolErrors(toolErrors),
+						],
 					});
 					this._streamResults.push(result);
 					return result;
@@ -952,11 +956,11 @@ export class AgentManager {
 
 	private async _canContinue(result: AgentStreamResult): Promise<boolean> {
 		const continuations = this._streamResults.length - 1;
-		const stepCount = this._earlierSteps.length + (await result.steps).length;
+		const steps = [...this._earlierSteps, ...(await result.steps)];
 		return (
 			continuations < this._maxContinuations &&
-			stepCount < (this._profile.maxSteps ?? INTERACTIVE_MAX_STEPS) &&
-			(await isAnswerCutOff(result))
+			steps.length < (this._profile.maxSteps ?? INTERACTIVE_MAX_STEPS) &&
+			isCutOff(steps.at(-1))
 		);
 	}
 
