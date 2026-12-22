@@ -107,6 +107,7 @@ const RESERVED_SLACK_MENTIONS = new Set(['channel', 'everyone', 'here']);
 /** Every file written to storage is posted to the thread, so edits go through a full `write` that re-sends the new version. */
 type SlackReplyMessage = NonNullable<Awaited<ReturnType<WebClient['conversations']['replies']>>['messages']>[number];
 type SlackUser = NonNullable<Awaited<ReturnType<WebClient['users']['list']>>['members']>[number];
+type SlackHistoryCheckpoint = Pick<DBChat, 'lastProcessedSlackTs' | 'slackHistoryRetryTs'>;
 
 type SlackBotWebhooks = NonNullable<Chat['webhooks']>;
 type SlackPostMessageOptions = {
@@ -1199,20 +1200,23 @@ export class ProjectSlackBot {
 		const text = ctx.userMessage.text;
 		const currentImageParts = await this._resolveImageParts(ctx);
 		const existingChat = await chatQueries.getChatBySlackThread(ctx.thread.id);
-		const history = fetchUnseenMessages
-			? await this._getUnseenSlackMessages(
-					ctx.thread.id,
-					ctx.userMessage.id,
-					existingChat,
-					MAX_ATTACHMENTS_PER_MESSAGE - currentImageParts.length,
-				)
-			: null;
+		const history =
+			fetchUnseenMessages || existingChat?.slackHistoryRetryTs
+				? await this._getUnseenSlackMessages(
+						ctx.thread.id,
+						ctx.userMessage.id,
+						existingChat,
+						MAX_ATTACHMENTS_PER_MESSAGE - currentImageParts.length,
+					)
+				: undefined;
+		const historyFailed = history === null;
 		const messageText = history?.text
 			? `[Previous messages in this Slack thread]\n${history.text}\n\n[Your message]\n${text}`
 			: text;
 		const imageParts = [...(history?.imageParts ?? []), ...currentImageParts];
 
 		if (existingChat) {
+			const slackCursor = { threadId: ctx.thread.id, messageTs: ctx.userMessage.id };
 			await chatQueries.upsertMessage(
 				{
 					role: 'user',
@@ -1221,7 +1225,7 @@ export class ProjectSlackBot {
 					senderUserId: ctx.user!.id,
 					source: 'slack',
 				},
-				{ slackCursor: { threadId: ctx.thread.id, messageTs: ctx.userMessage.id } },
+				{ slackCursor: historyFailed ? { ...slackCursor, historyFailed } : slackCursor },
 			);
 			ctx.chatId = existingChat.id;
 			ctx.isNewChat = false;
@@ -1235,7 +1239,8 @@ export class ProjectSlackBot {
 				userId: ctx.user!.id,
 				projectId: this.projectId,
 				slackThreadId: ctx.thread.id,
-				lastProcessedSlackTs: ctx.userMessage.id,
+				lastProcessedSlackTs: historyFailed ? null : ctx.userMessage.id,
+				slackHistoryRetryTs: historyFailed ? ctx.userMessage.id : undefined,
 			},
 			{ text: messageText, source: 'slack' },
 			imageParts,
@@ -1256,12 +1261,12 @@ export class ProjectSlackBot {
 	private async _getUnseenSlackMessages(
 		threadId: string,
 		currentMessageId: string,
-		existingChat: Pick<DBChat, 'lastProcessedSlackTs'> | null,
+		existingChat: SlackHistoryCheckpoint | null,
 		imageSlots: number,
 	): Promise<{ text: string; imageParts: UIMessagePart[] } | null> {
 		const { channelId, threadTs } = parseSlackThreadId(threadId);
 		if (!channelId || !threadTs) {
-			return null;
+			return { text: '', imageParts: [] };
 		}
 
 		try {
@@ -1270,7 +1275,7 @@ export class ProjectSlackBot {
 				ts: threadTs,
 			});
 			const messages = this._extractUnseenMessages(result?.messages ?? [], currentMessageId, existingChat);
-			if (messages.length === 0) {
+			if (!messages) {
 				return null;
 			}
 			const userNames = await this._resolveUserNames(messages);
@@ -1287,19 +1292,21 @@ export class ProjectSlackBot {
 	private _extractUnseenMessages(
 		allMessages: SlackReplyMessage[],
 		currentMessageId: string,
-		existingChat: Pick<DBChat, 'lastProcessedSlackTs'> | null,
-	): SlackReplyMessage[] {
+		existingChat: SlackHistoryCheckpoint | null,
+	): SlackReplyMessage[] | null {
 		const currentIndex = allMessages.findIndex((msg) => msg.ts === currentMessageId);
 		if (currentIndex === -1) {
-			return [];
+			return null;
 		}
 		const priorMessages = allMessages.slice(0, currentIndex).filter((msg) => msg.text?.trim() || msg.files?.length);
 		if (!existingChat) {
 			return priorMessages;
 		}
-		const { lastProcessedSlackTs } = existingChat;
-		if (lastProcessedSlackTs) {
-			return priorMessages.filter((msg) => msg.ts && msg.ts > lastProcessedSlackTs && !this._isOwnMessage(msg));
+		const { lastProcessedSlackTs, slackHistoryRetryTs } = existingChat;
+		if (lastProcessedSlackTs || slackHistoryRetryTs) {
+			return priorMessages.filter(
+				(msg) => msg.ts && (!lastProcessedSlackTs || msg.ts > lastProcessedSlackTs) && !this._isOwnMessage(msg),
+			);
 		}
 		const lastOwnIndex = this._findLastOwnMessageIndex(priorMessages);
 		return priorMessages.slice(lastOwnIndex + 1);

@@ -812,7 +812,7 @@ type UpsertedMessage = Omit<UIMessage, 'id'> & {
 
 type UpsertMessageOptions = {
 	isSnapshot?: boolean;
-	slackCursor?: { threadId: string; messageTs: string };
+	slackCursor?: { threadId: string; messageTs: string; historyFailed?: boolean };
 };
 
 export const upsertMessage = async (
@@ -872,23 +872,35 @@ function* upsertMessageSteps(
 		yield* write((executor) => executor.insert(s.messagePart).values(partsToInsert));
 	}
 
-	const { slackCursor } = options;
 	yield* write((executor) =>
 		executor
 			.update(s.chat)
 			.set({
 				updatedAt: new Date(),
-				lastProcessedSlackTs: slackCursor
-					? sql`case
-						when ${s.chat.slackThreadId} = ${slackCursor.threadId}
-							and (${s.chat.lastProcessedSlackTs} is null or ${s.chat.lastProcessedSlackTs} < ${slackCursor.messageTs})
-						then ${slackCursor.messageTs} else ${s.chat.lastProcessedSlackTs} end`
-					: undefined,
+				...(options.slackCursor && slackHistoryUpdate(options.slackCursor)),
 			})
 			.where(eq(s.chat.id, message.chatId)),
 	);
 
 	return { messageId };
+}
+
+function slackHistoryUpdate({ threadId, messageTs, historyFailed }: NonNullable<UpsertMessageOptions['slackCursor']>) {
+	const sameThread = sql`${s.chat.slackThreadId} = ${threadId}`;
+	const afterCursor = sql`(${s.chat.lastProcessedSlackTs} is null or ${s.chat.lastProcessedSlackTs} < ${messageTs})`;
+	if (historyFailed) {
+		return {
+			slackHistoryRetryTs: sql`case when ${sameThread} and ${afterCursor}
+				and (${s.chat.slackHistoryRetryTs} is null or ${s.chat.slackHistoryRetryTs} < ${messageTs})
+				then ${messageTs} else ${s.chat.slackHistoryRetryTs} end`,
+		};
+	}
+	return {
+		lastProcessedSlackTs: sql`case when ${sameThread} and ${afterCursor}
+			then ${messageTs} else ${s.chat.lastProcessedSlackTs} end`,
+		slackHistoryRetryTs: sql`case when ${sameThread} and ${s.chat.slackHistoryRetryTs} <= ${messageTs}
+			then null else ${s.chat.slackHistoryRetryTs} end`,
+	};
 }
 
 /** Locks the message, so an in-flight snapshot waits for the final save and never overwrites it. */
@@ -1099,9 +1111,14 @@ export const isAssistantMessageInProject = async (messageId: string, projectId: 
 
 export const getChatBySlackThread = async (
 	threadId: string,
-): Promise<Pick<DBChat, 'id' | 'title' | 'lastProcessedSlackTs'> | null> => {
+): Promise<Pick<DBChat, 'id' | 'title' | 'lastProcessedSlackTs' | 'slackHistoryRetryTs'> | null> => {
 	const result = await db
-		.select({ id: s.chat.id, title: s.chat.title, lastProcessedSlackTs: s.chat.lastProcessedSlackTs })
+		.select({
+			id: s.chat.id,
+			title: s.chat.title,
+			lastProcessedSlackTs: s.chat.lastProcessedSlackTs,
+			slackHistoryRetryTs: s.chat.slackHistoryRetryTs,
+		})
 		.from(s.chat)
 		.where(eq(s.chat.slackThreadId, threadId))
 		.limit(1)
@@ -1115,6 +1132,7 @@ export const attachSlackThread = async (chatId: string, slackThreadId: string): 
 		.set({
 			slackThreadId,
 			lastProcessedSlackTs: sql`case when ${s.chat.slackThreadId} = ${slackThreadId} then ${s.chat.lastProcessedSlackTs} else null end`,
+			slackHistoryRetryTs: sql`case when ${s.chat.slackThreadId} = ${slackThreadId} then ${s.chat.slackHistoryRetryTs} else null end`,
 		})
 		.where(eq(s.chat.id, chatId))
 		.execute();
@@ -1192,7 +1210,7 @@ export const clearWhatsappThread = async (threadId: string): Promise<boolean> =>
 export const clearSlackMainThread = async (slackChannelId: string): Promise<string[]> => {
 	const result = await db
 		.update(s.chat)
-		.set({ slackThreadId: null, lastProcessedSlackTs: null })
+		.set({ slackThreadId: null, lastProcessedSlackTs: null, slackHistoryRetryTs: null })
 		.where(eq(s.chat.slackThreadId, `slack:${slackChannelId}:`))
 		.returning({ id: s.chat.id })
 		.execute();

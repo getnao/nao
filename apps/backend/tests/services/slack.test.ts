@@ -48,14 +48,14 @@ describe('ProjectSlackBot unseen thread messages', () => {
 	});
 
 	it('falls back to the last bot post for a linked chat without a cursor', () => {
-		expect(extractUnseen({ lastProcessedSlackTs: null })).toEqual(['3', '4']);
+		expect(extractUnseen({ lastProcessedSlackTs: null, slackHistoryRetryTs: null })).toEqual(['3', '4']);
 	});
 });
 
-function extractUnseen(existingChat: { lastProcessedSlackTs: string | null } | null): string[] {
+function extractUnseen(existingChat: Parameters<ProjectSlackBot['_extractUnseenMessages']>[2]) {
 	const bot = new ProjectSlackBot(createSlackConfig());
 	vi.spyOn(bot['_bot'], 'getAdapter').mockReturnValue({ botUserId: BOT_USER_ID } as never);
-	return bot['_extractUnseenMessages'](THREAD, '5', existingChat).map((message) => message.ts ?? '');
+	return bot['_extractUnseenMessages'](THREAD, '5', existingChat)?.map((message) => message.ts);
 }
 
 const IMAGE_PART = { type: 'file' as const, mediaType: 'image/png', url: '/i/img-1' };
@@ -117,6 +117,53 @@ describe('ProjectSlackBot user message images', () => {
 		expect(ctx.thread.post).not.toHaveBeenCalled();
 		expect(createChat).not.toHaveBeenCalled();
 		expect(upsertMessage).not.toHaveBeenCalled();
+	});
+
+	it.each(['failed', 'missing current message', 'no earlier messages'] as const)(
+		'updates the history checkpoint appropriately when the fetch has %s',
+		async (result) => {
+			const ctx = createContext();
+			getChatBySlackThread.mockResolvedValue({
+				id: 'chat-1',
+				lastProcessedSlackTs: '1700000000.000100',
+				slackHistoryRetryTs: null,
+			});
+			if (result === 'failed') {
+				conversationsReplies.mockRejectedValueOnce(new Error('Slack unavailable'));
+			} else {
+				conversationsReplies.mockResolvedValueOnce({
+					messages: [{ ts: result === 'no earlier messages' ? ctx.userMessage.id : '1700000000.000100' }],
+				});
+			}
+
+			await new ProjectSlackBot(createSlackConfig())['_saveOrUpdateUserMessage'](ctx, true);
+
+			expect(upsertMessage).toHaveBeenCalledWith(
+				expect.objectContaining({ parts: [{ type: 'text', text: ctx.userMessage.text }, IMAGE_PART] }),
+				{
+					slackCursor: {
+						threadId: ctx.thread.id,
+						messageTs: ctx.userMessage.id,
+						...(result !== 'no earlier messages' && { historyFailed: true }),
+					},
+				},
+			);
+		},
+	);
+
+	it('marks a failed first history fetch for retry without initializing the checkpoint', async () => {
+		const ctx = createContext();
+		getChatBySlackThread.mockResolvedValue(null);
+		createChat.mockResolvedValue([{ id: 'chat-1' }]);
+		conversationsReplies.mockRejectedValueOnce(new Error('Slack unavailable'));
+
+		await new ProjectSlackBot(createSlackConfig())['_saveOrUpdateUserMessage'](ctx, true);
+
+		expect(createChat).toHaveBeenCalledWith(
+			expect.objectContaining({ lastProcessedSlackTs: null, slackHistoryRetryTs: ctx.userMessage.id }),
+			{ text: ctx.userMessage.text, source: 'slack' },
+			[IMAGE_PART],
+		);
 	});
 
 	it.each([true, false])('keeps image-only thread history (download succeeds: %s)', async (downloadSucceeds) => {
@@ -229,39 +276,45 @@ describe('ProjectSlackBot user message images', () => {
 		},
 	);
 
-	it('includes a screenshot posted while nao was answering an earlier mention', async () => {
-		const ctx = createContext();
-		const bot = new ProjectSlackBot(createSlackConfig({ replyMode: 'mention' }));
-		vi.spyOn(bot['_bot'].getAdapter('slack'), 'botUserId', 'get').mockReturnValue(BOT_USER_ID);
-		const lastProcessedSlackTs = '1700000000.000100';
-		getChatBySlackThread.mockResolvedValue({ id: 'chat-1', lastProcessedSlackTs });
-		ctx.userMessage.attachments = [];
-		saveImageAttachmentParts.mockResolvedValueOnce([]).mockResolvedValueOnce([HISTORY_IMAGE_PART]);
-		conversationsReplies.mockResolvedValue({
-			messages: [
-				{ ts: lastProcessedSlackTs, user: 'U_ALICE', text: 'How did sales do?' },
-				{ ts: '1700000000.000110', user: BOT_USER_ID, text: 'nao is answering' },
-				{ ts: '1700000000.000120', user: 'U_ALICE', files: [SLACK_IMAGE_FILE] },
-				{ ts: '1700000000.000130', user: BOT_USER_ID, text: 'Feedback and chat link' },
-				{ ts: ctx.userMessage.id, user: 'U_ALICE', text: ctx.userMessage.text },
-			],
-		});
-
-		await bot['_saveOrUpdateUserMessage'](ctx, true);
-
-		expect(upsertMessage).toHaveBeenCalledWith(
-			expect.objectContaining({
-				parts: [
-					{
-						type: 'text',
-						text: `[Previous messages in this Slack thread]\nAlice: [Attached images: 1]\n\n[Your message]\n${ctx.userMessage.text}`,
-					},
-					HISTORY_IMAGE_PART,
+	it.each([
+		{ lastProcessedSlackTs: '1700000000.000100', slackHistoryRetryTs: null },
+		{ lastProcessedSlackTs: '1700000000.000100', slackHistoryRetryTs: '1700000000.000125' },
+		{ lastProcessedSlackTs: null, slackHistoryRetryTs: '1700000000.000125' },
+	])(
+		'recovers a screenshot posted before a completion card ($lastProcessedSlackTs, $slackHistoryRetryTs)',
+		async (checkpoint) => {
+			const ctx = createContext();
+			const bot = new ProjectSlackBot(createSlackConfig());
+			vi.spyOn(bot['_bot'].getAdapter('slack'), 'botUserId', 'get').mockReturnValue(BOT_USER_ID);
+			getChatBySlackThread.mockResolvedValue({ id: 'chat-1', ...checkpoint });
+			ctx.userMessage.attachments = [];
+			saveImageAttachmentParts.mockResolvedValueOnce([]).mockResolvedValueOnce([HISTORY_IMAGE_PART]);
+			conversationsReplies.mockResolvedValue({
+				messages: [
+					{ ts: '1700000000.000100', user: BOT_USER_ID, text: 'Previous answer' },
+					{ ts: '1700000000.000110', user: BOT_USER_ID, text: 'nao is answering' },
+					{ ts: '1700000000.000120', user: 'U_ALICE', files: [SLACK_IMAGE_FILE] },
+					{ ts: '1700000000.000130', user: BOT_USER_ID, text: 'Feedback and chat link' },
+					{ ts: ctx.userMessage.id, user: 'U_ALICE', text: ctx.userMessage.text },
 				],
-			}),
-			{ slackCursor: { threadId: ctx.thread.id, messageTs: ctx.userMessage.id } },
-		);
-	});
+			});
+
+			await bot['_saveOrUpdateUserMessage'](ctx, !checkpoint.slackHistoryRetryTs);
+
+			expect(upsertMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					parts: [
+						{
+							type: 'text',
+							text: `[Previous messages in this Slack thread]\nAlice: [Attached images: 1]\n\n[Your message]\n${ctx.userMessage.text}`,
+						},
+						HISTORY_IMAGE_PART,
+					],
+				}),
+				{ slackCursor: { threadId: ctx.thread.id, messageTs: ctx.userMessage.id } },
+			);
+		},
+	);
 });
 
 function createBotWithImageHistory(ctx: ConversationContext): ProjectSlackBot {

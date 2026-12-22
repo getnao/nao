@@ -1505,6 +1505,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "slack_history_retry_ts": {
+          "name": "slack_history_retry_ts",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "teams_thread_id": {
           "name": "teams_thread_id",
           "type": "text",
