@@ -301,12 +301,12 @@ describe('ProjectSlackBot user message images', () => {
 			const bot = new ProjectSlackBot(createSlackConfig());
 			vi.spyOn(bot['_bot'].getAdapter('slack'), 'botUserId', 'get').mockReturnValue(BOT_USER_ID);
 			getChatBySlackThread.mockResolvedValue({ id: 'chat-1', ...checkpoint });
+			const missedScreenshotTs = '1700000000.000120';
+			const earlierSavedTs = '1700000000.000123';
 			const savedMessageTimestamps = checkpoint.slackHistoryRetryTs
-				? ['1700000000.000123', checkpoint.slackHistoryRetryTs]
+				? [earlierSavedTs, checkpoint.slackHistoryRetryTs]
 				: [];
-			getSavedSlackMessageKeys.mockResolvedValue(
-				new Set(savedMessageTimestamps.map((ts) => `${ctx.thread.id}:${ts}`)),
-			);
+			getSavedSlackMessageKeys.mockResolvedValue(new Set([`${ctx.thread.id}:${earlierSavedTs}`]));
 			const alreadySavedFiles = Array.from({ length: MAX_ATTACHMENTS_PER_MESSAGE }, (_, index) => ({
 				...SLACK_IMAGE_FILE,
 				url_private: `https://files.slack.com/files-pri/already-saved-${index}.png`,
@@ -321,7 +321,7 @@ describe('ProjectSlackBot user message images', () => {
 				messages: [
 					{ ts: '1700000000.000100', user: BOT_USER_ID, text: 'Previous answer' },
 					{ ts: '1700000000.000110', user: BOT_USER_ID, text: 'nao is answering' },
-					{ ts: '1700000000.000120', user: 'U_ALICE', files: [SLACK_IMAGE_FILE] },
+					{ ts: missedScreenshotTs, user: 'U_ALICE', files: [SLACK_IMAGE_FILE] },
 					...savedMessageTimestamps.map((ts) => ({ ts, user: 'U_ALICE', files: alreadySavedFiles })),
 					{ ts: '1700000000.000130', user: BOT_USER_ID, text: 'Feedback and chat link' },
 					{ ts: ctx.userMessage.id, user: 'U_ALICE', text: ctx.userMessage.text },
@@ -331,10 +331,10 @@ describe('ProjectSlackBot user message images', () => {
 			await bot['_saveOrUpdateUserMessage'](ctx, !checkpoint.slackHistoryRetryTs);
 
 			if (checkpoint.slackHistoryRetryTs) {
-				expect(getSavedSlackMessageKeys).toHaveBeenCalledWith(
-					'chat-1',
-					['1700000000.000120', ...savedMessageTimestamps].map((ts) => `${ctx.thread.id}:${ts}`),
-				);
+				expect(getSavedSlackMessageKeys).toHaveBeenCalledWith('chat-1', [
+					`${ctx.thread.id}:${missedScreenshotTs}`,
+					`${ctx.thread.id}:${earlierSavedTs}`,
+				]);
 			}
 			expect(saveImageAttachmentParts).toHaveBeenCalledTimes(2);
 			expect(upsertMessage).toHaveBeenCalledWith(
