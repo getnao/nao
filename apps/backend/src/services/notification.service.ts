@@ -173,45 +173,50 @@ export function askAdminsToReviewRowSecurity(params: RowSecurityReviewRequest): 
 
 type RowSecurityReviewRequest = { projectId: string; requesterId: string; storyIds: string[] };
 
+/**
+ * A request still waiting keeps whoever first asked, and reaches admins again only once the audience they would
+ * approve has changed.
+ */
 export async function notifyRowSecurityBypassRequested(params: RowSecurityReviewRequest): Promise<void> {
 	if (params.storyIds.length === 0) {
 		return;
 	}
-	const [members, requesterName] = await Promise.all([
-		projectQueries.listUsersWithProjectAccess(params.projectId),
-		userQueries.getUserName(params.requesterId),
-	]);
-	const adminIds = members
-		.filter((member) => member.role === 'admin' && member.id !== params.requesterId)
-		.map((member) => member.id);
+	const members = await projectQueries.listUsersWithProjectAccess(params.projectId);
 	for (const storyId of params.storyIds) {
-		const [story, owner, audienceLabel] = await Promise.all([
+		const [story, owner, audienceLabel, earlier] = await Promise.all([
 			storyQueries.getStoryById(storyId),
 			storyQueries.getStoryOwner(storyId),
 			describeStoryAudience(params.projectId, storyId),
+			listRowSecurityReviews(params.projectId, [storyId]),
 		]);
-		if (!story || !owner) {
+		const waitingRequest = earlier.find((review) => review.payload.status === 'pending')?.payload;
+		if (!story || !owner || waitingRequest?.audienceLabel === audienceLabel) {
 			continue;
 		}
-		const resolvedRequesterName = requesterName ?? owner.name;
-		const ownerRights = owner.id === params.requesterId ? 'their' : `${owner.name}'s`;
+		const requesterId = waitingRequest?.requesterId ?? params.requesterId;
+		const requesterName =
+			waitingRequest?.requesterName ?? (await userQueries.getUserName(requesterId)) ?? owner.name;
+		const ownerRights = owner.id === requesterId ? 'their' : `${owner.name}'s`;
 		const payload = {
 			kind: 'row_security_review' as const,
 			storyId,
 			storyTitle: story.title,
-			requesterId: params.requesterId,
-			requesterName: resolvedRequesterName,
+			requesterId,
+			requesterName,
 			ownerName: owner.name,
 			audienceLabel,
 			status: 'pending' as const,
 		};
-		const title = `${resolvedRequesterName} asks to share ${story.title} with ${ownerRights} row-level data rights`;
+		const title = `${requesterName} asks to share ${story.title} with ${ownerRights} row-level data rights`;
 		const body = `Viewers would see ${owner.name}'s rows instead of their own.`;
 		await replaceRowSecurityReviewNotifications({
 			projectId: params.projectId,
 			storyId,
-			adminIds,
-			requesterId: params.requesterId,
+			earlier,
+			adminIds: members
+				.filter((member) => member.role === 'admin' && member.id !== requesterId)
+				.map((member) => member.id),
+			requesterId,
 			title,
 			body,
 			linkUrl: storyPath(storyId),
@@ -749,6 +754,7 @@ function toAbsoluteShareUrl(linkUrl: string): string {
 async function replaceRowSecurityReviewNotifications(params: {
 	projectId: string;
 	storyId: string;
+	earlier: RowSecurityReview[];
 	adminIds: string[];
 	requesterId: string;
 	title: string;
@@ -759,8 +765,7 @@ async function replaceRowSecurityReviewNotifications(params: {
 	if (!(await isWaitingForRowSecurityReview(params.projectId, params.storyId))) {
 		return;
 	}
-	const earlier = await listRowSecurityReviews(params.projectId, [params.storyId]);
-	await notificationQueries.deleteNotifications(earlier.map((review) => review.id));
+	await notificationQueries.deleteNotifications(params.earlier.map((review) => review.id));
 	const approverItem: Omit<NotifyInput, 'userId'> = {
 		category: 'request',
 		title: params.title,

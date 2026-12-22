@@ -296,6 +296,34 @@ describe('notifyRowSecurityBypassRequested', () => {
 		expect(mocks.updateNotification).not.toHaveBeenCalled();
 		expect(mocks.deliver.mock.calls.map(([recipient]) => recipient.id)).toEqual(['admin-1', 'admin-2', 'owner-1']);
 	});
+
+	it.each([
+		{ case: 'stays silent while its audience is the same', visibility: 'specific', recipientIds: [] },
+		{
+			case: 'asks again for its new audience, still from who first asked',
+			visibility: 'project',
+			recipientIds: ['admin-1', 'admin-2', 'owner-1'],
+		},
+	])('$case when an admin changes a waiting request', async ({ visibility, recipientIds }) => {
+		mocks.getStoryShareAccess.mockResolvedValue({ visibility, recipientUserIds: ['user-1'], allowedGroupIds: [] });
+		mocks.listByProjectAndCategory.mockResolvedValue([
+			review('pending-owner', 'owner-1', { role: 'requester', status: 'pending' }),
+		]);
+
+		await notifyRowSecurityBypassRequested({
+			projectId: 'project-1',
+			requesterId: 'admin-2',
+			storyIds: ['story-1'],
+		});
+
+		expect(mocks.deliver.mock.calls.map(([recipient]) => recipient.id)).toEqual(recipientIds);
+		for (const [, notification] of mocks.deliver.mock.calls) {
+			expect(notification.payload).toMatchObject({
+				requesterId: 'owner-1',
+				audienceLabel: 'Everyone in the project',
+			});
+		}
+	});
 });
 
 describe('notifyRowSecurityBypassDecided', () => {

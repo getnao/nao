@@ -158,7 +158,7 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 	if (change.visibility === 'specific') {
 		await storyFolderQueries.keepDeliveryRecipientsWithinShare([story.id], actor.projectId);
 	}
-	if (rowSecurityBypass === 'pending' && previousRowSecurityBypass !== 'pending') {
+	if (rowSecurityBypass === 'pending') {
 		askAdminsToReviewRowSecurity({ projectId: actor.projectId, requesterId: actor.id, storyIds: [story.id] });
 	}
 	if (actor.role === 'admin' && rowSecurityBypass !== previousRowSecurityBypass && rowSecurityBypass !== 'pending') {

@@ -485,7 +485,7 @@ function insertSharedStoryAllowedUsers(sharedStoryId: string, userIds: string[],
 /**
  * A share reaching new people outside the share dialog asks an admin again before they see the owner's rows, unless
  * an admin made the change. Pending shares are locked too, so an admin cannot approve one until the new audience
- * commits.
+ * commits. Returns every story left waiting for review, so its request shows the new audience.
  */
 export async function resetApprovedRowSecurityBypass(
 	storyIds: string[],
@@ -493,12 +493,15 @@ export async function resetApprovedRowSecurityBypass(
 	actor: Pick<ShareChangeActor, 'isAdmin'>,
 	executor: DBExecutor = db,
 ): Promise<string[]> {
-	if (storyIds.length === 0 || actor.isAdmin) {
+	if (storyIds.length === 0) {
 		return [];
 	}
 	await lockForNoKeyUpdate(selectSharesOfStories(storyIds, projectId, executor)).execute();
-	const reset = await resetApprovedRowSecurityBypassQuery(storyIds, projectId, executor).execute();
-	return reset.map((row) => row.storyId);
+	if (!actor.isAdmin) {
+		await resetApprovedRowSecurityBypassQuery(storyIds, projectId, executor).execute();
+	}
+	const pending = await selectPendingSharesOfStories(storyIds, projectId, executor).execute();
+	return pending.map((row) => row.storyId);
 }
 
 export function resetApprovedRowSecurityBypassSqlite(
@@ -507,12 +510,28 @@ export function resetApprovedRowSecurityBypassSqlite(
 	actor: Pick<ShareChangeActor, 'isAdmin'>,
 	transaction: DBTransaction,
 ): string[] {
-	if (storyIds.length === 0 || actor.isAdmin) {
+	if (storyIds.length === 0) {
 		return [];
 	}
-	return resetApprovedRowSecurityBypassQuery(storyIds, projectId, transaction)
+	if (!actor.isAdmin) {
+		resetApprovedRowSecurityBypassQuery(storyIds, projectId, transaction).run();
+	}
+	return selectPendingSharesOfStories(storyIds, projectId, transaction)
 		.all()
 		.map((row) => row.storyId);
+}
+
+function selectPendingSharesOfStories(storyIds: string[], projectId: string, executor: DBExecutor) {
+	return executor
+		.select({ storyId: s.sharedStory.storyId })
+		.from(s.sharedStory)
+		.where(
+			and(
+				inArray(s.sharedStory.storyId, storyIds),
+				eq(s.sharedStory.projectId, projectId),
+				eq(s.sharedStory.rowSecurityBypass, 'pending'),
+			),
+		);
 }
 
 function selectSharesOfStories(storyIds: string[], projectId: string, executor: DBExecutor) {

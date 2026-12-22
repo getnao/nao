@@ -415,6 +415,11 @@ describe('story edit rights shared through roles', () => {
 
 		await save({ users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity: true }, ADMIN);
 		expect(await rowSecurityBypass()).toBe('pending');
+		expect(askAdminsToReviewRowSecurity).toHaveBeenLastCalledWith({
+			projectId: PROJECT_ID,
+			requesterId: ADMIN.id,
+			storyIds: [STORY_ID],
+		});
 	});
 
 	it("approves the owner's row-level data rights at once when an admin turns them on, and tells the owner", async () => {
