@@ -1,6 +1,7 @@
 import { beforeAll, expect, it } from 'vitest';
 
-import { CONTINUE_AFTER_OUTPUT_LIMIT } from '../../src/agents/output-limit';
+import { CONTINUE_AFTER_OUTPUT_LIMIT, TOOL_NOT_RUN_ERROR_TEXT } from '../../src/agents/output-limit';
+import { MALFORMED_TOOL_INPUT_ERROR_TEXT } from '../../src/utils/ai';
 import { useE2eStack } from '../helpers/e2e-server';
 import { readToolResults } from '../helpers/fake-llm-server';
 
@@ -76,5 +77,28 @@ it('asks the model to go on when its answer is cut off at the output limit', asy
 	expect(savedAnswer.stopReason).toBe('stop');
 	expect(savedAnswer.parts.filter((part) => part.type === 'text')).toEqual([
 		expect.objectContaining({ text: 'Most orders are completed.' }),
+	]);
+});
+
+it('tells the model why its tool calls did not run at the output limit, and lets it make them again', async () => {
+	const client = stack.client();
+	await client.signIn(user);
+
+	const answer = await client.ask({ text: 'Count the orders and the customers' });
+
+	expect(answer.text).toBe('There are 99 orders.');
+	expect(readToolResults(stack.llm.agentRequests.at(-1)!, 'execute_sql')).toEqual([
+		MALFORMED_TOOL_INPUT_ERROR_TEXT,
+		TOOL_NOT_RUN_ERROR_TEXT,
+		MALFORMED_TOOL_INPUT_ERROR_TEXT,
+		expect.stringContaining('99'),
+	]);
+	const chat = await client.query<{ messages: { parts: { errorText?: string }[] }[] }>('chat.get', {
+		chatId: answer.chatId,
+	});
+	expect(chat.messages.at(-1)!.parts.flatMap((part) => part.errorText ?? [])).toEqual([
+		MALFORMED_TOOL_INPUT_ERROR_TEXT,
+		TOOL_NOT_RUN_ERROR_TEXT,
+		MALFORMED_TOOL_INPUT_ERROR_TEXT,
 	]);
 });

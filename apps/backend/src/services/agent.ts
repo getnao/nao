@@ -40,7 +40,13 @@ import {
 import { Effect } from 'effect';
 
 import type { ManagedAiUsageContext } from '../agents/managed-ai';
-import { continueAfterOutputLimit, MAX_OUTPUT_LIMIT_CONTINUATIONS, writeUntilEnding } from '../agents/output-limit';
+import {
+	continueAfterOutputLimit,
+	explainCutOffToolCalls,
+	isCutOff,
+	MAX_OUTPUT_LIMIT_CONTINUATIONS,
+	writeUntilEnding,
+} from '../agents/output-limit';
 import type { AgentProfile } from '../agents/profiles/types';
 import { getDefaultMaxOutputTokens } from '../agents/provider-meta';
 import {
@@ -620,12 +626,6 @@ export const MAX_OUTPUT_TOKENS = 16_000;
 
 type AgentStreamResult = StreamTextResult<AgentTools, OutputInterface>;
 
-/** Only an answer can go on: a step that ends on a tool call is the agent loop's to handle. */
-async function isAnswerCutOff(result: AgentStreamResult): Promise<boolean> {
-	const lastStep = (await result.steps).at(-1);
-	return lastStep?.finishReason === 'length' && lastStep.toolCalls.length === 0;
-}
-
 export class AgentManager {
 	private readonly _agent: ToolLoopAgent<never, AgentTools, OutputInterface>;
 	private readonly _finished: Promise<void>;
@@ -865,7 +865,11 @@ export class AgentManager {
 					const result = await this._agent.stream({
 						messages: agentMessages,
 						abortSignal: this._abortController.signal,
-						experimental_transform: [normalizeCitationMarkersStream(), collectToolErrors(toolErrors)],
+						experimental_transform: [
+							normalizeCitationMarkersStream(),
+							explainCutOffToolCalls(),
+							collectToolErrors(toolErrors),
+						],
 					});
 					this._streamResults.push(result);
 					return result;
@@ -931,7 +935,7 @@ export class AgentManager {
 			const stream = result.toUIMessageStream<UIMessage>({ sendStart: false, onError });
 			const ending = await writeUntilEnding(stream, (chunk) => writer.write(chunk), cutOffTextId);
 			const hasFinished = ending.at(-1)?.type === 'finish';
-			if (!hasFinished || continuations >= this._maxContinuations || !(await isAnswerCutOff(result))) {
+			if (!hasFinished || continuations >= this._maxContinuations || !isCutOff((await result.steps).at(-1))) {
 				ending.forEach((chunk) => writer.write(chunk));
 				return;
 			}

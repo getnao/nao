@@ -45,9 +45,35 @@ describe('collectToolErrors', () => {
 		expect(reportedErrors).toContain(modelError);
 		expect([...toolErrors]).toEqual([toolError]);
 	});
+
+	it('records every error the UI stream reports for a tool call with invalid arguments', async () => {
+		const modelError = new Error('Provider unavailable');
+		const toolErrors = new Set<unknown>();
+		const reportedErrors: unknown[] = [];
+
+		const result = streamText({
+			model: modelCallingToolThenFailing(modelError, '{}'),
+			tools: { read: tool({ inputSchema: z.object({ path: z.string() }), execute: async () => 'never' }) },
+			stopWhen: () => false,
+			experimental_transform: collectToolErrors(toolErrors),
+			prompt: 'go',
+		});
+		const uiStream = result.toUIMessageStream({
+			onError: (error) => {
+				reportedErrors.push(error);
+				return String(error);
+			},
+		});
+		for await (const _chunk of uiStream) {
+			continue;
+		}
+
+		expect(reportedErrors.filter((error) => !toolErrors.has(error))).toEqual([modelError]);
+		expect(toolErrors.size).toBeGreaterThan(0);
+	});
 });
 
-function modelCallingToolThenFailing(modelError: Error) {
+function modelCallingToolThenFailing(modelError: Error, input = JSON.stringify({ path: 'nao_config.yaml' })) {
 	let callCount = 0;
 	return new MockLanguageModelV3({
 		doStream: async () => {
@@ -63,7 +89,7 @@ function modelCallingToolThenFailing(modelError: Error) {
 							type: 'tool-call',
 							toolCallId: 'call_1',
 							toolName: 'read',
-							input: JSON.stringify({ path: 'nao_config.yaml' }),
+							input,
 						});
 						controller.enqueue({
 							type: 'finish',

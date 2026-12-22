@@ -26,9 +26,10 @@ messages:
           - text: ...
 ```
 
-- A turn is a `tool` call, a `text` answer, hidden `thinking`, or an `error` status the LLM endpoint fails with
+- A turn is a `tool` call, several `tools` calls made at once, a `text` answer, hidden `thinking`, or an `error` status the LLM endpoint fails with
   (`error: 500`).
-- `cut_off: true` ends a `text` or `thinking` turn at the output token limit, as if the model had more to write.
+- `cut_off: true` ends a turn at the output token limit, as if the model had more to write. The arguments of its last
+  tool call are then incomplete.
 - The latest user message picks the recorded message it contains, and the number of agent steps since then picks the
   turn, so a recording replays the same way in tests and in the app.
 - Tools and their inputs are listed in `apps/shared/src/tools/`. The project is a copy of `example/` with its DuckDB

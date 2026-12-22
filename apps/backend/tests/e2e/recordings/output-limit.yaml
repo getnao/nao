@@ -26,3 +26,25 @@ messages:
     - user: Continue where you left off.
       turns:
           - text: are only four.
+    - user: Count the orders and the customers
+      turns:
+          - tool: execute_sql
+            input:
+                database_id: duckdb-jaffle-shop
+                sql_query: SELECT count(*) AS orders FROM orders
+            cut_off: true
+          - tools:
+                - tool: execute_sql
+                  input:
+                      database_id: duckdb-jaffle-shop
+                      sql_query: SELECT count(*) AS orders FROM orders
+                - tool: execute_sql
+                  input:
+                      database_id: duckdb-jaffle-shop
+                      sql_query: SELECT count(*) AS customers FROM customers
+            cut_off: true
+          - tool: execute_sql
+            input:
+                database_id: duckdb-jaffle-shop
+                sql_query: SELECT count(*) AS orders FROM orders
+          - text: There are 99 orders.

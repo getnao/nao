@@ -26,10 +26,13 @@ export interface ChatCompletionMessage {
 /** The provider stopped the turn at the output token limit. */
 const cutOffSchema = z.boolean().optional();
 
+const toolCallSchema = z.strictObject({ tool: z.string(), input: z.record(z.string(), z.unknown()) });
+
 const turnSchema = z.union([
 	z.strictObject({ text: z.string(), cut_off: cutOffSchema }),
 	z.strictObject({ thinking: z.string(), cut_off: cutOffSchema }),
-	z.strictObject({ tool: z.string(), input: z.record(z.string(), z.unknown()) }),
+	toolCallSchema.extend({ cut_off: cutOffSchema }),
+	z.strictObject({ tools: z.array(toolCallSchema).min(1), cut_off: cutOffSchema }),
 	z.strictObject({ error: z.number().int() }),
 ]);
 
@@ -183,7 +186,7 @@ function nextTurn(recordedMessages: RecordedMessage[], request: ChatCompletionRe
 	if (!turn) {
 		return { text: `The recording ${recorded.recording} has no turn ${step + 1} for "${recorded.user}".` };
 	}
-	return 'tool' in turn ? { tool: turn.tool, input: fillPlaceholders(turn.input, request) } : turn;
+	return 'tool' in turn || 'tools' in turn ? fillPlaceholders(turn, request) : turn;
 }
 
 function findRecorded(
@@ -205,10 +208,10 @@ function countTurns(messages: ChatCompletionMessage[]): number {
 }
 
 /** Replaces `{{ last_query_id }}` with the id of the latest query result the model received. */
-function fillPlaceholders(input: Record<string, unknown>, request: ChatCompletionRequest): Record<string, unknown> {
-	const serialized = JSON.stringify(input);
+function fillPlaceholders(turn: Turn, request: ChatCompletionRequest): Turn {
+	const serialized = JSON.stringify(turn);
 	if (!serialized.includes('{{ last_query_id }}')) {
-		return input;
+		return turn;
 	}
 	const queryId = readToolResults(request, 'execute_sql')
 		.map((result) => /query_[a-z0-9]+/.exec(result)?.[0])
@@ -216,7 +219,7 @@ function fillPlaceholders(input: Record<string, unknown>, request: ChatCompletio
 	if (!queryId) {
 		throw new Error('A recorded turn uses {{ last_query_id }} before any query returned');
 	}
-	return JSON.parse(serialized.replaceAll('{{ last_query_id }}', queryId)) as Record<string, unknown>;
+	return JSON.parse(serialized.replaceAll('{{ last_query_id }}', queryId)) as Turn;
 }
 
 function messageText(message: ChatCompletionMessage | undefined): string {
@@ -237,7 +240,7 @@ function respond(response: http.ServerResponse, request: ChatCompletionRequest, 
 		return;
 	}
 	const message = messageOf(turn);
-	const finishReason = 'cut_off' in turn && turn.cut_off ? 'length' : 'tool' in turn ? 'tool_calls' : 'stop';
+	const finishReason = 'cut_off' in turn && turn.cut_off ? 'length' : message.tool_calls ? 'tool_calls' : 'stop';
 	if (!request.stream) {
 		response.writeHead(200, { 'content-type': 'application/json' });
 		response.end(JSON.stringify(completion(request.model, 'chat.completion', { message }, finishReason)));
@@ -264,7 +267,12 @@ function messageOf(turn: Exclude<Turn, { error: number }>): AssistantReply {
 	if ('thinking' in turn) {
 		return { role: 'assistant', content: null, reasoning_content: turn.thinking };
 	}
-	return { role: 'assistant', content: null, tool_calls: [toolCallOf(turn)] };
+	const toolCalls = ('tools' in turn ? turn.tools : [turn]).map(toolCallOf);
+	if (turn.cut_off) {
+		const cutOffCall = toolCalls.at(-1)!.function;
+		cutOffCall.arguments = cutOffCall.arguments.slice(0, -CUT_OFF_CHARACTERS);
+	}
+	return { role: 'assistant', content: null, tool_calls: toolCalls };
 }
 
 function completion(model: string, object: string, content: object, finishReason: string | null) {
@@ -284,6 +292,9 @@ interface AssistantReply {
 	reasoning_content?: string;
 	tool_calls?: ReturnType<typeof toolCallOf>[];
 }
+
+/** Enough to cut the last string of the arguments, and not only the brackets that close them. */
+const CUT_OFF_CHARACTERS = 10;
 
 let toolCallCount = 0;
 

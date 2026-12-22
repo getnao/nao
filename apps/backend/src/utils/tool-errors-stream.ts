@@ -8,7 +8,7 @@ export const collectToolErrors = <TOOLS extends ToolSet>(toolErrors: Set<unknown
 	return () =>
 		new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
 			transform(part, controller) {
-				if (part.type === 'tool-error') {
+				if (part.type === 'tool-error' || (part.type === 'tool-call' && part.invalid)) {
 					toolErrors.add(part.error);
 				}
 				controller.enqueue(part);
