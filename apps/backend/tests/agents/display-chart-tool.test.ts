@@ -9,6 +9,35 @@ import displayChartTool from '../../src/agents/tools/display-chart';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
 describe('display_chart execute', () => {
+	it('rejects table columns that are not in the query result', async () => {
+		const context = createToolContext({
+			queryResults: new Map([
+				[
+					'query-1',
+					{
+						columns: ['customer_id', 'revenue'],
+						data: [{ customer_id: 1, revenue: 10 }],
+					},
+				],
+			]),
+		});
+		const output = await executeTool(
+			displayChartTool,
+			{
+				query_id: 'query-1',
+				chart_type: 'table',
+				columns: [{ key: 'customer_id' }, { key: 'reveneu', label: 'Revenue' }],
+			},
+			context,
+		);
+
+		expect(output).toMatchObject({
+			success: false,
+			error: expect.stringContaining('Unknown table column: reveneu'),
+		});
+		expect(output).toMatchObject({ error: expect.stringContaining('Available columns: customer_id, revenue') });
+	});
+
 	it('accepts horizontal bars with multiple series', async () => {
 		const context = createToolContext();
 		const output = await executeTool(

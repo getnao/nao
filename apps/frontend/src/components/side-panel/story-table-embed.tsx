@@ -91,6 +91,7 @@ export function StoryTableEditControls({
 				open={isEditOpen}
 				onOpenChange={setIsEditOpen}
 				columns={columns}
+				columnLabels={table.columnLabels}
 				data={data}
 				formats={formats}
 				onSave={(next) =>

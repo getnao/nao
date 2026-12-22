@@ -2,7 +2,12 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { installGlobalErrorReporting, requestChartSettingsSave } from '@/story-runtime/story-host';
+import {
+	copyTable,
+	exportTable,
+	installGlobalErrorReporting,
+	requestChartSettingsSave,
+} from '@/story-runtime/story-host';
 
 describe('story host error reporting', () => {
 	afterEach(() => {
@@ -78,6 +83,33 @@ describe('requestChartSettingsSave', () => {
 
 		expect(postMessage).toHaveBeenCalledWith(
 			expect.objectContaining({ type: 'nao-story:save-chart-settings', settings: null }),
+			'*',
+		);
+	});
+});
+
+describe('table actions', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it('sends display labels with copy and export requests', () => {
+		const postMessage = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+		const columns = ['customer_id'];
+		const rows = [{ customer_id: 1 }];
+		const columnLabels = { customer_id: 'Customer ID' };
+
+		copyTable(columns, rows, columnLabels);
+		exportTable('csv', 'customers', columns, rows, columnLabels);
+
+		expect(postMessage).toHaveBeenNthCalledWith(
+			1,
+			expect.objectContaining({ type: 'nao-story:copy-table', columns, columnLabels, rows }),
+			'*',
+		);
+		expect(postMessage).toHaveBeenNthCalledWith(
+			2,
+			expect.objectContaining({ type: 'nao-story:export-table', columns, columnLabels, rows }),
 			'*',
 		);
 	});

@@ -22,6 +22,16 @@ export default createTool<displayChart.Input, displayChart.Output>({
 					error: `No query result found for query_id "${input.query_id}". Run execute_sql first and reference its Query ID.`,
 				};
 			}
+			const unknownColumns = input.columns
+				?.map(({ key }) => key)
+				.filter((key) => !queryResult.columns.includes(key));
+			if (unknownColumns?.length) {
+				return {
+					_version: '1',
+					success: false,
+					error: `Unknown table ${unknownColumns.length === 1 ? 'column' : 'columns'}: ${unknownColumns.join(', ')}. Available columns: ${queryResult.columns.join(', ')}.`,
+				};
+			}
 
 			return { _version: '1', success: true };
 		}

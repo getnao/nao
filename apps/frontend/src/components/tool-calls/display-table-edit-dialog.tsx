@@ -1,27 +1,12 @@
-import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
-import {
-	arrayMove,
-	horizontalListSortingStrategy,
-	SortableContext,
-	sortableKeyboardCoordinates,
-	useSortable,
-} from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
-import {
-	colorToHex,
-	createCellBackgroundResolver,
-	DEFAULT_THRESHOLD_COLOR,
-	getColorScaleEndpoints,
-} from '@nao/shared/conditional-formatting';
-import { formatCellValue, formatColumnLabel, getFormattableColumnType } from '@nao/shared/story-table-utils';
-import { GripVertical, Pencil, Pipette } from 'lucide-react';
+import { colorToHex, DEFAULT_THRESHOLD_COLOR, getColorScaleEndpoints } from '@nao/shared/conditional-formatting';
+import { formatColumnLabel, getFormattableColumnType } from '@nao/shared/story-table-utils';
+import { Pipette } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { TabBar, TabPanel } from '../ui/tab-bar';
-import type { DragEndEvent } from '@dnd-kit/core';
 import type {
 	ColumnConditionalFormats,
 	ColorScaleRule,
@@ -31,7 +16,6 @@ import type {
 	ThresholdOperator,
 } from '@nao/shared/conditional-formatting';
 import type { FormattableColumnType } from '@nao/shared/story-table-utils';
-import type { displayChart } from '@nao/shared/tools';
 
 type RuleKind = 'none' | 'color-scale' | 'threshold' | 'boolean' | 'string';
 
@@ -75,7 +59,7 @@ interface TableFormatEditDialogProps extends Omit<TableFormatEditFormProps, 'onC
 	description?: string;
 }
 
-/** Presentational dialog for editing table columns and their conditional formatting. */
+/** Presentational dialog for editing table conditional formatting. */
 export function TableFormatEditDialog({
 	open,
 	onOpenChange,
@@ -84,13 +68,9 @@ export function TableFormatEditDialog({
 }: TableFormatEditDialogProps) {
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent
-				className={`min-w-0 overflow-x-hidden max-h-[90vh] overflow-y-auto ${
-					form.editColumns === false ? 'sm:max-w-xl' : 'sm:max-w-4xl'
-				}`}
-			>
+			<DialogContent className='min-w-0 max-h-[90vh] overflow-x-hidden overflow-y-auto sm:max-w-xl'>
 				<DialogHeader>
-					<DialogTitle>{form.editColumns === false ? 'Conditional formatting' : 'Edit table'}</DialogTitle>
+					<DialogTitle>Conditional formatting</DialogTitle>
 					<DialogDescription className='text-sm text-muted-foreground font-medium'>
 						{description}
 					</DialogDescription>
@@ -107,8 +87,6 @@ export function TableFormatEditDialog({
 	);
 }
 
-type EditableColumn = NonNullable<displayChart.TableInput['columns']>[number];
-
 interface FormattableColumn {
 	column: string;
 	label: string;
@@ -117,46 +95,41 @@ interface FormattableColumn {
 
 interface TableFormatEditFormProps {
 	columns: string[];
-	editableColumns?: EditableColumn[];
+	columnLabels?: Record<string, string>;
 	data: Record<string, unknown>[];
 	formats: ColumnConditionalFormats;
-	onSave: (formats: ColumnConditionalFormats, columns?: EditableColumn[]) => Promise<void>;
+	onSave: (formats: ColumnConditionalFormats) => Promise<void>;
 	isSaving?: boolean;
-	editColumns?: boolean;
 	onCancel: () => void;
 	onSaved: () => void;
 }
 
 function TableFormatEditForm({
 	columns,
-	editableColumns,
+	columnLabels,
 	data,
 	formats,
 	onSave,
 	isSaving = false,
-	editColumns = true,
 	onCancel,
 	onSaved,
 }: TableFormatEditFormProps) {
 	const [formatDraft, setFormatDraft] = useState(formats);
-	const [columnDraft, setColumnDraft] = useState(editableColumns);
 	const [selectedColumnKey, setSelectedColumnKey] = useState<string>();
 	const [error, setError] = useState<string | null>(null);
 
-	const formattableColumns = useMemo(() => {
-		const editable = columnDraft ?? columns.map((key) => ({ key, label: undefined }));
-
-		return editable
-			.map(({ key, label }) => ({
-				column: key,
-				label: label?.trim() || formatColumnLabel(key),
-				type: getFormattableColumnType(data, key),
-			}))
-			.filter((entry): entry is FormattableColumn => entry.type !== null);
-	}, [columnDraft, columns, data]);
-	const selectedColumn = columnDraft?.find(({ key }) => key === selectedColumnKey);
-	const selectedFormattableColumn = formattableColumns.find(({ column }) => column === selectedColumnKey);
-	const activeFormattingColumnKey = selectedColumnKey ?? (editColumns ? undefined : formattableColumns[0]?.column);
+	const formattableColumns = useMemo(
+		() =>
+			columns
+				.map((key) => ({
+					column: key,
+					label: columnLabels?.[key] ?? formatColumnLabel(key),
+					type: getFormattableColumnType(data, key),
+				}))
+				.filter((entry): entry is FormattableColumn => entry.type !== null),
+		[columnLabels, columns, data],
+	);
+	const activeFormattingColumnKey = selectedColumnKey ?? formattableColumns[0]?.column;
 
 	const setColumnRule = (column: string, rule: ConditionalFormatRule | undefined) => {
 		setFormatDraft((prev) => {
@@ -170,22 +143,10 @@ function TableFormatEditForm({
 		});
 	};
 
-	const setColumnLabel = (key: string, label: string) => {
-		setColumnDraft((current) => current?.map((column) => (column.key === key ? { ...column, label } : column)));
-	};
-
 	const handleSubmit = async (event: React.FormEvent) => {
 		event.preventDefault();
 		try {
-			await onSave(
-				formatDraft,
-				editColumns
-					? columnDraft?.map(({ key, label }) => ({
-							key,
-							...(label?.trim() ? { label: label.trim() } : {}),
-						}))
-					: undefined,
-			);
+			await onSave(formatDraft);
 			onSaved();
 		} catch (err) {
 			setError(err instanceof Error ? err.message : 'Failed to update table.');
@@ -194,67 +155,13 @@ function TableFormatEditForm({
 
 	return (
 		<form onSubmit={handleSubmit} className='flex min-w-0 max-w-full flex-col gap-3'>
-			{editColumns ? (
-				<>
-					{columnDraft && (
-						<section className='flex min-w-0 max-w-full flex-col gap-2'>
-							<div>
-								<h3 className='text-sm font-medium text-foreground'>Preview</h3>
-								<p className='text-xs text-muted-foreground'>
-									Drag headings to reorder. Edit a heading to rename it.
-								</p>
-							</div>
-							<TablePreviewEditor
-								columns={columnDraft}
-								data={data}
-								formats={formatDraft}
-								onChange={setColumnDraft}
-								selectedColumnKey={selectedColumnKey}
-								onSelectColumn={setSelectedColumnKey}
-								disabled={isSaving}
-								canReorder={true}
-							/>
-						</section>
-					)}
-					{selectedColumn && (
-						<section className='flex flex-col gap-3 rounded-xl bg-panel p-3'>
-							<div className='flex min-w-0 items-center gap-2'>
-								<Input
-									value={selectedColumn.label ?? formatColumnLabel(selectedColumn.key)}
-									onChange={(event) => setColumnLabel(selectedColumn.key, event.target.value)}
-									aria-label={`Display label for ${selectedColumn.key}`}
-									size={Math.max(
-										8,
-										Math.min(
-											32,
-											(selectedColumn.label ?? formatColumnLabel(selectedColumn.key)).length + 1,
-										),
-									)}
-									className='h-7 w-auto min-w-20 max-w-full rounded-none border-0 border-b border-transparent bg-transparent dark:bg-transparent px-0 text-sm font-medium shadow-none hover:bg-accent/30 focus-visible:border-primary focus-visible:ring-0'
-									disabled={isSaving}
-								/>
-								<code className='text-[10px] text-muted-foreground'>{selectedColumn.key}</code>
-							</div>
-							{selectedFormattableColumn && (
-								<ColumnRuleRow
-									label={selectedFormattableColumn.label}
-									columnType={selectedFormattableColumn.type}
-									rule={formatDraft[selectedFormattableColumn.column]}
-									onChange={(rule) => setColumnRule(selectedFormattableColumn.column, rule)}
-								/>
-							)}
-						</section>
-					)}
-				</>
-			) : (
-				<ColumnFormattingTabs
-					columns={formattableColumns}
-					activeColumnKey={activeFormattingColumnKey}
-					onColumnChange={setSelectedColumnKey}
-					formats={formatDraft}
-					onRuleChange={setColumnRule}
-				/>
-			)}
+			<ColumnFormattingTabs
+				columns={formattableColumns}
+				activeColumnKey={activeFormattingColumnKey}
+				onColumnChange={setSelectedColumnKey}
+				formats={formatDraft}
+				onRuleChange={setColumnRule}
+			/>
 
 			{error && <p className='text-xs text-destructive'>{error}</p>}
 
@@ -324,170 +231,6 @@ function ColumnFormattingTabs({
 				/>
 			</TabPanel>
 		</section>
-	);
-}
-
-function TablePreviewEditor({
-	columns,
-	data,
-	formats,
-	onChange,
-	selectedColumnKey,
-	onSelectColumn,
-	disabled,
-	canReorder,
-}: {
-	columns: EditableColumn[];
-	data: Record<string, unknown>[];
-	formats: ColumnConditionalFormats;
-	onChange: (columns: EditableColumn[]) => void;
-	selectedColumnKey?: string;
-	onSelectColumn: (column: string) => void;
-	disabled: boolean;
-	canReorder: boolean;
-}) {
-	const sensors = useSensors(
-		useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-		useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
-	);
-
-	const handleDragEnd = ({ active, over }: DragEndEvent) => {
-		if (!canReorder || !over || active.id === over.id) {
-			return;
-		}
-		const from = columns.findIndex(({ key }) => key === active.id);
-		const to = columns.findIndex(({ key }) => key === over.id);
-		if (from === -1 || to === -1) {
-			return;
-		}
-		onChange(arrayMove(columns, from, to));
-	};
-
-	const previewRows = data.slice(0, 8);
-	const cellBackground = useMemo(() => createCellBackgroundResolver(data, formats), [data, formats]);
-
-	return (
-		<DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-			<div className='w-full min-w-0 max-w-full overflow-x-auto rounded-lg border border-border/70 bg-background'>
-				<SortableContext items={columns.map(({ key }) => key)} strategy={horizontalListSortingStrategy}>
-					<div className='flex w-max min-w-full items-stretch'>
-						{columns.map((column) => (
-							<SortablePreviewColumn
-								key={column.key}
-								column={column}
-								rows={previewRows}
-								cellBackground={cellBackground}
-								selected={selectedColumnKey === column.key}
-								onSelect={() => onSelectColumn(column.key)}
-								disabled={disabled}
-								canReorder={canReorder}
-							/>
-						))}
-					</div>
-				</SortableContext>
-			</div>
-		</DndContext>
-	);
-}
-
-function SortablePreviewColumn({
-	column,
-	rows,
-	cellBackground,
-	selected,
-	onSelect,
-	disabled,
-	canReorder,
-}: {
-	column: EditableColumn;
-	rows: Record<string, unknown>[];
-	cellBackground: ((column: string, value: unknown) => string | undefined) | undefined;
-	selected: boolean;
-	onSelect: () => void;
-	disabled: boolean;
-	canReorder: boolean;
-}) {
-	const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
-		id: column.key,
-		disabled: disabled || !canReorder,
-	});
-	const defaultLabel = formatColumnLabel(column.key);
-	const displayLabel = column.label?.trim() || defaultLabel;
-
-	return (
-		<div
-			ref={setNodeRef}
-			style={{ transform: CSS.Transform.toString(transform), transition }}
-			className={`min-w-32 max-w-40 flex-1 border-r border-border/70 bg-background last:border-r-0 ${
-				isDragging ? 'relative z-10 opacity-80 shadow-lg' : ''
-			}`}
-		>
-			<div
-				className={`flex min-h-10 items-center gap-1 border-b border-border/50 px-1 py-0.5 ${
-					selected ? 'bg-accent shadow-[inset_0_2px_0_var(--primary)]' : 'bg-panel'
-				}`}
-			>
-				{canReorder ? (
-					<button
-						ref={setActivatorNodeRef}
-						type='button'
-						aria-label={`Reorder ${column.key}`}
-						className='flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground/50 transition-colors hover:bg-accent/60 hover:text-foreground active:cursor-grabbing disabled:cursor-default'
-						disabled={disabled}
-						{...attributes}
-						{...listeners}
-					>
-						<GripVertical className='size-3.5' />
-					</button>
-				) : (
-					<span className='size-1' />
-				)}
-				<span className='flex min-w-0 flex-1 flex-col px-2 py-1'>
-					<span className='truncate text-xs font-semibold tracking-tight text-foreground'>
-						{displayLabel}
-					</span>
-					{displayLabel !== column.key ? (
-						<span className='truncate font-mono text-[9px] leading-3 text-muted-foreground/70'>
-							{column.key}
-						</span>
-					) : null}
-				</span>
-				<button
-					type='button'
-					aria-label={`Edit ${column.key}`}
-					title={`Edit ${displayLabel}`}
-					aria-pressed={selected}
-					className='flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground'
-					onClick={onSelect}
-					disabled={disabled}
-				>
-					<Pencil className='size-3' />
-				</button>
-			</div>
-			{rows.length > 0 ? (
-				rows.map((row, rowIndex) => {
-					const value = row[column.key];
-					return (
-						<div
-							key={rowIndex}
-							className='flex h-7 items-center truncate border-t border-border/50 px-2 font-mono text-[11px]'
-							style={{ backgroundColor: cellBackground?.(column.key, value) }}
-							title={formatCellValue(value)}
-						>
-							{value === null || value === undefined ? (
-								<span className='text-muted-foreground'>NULL</span>
-							) : (
-								formatCellValue(value)
-							)}
-						</div>
-					);
-				})
-			) : (
-				<div className='flex h-14 items-center justify-center border-t border-border/50 text-xs text-muted-foreground'>
-					—
-				</div>
-			)}
-		</div>
 	);
 }
 

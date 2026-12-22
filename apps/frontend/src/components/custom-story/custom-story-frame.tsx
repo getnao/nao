@@ -377,7 +377,9 @@ export function CustomStoryFrame({
 					break;
 				case 'nao-story:copy-table':
 					if (isUserGesture()) {
-						void navigator.clipboard.writeText(tableToTsv(message.columns, message.rows, dateFormat));
+						void navigator.clipboard.writeText(
+							tableToTsv(message.columns, message.rows, dateFormat, message.columnLabels),
+						);
 					}
 					break;
 				case 'nao-story:export-table':

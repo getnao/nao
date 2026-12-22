@@ -367,12 +367,11 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 					open={isEditOpen}
 					onOpenChange={setIsEditOpen}
 					columns={columns}
-					editableColumns={displayedColumns}
+					columnLabels={columnLabels}
 					data={rows}
 					formats={conditionalFormats}
 					onSave={persistConfig}
 					isSaving={pendingSaves > 0}
-					editColumns={false}
 					description='Apply conditional formatting to table columns. Changes are saved to the chat.'
 				/>
 			)}

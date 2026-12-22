@@ -99,9 +99,14 @@ function renderDisplayChart(part: UIToolPart<'display_chart'>, options: ChatStor
 		return null;
 	}
 	if (displayChart.isTableInput(input)) {
+		const columnLabels = Object.fromEntries(
+			input.columns?.flatMap(({ key, label }) => (label ? [[key, label]] : [])) ?? [],
+		);
 		return buildStoryTableBlock({
 			query_id: input.query_id,
 			title: input.title,
+			columns: input.columns?.map(({ key }) => key),
+			column_labels: columnLabels,
 			conditional_formats: input.conditional_formats,
 		});
 	}

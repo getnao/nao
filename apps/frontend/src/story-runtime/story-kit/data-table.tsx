@@ -133,9 +133,10 @@ function TableActions({ rows, columns, filename, onEditFormat, onFullscreen }: T
 	);
 
 	const columnKeys = columns.map((column) => column.key);
-	const handleCopy = () => copyTable(columnKeys, rows);
+	const columnLabels = columnLabelsOf(columns);
+	const handleCopy = () => copyTable(columnKeys, rows, columnLabels);
 	const handleExport = (format: StoryTableExportFormat) => {
-		exportTable(format, filename, columnKeys, rows);
+		exportTable(format, filename, columnKeys, rows, columnLabels);
 		setExportMenuOpen(false);
 	};
 

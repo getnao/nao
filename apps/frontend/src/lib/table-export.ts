@@ -101,14 +101,14 @@ export async function downloadXlsx(
 
 /** Downloads a table a story asked to export, under a filename the story cannot use to escape the download folder. */
 export function exportStoryTable(
-	{ format, filename, columns, rows }: Extract<StoryFrameMessage, { type: 'nao-story:export-table' }>,
+	{ format, filename, columns, columnLabels, rows }: Extract<StoryFrameMessage, { type: 'nao-story:export-table' }>,
 	dateFormat: DateFormatSettings | null,
 ): void {
 	const safeName = toSafeFilename(filename);
 	if (format === 'csv') {
-		downloadCsv(`${safeName}.csv`, tableToCsv(columns, rows, dateFormat));
+		downloadCsv(`${safeName}.csv`, tableToCsv(columns, rows, dateFormat, columnLabels));
 	} else {
-		void downloadXlsx(`${safeName}.xlsx`, columns, rows, dateFormat);
+		void downloadXlsx(`${safeName}.xlsx`, columns, rows, dateFormat, columnLabels);
 	}
 }
 
