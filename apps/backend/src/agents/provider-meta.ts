@@ -300,6 +300,7 @@ const BEDROCK_OPENAI_REASONING: ModelCapabilities = {
 	sampling: false,
 	topK: false,
 	maxOutputTokens: true,
+	maxOutputCap: 128_000,
 };
 
 /** Ollama local models: sampling + max output tokens (thinking is a model-creation setting, deferred). */
@@ -1214,9 +1215,13 @@ export function getModelCapabilities(provider: LlmProvider, modelId: string): Mo
 
 const DEFAULT_MAX_OUTPUT_TOKENS = 32_000;
 
-/** Undefined when nao does not know how much the model can write: asking for more than it can fails the request. */
+/**
+ * Undefined when nao does not know how much the model can write, which includes every model outside the catalogue:
+ * asking for more than the model allows fails the request.
+ */
 export function getDefaultMaxOutputTokens(provider: LlmProvider, modelId: string): number | undefined {
-	const maxOutputCap = getModelCapabilities(provider, modelId)?.maxOutputCap;
+	const isKnown = findKnownModel(provider, modelId) !== undefined;
+	const maxOutputCap = isKnown ? getModelCapabilities(provider, modelId)?.maxOutputCap : undefined;
 	return maxOutputCap && Math.min(DEFAULT_MAX_OUTPUT_TOKENS, maxOutputCap);
 }
 
