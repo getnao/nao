@@ -1,6 +1,6 @@
 import { beforeAll, expect, it } from 'vitest';
 
-import { CONTINUE_AFTER_OUTPUT_LIMIT } from '../../src/agents/output-limit';
+import { CONTINUE_AFTER_OUTPUT_LIMIT } from '../../src/utils/ai';
 import { useE2eStack } from '../helpers/e2e-server';
 import { readToolResults } from '../helpers/fake-llm-server';
 

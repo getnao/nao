@@ -5,6 +5,7 @@ import { createProviderModel } from '../../src/agents/providers';
 import { CompactionService, RunCompaction } from '../../src/services/compaction';
 import type { ITokenCounter } from '../../src/services/token-counter';
 import type { AgentTools, UIMessage } from '../../src/types/chat';
+import { CONTINUE_AFTER_OUTPUT_LIMIT } from '../../src/utils/ai';
 
 const mocks = vi.hoisted(() => ({
 	compactMock: vi.fn(),
@@ -320,6 +321,21 @@ describe('RunCompaction', () => {
 		);
 		expect(secondStep[2]).toEqual({ role: 'user', content: 'Current turn' });
 		expect(secondStep[3]).toEqual({ role: 'assistant', content: 'Tool call step' });
+	});
+
+	it('keeps the question and the cut-off answer when a continuation reapplies the summary', async () => {
+		const runCompaction = new RunCompaction(compactionService);
+		await runCompaction.apply(stepOptions(conversationWithCurrentTurn()));
+
+		const currentTurn: ModelMessage[] = [
+			{ role: 'user', content: 'Current turn' },
+			{ role: 'assistant', content: 'Most orders are comp' },
+			{ role: 'user', content: CONTINUE_AFTER_OUTPUT_LIMIT },
+		];
+		const continuation = [...conversationWithCurrentTurn().slice(0, -1), ...currentTurn];
+		await runCompaction.apply(stepOptions(continuation));
+
+		expect(continuation.slice(2)).toEqual(currentTurn);
 	});
 
 	it('does not compact when the run stays below the threshold', async () => {
