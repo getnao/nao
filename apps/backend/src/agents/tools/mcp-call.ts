@@ -1,5 +1,5 @@
 import { NAO_INTERNAL_MCP_SERVER } from '@nao/shared';
-import { mcpCall } from '@nao/shared/tools';
+import { mcpCall, readFile } from '@nao/shared/tools';
 
 import { McpArgsValidationError, mcpService } from '../../services/mcp';
 import { McpAuthRequiredError } from '../../services/mcp-oauth';
@@ -7,8 +7,8 @@ import { callNaoInternalMcpTool } from '../../services/nao-internal-mcp';
 import { createTool } from '../../utils/tools';
 import { truncateMiddle } from '../../utils/utils';
 
-/** The UI and the stored message keep the full result; only what the model reads is cut. */
-const MAX_MODEL_OUTPUT_CHARS = 40_000;
+/** The UI and the stored message keep the full result; only what the model reads shares the read tool's budget. */
+const MAX_MODEL_OUTPUT_CHARS = readFile.MODEL_OUTPUT_MAX_CHARS;
 
 function buildDescription({ codemode }: { codemode: boolean }): string {
 	return [

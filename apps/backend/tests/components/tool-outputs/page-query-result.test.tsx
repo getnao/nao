@@ -33,15 +33,10 @@ Columns (2):
 
 ## Rows 21–22 of 50
 
-\`\`\`#21
-id: 21
-name: Twenty-one
-\`\`\`
-
-\`\`\`#22
-id: 22
-name: Twenty-two
-\`\`\`
+| # | id | name |
+| --- | --- | --- |
+| 21 | 21 | Twenty-one |
+| 22 | 22 | Twenty-two |
 
 ...(28 more — call page_query_result again with offset 22 to see more)`,
 		);
@@ -70,13 +65,10 @@ Column (1):
 
 ## Rows 2–3 of 3
 
-\`\`\`#2
-id: 2
-\`\`\`
-
-\`\`\`#3
-id: 3
-\`\`\``,
+| # | id |
+| --- | --- |
+| 2 | 2 |
+| 3 | 3 |`,
 		);
 	});
 

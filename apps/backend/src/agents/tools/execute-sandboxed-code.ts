@@ -1,4 +1,4 @@
-import { executeSandboxedCode as schemas } from '@nao/shared/tools';
+import { executeSandboxedCode as schemas, readFile } from '@nao/shared/tools';
 import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
@@ -32,8 +32,6 @@ const WORKING_DIR = '/root';
 const SANDBOX_TTL_MS = 5 * 60 * 1000;
 /** Same interpreter boxlite's `CodeBox.run` uses; called through `exec` so secrets can be passed as env. */
 const PYTHON_BIN = '/usr/local/bin/python';
-/** The UI and the stored message keep the full streams; only what the model reads is cut. */
-const MAX_MODEL_STREAM_CHARS = 20_000;
 const TRUNCATED_STREAM_NOTICE =
 	'\n... [truncated: print less, aggregate in the code, or write the full output to a file] ...\n';
 
@@ -650,10 +648,13 @@ export default boxliteModule
 		})
 	: null;
 
+/** The UI and the stored message keep the full streams; only what the model reads shares the read tool's budget. */
 function truncateStreams(output: schemas.Output): schemas.Output {
-	return {
-		...output,
-		stdout: truncateMiddle(output.stdout, MAX_MODEL_STREAM_CHARS, TRUNCATED_STREAM_NOTICE),
-		stderr: truncateMiddle(output.stderr, MAX_MODEL_STREAM_CHARS, TRUNCATED_STREAM_NOTICE),
-	};
+	const stderr = truncateMiddle(output.stderr, readFile.MODEL_OUTPUT_MAX_CHARS / 2, TRUNCATED_STREAM_NOTICE);
+	const stdout = truncateMiddle(
+		output.stdout,
+		readFile.MODEL_OUTPUT_MAX_CHARS - stderr.length,
+		TRUNCATED_STREAM_NOTICE,
+	);
+	return { ...output, stdout, stderr };
 }

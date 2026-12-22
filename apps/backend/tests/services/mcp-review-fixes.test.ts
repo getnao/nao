@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { readFile } from '@nao/shared/tools';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/db/db', () => ({ db: {} }));
@@ -256,7 +257,7 @@ describe('MCP call tool output', () => {
 
 		const output = tool.toModelOutput({ output: `HEAD${'x'.repeat(100_000)}TAIL` });
 
-		expect(output.value.length).toBeLessThanOrEqual(40_000);
+		expect(output.value.length).toBeLessThanOrEqual(readFile.MODEL_OUTPUT_MAX_CHARS);
 		expect(output.value).toMatch(/^HEAD[\s\S]*TAIL$/);
 		expect(output.value).toContain(advice);
 	});

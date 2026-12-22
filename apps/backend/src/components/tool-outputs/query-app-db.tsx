@@ -2,12 +2,11 @@ import { pluralize } from '@nao/shared';
 
 import type { QueryAppDbResult } from '../../agents/tools/query-app-db';
 import { Block, ListItem, Span, Title, TitledList } from '../../lib/markdown';
-import { formatRowValue, QueryRows } from './query-rows';
+import { formatRowValue, QueryRows, TABLE_CELL_OVERHEAD } from './query-rows';
 
 const MAX_ROWS = 100;
 const MAX_VALUE_LENGTH = 1_000;
 const MAX_ROWS_CHARACTERS = 30_000;
-const ROW_LINE_OVERHEAD = ': \n'.length;
 
 /**
  * App-db views hold whole conversations (message text, tool inputs and outputs), so the
@@ -69,8 +68,7 @@ function fitValueLength(columns: string[], maxValueLength: number, maxRowsCharac
 	if (columns.length === 0) {
 		return maxValueLength;
 	}
-	const columnLinesLength = columns.reduce((total, column) => total + column.length + ROW_LINE_OVERHEAD, 0);
-	const availableForValues = Math.max(0, maxRowsCharacters - columnLinesLength);
+	const availableForValues = Math.max(0, maxRowsCharacters - columns.length * TABLE_CELL_OVERHEAD);
 	return Math.min(maxValueLength, Math.floor(availableForValues / columns.length));
 }
 
@@ -91,8 +89,8 @@ function selectVisibleRows(
 }
 
 function measureRow(row: Record<string, unknown>, valueLength: number): number {
-	return Object.entries(row).reduce(
-		(total, [key, value]) => total + key.length + ROW_LINE_OVERHEAD + formatRowValue(value, valueLength).length,
+	return Object.values(row).reduce<number>(
+		(total, value) => total + TABLE_CELL_OVERHEAD + formatRowValue(value, valueLength).length,
 		0,
 	);
 }

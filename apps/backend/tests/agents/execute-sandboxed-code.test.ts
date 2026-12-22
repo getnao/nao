@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import type { executeSandboxedCode } from '@nao/shared/tools';
+import { type executeSandboxedCode, readFile } from '@nao/shared/tools';
 import type { Tool } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -306,7 +306,9 @@ describe('execute_sandboxed_code model output', () => {
 		};
 
 		expect(output.stdout).toBe(stdout);
-		expect(modelOutput.value.stdout.length).toBeLessThanOrEqual(20_000);
+		expect(modelOutput.value.stdout.length + modelOutput.value.stderr.length).toBeLessThanOrEqual(
+			readFile.MODEL_OUTPUT_MAX_CHARS,
+		);
 		expect(modelOutput.value.stdout).toMatch(/^HEAD[\s\S]*\[truncated: [\s\S]*TAIL$/);
 		expect(modelOutput.value.stderr).toBe('warning');
 	});
