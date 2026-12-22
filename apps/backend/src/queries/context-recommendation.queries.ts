@@ -373,10 +373,10 @@ export async function hasActiveDays(projectId: string, start: Date, end: Date, m
 	return days.length >= minimumDays;
 }
 
-export async function hasNewConversation(projectId: string, start: Date, end: Date): Promise<boolean> {
-	const earlier = aliasedTable(s.chatMessage, 'earlier_prompt');
-	const [chat] = await db
-		.select({ id: s.chat.id })
+export async function hasNewUserTurn(projectId: string, start: Date, end: Date): Promise<boolean> {
+	const original = aliasedTable(s.chatMessage, 'original_prompt');
+	const [turn] = await db
+		.select({ id: s.chatMessage.id })
 		.from(s.chatMessage)
 		.innerJoin(s.chat, eq(s.chat.id, s.chatMessage.chatId))
 		.where(
@@ -384,15 +384,15 @@ export async function hasNewConversation(projectId: string, start: Date, end: Da
 				activityInPeriod(projectId, start, end),
 				notExists(
 					db
-						.select({ id: earlier.id })
-						.from(earlier)
-						.where(and(eq(earlier.chatId, s.chat.id), lt(earlier.createdAt, start), isUserPrompt(earlier))),
+						.select({ id: original.id })
+						.from(original)
+						.where(and(eq(original.id, s.chatMessage.versionGroupId), lt(original.createdAt, start))),
 				),
 			),
 		)
 		.limit(1)
 		.execute();
-	return Boolean(chat);
+	return Boolean(turn);
 }
 
 function activityInPeriod(projectId: string, start: Date, end: Date) {
@@ -400,17 +400,11 @@ function activityInPeriod(projectId: string, start: Date, end: Date) {
 		eq(s.chat.projectId, projectId),
 		isNull(s.chat.deletedAt),
 		isNull(s.chatMessage.supersededAt),
-		isUserPrompt(s.chatMessage),
+		eq(s.chatMessage.role, 'user'),
+		inArray(s.chatMessage.source, CHAT_ACTIVITY_SOURCES),
+		or(isNull(s.chatMessage.isForked), eq(s.chatMessage.isForked, false)),
 		gte(s.chatMessage.createdAt, start),
 		lt(s.chatMessage.createdAt, end),
-	);
-}
-
-function isUserPrompt(message: typeof s.chatMessage) {
-	return and(
-		eq(message.role, 'user'),
-		inArray(message.source, CHAT_ACTIVITY_SOURCES),
-		or(isNull(message.isForked), eq(message.isForked, false)),
 	);
 }
 

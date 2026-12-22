@@ -23,7 +23,7 @@ import {
 	getAnalysisPeriod,
 	getFirstProjectAdminUserId,
 	hasActiveDays,
-	hasNewConversation,
+	hasNewUserTurn,
 	tryCreateRun,
 } from '../../src/queries/context-recommendation.queries';
 
@@ -127,7 +127,7 @@ describe('context recommendation queries', () => {
 		await expect(hasActiveDays(PROJECT_ID, START, END, 3)).resolves.toBe(true);
 	});
 
-	it('requires a new conversation, excluding follow-ups and edits to earlier conversations', async () => {
+	it('counts follow-ups in an existing chat but not edits to a turn from before the window', async () => {
 		await db.insert(chat).values([
 			{ id: 'ongoing', projectId: PROJECT_ID, userId: USER_IDS[0] },
 			{ id: 'background', projectId: PROJECT_ID, userId: USER_IDS[0] },
@@ -136,17 +136,25 @@ describe('context recommendation queries', () => {
 			{ id: 'new', projectId: PROJECT_ID, userId: USER_IDS[0] },
 		]);
 		await db.insert(chatMessage).values([
-			{ chatId: 'ongoing', role: 'user', source: 'mcp', createdAt: new Date('2026-11-30'), supersededAt: START },
-			{ chatId: 'ongoing', role: 'user', source: 'web', createdAt: START },
+			{
+				id: 'original',
+				versionGroupId: 'original',
+				chatId: 'ongoing',
+				role: 'user',
+				source: 'mcp',
+				createdAt: new Date('2026-11-30'),
+				supersededAt: START,
+			},
+			{ chatId: 'ongoing', role: 'user', source: 'web', createdAt: START, versionGroupId: 'original' },
 			{ chatId: 'background', role: 'user', source: 'automation', createdAt: START },
 			{ chatId: 'deleted', role: 'user', source: 'web', createdAt: START },
 			{ chatId: 'elsewhere', role: 'user', source: 'web', createdAt: START },
 			{ chatId: 'new', role: 'user', source: 'web', createdAt: END },
 		]);
-		await expect(hasNewConversation(PROJECT_ID, START, END)).resolves.toBe(false);
+		await expect(hasNewUserTurn(PROJECT_ID, START, END)).resolves.toBe(false);
 
-		await db.insert(chatMessage).values({ chatId: 'new', role: 'user', source: 'mcp', createdAt: START });
-		await expect(hasNewConversation(PROJECT_ID, START, END)).resolves.toBe(true);
+		await db.insert(chatMessage).values({ chatId: 'ongoing', role: 'user', source: 'mcp', createdAt: START });
+		await expect(hasNewUserTurn(PROJECT_ID, START, END)).resolves.toBe(true);
 	});
 
 	it('uses the last successful run’s window, with a completion-time fallback for older runs', async () => {

@@ -33,7 +33,7 @@ export const contextRecommendationsHandler: JobHandler<ContextRecommendationsJob
 	const { start, end, isFirstRun } = await crQueries.getAnalysisPeriod(payload.projectId, new Date());
 	const eligible = isFirstRun
 		? await crQueries.hasActiveDays(payload.projectId, start, end, FIRST_RUN_MINIMUM_ACTIVE_DAYS)
-		: await crQueries.hasNewConversation(payload.projectId, start, end);
+		: await crQueries.hasNewUserTurn(payload.projectId, start, end);
 	if (!eligible) {
 		return;
 	}

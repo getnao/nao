@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 	getFirstProjectAdminUserId: vi.fn(),
 	getLatestRun: vi.fn(),
 	hasActiveDays: vi.fn(),
-	hasNewConversation: vi.fn(),
+	hasNewUserTurn: vi.fn(),
 	listProjectRecommendationScheduleConfigs: vi.fn(),
 	startContextRecommendations: vi.fn(),
 }));
@@ -26,7 +26,7 @@ vi.mock('../../src/queries/context-recommendation.queries', () => ({
 	getFirstProjectAdminUserId: mocks.getFirstProjectAdminUserId,
 	getLatestRun: mocks.getLatestRun,
 	hasActiveDays: mocks.hasActiveDays,
-	hasNewConversation: mocks.hasNewConversation,
+	hasNewUserTurn: mocks.hasNewUserTurn,
 	listProjectRecommendationScheduleConfigs: mocks.listProjectRecommendationScheduleConfigs,
 }));
 
@@ -112,15 +112,15 @@ describe('context recommendations scheduling', () => {
 		const end = new Date('2026-12-22T03:00:00Z');
 		mocks.getAnalysisPeriod.mockResolvedValue({ start, end, isFirstRun });
 		mocks.hasActiveDays.mockResolvedValue(eligible);
-		mocks.hasNewConversation.mockResolvedValue(eligible);
+		mocks.hasNewUserTurn.mockResolvedValue(eligible);
 
 		await contextRecommendationsHandler({ projectId: 'project-1' }, {} as never);
 
 		if (isFirstRun) {
 			expect(mocks.hasActiveDays).toHaveBeenCalledWith('project-1', start, end, 3);
-			expect(mocks.hasNewConversation).not.toHaveBeenCalled();
+			expect(mocks.hasNewUserTurn).not.toHaveBeenCalled();
 		} else {
-			expect(mocks.hasNewConversation).toHaveBeenCalledWith('project-1', start, end);
+			expect(mocks.hasNewUserTurn).toHaveBeenCalledWith('project-1', start, end);
 			expect(mocks.hasActiveDays).not.toHaveBeenCalled();
 		}
 		if (eligible) {
@@ -159,7 +159,7 @@ describe('context recommendations scheduling', () => {
 
 	it('treats a run claimed by another caller before insertion as a normal skip', async () => {
 		mocks.getAnalysisPeriod.mockResolvedValue({ start: new Date(), end: new Date(), isFirstRun: false });
-		mocks.hasNewConversation.mockResolvedValue(true);
+		mocks.hasNewUserTurn.mockResolvedValue(true);
 		mocks.startContextRecommendations.mockResolvedValue(null);
 
 		await expect(contextRecommendationsHandler({ projectId: 'project-1' }, {} as never)).resolves.toBeUndefined();
