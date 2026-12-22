@@ -29,7 +29,7 @@ import {
 
 import { messagingAgent } from '../agents/profiles/messaging';
 import { generateChartImage } from '../components/generate-chart';
-import type { User } from '../db/abstractSchema';
+import type { DBChat, User } from '../db/abstractSchema';
 import { env } from '../env';
 import * as chartImageQueries from '../queries/chart-image';
 import * as chatQueries from '../queries/chat.queries';
@@ -48,7 +48,11 @@ import { createChatTitle } from '../utils/ai';
 import { buildUserAddedEmail } from '../utils/email-builders';
 import { claimOnce } from '../utils/keyed-lock';
 import { logger } from '../utils/logger';
-import { getImageAttachments, saveImageAttachmentParts } from '../utils/messaging-image-attachments';
+import {
+	getImageAttachments,
+	saveImageAttachmentParts,
+	validateImageAttachmentMetadata,
+} from '../utils/messaging-image-attachments';
 import {
 	buildSlackCardNotificationText,
 	buildSlackTableBlocks,
@@ -719,9 +723,9 @@ export class ProjectSlackBot {
 		} catch (error) {
 			const errorMessage = formatMessagingError(error);
 			ctx.blocks.push(createTextBlock(errorMessage));
-			if (this._getSlackStreamMessageTs(ctx)) {
-				await this._editConversationCard(ctx, ctx.blocks, true);
-			} else {
+			const edited =
+				this._getSlackStreamMessageTs(ctx) && (await this._editConversationCard(ctx, ctx.blocks, true));
+			if (!edited && !this._getSlackStreamState(ctx).payloadRejected) {
 				await ctx.thread.post(errorMessage);
 			}
 		} finally {
@@ -1199,7 +1203,7 @@ export class ProjectSlackBot {
 			? await this._getUnseenSlackMessages(
 					ctx.thread.id,
 					ctx.userMessage.id,
-					Boolean(existingChat),
+					existingChat,
 					MAX_ATTACHMENTS_PER_MESSAGE - currentImageParts.length,
 				)
 			: null;
@@ -1209,13 +1213,16 @@ export class ProjectSlackBot {
 		const imageParts = [...(history?.imageParts ?? []), ...currentImageParts];
 
 		if (existingChat) {
-			await chatQueries.upsertMessage({
-				role: 'user',
-				parts: [{ type: 'text', text: messageText }, ...imageParts],
-				chatId: existingChat.id,
-				senderUserId: ctx.user!.id,
-				source: 'slack',
-			});
+			await chatQueries.upsertMessage(
+				{
+					role: 'user',
+					parts: [{ type: 'text', text: messageText }, ...imageParts],
+					chatId: existingChat.id,
+					senderUserId: ctx.user!.id,
+					source: 'slack',
+				},
+				{ slackCursor: { threadId: ctx.thread.id, messageTs: ctx.userMessage.id } },
+			);
 			ctx.chatId = existingChat.id;
 			ctx.isNewChat = false;
 			return;
@@ -1223,7 +1230,13 @@ export class ProjectSlackBot {
 
 		const title = createChatTitle({ text: text.trim() || (currentImageParts.length > 0 ? 'Image message' : text) });
 		const [createdChat] = await chatQueries.createChat(
-			{ title, userId: ctx.user!.id, projectId: this.projectId, slackThreadId: ctx.thread.id },
+			{
+				title,
+				userId: ctx.user!.id,
+				projectId: this.projectId,
+				slackThreadId: ctx.thread.id,
+				lastProcessedSlackTs: ctx.userMessage.id,
+			},
 			{ text: messageText, source: 'slack' },
 			imageParts,
 		);
@@ -1236,7 +1249,6 @@ export class ProjectSlackBot {
 			return await saveImageAttachmentParts(ctx.userMessage);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : 'Unknown error';
-			await ctx.thread.post(`❌ I could not process your image attachment. ${message}`);
 			throw new Error(`Failed to process image attachment: ${message}`);
 		}
 	}
@@ -1244,7 +1256,7 @@ export class ProjectSlackBot {
 	private async _getUnseenSlackMessages(
 		threadId: string,
 		currentMessageId: string,
-		isChatLinked: boolean,
+		existingChat: Pick<DBChat, 'lastProcessedSlackTs'> | null,
 		imageSlots: number,
 	): Promise<{ text: string; imageParts: UIMessagePart[] } | null> {
 		const { channelId, threadTs } = parseSlackThreadId(threadId);
@@ -1257,7 +1269,7 @@ export class ProjectSlackBot {
 				channel: channelId,
 				ts: threadTs,
 			});
-			const messages = this._extractUnseenMessages(result?.messages ?? [], currentMessageId, isChatLinked);
+			const messages = this._extractUnseenMessages(result?.messages ?? [], currentMessageId, existingChat);
 			if (messages.length === 0) {
 				return null;
 			}
@@ -1272,22 +1284,22 @@ export class ProjectSlackBot {
 		}
 	}
 
-	/**
-	 * A chat already linked to the thread holds everything up to nao's last message there, so only what
-	 * came after is unseen. Otherwise the whole thread is, including what nao and other bots posted.
-	 */
 	private _extractUnseenMessages(
 		allMessages: SlackReplyMessage[],
 		currentMessageId: string,
-		isChatLinked: boolean,
+		existingChat: Pick<DBChat, 'lastProcessedSlackTs'> | null,
 	): SlackReplyMessage[] {
 		const currentIndex = allMessages.findIndex((msg) => msg.ts === currentMessageId);
 		if (currentIndex === -1) {
 			return [];
 		}
 		const priorMessages = allMessages.slice(0, currentIndex).filter((msg) => msg.text?.trim() || msg.files?.length);
-		if (!isChatLinked) {
+		if (!existingChat) {
 			return priorMessages;
+		}
+		const { lastProcessedSlackTs } = existingChat;
+		if (lastProcessedSlackTs) {
+			return priorMessages.filter((msg) => msg.ts && msg.ts > lastProcessedSlackTs && !this._isOwnMessage(msg));
 		}
 		const lastOwnIndex = this._findLastOwnMessageIndex(priorMessages);
 		return priorMessages.slice(lastOwnIndex + 1);
@@ -1329,6 +1341,7 @@ export class ProjectSlackBot {
 		const adapter = this._bot.getAdapter('slack');
 		const lines: string[] = [];
 		const imageParts: UIMessagePart[] = [];
+		let downloadAttemptsLeft = MAX_ATTACHMENTS_PER_MESSAGE;
 		for (const msg of [...messages].reverse()) {
 			const files = msg.files?.map(({ mimetype, url_private, name, size }) => ({
 				mimetype,
@@ -1337,21 +1350,30 @@ export class ProjectSlackBot {
 				size,
 			}));
 			const attachments = files?.length ? getImageAttachments(adapter.parseMessage({ files })) : [];
-			const selected = attachments.slice(0, imageSlots);
-			imageSlots -= selected.length;
-			const saved = (
-				await Promise.all(
-					selected.map((attachment) =>
-						saveImageAttachmentParts({ attachments: [attachment] }).catch(() => {
-							logger.warn('Failed to include an earlier Slack image', {
-								source: 'system',
-								context: { projectId: this.projectId, messageId: msg.ts },
-							});
-							return [];
-						}),
-					),
-				)
-			).flat();
+			const candidates = attachments.filter(
+				(attachment) => !('error' in validateImageAttachmentMetadata(attachment)),
+			);
+			const saved: UIMessagePart[] = [];
+			for (let offset = 0; offset < candidates.length && imageSlots > 0 && downloadAttemptsLeft > 0; ) {
+				const batch = candidates.slice(offset, offset + Math.min(imageSlots, downloadAttemptsLeft));
+				offset += batch.length;
+				downloadAttemptsLeft -= batch.length;
+				const parts = (
+					await Promise.all(
+						batch.map((attachment) =>
+							saveImageAttachmentParts({ attachments: [attachment] }).catch(() => {
+								logger.warn('Failed to include an earlier Slack image', {
+									source: 'system',
+									context: { projectId: this.projectId, messageId: msg.ts },
+								});
+								return [];
+							}),
+						),
+					)
+				).flat();
+				saved.push(...parts);
+				imageSlots -= parts.length;
+			}
 			imageParts.unshift(...saved);
 
 			const text = adapter.botUserId

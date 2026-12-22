@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENTS_PER_MESSAGE } from '@nao/shared/attachments';
+import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_IMAGE_SIZE_MB } from '@nao/shared/attachments';
 import { Message, parseMarkdown } from 'chat';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -44,22 +44,23 @@ const THREAD = [
 
 describe('ProjectSlackBot unseen thread messages', () => {
 	it('gives the whole thread, bot messages included, to a chat not yet linked to it', () => {
-		expect(extractUnseen(false)).toEqual(['1', '2', '3', '4']);
+		expect(extractUnseen(null)).toEqual(['1', '2', '3', '4']);
 	});
 
-	it('gives what came after nao last posted, other bots included, to a linked chat', () => {
-		expect(extractUnseen(true)).toEqual(['3', '4']);
+	it('falls back to the last bot post for a linked chat without a cursor', () => {
+		expect(extractUnseen({ lastProcessedSlackTs: null })).toEqual(['3', '4']);
 	});
 });
 
-function extractUnseen(isChatLinked: boolean): string[] {
+function extractUnseen(existingChat: { lastProcessedSlackTs: string | null } | null): string[] {
 	const bot = new ProjectSlackBot(createSlackConfig());
 	vi.spyOn(bot['_bot'], 'getAdapter').mockReturnValue({ botUserId: BOT_USER_ID } as never);
-	return bot['_extractUnseenMessages'](THREAD, '5', isChatLinked).map((message) => message.ts ?? '');
+	return bot['_extractUnseenMessages'](THREAD, '5', existingChat).map((message) => message.ts ?? '');
 }
 
 const IMAGE_PART = { type: 'file' as const, mediaType: 'image/png', url: '/i/img-1' };
 const HISTORY_IMAGE_PART = { ...IMAGE_PART, url: '/i/img-2' };
+const SLACK_IMAGE_FILE = { mimetype: 'image/png', url_private: 'https://files.slack.com/files-pri/history.png' };
 
 describe('ProjectSlackBot user message images', () => {
 	beforeEach(() => {
@@ -80,7 +81,7 @@ describe('ProjectSlackBot user message images', () => {
 
 		expect(saveImageAttachmentParts).toHaveBeenCalledWith(ctx.userMessage);
 		expect(createChat).toHaveBeenCalledWith(
-			expect.objectContaining({ slackThreadId: ctx.thread.id }),
+			expect.objectContaining({ slackThreadId: ctx.thread.id, lastProcessedSlackTs: ctx.userMessage.id }),
 			{ text: 'what is in this image?', source: 'slack' },
 			[IMAGE_PART],
 		);
@@ -94,13 +95,16 @@ describe('ProjectSlackBot user message images', () => {
 
 		await new ProjectSlackBot(createSlackConfig())['_saveOrUpdateUserMessage'](ctx, false);
 
-		expect(upsertMessage).toHaveBeenCalledWith({
-			role: 'user',
-			parts: [{ type: 'text', text: 'what is in this image?' }, IMAGE_PART],
-			chatId: 'chat-1',
-			senderUserId: 'user-1',
-			source: 'slack',
-		});
+		expect(upsertMessage).toHaveBeenCalledWith(
+			{
+				role: 'user',
+				parts: [{ type: 'text', text: 'what is in this image?' }, IMAGE_PART],
+				chatId: 'chat-1',
+				senderUserId: 'user-1',
+				source: 'slack',
+			},
+			{ slackCursor: { threadId: ctx.thread.id, messageTs: ctx.userMessage.id } },
+		);
 	});
 
 	it('does not save a text-only message when the image cannot be read', async () => {
@@ -110,9 +114,7 @@ describe('ProjectSlackBot user message images', () => {
 		await expect(new ProjectSlackBot(createSlackConfig())['_saveOrUpdateUserMessage'](ctx, false)).rejects.toThrow(
 			'Failed to process image attachment: Attachment data is unavailable',
 		);
-		expect(ctx.thread.post).toHaveBeenCalledWith(
-			'❌ I could not process your image attachment. Attachment data is unavailable',
-		);
+		expect(ctx.thread.post).not.toHaveBeenCalled();
 		expect(createChat).not.toHaveBeenCalled();
 		expect(upsertMessage).not.toHaveBeenCalled();
 	});
@@ -162,12 +164,108 @@ describe('ProjectSlackBot user message images', () => {
 			expect.objectContaining({
 				parts: [{ type: 'text', text: expect.stringContaining('[Images not included: 1]') }, ...currentImages],
 			}),
+			expect.anything(),
+		);
+	});
+
+	it.each([
+		{ failedDownloads: 1, includesOlderImage: true },
+		{ failedDownloads: MAX_ATTACHMENTS_PER_MESSAGE, includesOlderImage: false },
+	])(
+		'falls back to older images only within the download cap ($failedDownloads failures)',
+		async ({ failedDownloads, includesOlderImage }) => {
+			const currentImages = Array.from({ length: MAX_ATTACHMENTS_PER_MESSAGE - 1 }, () => IMAGE_PART);
+			saveImageAttachmentParts.mockResolvedValueOnce(currentImages);
+			const unreadableFiles = Array.from({ length: failedDownloads }, (_, index) => ({
+				...SLACK_IMAGE_FILE,
+				url_private: `https://files.slack.com/files-pri/unavailable-${index}.png`,
+			}));
+			saveImageAttachmentParts.mockImplementation(async ({ attachments }: Pick<Message, 'attachments'>) => {
+				if (attachments[0]?.url === SLACK_IMAGE_FILE.url_private) {
+					return [HISTORY_IMAGE_PART];
+				}
+				throw new Error('File is unavailable');
+			});
+			getChatBySlackThread.mockResolvedValue({ id: 'chat-1', lastProcessedSlackTs: null });
+			const ctx = createContext();
+			conversationsReplies.mockResolvedValue({
+				messages: [
+					{ ts: '1700000000.000100', user: 'U_ALICE', files: [SLACK_IMAGE_FILE] },
+					{
+						ts: '1700000000.000150',
+						user: 'U_ALICE',
+						files: [
+							{ ...SLACK_IMAGE_FILE, mimetype: 'image/svg+xml' },
+							{ ...SLACK_IMAGE_FILE, size: MAX_IMAGE_SIZE_MB * 1024 * 1024 + 1 },
+							{ ...SLACK_IMAGE_FILE, url_private: undefined },
+							...unreadableFiles,
+						],
+					},
+					{ ts: ctx.userMessage.id, user: 'U_ALICE', text: ctx.userMessage.text },
+				],
+			});
+
+			await new ProjectSlackBot(createSlackConfig())['_saveOrUpdateUserMessage'](ctx, true);
+
+			const attemptedFiles = includesOlderImage ? [...unreadableFiles, SLACK_IMAGE_FILE] : unreadableFiles;
+			expect(saveImageAttachmentParts.mock.calls.slice(1)).toEqual(
+				attemptedFiles.map(({ url_private }) => [
+					{ attachments: [expect.objectContaining({ url: url_private })] },
+				]),
+			);
+			expect(upsertMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					parts: [
+						{
+							type: 'text',
+							text: expect.stringContaining(`[Images not included: ${3 + failedDownloads}]`),
+						},
+						...(includesOlderImage ? [HISTORY_IMAGE_PART] : []),
+						...currentImages,
+					],
+				}),
+				expect.anything(),
+			);
+		},
+	);
+
+	it('includes a screenshot posted while nao was answering an earlier mention', async () => {
+		const ctx = createContext();
+		const bot = new ProjectSlackBot(createSlackConfig({ replyMode: 'mention' }));
+		vi.spyOn(bot['_bot'].getAdapter('slack'), 'botUserId', 'get').mockReturnValue(BOT_USER_ID);
+		const lastProcessedSlackTs = '1700000000.000100';
+		getChatBySlackThread.mockResolvedValue({ id: 'chat-1', lastProcessedSlackTs });
+		ctx.userMessage.attachments = [];
+		saveImageAttachmentParts.mockResolvedValueOnce([]).mockResolvedValueOnce([HISTORY_IMAGE_PART]);
+		conversationsReplies.mockResolvedValue({
+			messages: [
+				{ ts: lastProcessedSlackTs, user: 'U_ALICE', text: 'How did sales do?' },
+				{ ts: '1700000000.000110', user: BOT_USER_ID, text: 'nao is answering' },
+				{ ts: '1700000000.000120', user: 'U_ALICE', files: [SLACK_IMAGE_FILE] },
+				{ ts: '1700000000.000130', user: BOT_USER_ID, text: 'Feedback and chat link' },
+				{ ts: ctx.userMessage.id, user: 'U_ALICE', text: ctx.userMessage.text },
+			],
+		});
+
+		await bot['_saveOrUpdateUserMessage'](ctx, true);
+
+		expect(upsertMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				parts: [
+					{
+						type: 'text',
+						text: `[Previous messages in this Slack thread]\nAlice: [Attached images: 1]\n\n[Your message]\n${ctx.userMessage.text}`,
+					},
+					HISTORY_IMAGE_PART,
+				],
+			}),
+			{ slackCursor: { threadId: ctx.thread.id, messageTs: ctx.userMessage.id } },
 		);
 	});
 });
 
 function createBotWithImageHistory(ctx: ConversationContext): ProjectSlackBot {
-	const files = [{ mimetype: 'image/png', url_private: 'https://files.slack.com/files-pri/history.png' }];
+	const files = [SLACK_IMAGE_FILE];
 	conversationsReplies.mockResolvedValue({
 		messages: [
 			{ ts: '1700000000.000100', user: 'U_ALICE', files },

@@ -1,9 +1,17 @@
-import { isImageMediaType, MAX_ATTACHMENTS_PER_MESSAGE, MAX_IMAGE_SIZE_MB } from '@nao/shared/attachments';
+import {
+	type ImageMediaType,
+	isImageMediaType,
+	MAX_ATTACHMENTS_PER_MESSAGE,
+	MAX_IMAGE_SIZE_MB,
+} from '@nao/shared/attachments';
 import type { Attachment, Message } from 'chat';
 
 import * as imageQueries from '../queries/image.queries';
 import type { UIMessagePart } from '../types/chat';
 import { buildImageUrl } from './image';
+
+const MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_SIZE_MB * 1024 * 1024;
+const IMAGE_SIZE_ERROR = `Image exceeds the ${MAX_IMAGE_SIZE_MB} MB limit`;
 
 export function getImageAttachments(message: Pick<Message, 'attachments'>): Attachment[] {
 	return message.attachments.filter(
@@ -48,18 +56,33 @@ export async function saveImageAttachmentParts(message: Pick<Message, 'attachmen
 	}));
 }
 
-async function encodeImageAttachment(attachment: Attachment): Promise<{ mediaType: string; data: string }> {
+export function validateImageAttachmentMetadata(
+	attachment: Attachment,
+): { mediaType: ImageMediaType } | { error: string } {
 	const mediaType = attachment.mimeType?.toLowerCase();
 	if (!mediaType || !isImageMediaType(mediaType)) {
-		throw new Error(
-			`Unsupported image format (${mediaType ?? 'unknown'}). Supported formats: PNG, JPEG, GIF, and WEBP.`,
-		);
+		return {
+			error: `Unsupported image format (${mediaType ?? 'unknown'}). Supported formats: PNG, JPEG, GIF, and WEBP.`,
+		};
 	}
+	if ((attachment.size ?? 0) > MAX_IMAGE_SIZE_BYTES) {
+		return { error: IMAGE_SIZE_ERROR };
+	}
+	if (!attachment.data && !attachment.fetchData) {
+		return { error: 'Attachment data is unavailable' };
+	}
+	return { mediaType };
+}
 
+async function encodeImageAttachment(attachment: Attachment): Promise<{ mediaType: ImageMediaType; data: string }> {
+	const metadata = validateImageAttachmentMetadata(attachment);
+	if ('error' in metadata) {
+		throw new Error(metadata.error);
+	}
 	const data = await encodeAttachmentAsBase64(attachment);
-	if (Buffer.byteLength(data, 'base64') > MAX_IMAGE_SIZE_MB * 1024 * 1024) {
-		throw new Error(`Image exceeds the ${MAX_IMAGE_SIZE_MB} MB limit`);
+	if (Buffer.byteLength(data, 'base64') > MAX_IMAGE_SIZE_BYTES) {
+		throw new Error(IMAGE_SIZE_ERROR);
 	}
 
-	return { mediaType, data };
+	return { mediaType: metadata.mediaType, data };
 }

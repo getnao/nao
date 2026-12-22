@@ -810,7 +810,10 @@ type UpsertedMessage = Omit<UIMessage, 'id'> & {
 	versionGroupId?: string;
 };
 
-type UpsertMessageOptions = { isSnapshot?: boolean };
+type UpsertMessageOptions = {
+	isSnapshot?: boolean;
+	slackCursor?: { threadId: string; messageTs: string };
+};
 
 export const upsertMessage = async (
 	message: UpsertedMessage,
@@ -869,8 +872,20 @@ function* upsertMessageSteps(
 		yield* write((executor) => executor.insert(s.messagePart).values(partsToInsert));
 	}
 
+	const { slackCursor } = options;
 	yield* write((executor) =>
-		executor.update(s.chat).set({ updatedAt: new Date() }).where(eq(s.chat.id, message.chatId)),
+		executor
+			.update(s.chat)
+			.set({
+				updatedAt: new Date(),
+				lastProcessedSlackTs: slackCursor
+					? sql`case
+						when ${s.chat.slackThreadId} = ${slackCursor.threadId}
+							and (${s.chat.lastProcessedSlackTs} is null or ${s.chat.lastProcessedSlackTs} < ${slackCursor.messageTs})
+						then ${slackCursor.messageTs} else ${s.chat.lastProcessedSlackTs} end`
+					: undefined,
+			})
+			.where(eq(s.chat.id, message.chatId)),
 	);
 
 	return { messageId };
@@ -1082,9 +1097,11 @@ export const isAssistantMessageInProject = async (messageId: string, projectId: 
 	return Boolean(result);
 };
 
-export const getChatBySlackThread = async (threadId: string): Promise<{ id: string; title: string } | null> => {
+export const getChatBySlackThread = async (
+	threadId: string,
+): Promise<Pick<DBChat, 'id' | 'title' | 'lastProcessedSlackTs'> | null> => {
 	const result = await db
-		.select({ id: s.chat.id, title: s.chat.title })
+		.select({ id: s.chat.id, title: s.chat.title, lastProcessedSlackTs: s.chat.lastProcessedSlackTs })
 		.from(s.chat)
 		.where(eq(s.chat.slackThreadId, threadId))
 		.limit(1)
@@ -1093,7 +1110,14 @@ export const getChatBySlackThread = async (threadId: string): Promise<{ id: stri
 };
 
 export const attachSlackThread = async (chatId: string, slackThreadId: string): Promise<void> => {
-	await db.update(s.chat).set({ slackThreadId }).where(eq(s.chat.id, chatId)).execute();
+	await db
+		.update(s.chat)
+		.set({
+			slackThreadId,
+			lastProcessedSlackTs: sql`case when ${s.chat.slackThreadId} = ${slackThreadId} then ${s.chat.lastProcessedSlackTs} else null end`,
+		})
+		.where(eq(s.chat.id, chatId))
+		.execute();
 };
 
 export const getChatByTeamsThread = async (threadId: string): Promise<{ id: string; title: string } | null> => {
@@ -1168,7 +1192,7 @@ export const clearWhatsappThread = async (threadId: string): Promise<boolean> =>
 export const clearSlackMainThread = async (slackChannelId: string): Promise<string[]> => {
 	const result = await db
 		.update(s.chat)
-		.set({ slackThreadId: null })
+		.set({ slackThreadId: null, lastProcessedSlackTs: null })
 		.where(eq(s.chat.slackThreadId, `slack:${slackChannelId}:`))
 		.returning({ id: s.chat.id })
 		.execute();

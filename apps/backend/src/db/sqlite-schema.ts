@@ -602,6 +602,7 @@ export const chat = sqliteTable(
 		isStarred: integer('is_starred', { mode: 'boolean' }).default(false).notNull(),
 		deletedAt: integer('deleted_at', { mode: 'timestamp_ms' }),
 		slackThreadId: text('slack_thread_id'),
+		lastProcessedSlackTs: text('last_processed_slack_ts'),
 		teamsThreadId: text('teams_thread_id'),
 		telegramThreadId: text('telegram_thread_id'),
 		mattermostThreadId: text('mattermost_thread_id'),

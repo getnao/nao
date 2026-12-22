@@ -1,0 +1,1 @@
+ALTER TABLE `chat` ADD `last_processed_slack_ts` text;

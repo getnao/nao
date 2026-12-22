@@ -939,6 +939,13 @@
       "when": 1797514451095,
       "tag": "0133_mcp_app_session",
       "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "6",
+      "when": 1797945248497,
+      "tag": "0134_add_slack_history_cursor",
+      "breakpoints": true
     }
   ]
 }

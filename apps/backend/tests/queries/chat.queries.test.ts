@@ -7,9 +7,11 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { queryAllProvidersCostsSince } from '../../src/queries/budget.queries';
 import {
+	attachSlackThread,
 	createChat,
 	createForkedChat,
 	getChat,
+	getChatBySlackThread,
 	getChatMessages,
 	getLatestContextEditChatId,
 	getPastChatSummary,
@@ -347,14 +349,21 @@ describe('a chat its owner deletes', () => {
 	});
 });
 
-describe('a chat change that fails partway', () => {
+describe('chat saves', () => {
 	const chatId = 'failing-change-chat';
 	const owner = { userId: 'failing-change-user', projectId: 'failing-change-project' };
+	const threadId = 'slack:C123:1700000000.000100';
 
 	beforeAll(async () => {
 		await db.insert(s.user).values({ id: owner.userId, name: 'User', email: 'failing-change@example.com' });
 		await db.insert(s.project).values({ id: owner.projectId, name: 'Sales', type: 'local', path: '/tmp/failing' });
-		await db.insert(s.chat).values({ id: chatId, ...owner, title: 'Sales' });
+		await db.insert(s.chat).values({
+			id: chatId,
+			...owner,
+			title: 'Sales',
+			slackThreadId: threadId,
+			lastProcessedSlackTs: '1700000000.000100',
+		});
 		await upsertMessage({
 			id: 'failing-change-question',
 			chatId,
@@ -365,14 +374,18 @@ describe('a chat change that fails partway', () => {
 
 	it.each([
 		{
-			action: 'saving a message',
+			action: 'saving a Slack message with its cursor',
 			run: () =>
-				upsertMessage({
-					id: 'failing-change-question',
-					chatId,
-					role: 'user',
-					parts: [{ type: 'text', text: 'Q2' }],
-				}),
+				upsertMessage(
+					{
+						id: 'failing-change-question',
+						chatId,
+						role: 'user',
+						source: 'slack',
+						parts: [{ type: 'text', text: 'Q2' }],
+					},
+					{ slackCursor: { threadId, messageTs: '1700000000.000200' } },
+				),
 		},
 		{
 			action: 'editing a message',
@@ -398,6 +411,31 @@ describe('a chat change that fails partway', () => {
 		await expect(run()).rejects.toThrow('disk full');
 
 		expect(await chatsOf(owner.userId)).toEqual(before);
+	});
+
+	it('advances the Slack cursor without rewinding or carrying it to a new thread', async () => {
+		const slackThreadId = 'slack:C456:1700000001.000100';
+		const [chat] = await createChat(
+			{ ...owner, slackThreadId, lastProcessedSlackTs: '1700000001.000100' },
+			{ text: 'First question', source: 'slack' },
+		);
+		const message = {
+			chatId: chat.id,
+			role: 'user',
+			source: 'slack',
+			parts: [{ type: 'text', text: 'Follow-up' }],
+		} satisfies Parameters<typeof upsertMessage>[0];
+		await upsertMessage(message, { slackCursor: { threadId: slackThreadId, messageTs: '1700000001.000300' } });
+		await upsertMessage(message, { slackCursor: { threadId: slackThreadId, messageTs: '1700000001.000200' } });
+		await attachSlackThread(chat.id, slackThreadId);
+		await expect(getChatBySlackThread(slackThreadId)).resolves.toMatchObject({
+			lastProcessedSlackTs: '1700000001.000300',
+		});
+
+		const newThreadId = 'slack:C456:1700000001.000400';
+		await attachSlackThread(chat.id, newThreadId);
+		await upsertMessage(message, { slackCursor: { threadId: slackThreadId, messageTs: '1700000001.000500' } });
+		await expect(getChatBySlackThread(newThreadId)).resolves.toMatchObject({ lastProcessedSlackTs: null });
 	});
 });
 
@@ -531,8 +569,11 @@ describe('past chats a user can reuse', () => {
 });
 
 async function chatsOf(userId: string) {
-	const chats = await db.select({ id: s.chat.id }).from(s.chat).where(eq(s.chat.userId, userId));
-	return Promise.all(chats.map(async (chat) => ({ id: chat.id, messages: await getChatMessages(chat.id) })));
+	const chats = await db
+		.select({ id: s.chat.id, lastProcessedSlackTs: s.chat.lastProcessedSlackTs })
+		.from(s.chat)
+		.where(eq(s.chat.userId, userId));
+	return Promise.all(chats.map(async (chat) => ({ ...chat, messages: await getChatMessages(chat.id) })));
 }
 
 function pastChat(id: string, userId: string, title: string, updatedAt: string) {

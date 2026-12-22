@@ -574,6 +574,7 @@ export const chat = pgTable(
 		isStarred: boolean('is_starred').default(false).notNull(),
 		deletedAt: timestamp('deleted_at'),
 		slackThreadId: text('slack_thread_id'),
+		lastProcessedSlackTs: text('last_processed_slack_ts'),
 		teamsThreadId: text('teams_thread_id'),
 		telegramThreadId: text('telegram_thread_id'),
 		mattermostThreadId: text('mattermost_thread_id'),

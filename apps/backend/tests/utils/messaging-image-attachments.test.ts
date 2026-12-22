@@ -1,7 +1,7 @@
 import '../../src/env';
 
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_IMAGE_SIZE_MB } from '@nao/shared/attachments';
-import { Message, parseMarkdown } from 'chat';
+import { type Attachment, Message, parseMarkdown } from 'chat';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import { db } from '../../src/db/db';
@@ -87,18 +87,22 @@ describe('saveImageAttachmentParts', () => {
 		);
 	});
 
-	it('rejects an image over the size limit', async () => {
+	it.each([true, false])('rejects an image over the size limit (size reported: %s)', async (sizeReported) => {
+		const size = MAX_IMAGE_SIZE_MB * 1024 * 1024 + 1;
+		const fetchData = vi.fn(async () => Buffer.alloc(size));
 		await expect(
 			saveImageAttachmentParts(
 				createMessage([
 					{
 						type: 'image',
 						mimeType: 'image/png',
-						data: Buffer.alloc(MAX_IMAGE_SIZE_MB * 1024 * 1024 + 1),
+						size: sizeReported ? size : undefined,
+						fetchData,
 					},
 				]),
 			),
 		).rejects.toThrow(`Image exceeds the ${MAX_IMAGE_SIZE_MB} MB limit`);
+		expect(fetchData).toHaveBeenCalledTimes(sizeReported ? 0 : 1);
 	});
 });
 
@@ -118,14 +122,7 @@ describe('encodeAttachmentAsBase64', () => {
 	});
 });
 
-function createMessage(
-	attachments: Array<{
-		type: 'image' | 'file';
-		mimeType?: string;
-		data?: Buffer;
-		fetchData?: () => Promise<Buffer>;
-	}>,
-): Message {
+function createMessage(attachments: Attachment[]): Message {
 	return new Message({
 		id: 'msg-1',
 		threadId: 'thread-1',
