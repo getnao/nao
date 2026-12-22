@@ -92,6 +92,10 @@ export async function waitForPath(page: Page, pathname: string): Promise<void> {
 	await page.waitForFunction((expected) => window.location.pathname === expected, {}, pathname);
 }
 
+export async function waitForChatPath(page: Page): Promise<void> {
+	await page.waitForFunction(() => /^\/[0-9a-f-]{36}$/.test(window.location.pathname));
+}
+
 export async function sendChatMessage(page: Page, text: string): Promise<void> {
 	await page.locator('.prompt-input').click();
 	await page.keyboard.type(text);
