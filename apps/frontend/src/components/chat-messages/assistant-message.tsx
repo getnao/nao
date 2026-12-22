@@ -22,6 +22,7 @@ import { StoryQueryGroup } from '@/components/tool-calls/story-query-group';
 import { ToolCall } from '@/components/tool-calls';
 import { AssistantReasoning } from '@/components/chat-messages/assistant-reasoning';
 import { AssistantCompaction } from '@/components/chat-messages/assistant-compaction';
+import { CONTINUE_PROMPT, OutputLimitNotice } from '@/components/chat-messages/output-limit-notice';
 import { AssistantTextWithCitation } from '@/components/chat-messages/citation-text';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { AssistantMessageActions } from '@/components/chat-messages/assistant-message-actions';
@@ -32,7 +33,7 @@ import { useToolCallDensity } from '@/hooks/use-tool-call-density';
 import { getOriginalTimestamp, useAnswerTiming, useWorkDurationMs } from '@/hooks/use-answer-duration';
 import { formatDuration } from '@/components/subagent/use-subagent-duration';
 import { AssistantMessageProvider, useAssistantMessage } from '@/contexts/assistant-message';
-import { useAgentError } from '@/contexts/agent.provider';
+import { useAgentError, useOptionalAgentActions } from '@/contexts/agent.provider';
 
 export const AssistantMessage = memo(
 	({
@@ -77,7 +78,12 @@ export const AssistantMessage = memo(
 				<div className={cn('group px-3 flex flex-col gap-2 bg-transparent')}>
 					<MessageParts parts={messageParts} />
 
-					{isSettled && !hasContent && <EmptyResponseNotice isLastMessage={isLastMessage} />}
+					{isSettled &&
+						(message.stopReason === 'length' ? (
+							<CutOffAnswerNotice canContinue={isLastMessage && !isRunning} />
+						) : (
+							!hasContent && <EmptyResponseNotice isLastMessage={isLastMessage} />
+						))}
 
 					{isCompacting ? <AssistantCompaction /> : !isSettled && !hasLogoRow && <TextShimmer showLogo />}
 
@@ -221,6 +227,15 @@ function hasRowLedByLogo(parts: GroupedMessagePart[]): boolean {
 	const lastPart = parts.at(-1);
 	const hasWorkingFold = parts.some((part) => isWorkFoldPart(part) && part.endsWithWork);
 	return hasWorkingFold || (lastPart !== undefined && isToolGroupPart(lastPart));
+}
+
+function CutOffAnswerNotice({ canContinue }: { canContinue: boolean }) {
+	const actions = useOptionalAgentActions();
+	const onContinue =
+		canContinue && actions && !actions.isReadonly
+			? () => void actions.queueOrSendMessage({ text: CONTINUE_PROMPT })
+			: undefined;
+	return <OutputLimitNotice onContinue={onContinue} />;
 }
 
 function EmptyResponseNotice({ isLastMessage }: { isLastMessage: boolean }) {

@@ -23,8 +23,12 @@ export interface ChatCompletionMessage {
 	tool_calls?: { id: string; function: { name: string; arguments: string } }[];
 }
 
+/** The provider stopped the turn at the output token limit. */
+const cutOffSchema = z.boolean().optional();
+
 const turnSchema = z.union([
-	z.strictObject({ text: z.string() }),
+	z.strictObject({ text: z.string(), cut_off: cutOffSchema }),
+	z.strictObject({ thinking: z.string(), cut_off: cutOffSchema }),
 	z.strictObject({ tool: z.string(), input: z.record(z.string(), z.unknown()) }),
 	z.strictObject({ error: z.number().int() }),
 ]);
@@ -215,23 +219,35 @@ function respond(response: http.ServerResponse, request: ChatCompletionRequest, 
 		response.end(JSON.stringify({ error: { message: 'Recorded failure', type: 'server_error' } }));
 		return;
 	}
-	const message =
-		'text' in turn
-			? { role: 'assistant', content: turn.text }
-			: { role: 'assistant', content: null, tool_calls: [toolCallOf(turn)] };
-	const finishReason = 'text' in turn ? 'stop' : 'tool_calls';
+	const message = messageOf(turn);
+	const finishReason = 'cut_off' in turn && turn.cut_off ? 'length' : 'tool' in turn ? 'tool_calls' : 'stop';
 	if (!request.stream) {
 		response.writeHead(200, { 'content-type': 'application/json' });
 		response.end(JSON.stringify(completion(request.model, 'chat.completion', { message }, finishReason)));
 		return;
 	}
-	const delta = 'text' in turn ? message : { ...message, tool_calls: [{ index: 0, ...toolCallOf(turn) }] };
+	const delta = {
+		...message,
+		...(message.tool_calls && {
+			tool_calls: message.tool_calls.map((toolCall, index) => ({ index, ...toolCall })),
+		}),
+	};
 	response.writeHead(200, { 'content-type': 'text/event-stream' });
 	response.write(`data: ${JSON.stringify(completion(request.model, 'chat.completion.chunk', { delta }, null))}\n\n`);
 	response.write(
 		`data: ${JSON.stringify(completion(request.model, 'chat.completion.chunk', { delta: {} }, finishReason))}\n\n`,
 	);
 	response.end('data: [DONE]\n\n');
+}
+
+function messageOf(turn: Exclude<Turn, { error: number }>): AssistantReply {
+	if ('text' in turn) {
+		return { role: 'assistant', content: turn.text };
+	}
+	if ('thinking' in turn) {
+		return { role: 'assistant', content: null, reasoning_content: turn.thinking };
+	}
+	return { role: 'assistant', content: null, tool_calls: [toolCallOf(turn)] };
 }
 
 function completion(model: string, object: string, content: object, finishReason: string | null) {
@@ -243,6 +259,13 @@ function completion(model: string, object: string, content: object, finishReason
 		choices: [{ index: 0, ...content, finish_reason: finishReason }],
 		usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
 	};
+}
+
+interface AssistantReply {
+	role: 'assistant';
+	content: string | null;
+	reasoning_content?: string;
+	tool_calls?: ReturnType<typeof toolCallOf>[];
 }
 
 let toolCallCount = 0;

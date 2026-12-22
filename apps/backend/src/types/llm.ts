@@ -196,7 +196,7 @@ export type ModelCapabilities = {
 	topPMin?: number;
 	extraParams?: ExtraParamKey[];
 	serviceTierOptions?: ServiceTier[];
-	/** Provider physical max output tokens; budget-thinking Claude clamps budgets under this since the SDK sends max_tokens = maxOutputTokens + budgetTokens. */
+	/** Most output tokens the model can write, when known: it bounds nao's default limit, and budget-thinking Claude clamps budgets under this since the SDK sends max_tokens = maxOutputTokens + budgetTokens. */
 	maxOutputCap?: number;
 	thinkingBudgetRange?: { min: number; max: number };
 	/** Thinking display sent when the admin has not picked one; Claude 4.7+ otherwise returns every thinking block empty. */

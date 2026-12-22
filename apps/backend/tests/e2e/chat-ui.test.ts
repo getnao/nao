@@ -15,6 +15,7 @@ const stack = useE2eStack();
 const browser = useE2eBrowser();
 const owner = { email: 'owner@e2e.test', password: 'owner-password-1234', name: 'Owner' };
 const GENERATED_TITLE = 'E2E background answer';
+const OUTPUT_LIMIT_NOTICE = 'It was cut off before the end.';
 
 let ownerClient: E2eClient;
 let member: E2eMember;
@@ -69,6 +70,21 @@ it('signs in, charts the answer to a question, and shows it again after a reload
 			'  status',
 		].join('\n'),
 	);
+});
+
+it('says that an answer reached the output limit, and continues it on request', async () => {
+	const { page } = browser;
+	await signInThroughLoginPage(page, stack.server.baseUrl, owner);
+
+	await sendChatMessage(page, 'Analyse every order in depth');
+	await page.waitForSelector(`::-p-text(${OUTPUT_LIMIT_NOTICE})`);
+	expect(await page.$('::-p-text(No response)')).toBeNull();
+
+	await sendChatMessage(page, 'Write a long report on orders');
+	await page.waitForSelector('::-p-text(The report starts with completed orders, which)');
+	await page.locator('button::-p-text(Continue)').click();
+	await page.waitForSelector('::-p-text(are most of them.)');
+	expect(await page.$('button::-p-text(Continue)')).toBeNull();
 });
 
 describe('renaming', () => {

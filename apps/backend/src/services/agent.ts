@@ -41,6 +41,7 @@ import { Effect } from 'effect';
 
 import type { ManagedAiUsageContext } from '../agents/managed-ai';
 import type { AgentProfile } from '../agents/profiles/types';
+import { getDefaultMaxOutputTokens } from '../agents/provider-meta';
 import {
 	disableModelReasoning,
 	fitThinkingBudget,
@@ -680,7 +681,11 @@ export class AgentManager {
 	}
 
 	private get _maxOutputTokens(): number {
-		const modelLimit = this._modelConfig.callSettings?.maxOutputTokens ?? MAX_OUTPUT_TOKENS;
+		const { provider, modelId } = this._modelSelection;
+		const modelLimit =
+			this._modelConfig.callSettings?.maxOutputTokens ??
+			getDefaultMaxOutputTokens(provider, modelId) ??
+			MAX_OUTPUT_TOKENS;
 		return Math.min(modelLimit, this._profile.maxOutputTokens ?? modelLimit);
 	}
 
