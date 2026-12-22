@@ -5,6 +5,7 @@ import { createSlackAdapter } from '@chat-adapter/slack';
 import { createMemoryState } from '@chat-adapter/state-memory';
 import { createRedisState } from '@chat-adapter/state-redis';
 import { stripAssistantTags } from '@nao/shared';
+import { MAX_ATTACHMENTS_PER_MESSAGE } from '@nao/shared/attachments';
 import { isQueryResultPart, type QueryResultPartType } from '@nao/shared/execute-sql-parts';
 import { displayChart } from '@nao/shared/tools';
 import type { LlmSelectedModel } from '@nao/shared/types';
@@ -47,6 +48,7 @@ import { createChatTitle } from '../utils/ai';
 import { buildUserAddedEmail } from '../utils/email-builders';
 import { claimOnce } from '../utils/keyed-lock';
 import { logger } from '../utils/logger';
+import { getImageAttachments, saveImageAttachmentParts } from '../utils/messaging-image-attachments';
 import {
 	buildSlackCardNotificationText,
 	buildSlackTableBlocks,
@@ -529,8 +531,11 @@ export class ProjectSlackBot {
 			});
 		});
 
-		this._bot.onNewMessage(/[\s\S]+/, async (thread, message, context) => {
+		this._bot.onNewMessage(async (thread, message, context) => {
 			if (message.isMention || !shouldReplyToSlackThreadMessage(this._config.replyMode, message)) {
+				return;
+			}
+			if (!message.text && getImageAttachments(message).length === 0) {
 				return;
 			}
 			const existingChat = await chatQueries.getChatBySlackThread(thread.id);
@@ -1188,18 +1193,25 @@ export class ProjectSlackBot {
 
 	private async _saveOrUpdateUserMessage(ctx: ConversationContext, fetchUnseenMessages: boolean): Promise<void> {
 		const text = ctx.userMessage.text;
+		const currentImageParts = await this._resolveImageParts(ctx);
 		const existingChat = await chatQueries.getChatBySlackThread(ctx.thread.id);
-		const unseenMessages = fetchUnseenMessages
-			? await this._getUnseenSlackMessages(ctx.thread.id, ctx.userMessage.id, Boolean(existingChat))
+		const history = fetchUnseenMessages
+			? await this._getUnseenSlackMessages(
+					ctx.thread.id,
+					ctx.userMessage.id,
+					Boolean(existingChat),
+					MAX_ATTACHMENTS_PER_MESSAGE - currentImageParts.length,
+				)
 			: null;
-		const messageText = unseenMessages
-			? `[Previous messages in this Slack thread]\n${unseenMessages}\n\n[Your message]\n${text}`
+		const messageText = history?.text
+			? `[Previous messages in this Slack thread]\n${history.text}\n\n[Your message]\n${text}`
 			: text;
+		const imageParts = [...(history?.imageParts ?? []), ...currentImageParts];
 
 		if (existingChat) {
 			await chatQueries.upsertMessage({
 				role: 'user',
-				parts: [{ type: 'text', text: messageText }],
+				parts: [{ type: 'text', text: messageText }, ...imageParts],
 				chatId: existingChat.id,
 				senderUserId: ctx.user!.id,
 				source: 'slack',
@@ -1209,20 +1221,32 @@ export class ProjectSlackBot {
 			return;
 		}
 
-		const title = createChatTitle({ text });
+		const title = createChatTitle({ text: text.trim() || (currentImageParts.length > 0 ? 'Image message' : text) });
 		const [createdChat] = await chatQueries.createChat(
 			{ title, userId: ctx.user!.id, projectId: this.projectId, slackThreadId: ctx.thread.id },
 			{ text: messageText, source: 'slack' },
+			imageParts,
 		);
 		ctx.chatId = createdChat.id;
 		ctx.isNewChat = true;
+	}
+
+	private async _resolveImageParts(ctx: ConversationContext): Promise<UIMessagePart[]> {
+		try {
+			return await saveImageAttachmentParts(ctx.userMessage);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : 'Unknown error';
+			await ctx.thread.post(`❌ I could not process your image attachment. ${message}`);
+			throw new Error(`Failed to process image attachment: ${message}`);
+		}
 	}
 
 	private async _getUnseenSlackMessages(
 		threadId: string,
 		currentMessageId: string,
 		isChatLinked: boolean,
-	): Promise<string | null> {
+		imageSlots: number,
+	): Promise<{ text: string; imageParts: UIMessagePart[] } | null> {
 		const { channelId, threadTs } = parseSlackThreadId(threadId);
 		if (!channelId || !threadTs) {
 			return null;
@@ -1238,7 +1262,7 @@ export class ProjectSlackBot {
 				return null;
 			}
 			const userNames = await this._resolveUserNames(messages);
-			return this._formatThreadMessages(messages, userNames);
+			return await this._formatThreadMessages(messages, userNames, imageSlots);
 		} catch (error) {
 			logger.error(`Failed to fetch Slack thread history: ${String(error)}`, {
 				source: 'system',
@@ -1261,7 +1285,7 @@ export class ProjectSlackBot {
 		if (currentIndex === -1) {
 			return [];
 		}
-		const priorMessages = allMessages.slice(0, currentIndex).filter((msg) => msg.text?.trim());
+		const priorMessages = allMessages.slice(0, currentIndex).filter((msg) => msg.text?.trim() || msg.files?.length);
 		if (!isChatLinked) {
 			return priorMessages;
 		}
@@ -1297,15 +1321,56 @@ export class ProjectSlackBot {
 		return new Map(entries);
 	}
 
-	private _formatThreadMessages(messages: SlackReplyMessage[], userNames: Map<string, string>): string {
-		const botUserId = this._bot.getAdapter('slack').botUserId;
-		return messages
-			.map((msg) => {
+	private async _formatThreadMessages(
+		messages: SlackReplyMessage[],
+		userNames: Map<string, string>,
+		imageSlots: number,
+	): Promise<{ text: string; imageParts: UIMessagePart[] }> {
+		const adapter = this._bot.getAdapter('slack');
+		const lines: string[] = [];
+		const imageParts: UIMessagePart[] = [];
+		for (const msg of [...messages].reverse()) {
+			const files = msg.files?.map(({ mimetype, url_private, name, size }) => ({
+				mimetype,
+				url_private,
+				name,
+				size,
+			}));
+			const attachments = files?.length ? getImageAttachments(adapter.parseMessage({ files })) : [];
+			const selected = attachments.slice(0, imageSlots);
+			imageSlots -= selected.length;
+			const saved = (
+				await Promise.all(
+					selected.map((attachment) =>
+						saveImageAttachmentParts({ attachments: [attachment] }).catch(() => {
+							logger.warn('Failed to include an earlier Slack image', {
+								source: 'system',
+								context: { projectId: this.projectId, messageId: msg.ts },
+							});
+							return [];
+						}),
+					),
+				)
+			).flat();
+			imageParts.unshift(...saved);
+
+			const text = adapter.botUserId
+				? stripSlackBotMentions(msg.text || '', adapter.botUserId)
+				: (msg.text || '').trim();
+			const omitted = attachments.length - saved.length;
+			const content = [
+				text,
+				saved.length ? `[Attached images: ${saved.length}]` : '',
+				omitted ? `[Images not included: ${omitted}]` : '',
+			]
+				.filter(Boolean)
+				.join(' ');
+			if (content) {
 				const name = msg.user ? userNames.get(msg.user) || msg.user : msg.bot_profile?.name || 'Bot';
-				const text = botUserId ? stripSlackBotMentions(msg.text || '', botUserId) : (msg.text || '').trim();
-				return `${name}: ${text}`;
-			})
-			.join('\n');
+				lines.unshift(`${name}: ${content}`);
+			}
+		}
+		return { text: lines.join('\n'), imageParts };
 	}
 
 	private async _isThreadStarter(threadId: string): Promise<boolean> {

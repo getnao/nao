@@ -13,7 +13,6 @@ import { generateChartImage } from '../components/generate-chart';
 import { env } from '../env';
 import * as chartImageQueries from '../queries/chart-image';
 import * as chatQueries from '../queries/chat.queries';
-import * as imageQueries from '../queries/image.queries';
 import * as projectQueries from '../queries/project.queries';
 import { WhatsappConfig } from '../queries/project-whatsapp-config.queries';
 import * as projectWhatsappLinkQueries from '../queries/project-whatsapp-link.queries';
@@ -21,8 +20,8 @@ import { getUser, getUserByMessagingProviderCode } from '../queries/user.queries
 import { UIChat, UIMessage, UIMessagePart } from '../types/chat';
 import { ConversationContext, StreamState, ToolCallEntry } from '../types/messaging-provider';
 import { createChatTitle } from '../utils/ai';
-import { buildImageUrl } from '../utils/image';
 import { logger } from '../utils/logger';
+import { encodeAttachmentAsBase64, saveImageAttachmentParts } from '../utils/messaging-image-attachments';
 import {
 	createWhatsappMapLink,
 	EXCLUDED_TOOLS,
@@ -35,7 +34,6 @@ import { getAppName } from './branding.service';
 import { assertProjectCloudBillingAccess } from './cloud-billing-access.service';
 import * as transcribeService from './transcribe.service';
 
-const SUPPORTED_WHATSAPP_IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const WHATSAPP_STATE_KEY_PREFIX = 'nao:whatsapp:state';
 
 const createState = (projectId: string) => {
@@ -356,7 +354,7 @@ class WhatsappService {
 		}
 
 		try {
-			const audio = await this._encodeAttachmentAsBase64(audioAttachment);
+			const audio = await encodeAttachmentAsBase64(audioAttachment);
 			const transcript = (await transcribeService.transcribeAudio(this._projectId, ctx.user!.id, audio)).trim();
 			if (!transcript) {
 				throw new Error('Transcription returned empty text');
@@ -370,38 +368,8 @@ class WhatsappService {
 	}
 
 	private async _resolveImageParts(ctx: ConversationContext): Promise<UIMessagePart[]> {
-		const imageAttachments = this._getImageAttachments(ctx.userMessage);
-		if (imageAttachments.length === 0) {
-			return [];
-		}
-
 		try {
-			const savedImages = await imageQueries.saveImages(
-				await Promise.all(
-					imageAttachments.map(async (attachment) => {
-						const mediaType = attachment.mimeType?.toLowerCase();
-						if (!mediaType) {
-							throw new Error('Image MIME type is unavailable');
-						}
-						if (!SUPPORTED_WHATSAPP_IMAGE_MEDIA_TYPES.has(mediaType)) {
-							throw new Error(
-								`Unsupported image format (${mediaType}). Supported formats: PNG, JPEG, GIF, and WEBP.`,
-							);
-						}
-
-						return {
-							mediaType,
-							data: await this._encodeAttachmentAsBase64(attachment),
-						};
-					}),
-				),
-			);
-
-			return savedImages.map(({ id, mediaType }) => ({
-				type: 'file',
-				mediaType,
-				url: buildImageUrl(id),
-			}));
+			return await saveImageAttachmentParts(ctx.userMessage);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : 'Unknown error';
 			await ctx.thread.post(`❌ I could not process your image attachment. ${message}`);
@@ -416,32 +384,6 @@ class WhatsappService {
 		}
 
 		return message.attachments.find((attachment) => attachment.type === 'audio');
-	}
-
-	private _getImageAttachments(message: Message): Attachment[] {
-		return message.attachments.filter(
-			(attachment) =>
-				attachment.type === 'image' ||
-				(attachment.type === 'file' && attachment.mimeType?.startsWith('image/')),
-		);
-	}
-
-	private async _encodeAttachmentAsBase64(attachment: Attachment): Promise<string> {
-		if (attachment.data instanceof Buffer) {
-			return attachment.data.toString('base64');
-		}
-
-		if (attachment.data instanceof Blob) {
-			const buffer = Buffer.from(await attachment.data.arrayBuffer());
-			return buffer.toString('base64');
-		}
-
-		if (attachment.fetchData) {
-			const buffer = await attachment.fetchData();
-			return buffer.toString('base64');
-		}
-
-		throw new Error('WhatsApp attachment data is unavailable');
 	}
 
 	private async _handleStreamAgent(chat: UIChat, ctx: ConversationContext): Promise<void> {
