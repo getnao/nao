@@ -44,7 +44,7 @@ const draft = {
 	series: [{ data_key: 'revenue', label: 'Revenue' }],
 };
 
-function renderPreview(previewDraft: Parameters<typeof summarizeChartSelection>[0] = draft) {
+function renderPreview(previewDraft: Parameters<typeof summarizeChartSelection>[0] = draft, isKitBlock = false) {
 	return render(
 		<TooltipProvider>
 			<ChartEditorPreview
@@ -52,6 +52,7 @@ function renderPreview(previewDraft: Parameters<typeof summarizeChartSelection>[
 				data={rows}
 				columns={columns}
 				summary={summarizeChartSelection(previewDraft, rows, ['#123456'])}
+				isKitBlock={isKitBlock}
 			/>
 		</TooltipProvider>,
 	);
@@ -66,6 +67,16 @@ describe('ChartEditorPreview', () => {
 		expect(screen.getByRole('button', { name: 'Chart' }).getAttribute('aria-pressed')).toBe('true');
 		expect(screen.getAllByText('Revenue').length).toBeGreaterThan(0);
 		expect(screen.queryByText('2025-02')).toBeNull();
+	});
+
+	it.each([
+		{ isKitBlock: true, shown: 'Best month', hidden: 'revenue' },
+		{ isKitBlock: false, shown: 'revenue', hidden: 'Best month' },
+	])('names a KPI "$shown" when isKitBlock is $isKitBlock', ({ isKitBlock, shown, hidden }) => {
+		renderPreview({ ...draft, title: 'Best month', series: [{ data_key: 'revenue' }] }, isKitBlock);
+
+		expect(screen.getByText(shown)).toBeDefined();
+		expect(screen.queryByText(hidden)).toBeNull();
 	});
 
 	it('switches to the table and to the split view', () => {

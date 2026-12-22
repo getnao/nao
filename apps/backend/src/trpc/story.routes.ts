@@ -35,7 +35,7 @@ import { listCustomStoryModels, runCustomStoryModel } from '../services/custom-s
 import { assertWriterAddsNoMarkdownChatQueries } from '../services/custom-story-query-access';
 import { runCustomStorySql } from '../services/custom-story-sql';
 import { getCustomStoryState, setCustomStoryState } from '../services/custom-story-state';
-import { saveInlinePageAsStory } from '../services/inline-page';
+import { editInlinePageBlock, saveInlinePageAsStory } from '../services/inline-page';
 import {
 	executeLiveQuery,
 	executeStoryLiveQuery,
@@ -946,6 +946,30 @@ export const storyRoutes = {
 					throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
 				}
 				throw toCustomStoryTrpcError(error);
+			}
+		}),
+
+	/** Edits a chart or table of a page the agent showed in the chat, in the page's own app.jsx. */
+	editInlinePageBlock: chatStoryProcedure
+		.input(
+			z.object({
+				chatId: z.string(),
+				toolCallId: z.string(),
+				block: storyKitBlockRef,
+				change: storyKitBlockChange,
+			}),
+		)
+		.mutation(async ({ input, ctx }) => {
+			if (agentService.get(input.chatId)) {
+				throw new TRPCError({
+					code: 'CONFLICT',
+					message: 'The agent is working on this chat. Edit the page once it is done.',
+				});
+			}
+			try {
+				return await editInlinePageBlock({ ...input, projectId: ctx.projectId });
+			} catch (error) {
+				throw toStoryBlockEditTrpcError(error);
 			}
 		}),
 

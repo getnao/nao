@@ -55,7 +55,7 @@ export function KpiCard(props: KpiCardProps) {
 			: undefined;
 
 	return (
-		<Block kind='kpi' queryId={queryId} edit={edit} {...block}>
+		<Block kind='kpi' queryId={queryId} edit={edit} source={source} {...block}>
 			<BlockState data={source}>
 				{(rows) => {
 					if (!resolved) {

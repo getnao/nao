@@ -25,6 +25,15 @@ export default createTool<pageRender.Input, pageRender.Output>({
 
 	toModelOutput: ({ output }) => ({
 		type: 'text',
-		value: output.errors.length > 0 ? output.errors.join('\n') : 'The page is shown to the user.',
+		value: describeShownPage(output),
 	}),
 });
+
+function describeShownPage({ errors, revision, code }: pageRender.Output): string {
+	if (errors.length > 0) {
+		return errors.join('\n');
+	}
+	return revision
+		? `The page is shown to the user, who then edited it. Start from its current app.jsx to change it again:\n${code}`
+		: 'The page is shown to the user.';
+}

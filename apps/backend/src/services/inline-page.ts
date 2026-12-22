@@ -1,15 +1,16 @@
 import {
+	INLINE_PAGE_GUTTER,
 	INLINE_PAGE_STYLES,
 	INLINE_PAGE_WIDTH,
 	type InlinePageHeights,
 	inlinePageTheme,
 } from '@nao/shared/inline-page';
-import type { StoryApp, StoryQueryResult } from '@nao/shared/story-app';
+import type { StoryApp, StoryKitBlockChange, StoryKitBlockRef, StoryQueryResult } from '@nao/shared/story-app';
 import { buildStoryExportDocument } from '@nao/shared/story-document';
 import { type pagePreview, pageRender } from '@nao/shared/tools';
 import { randomUUID } from 'crypto';
 
-import { getQueryResultByQueryId, listShownPages } from '../queries/chat.queries';
+import { getQueryResultByQueryId, getShownPage, listShownPages, updateShownPage } from '../queries/chat.queries';
 import * as storyQueries from '../queries/story.queries';
 import type { ToolContext } from '../types/tools';
 import { themeFontStylesheets } from '../utils/story-headless-page';
@@ -26,9 +27,10 @@ import { getActiveThemeForProject } from './custom-story';
 import { createCustomStoryDraft, publishCustomStoryDraft } from './custom-story-authoring';
 import { getQueryResult } from './query-result.service';
 import { buildStoryApp } from './story-app-build';
+import { changeBlock, StoryBlockEditError } from './story-block-edit';
 
-/** From a phone to the full width of a reply. */
-const MEASURED_WIDTHS = [320, 440, 560, INLINE_PAGE_WIDTH];
+/** From a phone to the full width of a reply, each with the gutter of the frame. */
+const MEASURED_WIDTHS = [320, 440, 560, INLINE_PAGE_WIDTH].map(toFrameWidth);
 const PREVIEW_VIEWPORT_HEIGHT = 200;
 const MAX_PREVIEW_HEIGHT = 2_000;
 const PREVIEW_CAPTURE: StoryScreenshotCapture = {
@@ -93,7 +95,7 @@ export async function previewInlinePage(
 			PREVIEW_CAPTURE,
 		);
 		page.screenshot = withScreenshot ? image.toString('base64') : undefined;
-		page.heights = render.measures.map(({ width, height }) => [width, height]);
+		page.heights = toHeights(render.measures);
 		return {
 			_version: '1',
 			preview_id: previewId,
@@ -116,14 +118,63 @@ export function findPreviewedPage(chatId: string, previewId: string): PreviewedP
 	return page?.chatId === chatId ? { app: page.app, code: page.code, heights: page.heights } : null;
 }
 
-/** The code of a page previewed in this chat: held in memory while the server runs, read back from its message after. */
+/** The code of a page previewed in this chat: from its message, which has the user's edits, or from memory until saved. */
 export async function findPageCode(chatId: string, previewId: string): Promise<string | null> {
-	const previewed = findPreviewedPage(chatId, previewId);
-	if (previewed) {
-		return previewed.code;
-	}
 	const shown = (await listShownPages(chatId)).map(readShownPage).reverse();
-	return shown.find((page) => page?.previewId === previewId)?.code ?? null;
+	const saved = shown.find((page) => page?.previewId === previewId);
+	return saved?.code ?? findPreviewedPage(chatId, previewId)?.code ?? null;
+}
+
+/** Changes a block in the app.jsx of a page shown in the chat, and stores the page back in its message. */
+export async function editInlinePageBlock(edit: {
+	chatId: string;
+	projectId: string;
+	toolCallId: string;
+	block: StoryKitBlockRef;
+	change: StoryKitBlockChange;
+}): Promise<pageRender.Output> {
+	const shown = await getShownPage(edit.chatId, edit.toolCallId);
+	const page = pageRender.OutputSchema.safeParse(shown?.toolOutput);
+	if (!shown || !page.success || !page.data.code) {
+		throw new StoryBlockEditError('This page is no longer in the chat.');
+	}
+	const file = await changeBlock(
+		[{ path: pageRender.PAGE_ENTRY_PATH, content: page.data.code }],
+		edit.block,
+		edit.change,
+	);
+	const build = await buildStoryApp([file]);
+	if (!build.ok || build.app.kind !== 'react') {
+		throw new StoryBlockEditError(
+			`This edit would break the page: ${build.ok ? 'not a React app' : build.errors[0]}`,
+		);
+	}
+	const edited = { app: build.app, code: file.content };
+	const output: pageRender.Output = {
+		...page.data,
+		...edited,
+		heights: (await measureShownPage(edit, edited)) ?? page.data.heights,
+		revision: (page.data.revision ?? 0) + 1,
+	};
+	await updateShownPage(shown.partId, output);
+	return output;
+}
+
+async function measureShownPage(
+	{ chatId, projectId }: { chatId: string; projectId: string },
+	page: Pick<PreviewedPage, 'app' | 'code'>,
+): Promise<InlinePageHeights | null> {
+	try {
+		const { measures } = await renderPage(
+			page,
+			projectId,
+			(queryId) => getQueryResultByQueryId(chatId, queryId),
+			PREVIEW_CAPTURE,
+		);
+		return toHeights(measures);
+	} catch {
+		return null;
+	}
 }
 
 /** A page shown in a chat as a sharp PNG for an export, drawn with the rows saved in the chat; null when it breaks. */
@@ -214,7 +265,7 @@ function keepPreviewedPage(previewId: string, page: KeptPage): void {
 }
 
 function describeOverflow(measures: PageMeasure[]): string[] {
-	const widths = measures.filter(({ overflows }) => overflows).map(({ width }) => `${width}px`);
+	const widths = measures.filter(({ overflows }) => overflows).map(({ width }) => `${toPageWidth(width)}px`);
 	return widths.length > 0
 		? [
 				`The page is wider than the conversation, or scrolls sideways, at ${widths.join(', ')}: use fluid widths and let rows wrap, never a scroll area or a min-width.`,
@@ -240,7 +291,7 @@ async function renderPage(
 	});
 	return renderStoryScreenshot(
 		document,
-		{ width: INLINE_PAGE_WIDTH, height: PREVIEW_VIEWPORT_HEIGHT },
+		{ width: toFrameWidth(INLINE_PAGE_WIDTH), height: PREVIEW_VIEWPORT_HEIGHT },
 		themeFontStylesheets({ light: theme, dark: theme }),
 		capture,
 	);
@@ -262,4 +313,16 @@ async function readQueryData(
 
 function capInlinePageRows(result: StoryQueryResult): StoryQueryResult {
 	return { columns: result.columns, data: result.data.slice(0, pageRender.MAX_INLINE_PAGE_ROWS) };
+}
+
+function toHeights(measures: PageMeasure[]): InlinePageHeights {
+	return measures.map(({ width, height }) => [width, height]);
+}
+
+function toFrameWidth(pageWidth: number): number {
+	return pageWidth + 2 * INLINE_PAGE_GUTTER;
+}
+
+function toPageWidth(frameWidth: number): number {
+	return frameWidth - 2 * INLINE_PAGE_GUTTER;
 }

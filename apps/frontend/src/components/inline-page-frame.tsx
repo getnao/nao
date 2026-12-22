@@ -14,19 +14,30 @@ import { TRPCClientError } from '@trpc/client';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { UIMessage } from '@nao/backend/chat';
 import type { InlinePageHeights } from '@nao/shared/inline-page';
-import type { StoryApp, StoryFrameMessage, StoryHostMessage, StoryQueryResult } from '@nao/shared/story-app';
+import type {
+	StoryApp,
+	StoryBlockMenuRequest,
+	StoryFrameMessage,
+	StoryHostMessage,
+	StoryQueryResult,
+} from '@nao/shared/story-app';
+import type { StoryBlockReference } from '@nao/shared/types';
+import type { InlinePageEdit } from '@/components/inline-page-edit-dialog';
 import type { StoryTheme } from '@nao/shared/story-theme';
 import type { RefObject } from 'react';
 import { buildStoryFrameDocument, storyRuntimeLocation } from '@/components/custom-story/story-frame-document';
+import { placeBlockMenu, StoryBlockMenu } from '@/components/story-block-menu';
 import { Spinner } from '@/components/ui/spinner';
-import { useAgentMessagesGetter, useAgentRunning } from '@/contexts/agent.provider';
+import { useAgentMessagesGetter, useAgentMessagesSelector, useAgentRunning } from '@/contexts/agent.provider';
 import { useIsDarkMode } from '@/contexts/theme.provider';
 import { useActiveStoryTheme } from '@/hooks/use-active-story-theme';
 import { useDateFormat } from '@/hooks/use-date-format';
 import { findLatestExecuteSqlInMessages, listLatestExecuteSqlInMessages } from '@/lib/execute-sql-messages';
+import { readBlockAsk } from '@/lib/story-element-ask';
 import { exportStoryTable, tableToTsv } from '@/lib/table-export';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
+import { chatPendingCitationStore } from '@/stores/chat-pending-citation';
 
 const MAX_INLINE_HEIGHT = 1600;
 /** Chrome stops rendering a zero-area cross-origin frame, so the page could never report its height. */
@@ -61,10 +72,12 @@ interface InlinePageFrameProps {
 	heights?: InlinePageHeights;
 	/** Sizes the frame to its content, in the chat; otherwise it fills its container, as in the side panel. */
 	fitContent?: boolean;
+	/** Puts the edit button on the blocks of the page. */
+	onEdit?: (edit: InlinePageEdit) => void;
 }
 
 /** Runs a page shown by `page_render` in the custom-story runtime, reading the rows of its chat's queries. */
-export function InlinePageFrame({ app, chatId, title, heights, fitContent = false }: InlinePageFrameProps) {
+export function InlinePageFrame({ app, chatId, title, heights, fitContent = false, onEdit }: InlinePageFrameProps) {
 	const iframeRef = useRef<HTMLIFrameElement>(null);
 	const portRef = useRef<MessagePort | null>(null);
 	const loadCountRef = useRef(0);
@@ -73,9 +86,13 @@ export function InlinePageFrame({ app, chatId, title, heights, fitContent = fals
 	const [contentHeight, setContentHeight] = useState<number>();
 	const reservedHeight = useReservedHeight(iframeRef, heights);
 	const [navigatedAway, setNavigatedAway] = useState(false);
+	const [menu, setMenu] = useState<StoryBlockMenuRequest | null>(null);
 	const queryClient = useQueryClient();
 	const getMessages = useAgentMessagesGetter();
-	const [bootMessages] = useState(() => getMessages());
+	const bootMessages = useAgentMessagesSelector(
+		(messages) => messages,
+		(previous, next) => readPageSql(app.bundle, previous) === readPageSql(app.bundle, next),
+	);
 	const theme = usePageTheme();
 	const [bootTheme] = useState(theme);
 	const lastSentThemeRef = useRef(bootTheme);
@@ -95,13 +112,15 @@ export function InlinePageFrame({ app, chatId, title, heights, fitContent = fals
 	}, [chatId, previewQueryIds, queryClient]);
 
 	const dateFormat = useDateFormat();
+	const isEditable = onEdit !== undefined;
+	const isEditableNow = useEffectEvent(() => isEditable);
+	const requestEdit = useEffectEvent((edit: InlinePageEdit) => onEdit?.(edit));
 	const readTheme = useEffectEvent(() => theme);
 	const readDateFormat = useEffectEvent(() => dateFormat);
 	const fetchChatQuery = useChatQueryData(chatId);
 	const fetchQueryData = useEffectEvent(fetchChatQuery);
-	const readQuerySql = useEffectEvent(
-		(queryId: string) => findLatestExecuteSqlInMessages(getMessages(), queryId)?.input?.sql_query,
-	);
+	const findQuerySql = (queryId: string) => findLatestExecuteSqlInMessages(getMessages(), queryId)?.input?.sql_query;
+	const readQuerySql = useEffectEvent(findQuerySql);
 
 	useEffect(() => {
 		const reply = (message: StoryHostMessage) => portRef.current?.postMessage(message);
@@ -143,7 +162,7 @@ export function InlinePageFrame({ app, chatId, title, heights, fitContent = fals
 					? {
 							type: 'nao-story:query-sql-error',
 							requestId,
-							message: `Query ${queryId} was not run in this chat.`,
+							message: missingQueryMessage(queryId),
 						}
 					: { type: 'nao-story:query-sql-result', requestId, sqlQuery },
 			);
@@ -157,6 +176,7 @@ export function InlinePageFrame({ app, chatId, title, heights, fitContent = fals
 						lastSentThemeRef.current = currentTheme;
 						reply({ type: 'nao-story:theme', theme: currentTheme, css: storyThemeStyles(currentTheme) });
 					}
+					reply(editingMessage(isEditableNow()));
 					isReady = true;
 					showOnceDrawn();
 					return;
@@ -189,6 +209,20 @@ export function InlinePageFrame({ app, chatId, title, heights, fitContent = fals
 					if (isUserGesture() && isStoryLinkUrl(message.url)) {
 						window.open(message.url, '_blank', 'noopener,noreferrer');
 					}
+					return;
+				case 'nao-story:edit-block':
+					requestEdit({ kind: 'chart', request: message });
+					return;
+				case 'nao-story:edit-table-format':
+					requestEdit({ kind: 'table', request: message });
+					return;
+				case 'nao-story:ask-block':
+					if (isEditableNow()) {
+						askAboutBlock(chatId, message.block);
+					}
+					return;
+				case 'nao-story:block-menu':
+					setMenu(placeBlockMenu(message, iframeRef.current));
 					return;
 				case 'nao-story:copy-table':
 					if (isUserGesture()) {
@@ -246,7 +280,7 @@ export function InlinePageFrame({ app, chatId, title, heights, fitContent = fals
 			portRef.current?.close();
 			portRef.current = null;
 		};
-	}, [bootTheme, frameDocument]);
+	}, [bootTheme, chatId, frameDocument]);
 
 	useEffect(() => {
 		if (portRef.current && theme !== lastSentThemeRef.current) {
@@ -258,6 +292,8 @@ export function InlinePageFrame({ app, chatId, title, heights, fitContent = fals
 			} satisfies StoryHostMessage);
 		}
 	}, [theme]);
+
+	useEffect(() => portRef.current?.postMessage(editingMessage(isEditable)), [isEditable]);
 
 	useEffect(() => {
 		if (isDrawn) {
@@ -310,8 +346,37 @@ export function InlinePageFrame({ app, chatId, title, heights, fitContent = fals
 					!fitContent && 'min-h-0 flex-1',
 				)}
 			/>
+			<StoryBlockMenu
+				request={menu}
+				onClose={() => setMenu(null)}
+				loadSql={async (queryId) => {
+					const sql = findQuerySql(queryId);
+					if (sql === undefined) {
+						throw new Error(missingQueryMessage(queryId));
+					}
+					return sql;
+				}}
+				onEdit={onEdit && ((request, view) => onEdit({ kind: 'chart', request, view }))}
+				editorShowsQuery
+				onAsk={isEditable ? (block) => askAboutBlock(chatId, block) : undefined}
+			/>
 		</div>
 	);
+}
+
+function askAboutBlock(chatId: string, block: StoryBlockReference): void {
+	const ask = readBlockAsk(block);
+	if (ask) {
+		chatPendingCitationStore.add(chatId, { ...ask, start: 0, end: 0, intent: 'edit' });
+	}
+}
+
+function missingQueryMessage(queryId: string): string {
+	return `Query ${queryId} was not run in this chat.`;
+}
+
+function editingMessage(enabled: boolean): StoryHostMessage {
+	return { type: 'nao-story:editing', enabled };
 }
 
 /** Read before the first paint, from the width the conversation gives the frame. */
@@ -436,6 +501,15 @@ function collectInlinePageQueries(
 		}
 	}
 	return { initialQueries, previewQueryIds };
+}
+
+/** Changes when the SQL of a query the page reads does, so the page starts again with the new rows. */
+function readPageSql(bundle: string, messages: UIMessage[]): string {
+	return JSON.stringify(
+		[...listLatestExecuteSqlInMessages(messages)]
+			.filter(([queryId]) => bundle.includes(queryId))
+			.map(([queryId, source]) => [queryId, source.input?.sql_query]),
+	);
 }
 
 function isNotFound(error: unknown): boolean {

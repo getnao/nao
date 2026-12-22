@@ -11,6 +11,8 @@ import type {
 	StoryTableFormatEditRequest,
 } from '@nao/shared/story-app';
 import type { StoryTheme } from '@nao/shared/story-theme';
+import type { ChartEditorView } from '@/components/tool-calls/display-chart-edit-dialog';
+import type { SourceQuery } from '@/lib/execute-sql-messages';
 
 import { LazyChartConfigEditDialog, LazyTableFormatEditDialog } from '@/components/tool-calls/lazy-edit-dialogs';
 import {
@@ -23,7 +25,6 @@ import {
 import { trpc } from '@/main';
 
 const BLOCK_EDIT_DESCRIPTION = 'Changes are saved to the story as a new version.';
-const TABLE_FORMAT_EDIT_DESCRIPTION = `Apply conditional formatting to columns. ${BLOCK_EDIT_DESCRIPTION}`;
 
 export interface StoryEditTargetBase {
 	chatId: string;
@@ -131,17 +132,19 @@ interface CustomStoryBlockEditDialogProps {
 }
 
 export function CustomStoryBlockEditDialog({ target, theme, onClose }: CustomStoryBlockEditDialogProps) {
-	const edit = useChartConfigEdit(target);
-	if (!edit) {
+	const { save, isPending } = useSaveBlockEdit();
+	if (!target) {
 		return null;
 	}
+	const { payload } = target;
 	return (
-		<LazyChartConfigEditDialog
-			{...edit}
-			open
-			onOpenChange={closeOnDismiss(onClose)}
+		<KitChartEditDialog
+			payload={payload}
+			onSaveChange={(change) => save(target, payload.block, change)}
+			isSaving={isPending}
 			description={BLOCK_EDIT_DESCRIPTION}
-			previewTheme={theme}
+			theme={theme}
+			onClose={onClose}
 		/>
 	);
 }
@@ -152,16 +155,103 @@ interface CustomStoryTableFormatDialogProps {
 }
 
 export function CustomStoryTableFormatDialog({ target, onClose }: CustomStoryTableFormatDialogProps) {
-	const edit = useTableFormatEdit(target);
-	if (!edit) {
+	const { save, isPending } = useSaveBlockEdit();
+	if (!target) {
 		return null;
 	}
+	const { request } = target;
 	return (
-		<LazyTableFormatEditDialog
-			{...edit}
+		<KitTableFormatDialog
+			request={request}
+			onSaveChange={(change) => save(target, request.block, change)}
+			isSaving={isPending}
+			description={BLOCK_EDIT_DESCRIPTION}
+			onClose={onClose}
+		/>
+	);
+}
+
+interface KitEditDialogProps {
+	onSaveChange: (change: StoryKitBlockChange) => Promise<unknown>;
+	isSaving: boolean;
+	description: string;
+	onClose: () => void;
+}
+
+interface KitChartEditDialogProps extends KitEditDialogProps {
+	payload: StoryBlockEditPayload;
+	theme?: StoryTheme;
+	/** Lets the dialog show and edit the SQL of the chart. */
+	sourceQuery?: SourceQuery | null;
+	initialView?: ChartEditorView;
+}
+
+/** The chart editor on a story-kit block, which saves the props that changed. */
+export function KitChartEditDialog({
+	payload,
+	theme,
+	sourceQuery,
+	initialView,
+	onSaveChange,
+	isSaving,
+	description,
+	onClose,
+}: KitChartEditDialogProps) {
+	const colors = useMemo(() => toHexColors(payload.colors), [payload]);
+	const config = useMemo(() => toDialogConfig(payload.config, colors), [payload, colors]);
+	const save = async (next: StoryBlockChartConfig) => {
+		const change = diffKitBlock(payload.block, payload.config, fromDialogConfig(payload.config, colors, next));
+		if (change) {
+			await onSaveChange(change);
+		}
+	};
+	return (
+		<LazyChartConfigEditDialog
 			open
 			onOpenChange={closeOnDismiss(onClose)}
-			description={TABLE_FORMAT_EDIT_DESCRIPTION}
+			config={config}
+			availableColumns={payload.columns}
+			data={payload.rows}
+			palette={colors.palette}
+			enforceExportSafeFormats={false}
+			isSaving={isSaving}
+			onSave={save}
+			description={description}
+			previewTheme={theme}
+			sourceQuery={sourceQuery}
+			initialView={initialView}
+			isKitBlock
+		/>
+	);
+}
+
+interface KitTableFormatDialogProps extends KitEditDialogProps {
+	request: StoryTableFormatEditRequest;
+}
+
+export function KitTableFormatDialog({
+	request,
+	onSaveChange,
+	isSaving,
+	description,
+	onClose,
+}: KitTableFormatDialogProps) {
+	const save = async (next: ColumnConditionalFormats) => {
+		const change = tableFormatChange(request.formats, next);
+		if (change) {
+			await onSaveChange(change);
+		}
+	};
+	return (
+		<LazyTableFormatEditDialog
+			open
+			onOpenChange={closeOnDismiss(onClose)}
+			columns={request.columns}
+			data={request.rows}
+			formats={request.formats}
+			onSave={save}
+			isSaving={isSaving}
+			description={`Apply conditional formatting to columns. ${description}`}
 		/>
 	);
 }
@@ -171,55 +261,6 @@ function closeOnDismiss(onClose: () => void) {
 		if (!open) {
 			onClose();
 		}
-	};
-}
-
-function useChartConfigEdit(target: StoryBlockEditTarget | null) {
-	const saveMutation = useSaveBlockEdit();
-	const colors = useMemo(() => target && toHexColors(target.payload.colors), [target]);
-	const config = useMemo(() => target && colors && toDialogConfig(target.payload.config, colors), [target, colors]);
-
-	if (!target || !colors || !config) {
-		return null;
-	}
-
-	const { payload } = target;
-	const save = async (next: StoryBlockChartConfig) => {
-		const change = diffKitBlock(payload.block, payload.config, fromDialogConfig(payload.config, colors, next));
-		if (change) {
-			await saveMutation.save(target, payload.block, change);
-		}
-	};
-
-	return {
-		config,
-		availableColumns: payload.columns,
-		data: payload.rows,
-		palette: colors.palette,
-		enforceExportSafeFormats: false,
-		isSaving: saveMutation.isPending,
-		onSave: save,
-	};
-}
-
-function useTableFormatEdit(target: StoryTableFormatEditTarget | null) {
-	const saveMutation = useSaveBlockEdit();
-	if (!target) {
-		return null;
-	}
-	const { request } = target;
-	const save = async (next: ColumnConditionalFormats) => {
-		const change = tableFormatChange(request.formats, next);
-		if (change) {
-			await saveMutation.save(target, request.block, change);
-		}
-	};
-	return {
-		columns: request.columns,
-		data: request.rows,
-		formats: request.formats,
-		onSave: save,
-		isSaving: saveMutation.isPending,
 	};
 }
 

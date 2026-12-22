@@ -152,6 +152,7 @@ function esmBuildConfig(root: string, outDir: string, write: boolean): InlineCon
 		mode: 'production',
 		define: { 'process.env.NODE_ENV': JSON.stringify('production') },
 		esbuild: { jsx: 'automatic', jsxDev: false },
+		resolve: { alias: { '@': resolve(root, 'src') } },
 		build: {
 			outDir,
 			write,
@@ -186,8 +187,12 @@ function standaloneBuildConfig(root: string, outDir: string, write: boolean): In
 		root,
 		logLevel: 'warn',
 		mode: 'production',
-		define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+		define: {
+			'process.env.NODE_ENV': JSON.stringify('production'),
+			'import.meta.env.STORY_STANDALONE': 'true',
+		},
 		esbuild: { jsx: 'automatic', jsxDev: false },
+		resolve: { alias: { '@': resolve(root, 'src') } },
 		build: {
 			outDir,
 			write,

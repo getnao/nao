@@ -36,13 +36,25 @@ interface ChartEditorPreviewProps {
 	columns: string[];
 	summary: ChartSelectionSummary;
 	palette?: string[];
+	/** Draws a KPI as a story-kit block: under its title, naming its value only when it has a label. */
+	isKitBlock?: boolean;
+	initialMode?: PreviewMode;
 	className?: string;
 }
 
-export function ChartEditorPreview({ draft, data, columns, summary, palette, className }: ChartEditorPreviewProps) {
-	const [mode, setMode] = useState<PreviewMode>('chart');
+export function ChartEditorPreview({
+	draft,
+	data,
+	columns,
+	summary,
+	palette,
+	isKitBlock = false,
+	initialMode = 'chart',
+	className,
+}: ChartEditorPreviewProps) {
+	const [mode, setMode] = useState<PreviewMode>(initialMode);
 	const paletteStyle = useMemo(() => toChartPaletteStyle(palette), [palette]);
-	const chart = <LiveChart draft={draft} data={data} hasSeries={summary.series.length > 0} />;
+	const chart = <LiveChart draft={draft} data={data} hasSeries={summary.series.length > 0} isKitBlock={isKitBlock} />;
 	const table = <SourceTable data={data} columns={columns} summary={summary} />;
 
 	return (
@@ -108,9 +120,11 @@ interface LiveChartProps {
 	draft: EditableChartInput;
 	data: Record<string, unknown>[];
 	hasSeries: boolean;
+	isKitBlock: boolean;
 }
 
-function LiveChart({ draft, data, hasSeries }: LiveChartProps) {
+function LiveChart({ draft, data, hasSeries, isKitBlock }: LiveChartProps) {
+	const isKitKpi = isKitBlock && draft.chart_type === 'kpi_card';
 	const chartData = useMemo(
 		() =>
 			draft.x_axis_type === 'date' && draft.x_axis_key
@@ -136,13 +150,14 @@ function LiveChart({ draft, data, hasSeries }: LiveChartProps) {
 	});
 	return (
 		<div className={cn('min-h-0 px-4 pb-4', usesDefaultSize ? 'h-full flex-1' : 'shrink-0')}>
+			{isKitKpi && draft.title && <div className='mb-1 text-sm font-medium'>{draft.title}</div>}
 			<ChartDisplay
 				data={chartData}
 				chartType={draft.chart_type}
 				xAxisKey={draft.x_axis_key ?? ''}
 				xAxisType={draft.x_axis_type === 'number' ? 'number' : 'category'}
 				xAxisLabel={draft.x_axis_label}
-				series={draft.series}
+				series={isKitKpi ? toKitKpiSeries(draft.series) : draft.series}
 				title={draft.title}
 				yAxisMin={draft.y_axis_min}
 				yAxisMax={draft.y_axis_max}
@@ -163,6 +178,10 @@ function LiveChart({ draft, data, hasSeries }: LiveChartProps) {
 			/>
 		</div>
 	);
+}
+
+function toKitKpiSeries(series: EditableChartInput['series']): EditableChartInput['series'] {
+	return series.slice(0, 1).map((value) => ({ ...value, label: value.label ?? '' }));
 }
 
 interface SourceTableProps {
