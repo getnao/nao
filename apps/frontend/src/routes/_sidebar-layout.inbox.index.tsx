@@ -288,6 +288,7 @@ function InboxPage() {
 					chatId={null}
 					open={storyPanel.open}
 					close={storyPanel.close}
+					isReadonlyMode
 				>
 					<InboxReviewHeader
 						index={reviewIndex}
@@ -414,7 +415,7 @@ function ReviewStoryPanel({ storyId }: { storyId: string }) {
 			<div className='flex min-h-0 flex-1'>
 				<CatchBoundary getResetKey={() => `${storyId}:${loadedAt}`} errorComponent={StoryRouteError}>
 					<Suspense fallback={<StoryContentLoading />}>
-						<StoryRouteContent storyId={storyId} />
+						<StoryRouteContent storyId={storyId} isReadonly />
 					</Suspense>
 				</CatchBoundary>
 			</div>
