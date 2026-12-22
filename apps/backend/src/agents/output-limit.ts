@@ -8,7 +8,7 @@ import {
 } from 'ai';
 
 import type { AgentTools, UIMessage } from '../types/chat';
-import { CONTINUE_AFTER_OUTPUT_LIMIT, MALFORMED_TOOL_INPUT_ERROR_TEXT } from '../utils/ai';
+import { CONTINUE_AFTER_OUTPUT_LIMIT, isPlainObject, MALFORMED_TOOL_INPUT_ERROR_TEXT } from '../utils/ai';
 
 type Chunk = InferUIMessageChunk<UIMessage>;
 
@@ -90,7 +90,7 @@ class ToolNotRunError extends Error {
 
 async function toToolCall([toolCallId, { toolName, text }]: [string, UnfinishedInput]): Promise<ToolCall> {
 	const { value } = await parsePartialJson(text);
-	return { type: 'tool-call', toolCallId, toolName, input: value ?? {} } as ToolCall;
+	return { type: 'tool-call', toolCallId, toolName, input: isPlainObject(value) ? value : {} } as ToolCall;
 }
 
 function toNotRunError({ toolCallId, toolName, input }: ToolCall): Part {
@@ -104,7 +104,11 @@ async function explainCutOffInput(part: Part): Promise<Part> {
 	}
 	const { value, state } = await parsePartialJson(part.input);
 	return state === 'repaired-parse'
-		? ({ ...part, input: value, error: new Error(MALFORMED_TOOL_INPUT_ERROR_TEXT) } as Part)
+		? ({
+				...part,
+				input: isPlainObject(value) ? value : {},
+				error: new Error(MALFORMED_TOOL_INPUT_ERROR_TEXT),
+			} as Part)
 		: part;
 }
 

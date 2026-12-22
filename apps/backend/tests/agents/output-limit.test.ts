@@ -56,6 +56,11 @@ describe('explainCutOffToolCalls', () => {
 			expected: { input: { sql_query: 'SELECT 1' }, error: new Error(MALFORMED_TOOL_INPUT_ERROR_TEXT) },
 		},
 		{
+			name: 'gives an object as the input when the arguments were not one',
+			input: '["SELECT 1',
+			expected: { input: {}, error: new Error(MALFORMED_TOOL_INPUT_ERROR_TEXT) },
+		},
+		{
 			name: 'keeps the parsing error of arguments that are complete but broken',
 			input: '{"sql_query": SELECT 1}',
 			expected: { input: '{"sql_query": SELECT 1}', error: PARSING_ERROR },
