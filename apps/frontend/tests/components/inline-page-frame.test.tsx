@@ -154,7 +154,10 @@ describe('InlinePageFrame', () => {
 		expect(mocks.fetchRows).toHaveBeenCalledTimes(1);
 	});
 
-	it('starts again with the new rows only when the SQL of a query it reads changes', () => {
+	it.each([
+		{ change: 'the SQL of a query it reads changes', sql: 'select 9', revision: undefined },
+		{ change: 'a query it reads is run again', sql: undefined, revision: 1 },
+	])('starts again with the new rows only when $change', ({ sql, revision }) => {
 		const NEW_ROWS = { columns: ['total'], data: [{ total: 9 }] };
 		mocks.messages = [sqlMessage('q1', ROWS, false)];
 		const app = { kind: 'react' as const, bundle: '"q1"' };
@@ -174,7 +177,7 @@ describe('InlinePageFrame', () => {
 		showMessages([sqlMessage('q1', ROWS, false), sqlMessage('q2', NEW_ROWS, false)]);
 		expect(mocks.channel).toBe(channel);
 
-		showMessages([sqlMessage('q1', NEW_ROWS, false, 'select 9')]);
+		showMessages([sqlMessage('q1', NEW_ROWS, false, sql, revision)]);
 		expect(mocks.channel).not.toBe(channel);
 		expect(mocks.initialQueries).toEqual({ q1: NEW_ROWS });
 	});
@@ -275,7 +278,13 @@ function renderFrame(
 	return view.container.querySelector('iframe')!;
 }
 
-function sqlMessage(queryId: string, result: StoryQueryResult, isPreview: boolean, sql = 'select 1'): UIMessage {
+function sqlMessage(
+	queryId: string,
+	result: StoryQueryResult,
+	isPreview: boolean,
+	sql = 'select 1',
+	revision?: number,
+): UIMessage {
 	return {
 		id: `msg-${queryId}`,
 		role: 'assistant',
@@ -291,6 +300,7 @@ function sqlMessage(queryId: string, result: StoryQueryResult, isPreview: boolea
 					columns: result.columns,
 					data: result.data,
 					row_count: result.data.length,
+					revision,
 					...(isPreview && { is_preview: true }),
 				},
 			},

@@ -91,7 +91,7 @@ export function InlinePageFrame({ app, chatId, title, heights, fitContent = fals
 	const getMessages = useAgentMessagesGetter();
 	const bootMessages = useAgentMessagesSelector(
 		(messages) => messages,
-		(previous, next) => readPageSql(app.bundle, previous) === readPageSql(app.bundle, next),
+		(previous, next) => readPageQueries(app.bundle, previous) === readPageQueries(app.bundle, next),
 	);
 	const theme = usePageTheme();
 	const [bootTheme] = useState(theme);
@@ -503,12 +503,12 @@ function collectInlinePageQueries(
 	return { initialQueries, previewQueryIds };
 }
 
-/** Changes when the SQL of a query the page reads does, so the page starts again with the new rows. */
-function readPageSql(bundle: string, messages: UIMessage[]): string {
+/** Changes when a query the page reads is edited or run again, so the page starts again with the new rows. */
+function readPageQueries(bundle: string, messages: UIMessage[]): string {
 	return JSON.stringify(
 		[...listLatestExecuteSqlInMessages(messages)]
 			.filter(([queryId]) => bundle.includes(queryId))
-			.map(([queryId, source]) => [queryId, source.input?.sql_query]),
+			.map(([queryId, source]) => [queryId, source.input?.sql_query, source.output.revision]),
 	);
 }
 

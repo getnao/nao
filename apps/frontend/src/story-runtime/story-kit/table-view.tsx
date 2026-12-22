@@ -23,10 +23,10 @@ const PAGE_SIZE = 10;
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 const NO_FORMATS: ColumnConditionalFormats = {};
 
-/** The rows behind a chart, shown in place of it under their raw column names, as next to the SQL that named them. */
+/** The rows behind a chart, shown in place of it as the query returned them: raw column names and values. */
 export function BlockTable({ rows, columns }: { rows: Row[]; columns: string[] }) {
-	const resolvedColumns = useMemo(() => resolveColumns(rows, columns), [rows, columns]);
-	return <TableView rows={rows} columns={resolvedColumns} formats={NO_FORMATS} humanizeLabels={false} fillHeight />;
+	const rawColumns = useMemo(() => columns.map((key) => ({ key, numeric: false })), [columns]);
+	return <TableView rows={rows} columns={rawColumns} formats={NO_FORMATS} humanizeLabels={false} fillHeight />;
 }
 
 export function resolveColumns(rows: Row[], resultColumns: string[], columns?: ColumnInput[]): ResolvedColumn[] {

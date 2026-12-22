@@ -36,11 +36,16 @@ describe('Block', () => {
 		vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(300);
 	});
 
-	it('shows the rows, under their raw column names, then the SQL in place of the visual', async () => {
+	it('shows the rows as the query returned them, then the SQL in place of the visual', async () => {
 		stubResizeObserver();
 		host.requestQuerySql.mockResolvedValue('select amount from sales');
 		render(
-			<Block kind='chart' queryId='query_views' title='Revenue' source={READY_ROWS}>
+			<Block
+				kind='chart'
+				queryId='query_views'
+				title='Revenue'
+				source={{ ...READY_ROWS, rows: [{ amount: '00123' }] }}
+			>
 				<p>the chart</p>
 			</Block>,
 		);
@@ -48,6 +53,7 @@ describe('Block', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'View data' }));
 
 		expect(await screen.findByText('amount')).toBeDefined();
+		expect(screen.getByText('00123')).toBeDefined();
 		expect(screen.queryByText('the chart')).toBeNull();
 
 		fireEvent.click(screen.getByRole('button', { name: 'View SQL query' }));
