@@ -121,11 +121,12 @@ describe('team folders', () => {
 	});
 
 	it.each([
-		{ isAdmin: false, pendingReviewStoryIds: [STORY_ID], afterWiderMove: 'pending' },
-		{ isAdmin: true, pendingReviewStoryIds: [], afterWiderMove: 'approved' },
-	])(
-		"asks an admin again for the owner's row-level data rights only when a move reaches new people (admin: $isAdmin)",
-		async ({ isAdmin, pendingReviewStoryIds, afterWiderMove }) => {
+		{ isAdmin: false, before: 'approved', pendingReviewStoryIds: [STORY_ID], afterWiderMove: 'pending' },
+		{ isAdmin: true, before: 'approved', pendingReviewStoryIds: [], afterWiderMove: 'approved' },
+		{ isAdmin: true, before: 'pending', pendingReviewStoryIds: [STORY_ID], afterWiderMove: 'pending' },
+	] as const)(
+		"asks an admin again for the owner's row-level data rights only when a move reaches new people (admin: $isAdmin, $before)",
+		async ({ isAdmin, before, pendingReviewStoryIds, afterWiderMove }) => {
 			const open = await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'Open' });
 			const sales = await createFolder({
 				ownerId: OWNER_ID,
@@ -135,10 +136,10 @@ describe('team folders', () => {
 			});
 			const options = { storyOwnerId: OWNER_ID, projectId: PROJECT_ID, actor: { id: OWNER_ID, isAdmin } };
 			await moveStoryToFolder(STORY_ID, open.id, options);
-			await db.update(s.sharedStory).set({ rowSecurityBypass: 'approved' });
+			await db.update(s.sharedStory).set({ rowSecurityBypass: before });
 
 			expect(await moveStoryToFolder(STORY_ID, sales.id, options)).toEqual([]);
-			expect(await rowSecurityBypass()).toBe('approved');
+			expect(await rowSecurityBypass()).toBe(before);
 
 			expect(await moveStoryToFolder(STORY_ID, open.id, options)).toEqual(pendingReviewStoryIds);
 			expect(await rowSecurityBypass()).toBe(afterWiderMove);

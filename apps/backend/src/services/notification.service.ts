@@ -1,4 +1,5 @@
 import type {
+	RowSecurityReviewNotificationPayload,
 	SharedItemLabel,
 	SharedNotificationPayload,
 	ShareRole,
@@ -8,9 +9,11 @@ import type {
 	StoryTransferNotificationPayload,
 	Visibility,
 } from '@nao/shared/types';
+import { isRowSecurityReviewPayload } from '@nao/shared/types';
 
-import type { DBTestRun, DBTestRunResult } from '../db/abstractSchema';
+import type { DBNotification, DBTestRun, DBTestRunResult } from '../db/abstractSchema';
 import { env } from '../env';
+import * as notificationQueries from '../queries/notification.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as sharedChatQueries from '../queries/shared-chat.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
@@ -170,60 +173,149 @@ export function askAdminsToReviewRowSecurity(params: RowSecurityReviewRequest): 
 
 type RowSecurityReviewRequest = { projectId: string; requesterId: string; storyIds: string[] };
 
+/**
+ * A request still waiting keeps whoever first asked, and reaches admins again only once the audience they would
+ * approve has changed.
+ */
 export async function notifyRowSecurityBypassRequested(params: RowSecurityReviewRequest): Promise<void> {
 	if (params.storyIds.length === 0) {
 		return;
 	}
-	const [members, requesterName] = await Promise.all([
-		projectQueries.listUsersWithProjectAccess(params.projectId),
-		userQueries.getUserName(params.requesterId),
-	]);
-	const adminIds = members
-		.filter((member) => member.role === 'admin' && member.id !== params.requesterId)
-		.map((member) => member.id);
+	const members = await projectQueries.listUsersWithProjectAccess(params.projectId);
 	for (const storyId of params.storyIds) {
-		const [story, owner] = await Promise.all([
+		const [story, owner, audienceLabel, earlier] = await Promise.all([
 			storyQueries.getStoryById(storyId),
 			storyQueries.getStoryOwner(storyId),
+			describeStoryAudience(params.projectId, storyId),
+			listRowSecurityReviews(params.projectId, [storyId]),
 		]);
-		if (!story || !owner) {
+		const waitingRequest = earlier.find((review) => review.payload.status === 'pending')?.payload;
+		if (!story || !owner || waitingRequest?.audienceLabel === audienceLabel) {
 			continue;
 		}
-		const ownerRights = owner.id === params.requesterId ? 'their' : `${owner.name}'s`;
-		await notifyUsers(adminIds, {
-			category: 'shared',
-			title: `${requesterName ?? owner.name} asks to share a story with ${ownerRights} row-level data rights`,
-			body: `Viewers of "${story.title}" would see ${owner.name}'s rows instead of their own. Open the story to approve or decline it.`,
-			linkUrl: storyPath(storyId),
-			ctaLabel: 'Review sharing',
+		const requesterId = waitingRequest?.requesterId ?? params.requesterId;
+		const requesterName =
+			waitingRequest?.requesterName ?? (await userQueries.getUserName(requesterId)) ?? owner.name;
+		const ownerRights = owner.id === requesterId ? 'their' : `${owner.name}'s`;
+		const payload = {
+			kind: 'row_security_review' as const,
+			storyId,
+			storyTitle: story.title,
+			requesterId,
+			requesterName,
+			ownerName: owner.name,
+			audienceLabel,
+			status: 'pending' as const,
+		};
+		const title = `${requesterName} asks to share ${story.title} with ${ownerRights} row-level data rights`;
+		const body = `Viewers would see ${owner.name}'s rows instead of their own.`;
+		await replaceRowSecurityReviewNotifications({
 			projectId: params.projectId,
-			channels: ['in_app', 'email'],
+			storyId,
+			earlier,
+			adminIds: members
+				.filter((member) => member.role === 'admin' && member.id !== requesterId)
+				.map((member) => member.id),
+			requesterId,
+			title,
+			body,
+			linkUrl: storyPath(storyId),
+			payload,
 		});
 	}
 }
 
+/**
+ * Admins' items turn into the decision where they are. Whoever asked, and the owner, get it as a new unread item:
+ * they may have read their waiting copy long ago.
+ */
 export async function notifyRowSecurityBypassDecided(params: {
 	projectId: string;
-	ownerId: string;
+	reviewerId: string;
 	reviewerName: string;
 	storyId: string;
 	storyTitle: string;
 	isApproved: boolean;
+	ownerId?: string;
+	note?: string | null;
 }): Promise<void> {
-	await notify({
-		userId: params.ownerId,
-		projectId: params.projectId,
-		category: 'shared',
-		title: params.isApproved
-			? `${params.reviewerName} approved sharing a story with your row-level data rights`
-			: `${params.reviewerName} declined sharing a story with your row-level data rights`,
-		body: params.isApproved
-			? `Viewers of "${params.storyTitle}" now see your rows.`
-			: `Viewers of "${params.storyTitle}" keep seeing their own rows.`,
-		linkUrl: storyPath(params.storyId),
-		ctaLabel: 'Open story',
-		channels: ['in_app'],
-	});
+	const reviews = await listRowSecurityReviews(params.projectId, [params.storyId]);
+	const toldUserIds = new Set(
+		reviews.filter((review) => review.payload.role === 'requester').map((review) => review.userId),
+	);
+	if (params.ownerId) {
+		toldUserIds.add(params.ownerId);
+	}
+	toldUserIds.delete(params.reviewerId);
+	const decision = {
+		status: params.isApproved ? ('approved' as const) : ('declined' as const),
+		decidedByName: params.reviewerName,
+		decidedById: params.reviewerId,
+		note: params.note ?? null,
+	};
+
+	for (const review of reviews.filter((candidate) => !toldUserIds.has(candidate.userId))) {
+		const payload: RowSecurityReviewNotificationPayload = { ...review.payload, ...decision };
+		const rows = rowsOwnerFor(review.userId, params.ownerId, payload.ownerName);
+		await notificationQueries.updateNotification(review.id, {
+			title: decidedRowSecurityTitle(payload, params.reviewerName, params.isApproved, rows),
+			body: decidedRowSecurityBody(payload, params.storyTitle, params.isApproved, rows),
+			payload,
+		});
+	}
+	await notificationQueries.deleteNotifications(
+		reviews.filter((review) => toldUserIds.has(review.userId)).map((review) => review.id),
+	);
+
+	const request = reviews[0]?.payload;
+	const { requesterId, requesterName, ownerName } = await namesForRowSecurityDecision(request, params.ownerId);
+	const payload: RowSecurityReviewNotificationPayload = {
+		kind: 'row_security_review',
+		storyId: params.storyId,
+		storyTitle: params.storyTitle,
+		requesterId,
+		requesterName,
+		ownerName,
+		audienceLabel: request?.audienceLabel ?? null,
+		role: 'requester',
+		...decision,
+	};
+	await Promise.all(
+		[...toldUserIds].map((userId) => {
+			const rows = rowsOwnerFor(userId, params.ownerId, payload.ownerName);
+			return notify({
+				userId,
+				category: 'request',
+				title: decidedRowSecurityTitle(payload, params.reviewerName, params.isApproved, rows),
+				body: decidedRowSecurityBody(payload, params.storyTitle, params.isApproved, rows),
+				linkUrl: storyPath(params.storyId),
+				ctaLabel: 'Open story',
+				projectId: params.projectId,
+				payload,
+			});
+		}),
+	);
+}
+
+/**
+ * Once a story stops waiting for review without an admin's decision, its request leaves every inbox.
+ * A failed cleanup never undoes the change that withdrew the request.
+ */
+export async function withdrawRowSecurityReviews(projectId: string, storyIds: string[]): Promise<void> {
+	if (storyIds.length === 0) {
+		return;
+	}
+	try {
+		const reviews = await listRowSecurityReviews(projectId, storyIds);
+		await notificationQueries.deleteNotifications(
+			reviews.filter((review) => review.payload.status === 'pending').map((review) => review.id),
+		);
+	} catch (error) {
+		logger.error(`Failed to withdraw a row-level data rights request: ${String(error)}`, {
+			source: 'system',
+			projectId,
+		});
+	}
 }
 
 export async function notifyStoryRefreshFailed(params: {
@@ -603,6 +695,25 @@ async function resolveOwnerName(ownerId: string): Promise<string | undefined> {
 	return (await userQueries.getUserName(ownerId)) ?? undefined;
 }
 
+async function namesForRowSecurityDecision(
+	request: RowSecurityReviewNotificationPayload | undefined,
+	ownerId: string | undefined,
+): Promise<{ requesterId: string; requesterName: string; ownerName: string }> {
+	const ownerName = request?.ownerName || (ownerId ? ((await resolveOwnerName(ownerId)) ?? '') : '');
+	const requesterId = request?.requesterId || ownerId || '';
+	if (request?.requesterName) {
+		return { requesterId, requesterName: request.requesterName, ownerName };
+	}
+	if (requesterId && requesterId !== ownerId) {
+		return {
+			requesterId,
+			requesterName: (await userQueries.getUserName(requesterId)) ?? ownerName,
+			ownerName,
+		};
+	}
+	return { requesterId, requesterName: ownerName, ownerName };
+}
+
 async function resolveSharedItemRecipientIds(params: {
 	projectId: string;
 	sharerId: string;
@@ -637,6 +748,119 @@ function buildShareAccessPredicate(acl: CommittedShareAcl): (userId: string) => 
 
 function toAbsoluteShareUrl(linkUrl: string): string {
 	return `${env.BETTER_AUTH_URL.replace(/\/$/, '')}${linkUrl}`;
+}
+
+/** A new request replaces the story's earlier items, so it reaches everyone again: unread, on top and by email. */
+async function replaceRowSecurityReviewNotifications(params: {
+	projectId: string;
+	storyId: string;
+	earlier: RowSecurityReview[];
+	adminIds: string[];
+	requesterId: string;
+	title: string;
+	body: string;
+	linkUrl: string;
+	payload: Omit<RowSecurityReviewNotificationPayload, 'role'>;
+}): Promise<void> {
+	if (!(await isWaitingForRowSecurityReview(params.projectId, params.storyId))) {
+		return;
+	}
+	await notificationQueries.deleteNotifications(params.earlier.map((review) => review.id));
+	const approverItem: Omit<NotifyInput, 'userId'> = {
+		category: 'request',
+		title: params.title,
+		body: params.body,
+		linkUrl: params.linkUrl,
+		ctaLabel: 'Review sharing',
+		projectId: params.projectId,
+		payload: { ...params.payload, role: 'approver' } satisfies RowSecurityReviewNotificationPayload,
+	};
+	await notifyUsers(params.adminIds, { ...approverItem, channels: ['in_app'] });
+	await notify({
+		userId: params.requesterId,
+		projectId: params.projectId,
+		category: 'request',
+		title: requesterPendingTitle(params.payload.storyTitle),
+		body: params.body,
+		linkUrl: params.linkUrl,
+		ctaLabel: 'Open story',
+		payload: { ...params.payload, role: 'requester' } satisfies RowSecurityReviewNotificationPayload,
+		channels: ['in_app'],
+	});
+	if (!(await isWaitingForRowSecurityReview(params.projectId, params.storyId))) {
+		await withdrawRowSecurityReviews(params.projectId, [params.storyId]);
+		return;
+	}
+	await notifyUsers(params.adminIds, { ...approverItem, channels: ['email', 'slack'] });
+}
+
+async function isWaitingForRowSecurityReview(projectId: string, storyId: string): Promise<boolean> {
+	const share = await sharedStoryQueries.getSharedStoryInfo(storyId, projectId);
+	return share?.rowSecurityBypass === 'pending';
+}
+
+type RowSecurityReview = DBNotification & { payload: RowSecurityReviewNotificationPayload };
+
+async function listRowSecurityReviews(projectId: string, storyIds: string[]): Promise<RowSecurityReview[]> {
+	const requests = await notificationQueries.listByProjectAndCategory(projectId, 'request');
+	return requests.filter(
+		(notification): notification is RowSecurityReview =>
+			isRowSecurityReviewPayload(notification.payload) && storyIds.includes(notification.payload.storyId),
+	);
+}
+
+export async function describeStoryAudience(projectId: string, storyId: string): Promise<string | null> {
+	const access = await sharedStoryQueries.getStoryShareAccess(storyId, projectId);
+	if (!access) {
+		return null;
+	}
+	if (access.visibility === 'project') {
+		return 'Everyone in the project';
+	}
+	const people = access.recipientUserIds.length;
+	if (people === 0 && access.allowedGroupIds.length > 0) {
+		const groups = access.allowedGroupIds.length;
+		return groups === 1 ? '1 group' : `${groups} groups`;
+	}
+	return people === 1 ? '1 person' : `${people} people`;
+}
+
+function requesterPendingTitle(storyTitle: string): string {
+	return `Waiting for an admin · ${storyTitle}`;
+}
+
+/** The owner reads about their own rows, anyone else about the owner's. */
+function rowsOwnerFor(userId: string, ownerId: string | undefined, ownerName: string): string {
+	return userId === ownerId ? 'your' : `${ownerName}'s`;
+}
+
+function decidedRowSecurityTitle(
+	payload: Pick<RowSecurityReviewNotificationPayload, 'role'>,
+	reviewerName: string,
+	isApproved: boolean,
+	rows: string,
+): string {
+	if (payload.role === 'requester') {
+		return isApproved
+			? `${reviewerName} approved sharing a story with ${rows} row-level data rights`
+			: `${reviewerName} declined sharing a story with ${rows} row-level data rights`;
+	}
+	return isApproved ? `Approved by ${reviewerName}` : `Declined by ${reviewerName}`;
+}
+
+function decidedRowSecurityBody(
+	payload: RowSecurityReviewNotificationPayload,
+	storyTitle: string,
+	isApproved: boolean,
+	rows: string,
+): string {
+	const note = payload.note?.trim();
+	if (payload.role === 'requester' && !isApproved && note) {
+		return `Viewers of "${storyTitle}" keep seeing their own rows. ${payload.decidedByName}: ${note}`;
+	}
+	return isApproved
+		? `Viewers of "${storyTitle}" now see ${rows} rows.`
+		: `Viewers of "${storyTitle}" keep seeing their own rows.`;
 }
 
 type DeliveryOptions = {

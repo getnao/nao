@@ -6,7 +6,7 @@ import { SharedStoryPage } from '@/components/shared-story-page';
 import { StandaloneStoryPage } from '@/components/standalone-story-page';
 import { trpc } from '@/main';
 
-export function StoryRouteContent({ storyId }: { storyId: string }) {
+export function StoryRouteContent({ storyId, isReadonly = false }: { storyId: string; isReadonly?: boolean }) {
 	const { data: story } = useSuspenseQuery(trpc.story.resolve.queryOptions({ storyId }));
 
 	const editableChatId = editableStoryChatId(story);
@@ -17,23 +17,32 @@ export function StoryRouteContent({ storyId }: { storyId: string }) {
 				chatId={editableChatId}
 				storySlug={story.slug}
 				isOwner={story.isOwner}
+				isReadonly={isReadonly}
 			/>
 		);
 	}
 
 	if (editableChatId) {
-		return <OwnedStoryPage key={storyId} chatId={editableChatId} storySlug={story.slug} isOwner={story.isOwner} />;
+		return (
+			<OwnedStoryPage
+				key={storyId}
+				chatId={editableChatId}
+				storySlug={story.slug}
+				isOwner={story.isOwner}
+				isReadonly={isReadonly}
+			/>
+		);
 	}
 
 	if (!story.isOwner) {
-		return <SharedStoryPage key={storyId} storyId={storyId} />;
+		return <SharedStoryPage key={storyId} storyId={storyId} isReadonly={isReadonly} />;
 	}
 
 	if (story.format === 'custom') {
-		return <StandaloneCustomStoryPage key={storyId} storyId={storyId} />;
+		return <StandaloneCustomStoryPage key={storyId} storyId={storyId} isReadonly={isReadonly} />;
 	}
 
-	return <StandaloneStoryPage key={storyId} storyId={storyId} />;
+	return <StandaloneStoryPage key={storyId} storyId={storyId} isReadonly={isReadonly} />;
 }
 
 function editableStoryChatId(story: {

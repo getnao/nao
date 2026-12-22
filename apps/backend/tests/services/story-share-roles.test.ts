@@ -18,7 +18,9 @@ import { ensureStoryChat } from '../../src/services/editable-story';
 import {
 	askAdminsToReviewRowSecurity,
 	notifyRowSecurityBypassDecided,
+	notifyRowSecurityBypassRequested,
 	notifySharedItem,
+	withdrawRowSecurityReviews,
 } from '../../src/services/notification.service';
 import { assertCanShareWith } from '../../src/services/project-sharing.service';
 import {
@@ -45,7 +47,10 @@ vi.mock('../../src/services/activity', () => ({ logActivity: vi.fn() }));
 vi.mock('../../src/services/notification.service', () => ({
 	notifySharedItem: vi.fn(async () => undefined),
 	askAdminsToReviewRowSecurity: vi.fn(),
+	describeStoryAudience: vi.fn(async () => '1 person'),
 	notifyRowSecurityBypassDecided: vi.fn(async () => undefined),
+	notifyRowSecurityBypassRequested: vi.fn(async () => undefined),
+	withdrawRowSecurityReviews: vi.fn(async () => undefined),
 }));
 vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
@@ -413,6 +418,28 @@ describe('story edit rights shared through roles', () => {
 
 		await save({ users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity: true }, ADMIN);
 		expect(await rowSecurityBypass()).toBe('pending');
+		expect(askAdminsToReviewRowSecurity).toHaveBeenLastCalledWith({
+			projectId: PROJECT_ID,
+			requesterId: ADMIN.id,
+			storyIds: [STORY_ID],
+		});
+	});
+
+	it('refuses an approval made on an audience that changed since, and shows the request again', async () => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+
+		await expect(
+			reviewRowSecurityBypass(await story(), ADMIN, true, null, 'Everyone in the project'),
+		).rejects.toMatchObject({ code: 'CONFLICT' });
+
+		expect(await rowSecurityBypass()).toBe('pending');
+		expect(notifyRowSecurityBypassRequested).toHaveBeenCalledWith({
+			projectId: PROJECT_ID,
+			requesterId: OWNER_ID,
+			storyIds: [STORY_ID],
+		});
+		await reviewRowSecurityBypass(await story(), ADMIN, true, null, '1 person');
+		expect(await rowSecurityBypass()).toBe('approved');
 	});
 
 	it("approves the owner's row-level data rights at once when an admin turns them on, and tells the owner", async () => {
@@ -450,6 +477,19 @@ describe('story edit rights shared through roles', () => {
 	});
 
 	it.each([
+		{ name: 'turns the option off', change: { users: [viewer(VIEWER_ID)], bypassRowSecurity: false } },
+		{ name: 'makes the story private', change: {} },
+	])("withdraws a pending request from admins' inboxes when the owner $name", async ({ change }) => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+		expect(withdrawRowSecurityReviews).not.toHaveBeenCalled();
+
+		await save(change);
+
+		expect(withdrawRowSecurityReviews).toHaveBeenCalledWith(PROJECT_ID, [STORY_ID]);
+		expect(notifyRowSecurityBypassDecided).not.toHaveBeenCalled();
+	});
+
+	it.each([
 		{ name: 'keeps it when the save leaves the option out', change: {}, expected: 'approved' },
 		{ name: 'keeps it for the same people', change: { bypassRowSecurity: true }, expected: 'approved' },
 		{
@@ -468,14 +508,23 @@ describe('story edit rights shared through roles', () => {
 			actor: ADMIN,
 			expected: 'approved',
 		},
+		{
+			name: 'keeps it when the owner narrows a project-wide share to members who already had it',
+			approvedShare: { visibility: 'project' as const },
+			change: { users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity: true },
+			expected: 'approved',
+		},
 		{ name: 'drops it once turned off', change: { bypassRowSecurity: false }, expected: null },
-	])("$name after an admin approved the owner's row-level data rights", async ({ change, actor, expected }) => {
-		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true }, ADMIN);
+	])(
+		"$name after an admin approved the owner's row-level data rights",
+		async ({ approvedShare, change, actor, expected }) => {
+			await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true, ...approvedShare }, ADMIN);
 
-		await save({ users: [viewer(VIEWER_ID)], ...change }, actor);
+			await save({ users: [viewer(VIEWER_ID)], ...change }, actor);
 
-		expect(await rowSecurityBypass()).toBe(expected);
-	});
+			expect(await rowSecurityBypass()).toBe(expected);
+		},
+	);
 
 	it('lets an admin review a pending request only once, and tells the owner', async () => {
 		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });

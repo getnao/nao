@@ -156,6 +156,64 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		keywords: ['delete account', 'remove'],
 	},
 
+	// ── Notifications ────────────────────────────────────────
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'All types',
+		description: 'Turn a channel on or off for everything below.',
+		keywords: ['all', 'mute', 'all slack', 'all email', 'all inbox', 'turn off'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Requests to review',
+		description: 'Approvals waiting for you, and the outcome of requests you sent.',
+		keywords: ['approve', 'decline', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Problems with my stories and automations',
+		description: 'Failed refreshes, deliveries, cost limits and other things you can fix.',
+		keywords: ['failed', 'health', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Shared with me',
+		description: 'When someone shares a story or chat with you, or makes you the owner.',
+		keywords: ['share', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Story refreshes and subscriptions',
+		description: 'Refresh results and being added to a scheduled delivery.',
+		keywords: ['refresh', 'subscription', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Feedback',
+		description: 'When someone leaves feedback on a chat or a story.',
+		keywords: ['thumbs', 'comment', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Budgets, seats and scheduled tests',
+		description: 'Budget limits, seat changes and failed scheduled tests.',
+		keywords: ['budget', 'seats', 'tests', 'inbox', 'email', 'slack'],
+	},
+
 	// ── Organization ─────────────────────────────────────────
 	{
 		page: '/settings/organization',
