@@ -278,6 +278,17 @@ describe('StoryPageHeader actions', () => {
 		expect(screen.queryAllByRole('menuitem', { name: 'Move to folder' })).toHaveLength(expectedCount);
 	});
 
+	it.each([
+		['can rename the story', true, 1],
+		['cannot rename the story', false, 0],
+	])('offers to rename the story only when the user %s', (_, canRename, expectedCount) => {
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1', canRename });
+
+		openDropdownMenu('More actions');
+
+		expect(screen.queryAllByRole('menuitem', { name: 'Rename' })).toHaveLength(expectedCount);
+	});
+
 	it('renders a share button that calls onShare', () => {
 		const onShare = vi.fn();
 		renderPageHeader({ title: 'Revenue', onShare });
