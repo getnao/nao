@@ -1,17 +1,33 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ deliver: vi.fn(), getUser: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+	deliver: vi.fn(),
+	getStoryById: vi.fn(),
+	getStoryOwner: vi.fn(),
+	getUser: vi.fn(),
+	getUserName: vi.fn(),
+	getUsersByIds: vi.fn(),
+	listUsersWithProjectAccess: vi.fn(),
+}));
 
-vi.mock('../../src/queries/user.queries', () => ({ getUser: mocks.getUser }));
-vi.mock('../../src/queries/project.queries', () => ({}));
+vi.mock('../../src/queries/user.queries', () => ({
+	getUser: mocks.getUser,
+	getUserName: mocks.getUserName,
+	getUsersByIds: mocks.getUsersByIds,
+}));
+vi.mock('../../src/queries/project.queries', () => ({ listUsersWithProjectAccess: mocks.listUsersWithProjectAccess }));
 vi.mock('../../src/queries/shared-chat.queries', () => ({}));
 vi.mock('../../src/queries/shared-story.queries', () => ({}));
+vi.mock('../../src/queries/story.queries', () => ({
+	getStoryById: mocks.getStoryById,
+	getStoryOwner: mocks.getStoryOwner,
+}));
 vi.mock('../../src/services/story-recipients', () => ({}));
 vi.mock('../../src/services/notification-channels', () => ({
 	notificationChannels: [{ id: 'in_app', isEnabled: () => true, deliver: mocks.deliver }],
 }));
 
-import { notifyScheduledTestsFailed } from '../../src/services/notification.service';
+import { notifyRowSecurityBypassRequested, notifyScheduledTestsFailed } from '../../src/services/notification.service';
 
 const RUN = {
 	id: 'run-1',
@@ -153,4 +169,49 @@ describe('notifyScheduledTestsFailed', () => {
 
 		expect(mocks.deliver).not.toHaveBeenCalled();
 	});
+});
+
+describe('notifyRowSecurityBypassRequested', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.listUsersWithProjectAccess.mockResolvedValue([
+			{ id: 'admin-1', role: 'admin' },
+			{ id: 'admin-2', role: 'admin' },
+			{ id: 'user-1', role: 'user' },
+		]);
+		mocks.getUsersByIds.mockImplementation(async (ids: string[]) =>
+			ids.map((id) => ({ id, name: id, email: `${id}@example.com` })),
+		);
+		mocks.getStoryById.mockResolvedValue({ id: 'story-1', title: 'Revenue' });
+		mocks.getStoryOwner.mockResolvedValue({ id: 'owner-1', name: 'Ada' });
+		mocks.deliver.mockResolvedValue(undefined);
+	});
+
+	it.each([
+		{
+			requesterId: 'owner-1',
+			requesterName: 'Ada',
+			title: 'Ada asks to share a story with their row-level data rights',
+		},
+		{
+			requesterId: 'admin-2',
+			requesterName: 'Bob',
+			title: "Bob asks to share a story with Ada's row-level data rights",
+		},
+	])(
+		'asks every other admin to review a request by $requesterName',
+		async ({ requesterId, requesterName, title }) => {
+			mocks.getUserName.mockResolvedValue(requesterName);
+
+			await notifyRowSecurityBypassRequested({ projectId: 'project-1', requesterId, storyIds: ['story-1'] });
+
+			const recipientIds = mocks.deliver.mock.calls.map(([recipient]) => recipient.id);
+			expect(recipientIds).toEqual(requesterId === 'admin-2' ? ['admin-1'] : ['admin-1', 'admin-2']);
+			expect(mocks.deliver).toHaveBeenCalledWith(
+				expect.anything(),
+				expect.objectContaining({ title, linkUrl: expect.stringContaining('story-1') }),
+				expect.anything(),
+			);
+		},
+	);
 });

@@ -1,5 +1,5 @@
 {
-  "id": "8dd89955-33a0-4b99-bb34-2649cbb76088",
+  "id": "7f1e4114-6467-43ae-bab1-539fce3ade17",
   "prevId": "fed28fe5-53ee-4e34-b951-9faa2e531c34",
   "version": "7",
   "dialect": "postgresql",
@@ -1671,12 +1671,6 @@
         },
         "slack_thread_id": {
           "name": "slack_thread_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_processed_slack_ts": {
-          "name": "last_processed_slack_ts",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -6504,6 +6498,27 @@
           "method": "btree",
           "with": {}
         },
+        "notification_project_category_idx": {
+          "name": "notification_project_category_idx",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "category",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "notification_createdAt_idx": {
           "name": "notification_createdAt_idx",
           "columns": [
@@ -9888,6 +9903,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'viewer'"
+        },
+        "row_security_bypass": {
+          "name": "row_security_bypass",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "is_pinned": {
           "name": "is_pinned",

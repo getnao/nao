@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "de8fa617-e8d3-4295-b123-1c6a49892751",
+  "id": "6237dd49-7691-4ccc-8560-5a1765303d51",
   "prevId": "3d638eb1-b7dd-479a-a4e9-44ad615e10ca",
   "tables": {
     "account": {
@@ -1493,13 +1493,6 @@
         },
         "slack_thread_id": {
           "name": "slack_thread_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_processed_slack_ts": {
-          "name": "last_processed_slack_ts",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -5930,6 +5923,14 @@
           ],
           "isUnique": false
         },
+        "notification_project_category_idx": {
+          "name": "notification_project_category_idx",
+          "columns": [
+            "project_id",
+            "category"
+          ],
+          "isUnique": false
+        },
         "notification_createdAt_idx": {
           "name": "notification_createdAt_idx",
           "columns": [
@@ -9215,6 +9216,13 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'viewer'"
+        },
+        "row_security_bypass": {
+          "name": "row_security_bypass",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "is_pinned": {
           "name": "is_pinned",

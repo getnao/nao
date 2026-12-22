@@ -8,10 +8,13 @@ import type { ShareCandidate, ShareOwner } from '@/lib/share-access';
 import type { ShareDraft, ShareSavedState } from '@/lib/share-draft';
 import type { TransferCandidate } from '@/components/transfer-ownership-dialog';
 import type { FolderItem, FolderShareAudience } from '@/lib/stories-page';
+import { RowSecurityReviewActions } from '@/components/row-security-review-banner';
 import { ShareAccessPanel } from '@/components/share-access-panel';
 import { FolderTreeSelect } from '@/components/stories-folder-tree-select';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
+import { Callout } from '@/components/ui/callout';
+import { Checkbox } from '@/components/ui/checkbox';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import {
 	Dialog,
@@ -210,6 +213,20 @@ function ShareDialogBody({
 					/>
 				)}
 			</ShareAccessPanel>
+			{storyId && model.rowSecurity && !sharesWithNobody && (
+				<RowSecurityBypassOption
+					storyId={storyId}
+					rowSecurity={model.rowSecurity}
+					isOwner={model.owner?.id === session?.user?.id}
+					checked={Boolean(draft.bypassRowSecurity)}
+					disabled={!model.canManage}
+					onCheckedChange={(checked) => setEditedDraft({ ...draft, bypassRowSecurity: checked })}
+					onReviewed={(isApproved) => {
+						setEditedDraft((edited) => edited && { ...edited, bypassRowSecurity: isApproved });
+						return commands.invalidate();
+					}}
+				/>
+			)}
 			{storyId && (
 				<TransferOwnerConfirmation
 					newOwner={newOwner}
@@ -384,7 +401,12 @@ function ShareFolderSelect({
 }
 
 function toSavedState(model: ShareModel): ShareSavedState {
-	return { isShared: model.isShared, ...model.generalAccess, grants: model.grants };
+	return {
+		isShared: model.isShared,
+		...model.generalAccess,
+		grants: model.grants,
+		bypassRowSecurity: Boolean(model.rowSecurity?.bypass),
+	};
 }
 
 /** Project members the story can be handed to: everyone but viewers and its current owner. */
@@ -529,6 +551,61 @@ function ShareActionError({
 			</Button>
 		</div>
 	);
+}
+
+function RowSecurityBypassOption({
+	storyId,
+	rowSecurity,
+	isOwner,
+	checked,
+	disabled,
+	onCheckedChange,
+	onReviewed,
+}: {
+	storyId: string;
+	rowSecurity: NonNullable<ShareModel['rowSecurity']>;
+	isOwner: boolean;
+	checked: boolean;
+	disabled: boolean;
+	onCheckedChange: (checked: boolean) => void;
+	onReviewed: (isApproved: boolean) => Promise<unknown>;
+}) {
+	const canReview = checked && rowSecurity.bypass === 'pending' && rowSecurity.canApprove;
+	return (
+		<div className='flex flex-col gap-2 rounded-lg border p-3'>
+			<div className='flex items-center gap-2'>
+				<Checkbox
+					id='bypass-row-security'
+					checked={checked}
+					disabled={disabled}
+					onCheckedChange={(value) => onCheckedChange(value === true)}
+				/>
+				<label htmlFor='bypass-row-security' className='text-sm font-medium'>
+					Share with {isOwner ? 'my' : "the owner's"} row-level data rights
+				</label>
+			</div>
+			{checked && (
+				<Callout variant='warning' className='text-xs'>
+					Viewers will see {isOwner ? 'your' : "the owner's"} rows, in the tables and columns they can already
+					access. Editors keep their own rows, since they can change the story's queries.{' '}
+					{describeRowSecurityBypassStatus(rowSecurity)}
+				</Callout>
+			)}
+			{canReview && <RowSecurityReviewActions storyId={storyId} onReviewed={onReviewed} />}
+		</div>
+	);
+}
+
+function describeRowSecurityBypassStatus(rowSecurity: NonNullable<ShareModel['rowSecurity']>): string {
+	if (rowSecurity.bypass === 'approved') {
+		return 'An admin approved it. If someone other than an admin adds people or groups, it needs approval again.';
+	}
+	if (rowSecurity.bypass === 'pending') {
+		return 'Waiting for an admin to approve it: until then, viewers see their own rows.';
+	}
+	return rowSecurity.canApprove
+		? 'It applies as soon as you save.'
+		: 'An admin must approve it first: until then, viewers see their own rows.';
 }
 
 function TransferOwnerConfirmation({
