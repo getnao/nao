@@ -55,7 +55,7 @@ export function SqlResultDisplay({
 				className={cn(fillHeight && 'flex-1')}
 				tableContainerClassName={cn(
 					'rounded-none border-0 bg-transparent',
-					fillHeight ? '[&_tbody_tr]:h-(--table-row-height)' : 'max-h-80',
+					fillHeight ? 'flex-1 [&_tbody_tr]:h-(--table-row-height)' : 'max-h-80',
 				)}
 				maxRowsBeforePagination={pageSize}
 				emptyLabel={isLoadingRows ? 'Loading rows...' : undefined}
