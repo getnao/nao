@@ -18,7 +18,7 @@ import type { QueryResult, ToolContext } from '../../src/types/tools';
 import { otherUserScope, userScope, useTemporaryLocalStorage } from '../helpers/storage-backend';
 import { useTemporaryFolders } from '../helpers/temporary-folders';
 
-const PERMISSION_DENIED = /file system operations are disabled|Permission Error/;
+const PERMISSION_DENIED = /file system operations are disabled|Permission Error|or it is not accessible/;
 const CUSTOMERS_PREVIEW = 'databases/type=postgres/database=analytics/schema=public/table=customers/preview.md';
 
 const getStorageRoot = useTemporaryLocalStorage();
@@ -63,13 +63,59 @@ describe('querying saved files', () => {
 		);
 	});
 
-	it('reads a file in the project folder too', async () => {
-		const targetsFile = await writeProjectFile('targets.csv', 'region,target\nEU,100\n');
+	it.each([
+		['the path the file tools show', () => "'/data/2026-01.csv'"],
+		['a relative path', () => "'data/2026-01.csv'"],
+		['a computed path', () => "'/data/' || '2026-01.csv'"],
+		['a path computed from the real project folder', () => `'${projectFolder}' || '/data/2026-01.csv'`],
+		['its real path', () => `'${projectFolder}/data/2026-01.csv'`],
+	])('reads a project file by %s', async (_case, filePath) => {
+		await writeProjectFile('data/2026-01.csv', 'amount\n1\n');
 
-		const result = await run(`SELECT target FROM read_csv('${targetsFile}')`);
-
-		expect(result.data).toEqual([{ target: 100 }]);
+		expect((await run(`SELECT amount FROM read_csv(${filePath()})`)).data).toEqual([{ amount: 1 }]);
 	});
+
+	it.each([
+		['a glob', "'/data/*.csv'", [1, 2]],
+		['a recursive glob', "'/data/**/*.csv'", [1, 2, 3]],
+		[
+			'a list mixing globs, project and saved files',
+			"['/data/*-01.csv', 'data/2026-02.csv', '/home/x.csv']",
+			[1, 2, 9],
+		],
+	])('reads several project files by %s', async (_case, files, amounts) => {
+		await writeProjectFile('data/2026-01.csv', 'amount\n1\n');
+		await writeProjectFile('data/2026-02.csv', 'amount\n2\n');
+		await writeProjectFile('data/old/2025-12.csv', 'amount\n3\n');
+		await writeUserFile(userScope, 'x.csv', 'amount\n9\n');
+
+		const result = await run(`SELECT amount FROM read_csv(${files}) ORDER BY amount`);
+
+		expect(result.data).toEqual(amounts.map((amount) => ({ amount })));
+	});
+
+	it('expands a glob next to a computed path', async () => {
+		await writeProjectFile('data/2026-01.csv', 'id\n1\n');
+		await writeProjectFile('data/2026-02.csv', 'id\n2\n');
+		await writeProjectFile('lookup.csv', 'id,name\n2,EU\n');
+
+		const result = await run(
+			"SELECT name FROM read_csv('/data/*.csv' /* all months */) JOIN read_csv('/look' || 'up.csv') USING (id)",
+		);
+
+		expect(result.data).toEqual([{ name: 'EU' }]);
+	});
+
+	it.each(['/data/nope.csv', '/data/*.parquet', '/../outside.csv'])(
+		'reports %s as unreadable without revealing the real path',
+		async (filePath) => {
+			const error = await run(`SELECT * FROM read_csv('${filePath}')`).catch((reason: Error) => reason);
+
+			expect(error).toBeInstanceOf(Error);
+			expect((error as Error).message).toContain(`Cannot read '${filePath}': no such file in the project folder`);
+			expect((error as Error).message).not.toContain(projectFolder);
+		},
+	);
 
 	it('reads an allowed project file from a computed path', async () => {
 		await writeProjectFile('targets.csv', 'region,target\nEU,100\n');
@@ -184,9 +230,7 @@ describe('what the query cannot reach', () => {
 	});
 
 	it('refuses to glob the filesystem for files to read', async () => {
-		await expect(run("SELECT * FROM read_csv('/*/*.csv')")).rejects.toThrow(
-			/file system operations are disabled|Permission Error|No files found/,
-		);
+		await expect(run("SELECT * FROM read_csv('/*/*.csv')")).rejects.toThrow(PERMISSION_DENIED);
 	});
 
 	it('refuses to widen its own permissions', async () => {
@@ -218,6 +262,26 @@ describe('project context permissions', () => {
 		await expect(run(`SELECT content FROM read_text('${deniedPreview}')`, denyAllContext())).rejects.toThrow(
 			PERMISSION_DENIED,
 		);
+	});
+
+	it.each(['/docs/private.md', 'docs/private.md', '/docs/*.md', '/docs/../docs/private.md'])(
+		'refuses a denied doc addressed as %s',
+		async (filePath) => {
+			await writeProjectFile('docs/private.md', 'private plans');
+			const query = `SELECT content FROM read_text('${filePath}')`;
+
+			expect((await run(query)).data).toEqual([{ content: 'private plans' }]);
+			await expect(run(query, denyAllContext())).rejects.toThrow(PERMISSION_DENIED);
+		},
+	);
+
+	it('refuses a file hidden by .naoignore, and leaves it out of a glob', async () => {
+		await writeProjectFile('.naoignore', 'data/hidden.csv\n');
+		await writeProjectFile('data/hidden.csv', 'amount\n1\n');
+		await writeProjectFile('data/visible.csv', 'amount\n2\n');
+
+		await expect(run("SELECT * FROM read_csv('/data/hidden.csv')")).rejects.toThrow('is ignored by .naoignore');
+		expect((await run("SELECT amount FROM read_csv('/data/*.csv')")).data).toEqual([{ amount: 2 }]);
 	});
 
 	it('enforces partial docs, warehouse, and project file grants while keeping granted files readable', async () => {
@@ -303,10 +367,10 @@ describe('project context permissions', () => {
 
 		await expect(
 			run(`SELECT content FROM read_text('${restrictedColumns}')`, { warehouseColumnSecurity }),
-		).rejects.toThrow(/file system operations are disabled|Permission Error/);
-		await expect(
-			run(`SELECT content FROM read_text('${tableRoot}/*/columns.md')`, { warehouseColumnSecurity }),
-		).rejects.toThrow(/file system operations are disabled|Permission Error/);
+		).rejects.toThrow(PERMISSION_DENIED);
+		expect(
+			(await run(`SELECT content FROM read_text('${tableRoot}/*/columns.md')`, { warehouseColumnSecurity })).data,
+		).toEqual([{ content: '- order_id (int32)' }]);
 		expect(
 			(await run(`SELECT content FROM read_text('${openColumns}')`, { warehouseColumnSecurity })).data,
 		).toEqual([{ content: '- order_id (int32)' }]);
