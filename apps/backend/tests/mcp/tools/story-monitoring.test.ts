@@ -132,6 +132,13 @@ describe('MCP story monitoring tools', () => {
 			delivery: null,
 		});
 		expect(story.structuredContent?.days).toHaveLength(14);
-		expect(foreign).toMatchObject({ isError: true, content: [{ text: 'Story not found: elsewhere' }] });
+		expect(foreign).toMatchObject({
+			isError: true,
+			content: [
+				{
+					text: 'Tool `get_story_monitoring` failed. Reason: Story not found: elsewhere Action: Check the story ID and that it belongs to this project, then try again.',
+				},
+			],
+		});
 	});
 });

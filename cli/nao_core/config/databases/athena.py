@@ -22,16 +22,13 @@ class AthenaDatabaseContext(DatabaseContext):
     def _cast_complex_to_string(self, col_sql: str) -> str:
         return f"CAST({col_sql} AS VARCHAR)"
 
-    def _quote(self, name: str) -> str:
-        return f'"{name}"'
-
     def _cast_float(self, expr: str) -> str:
         return f"CAST({expr} AS DOUBLE)"
 
     def _fetch_top_values(self, col: dict) -> list[dict]:
         col_sql = self._quote(col["name"])
         table_sql = f"{self._quote(self._schema)}.{self._quote(self._table_name)}"
-        partition_filter = self._partition_filter()
+        partition_filter = self._cached_partition_filter()
         where_clause = f"WHERE {partition_filter}" if partition_filter else ""
 
         query = f"""

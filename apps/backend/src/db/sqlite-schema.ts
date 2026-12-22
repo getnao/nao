@@ -2408,6 +2408,29 @@ export const apiKey = sqliteTable(
 	(t) => [index('api_key_orgId_idx').on(t.orgId)],
 );
 
+/** A short sign-in to the nao app inside an MCP client: a one-time code first, then a bearer token scoped to one project. */
+export const mcpAppSession = sqliteTable(
+	'mcp_app_session',
+	{
+		id: text('id')
+			.$defaultFn(() => crypto.randomUUID())
+			.primaryKey(),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		projectId: text('project_id')
+			.notNull()
+			.references(() => project.id, { onDelete: 'cascade' }),
+		codeHash: text('code_hash').unique(),
+		tokenHash: text('token_hash').unique(),
+		expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(t) => [index('mcp_app_session_userId_idx').on(t.userId)],
+);
+
 export const log = sqliteTable(
 	'log',
 	{

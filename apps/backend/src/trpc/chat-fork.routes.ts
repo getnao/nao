@@ -17,7 +17,13 @@ import { isCustomStoriesEnabled } from '../services/story-mount';
 import type { ForkMetadata, UIMessage, UIMessagePart } from '../types/chat';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { buildQueryDataMessages } from '../utils/chat-message-story';
-import { canSendProcedure, cloudBillingMiddleware, protectedProcedure } from './trpc';
+import {
+	assertInMcpAppProject,
+	canSendProcedure,
+	cloudBillingMiddleware,
+	projectMemberProcedure,
+	protectedProcedure,
+} from './trpc';
 import { assertUserGroupFeatureForTrpc } from './user-group-feature-access';
 
 const selectionSchema = z.object({ start: z.number(), end: z.number(), text: z.string() });
@@ -64,20 +70,23 @@ const cloudBillingForkProcedure = resolvedForkProcedure.use(
 );
 
 /** The story is forked in its own project, whatever project is active, like the fork of a share. */
-const resolvedStoryForkProcedure = protectedProcedure.input(storyIdInputSchema).use(async ({ ctx, input, next }) => {
-	const projectId = await storyQueries.getStoryProjectId(input.storyId);
-	const story = projectId
-		? await storyReferenceQueries.getReferenceableStory(ctx.user.id, projectId, input.storyId)
-		: null;
-	if (!projectId || !story) {
-		throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
-	}
-	const userRole = await projectQueries.getUserRoleInProject(projectId, ctx.user.id);
-	if (userRole !== 'admin' && userRole !== 'user' && userRole !== 'context_admin') {
-		throw new TRPCError({ code: 'FORBIDDEN', message: 'Viewers cannot perform this action' });
-	}
-	return next({ ctx: { story, projectId } });
-});
+const resolvedStoryForkProcedure = projectMemberProcedure
+	.input(storyIdInputSchema)
+	.use(async ({ ctx, input, next }) => {
+		const projectId = await storyQueries.getStoryProjectId(input.storyId);
+		const story = projectId
+			? await storyReferenceQueries.getReferenceableStory(ctx.user.id, projectId, input.storyId)
+			: null;
+		if (!projectId || !story) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
+		}
+		assertInMcpAppProject(ctx, projectId, 'Story');
+		const userRole = await projectQueries.getUserRoleInProject(projectId, ctx.user.id);
+		if (userRole !== 'admin' && userRole !== 'user' && userRole !== 'context_admin') {
+			throw new TRPCError({ code: 'FORBIDDEN', message: 'Viewers cannot perform this action' });
+		}
+		return next({ ctx: { story, projectId } });
+	});
 
 const storyForkProcedure = resolvedStoryForkProcedure.use(
 	cloudBillingMiddleware<{ projectId: string }>(({ projectId }) => ({ projectId })),
@@ -135,6 +144,7 @@ export const chatForkRoutes = {
 		}),
 
 	duplicateStory: storyForkProcedure
+		.meta({ savesInMcpApp: true })
 		.input(z.object({ versionNumber: z.number().int().positive().optional() }))
 		.mutation(async ({ ctx, input }): Promise<{ storyId: string; title: string }> => {
 			const { story, projectId, user } = ctx;

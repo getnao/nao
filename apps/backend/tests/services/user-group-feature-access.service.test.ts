@@ -20,15 +20,15 @@ import {
 } from '../../src/services/user-group-feature-access.service';
 
 describe('user group feature access service', () => {
-	const initialCustomStories = env.BETA_CUSTOM_STORIES_ENABLED;
+	const initialCustomStories = env.CUSTOM_STORIES_ENABLED;
 	const initialSqlEditor = env.BETA_SQL_EDITOR_ENABLED;
 	afterEach(() => {
-		env.BETA_CUSTOM_STORIES_ENABLED = initialCustomStories;
+		env.CUSTOM_STORIES_ENABLED = initialCustomStories;
 		env.BETA_SQL_EDITOR_ENABLED = initialSqlEditor;
 	});
 
 	beforeEach(() => {
-		env.BETA_CUSTOM_STORIES_ENABLED = false;
+		env.CUSTOM_STORIES_ENABLED = false;
 		vi.clearAllMocks();
 		mocks.resolveUserGroupAccess.mockResolvedValue(resolvedGroupAccess);
 	});
@@ -163,7 +163,7 @@ describe('user group feature access service', () => {
 		const storiesOnly = resolveAgentUserGroupAccess(['storyCreation', 'automationCreation'], { story: {} });
 		expect(storiesOnly.restrictedFeatures).toEqual([]);
 
-		env.BETA_CUSTOM_STORIES_ENABLED = true;
+		env.CUSTOM_STORIES_ENABLED = true;
 		expect(
 			resolveAgentUserGroupAccess(['storyCreation', 'automationCreation'], { story: {} }).restrictedFeatures,
 		).toEqual(['customStoryCreation']);

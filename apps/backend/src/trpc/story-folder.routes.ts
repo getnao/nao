@@ -20,7 +20,7 @@ import {
 	moveStoryForUser,
 	resolveMoveTarget,
 } from '../services/story-folder-move.service';
-import { canSendProcedure, projectProtectedProcedure } from './trpc';
+import { canSendProcedure, projectProtectedProcedure, storyViewProjectProcedure } from './trpc';
 
 function assertCanModifyFolder(folder: DBStoryFolder, userId: string, userRole: UserRole | null) {
 	if (folder.ownerId !== userId && userRole !== 'admin') {
@@ -136,7 +136,7 @@ async function runFolderMove<T>(move: () => Promise<T>): Promise<T> {
 }
 
 export const storyFolderRoutes = {
-	listTree: projectProtectedProcedure
+	listTree: storyViewProjectProcedure
 		.input(z.object({ archived: z.boolean().optional() }).optional())
 		.query(async ({ ctx, input }) => {
 			if (!input?.archived && ctx.userRole !== 'viewer') {
@@ -147,7 +147,7 @@ export const storyFolderRoutes = {
 			});
 		}),
 
-	listItems: projectProtectedProcedure.query(async ({ ctx }) => {
+	listItems: storyViewProjectProcedure.query(async ({ ctx }) => {
 		return storyFolderQueries.listFolderItemsForProject(await getViewer(ctx), ctx.project.id);
 	}),
 
@@ -241,6 +241,7 @@ export const storyFolderRoutes = {
 		}),
 
 	moveStory: canSendProcedure
+		.meta({ savesInMcpApp: true })
 		.input(z.object({ storyId: z.string(), folderId: z.string().nullable() }))
 		.mutation(async ({ input, ctx }) => {
 			await moveStoryForUser(input.storyId, input.folderId, ctx);
