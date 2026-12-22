@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
 	getStoryById: vi.fn(),
 	getStoryProjectId: vi.fn(),
+	getStoryMonitoring: vi.fn(),
 	updateStoryLiveSettings: vi.fn(),
 	applyStoryAdminAction: vi.fn(),
 	roles: {} as Record<string, 'admin' | 'user' | null>,
@@ -17,11 +18,13 @@ vi.mock('../../src/queries/project.queries', () => ({
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryById: mocks.getStoryById,
 	getStoryProjectId: mocks.getStoryProjectId,
+	getStoryOwnerId: vi.fn(async () => 'owner-id'),
 }));
 vi.mock('../../src/queries/shared-story.queries', () => ({ getStoryShareRole: vi.fn() }));
 vi.mock('../../src/services/story-refresh.service', () => ({ updateStoryLiveSettings: mocks.updateStoryLiveSettings }));
 vi.mock('../../src/services/story-monitoring.service', () => ({
 	applyStoryAdminAction: mocks.applyStoryAdminAction,
+	getStoryMonitoring: mocks.getStoryMonitoring,
 }));
 vi.mock('../../src/services/monitoring-automations.service', () => ({}));
 vi.mock('../../src/trpc/automation.routes', async () => ({
@@ -92,5 +95,32 @@ describe('monitoring story live settings', () => {
 			createCaller(userId).monitoring.updateStoryLiveSettings({ storyId: 'story-id', ...stopSchedule }),
 		).rejects.toMatchObject({ code });
 		expect(mocks.updateStoryLiveSettings).not.toHaveBeenCalled();
+	});
+});
+
+describe('monitoring of a story opened from a conversation', () => {
+	const caller = testRouter.createCaller({
+		session: null,
+		mcpAppSession: { user: { id: 'owner-id' }, projectId: 'project-id', twoFactorSetupRequired: false },
+		selectedProjectId: 'project-id',
+	} as never).monitoring;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.roles = { 'owner-id': 'user' };
+		mocks.getStoryMonitoring.mockResolvedValue({ storyId: 'story-id' });
+	});
+
+	it('shows the monitoring of a story of the project the conversation was opened for', async () => {
+		mocks.getStoryProjectId.mockResolvedValue('project-id');
+
+		await expect(caller.getStory({ storyId: 'story-id' })).resolves.toEqual({ storyId: 'story-id' });
+	});
+
+	it('answers not found for a story the user owns in another project', async () => {
+		mocks.getStoryProjectId.mockResolvedValue('other-id');
+
+		await expect(caller.getStory({ storyId: 'story-id' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+		expect(mocks.getStoryMonitoring).not.toHaveBeenCalled();
 	});
 });

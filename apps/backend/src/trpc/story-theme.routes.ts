@@ -47,7 +47,7 @@ const documentInputSchema = z.object({
 });
 
 function assertCustomStoriesEnabled() {
-	if (!env.BETA_CUSTOM_STORIES_ENABLED) {
+	if (!env.CUSTOM_STORIES_ENABLED) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'Story theming is disabled on this instance.' });
 	}
 }
@@ -65,9 +65,7 @@ const storyThemeAdminProcedure = cloudBillingAdminProcedure.use(async ({ ctx, ne
 
 export const storyThemeRoutes = {
 	getActive: projectProtectedProcedure.query(async ({ ctx }) => {
-		const theme = env.BETA_CUSTOM_STORIES_ENABLED
-			? await storyThemeQueries.getActiveStoryTheme(ctx.project.id)
-			: null;
+		const theme = env.CUSTOM_STORIES_ENABLED ? await storyThemeQueries.getActiveStoryTheme(ctx.project.id) : null;
 		return { theme, thumbnailFingerprint: storyThemeFingerprint(theme) };
 	}),
 

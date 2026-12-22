@@ -20,7 +20,7 @@ import { partAttributes } from '@nao/shared/story-parts';
 import { formatCellValue, formatColumnLabel } from '@nao/shared/story-table-utils';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { ChevronDown, ChevronUp, Copy, Download, GripVertical, Maximize2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Copy, Download, Maximize2 } from 'lucide-react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import type { DragEndEvent, DragStartEvent } from '@dnd-kit/core';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
@@ -346,7 +346,7 @@ function EditableColumnHeader({
 	onCommit: () => void;
 	setColumnTransforms: Dispatch<SetStateAction<ColumnTransforms>>;
 }) {
-	const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } = useSortable({
+	const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
 		id: column.key,
 	});
 	const transformValue = CSS.Transform.toString(transform);
@@ -377,17 +377,13 @@ function EditableColumnHeader({
 	const labelOnFocusRef = useRef(label);
 
 	return (
-		<div ref={setNodeRef} className='flex w-full min-w-0 items-center gap-0.5'>
-			<button
-				ref={setActivatorNodeRef}
-				type='button'
-				aria-label={`Reorder ${column.key}`}
-				className='flex size-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/60 hover:bg-accent hover:text-foreground active:cursor-grabbing'
-				{...attributes}
-				{...listeners}
-			>
-				<GripVertical className='size-3.5' />
-			</button>
+		<div
+			ref={setNodeRef}
+			aria-label={`Reorder ${column.key}`}
+			className='-mx-3 -my-2 flex w-[calc(100%+1.5rem)] min-w-0 touch-none cursor-grab items-center gap-0.5 px-3 py-2 active:cursor-grabbing'
+			{...attributes}
+			{...listeners}
+		>
 			<input
 				value={label}
 				style={{ width: `${Math.max(4, Math.min(14, label.length + 1))}ch` }}
@@ -401,6 +397,7 @@ function EditableColumnHeader({
 					}
 				}}
 				onKeyDown={(event) => {
+					event.stopPropagation();
 					if (event.key === 'Enter') {
 						event.currentTarget.blur();
 					}
@@ -411,6 +408,7 @@ function EditableColumnHeader({
 			<button
 				type='button'
 				onClick={header.onSort}
+				onKeyDown={(event) => event.stopPropagation()}
 				aria-label={`Sort by ${label}`}
 				className='flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/60 hover:bg-accent hover:text-foreground'
 			>

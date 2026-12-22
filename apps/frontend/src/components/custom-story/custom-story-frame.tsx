@@ -6,8 +6,8 @@ import {
 	isStoryLinkUrl,
 	STORY_CONNECT_MESSAGE,
 	STORY_FORWARDED_KEYS,
-	STORY_RUNTIME_PATH,
 } from '@nao/shared/story-app';
+import { storyThemeStyles } from '@nao/shared/story-document';
 import { hasStoryQueryInputs, storyQueryRequestKey, storySqlRequestKey } from '@nao/shared/story-query-inputs';
 import { randomUUID } from '@nao/shared/utils';
 import { useQueryClient } from '@tanstack/react-query';
@@ -25,7 +25,7 @@ import {
 	runStorySql,
 	stateOptions,
 } from './story-data-options';
-import { buildStoryFrameDocument } from './story-frame-document';
+import { buildStoryFrameDocument, storyRuntimeLocation } from './story-frame-document';
 import { rememberRequestAnswer } from './story-request-answers';
 import { useStoryStateRecorder } from './use-story-state-recorder';
 import type {
@@ -44,12 +44,11 @@ import type { StoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type { StoryTheme } from '@nao/shared/story-theme';
 
 import type { CustomStoryDataSource } from './story-data-options';
-import type { StoryRuntimeLocation } from './story-frame-document';
 import { useDateFormat } from '@/hooks/use-date-format';
 import { useSession } from '@/lib/auth-client';
 import { getAppWideShortcuts, isTypingTarget } from '@/lib/keyboard-shortcuts';
 import { readBlockAsk, readStoryElementAsk } from '@/lib/story-element-ask';
-import { downloadCsv, downloadXlsx, tableToCsv, tableToTsv } from '@/lib/table-export';
+import { exportStoryTable, tableToTsv } from '@/lib/table-export';
 import { cn } from '@/lib/utils';
 import { isStoryRequestFresh, useStoryHighlightRequest } from '@/stores/story-highlight';
 
@@ -58,8 +57,6 @@ export interface CustomStoryRuntimeError {
 	stack?: string;
 	source?: 'runtime' | 'console';
 }
-
-const MAX_EXPORT_FILENAME_LENGTH = 100;
 
 interface CustomStoryFrameProps {
 	dataSource: CustomStoryDataSource;
@@ -163,7 +160,7 @@ export function CustomStoryFrame({
 
 	const syncThemeOnReady = useEffectEvent(() => {
 		if (theme !== bootTheme) {
-			reply({ type: 'nao-story:theme', theme });
+			reply({ type: 'nao-story:theme', theme, css: storyThemeStyles(theme) });
 		}
 	});
 
@@ -385,7 +382,7 @@ export function CustomStoryFrame({
 					break;
 				case 'nao-story:export-table':
 					if (isUserGesture()) {
-						exportTable(message, dateFormat);
+						exportStoryTable(message, dateFormat);
 					}
 					break;
 				case 'nao-story:edit-block':
@@ -507,7 +504,7 @@ export function CustomStoryFrame({
 
 	useEffect(() => {
 		if (isFrameReadyRef.current) {
-			reply({ type: 'nao-story:theme', theme });
+			reply({ type: 'nao-story:theme', theme, css: storyThemeStyles(theme) });
 		}
 	}, [theme, reply]);
 
@@ -654,36 +651,8 @@ function storySlugOf(dataSource: CustomStoryDataSource): string | undefined {
 	return 'storySlug' in dataSource ? dataSource.storySlug : undefined;
 }
 
-function storyRuntimeLocation(): StoryRuntimeLocation {
-	const origin = window.location.origin;
-	return import.meta.env.DEV
-		? { baseUrl: `${origin}/src/story-runtime/`, extension: '.ts' }
-		: { baseUrl: `${origin}${STORY_RUNTIME_PATH}/`, extension: '.js' };
-}
-
 function isUserGesture(): boolean {
 	return navigator.userActivation?.isActive ?? false;
-}
-
-function exportTable(
-	{ format, filename, columns, rows }: Extract<StoryFrameMessage, { type: 'nao-story:export-table' }>,
-	dateFormat: ReturnType<typeof useDateFormat>,
-) {
-	const safeName = toSafeFilename(filename);
-	if (format === 'csv') {
-		downloadCsv(`${safeName}.csv`, tableToCsv(columns, rows, dateFormat));
-	} else {
-		void downloadXlsx(`${safeName}.xlsx`, columns, rows, dateFormat);
-	}
-}
-
-function toSafeFilename(name: string): string {
-	const safe = name
-		.replace(/[^\p{L}\p{N} ._-]+/gu, '_')
-		.replace(/^[.\s]+/, '')
-		.slice(0, MAX_EXPORT_FILENAME_LENGTH)
-		.trim();
-	return safe || 'table';
 }
 
 function describeError(error: unknown): string {

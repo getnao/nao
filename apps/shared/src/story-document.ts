@@ -4,6 +4,7 @@ import {
 	STORY_HOST_MODULE,
 	STORY_STANDALONE_RUNTIME_GLOBAL,
 	STORY_STYLE_ATTRIBUTE,
+	STORY_THEME_STYLE_ID,
 } from './story-app';
 import { KIT_STYLES } from './story-kit-styles';
 import { storyMapTileCspSources } from './story-map-tiles';
@@ -151,14 +152,18 @@ const EXPORT_LOADER = `
 })();
 `;
 
-/** Marks the theme variables so a live swap can rewrite them without changing where they sit in the cascade. */
-export const STORY_THEME_STYLE_ID = 'nao-story-theme';
+export { STORY_THEME_STYLE_ID };
+
+export interface StoryStylesheetsOptions {
+	/** Loads theme font stylesheets without blocking first paint; the runtime activates them once fetched. */
+	nonBlockingFonts?: boolean;
+}
 
 /** Theme fonts and variables, base and kit styles, then the story's own CSS: shared by the frame and downloads. */
-export function storyStylesheets(theme: StoryTheme, styles: string[]): string {
-	const fontLinks = theme.text.fontStylesheets.map(
-		(href) => `<link rel="stylesheet" href="${escapeAttribute(href)}">`,
-	);
+export function storyStylesheets(theme: StoryTheme, styles: string[], options: StoryStylesheetsOptions = {}): string {
+	const fontLinks = options.nonBlockingFonts
+		? nonBlockingFontLinks(theme.text.fontStylesheets)
+		: theme.text.fontStylesheets.map((href) => `<link rel="stylesheet" href="${escapeAttribute(href)}">`);
 	const storyStyles = styles.map((css) => `<style ${STORY_STYLE_ATTRIBUTE}>${escapeStyle(css)}</style>`);
 	return [
 		...fontLinks,
@@ -167,6 +172,27 @@ export function storyStylesheets(theme: StoryTheme, styles: string[]): string {
 		`<style>${KIT_STYLES}</style>`,
 		...storyStyles,
 	].join('\n');
+}
+
+function nonBlockingFontLinks(stylesheets: string[]): string[] {
+	const preconnects = new Set<string>();
+	for (const href of stylesheets) {
+		try {
+			const { origin, hostname } = new URL(href);
+			preconnects.add(`<link rel="preconnect" href="${escapeAttribute(origin)}">`);
+			if (hostname === 'fonts.googleapis.com') {
+				preconnects.add(`<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>`);
+			}
+		} catch {
+			// Ignore malformed URLs; the stylesheet link itself is left as-is.
+		}
+	}
+	return [
+		...preconnects,
+		...stylesheets.map(
+			(href) => `<link rel="stylesheet" href="${escapeAttribute(href)}" media="print" data-nao-font>`,
+		),
+	];
 }
 
 export function storyThemeStyles(theme: StoryTheme): string {

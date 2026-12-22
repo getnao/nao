@@ -45,7 +45,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../src/env', () => ({
 	env: {
-		get BETA_AUTOMATIONS_ENABLED() {
+		get AUTOMATIONS_ENABLED() {
 			return mocks.automationsEnabled;
 		},
 	},

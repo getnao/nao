@@ -20,7 +20,7 @@ export interface SettingsSearchEntry {
 	cloudOnly?: boolean;
 	cloudBillingOnly?: boolean;
 	betaSubagentsOnly?: boolean;
-	betaAutomationsOnly?: boolean;
+	automationsOnly?: boolean;
 }
 
 export const settingsSearchIndex: SettingsSearchEntry[] = [
@@ -93,11 +93,12 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		page: '/settings/account',
 		pageLabel: 'Account',
 		section: 'General Settings',
-		title: 'Chat overview',
+		title: 'Chat details',
 		description: 'What the panel beside a conversation shows.',
 		keywords: [
 			'library',
 			'overview',
+			'chat details',
 			'panel',
 			'stories',
 			'queries',
@@ -1137,6 +1138,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'list_stories',
 			'get_story',
 			'archive_story',
+			'unarchive_story',
 			'delete_story',
 			'list_story_folders',
 			'move_story',
@@ -1670,7 +1672,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'remove',
 		],
 		adminOnly: true,
-		betaAutomationsOnly: true,
+		automationsOnly: true,
 	},
 
 	// ── Monitoring ─────────────────────────────────────────────
@@ -1717,7 +1719,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'dashboard',
 		],
 		adminOnly: true,
-		betaAutomationsOnly: true,
+		automationsOnly: true,
 	},
 
 	// ── Usage & Costs ──────────────────────────────────────────

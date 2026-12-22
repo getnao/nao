@@ -65,6 +65,7 @@ const COMPACT_NON_COLLAPSIBLE_TOOLS: (StaticToolName | DynamicToolName)[] = [
 	'story',
 	'display_chart',
 	'display_map',
+	'page_render',
 	'suggest_follow_ups',
 	'clarification',
 	...ONBOARDING_CARD_TOOLS,
@@ -83,6 +84,7 @@ const NON_COLLAPSIBLE_TOOLS_BY_DENSITY: Record<ToolCallDensity, (StaticToolName 
 		'record_recommendation',
 		'display_chart',
 		'display_map',
+		'page_render',
 		'suggest_follow_ups',
 		'clarification',
 		'codemode',
@@ -253,7 +255,11 @@ export const groupToolCalls = (parts: UIMessagePart[], density: ToolCallDensity 
 		if (isSettledEmptyReasoning(rawPart) || isProgressUpdateShownAsText(rawPart, parts[index + 1])) {
 			continue;
 		}
-		const part = foldsWork(density) ? showCaptionAsText(rawPart, parts[index + 1]) : rawPart;
+		const next = parts[index + 1];
+		if (next && isCleanPagePreview(rawPart)) {
+			continue;
+		}
+		const part = hidePageNote(foldsWork(density) ? showCaptionAsText(rawPart, next) : rawPart, next);
 		if (isPartGroupable(part, density)) {
 			currentGroup.push(part);
 		} else if (
@@ -271,6 +277,23 @@ export const groupToolCalls = (parts: UIMessagePart[], density: ToolCallDensity 
 	flushGroup();
 	const grouped = groupAdjacentStoryQueries(collapseSupersededStoryActions(groupConsecutiveQueries(result)));
 	return foldsWork(density) ? foldWork(grouped) : grouped;
+};
+
+/** The agent's own check of a page: once it passed, the page it leads to is all there is to see. */
+const isCleanPagePreview = (part: UIMessagePart): boolean => {
+	return (
+		part.type === 'tool-page_preview' &&
+		part.state === 'output-available' &&
+		part.output.errors.length === 0 &&
+		!part.output.preview_unavailable
+	);
+};
+
+/** What the agent writes just before it shows a page is about its check ("This renders correctly"), so it reads as work. */
+const hidePageNote = (part: UIMessagePart, next: UIMessagePart | undefined): UIMessagePart => {
+	return part.type === 'text' && next?.type === 'tool-page_render'
+		? { type: 'reasoning', text: part.text, state: 'done' }
+		: part;
 };
 
 const foldsWork = (density: ToolCallDensity): boolean => {

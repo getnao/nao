@@ -8,6 +8,7 @@ import {
 	DropdownMenuSubContent,
 	DropdownMenuSubTrigger,
 } from '@/components/ui/dropdown-menu';
+import { triggerDownload } from '@/lib/download';
 import { trpcClient } from '@/main';
 
 export interface StoryDownloadFile {
@@ -135,12 +136,7 @@ async function fetchStoryFile(
 }
 
 function saveFile(file: StoryDownloadFile) {
-	const url = URL.createObjectURL(new Blob([decodeBase64(file.data)], { type: file.mimeType }));
-	const link = document.createElement('a');
-	link.href = url;
-	link.download = file.filename;
-	link.click();
-	URL.revokeObjectURL(url);
+	triggerDownload(file.filename, new Blob([decodeBase64(file.data)], { type: file.mimeType }));
 }
 
 /** The clipboard item is created before the export resolves, so browsers still see the copy as part of the click. */

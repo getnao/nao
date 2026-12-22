@@ -118,7 +118,7 @@ export async function requireNonViewer() {
 
 export async function requireAutomationsEnabled() {
 	const config = await queryClient.ensureQueryData(trpc.system.getPublicConfig.queryOptions());
-	if (!config.betaAutomationsEnabled) {
+	if (!config.automationsEnabled) {
 		throw redirect({ to: '/' });
 	}
 }

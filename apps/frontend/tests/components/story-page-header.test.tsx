@@ -7,6 +7,7 @@ import type { ComponentProps } from 'react';
 
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { setMcpAppSession } from '@/lib/mcp-app-session';
 
 const {
 	favoritesQuery,
@@ -114,6 +115,11 @@ vi.mock('@/main', () => ({
 			},
 			submitStoryFeedback: {
 				mutationOptions: () => ({}),
+			},
+		},
+		monitoring: {
+			getStoryUnseen: {
+				queryOptions: () => ({}),
 			},
 		},
 	},
@@ -308,6 +314,46 @@ describe('StoryPageHeader actions', () => {
 		);
 
 		expect(screen.queryByRole('button', { name: 'Good story' })).toBeNull();
+	});
+});
+
+describe('StoryPageHeader in a conversation', () => {
+	const viewer = { id: 'user-1', name: 'User', email: 'user@example.com' };
+	const storyChat = { storyId: 'story-1', isOwner: true, canChat: true };
+
+	afterEach(() => {
+		cleanup();
+		setMcpAppSession(null);
+		vi.restoreAllMocks();
+	});
+
+	it('keeps the actions that save the story directly, without sharing it', () => {
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer,
+			projectId: 'project-1',
+			host: { canAsk: false, canDownload: false },
+		});
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1', onShare: vi.fn() });
+
+		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Good story' })).toBeTruthy();
+	});
+
+	it('opens the monitoring of the story in the view instead of asking the conversation', () => {
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer,
+			projectId: 'project-1',
+			host: { canAsk: true, canDownload: false },
+		});
+		const onOpenAnalytics = vi.fn();
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1', storyChat, onOpenAnalytics });
+
+		openDropdownMenu('More actions');
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Monitoring' }));
+
+		expect(onOpenAnalytics).toHaveBeenCalledOnce();
 	});
 });
 

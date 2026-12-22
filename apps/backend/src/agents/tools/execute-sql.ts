@@ -3,7 +3,6 @@ import type { executeSql } from '@nao/shared/tools';
 import { executeSql as schemas, LOCAL_DATABASE_ID } from '@nao/shared/tools';
 
 import { ExecuteSqlOutput, renderToModelOutput } from '../../components/tool-outputs';
-import { env } from '../../env';
 import {
 	EXECUTE_SEMANTIC_QUERY_TOOL_NAME,
 	getExecuteSqlPartByQueryIdInChat,
@@ -42,7 +41,7 @@ export async function executeQuery(
 	if (!options.semanticQuery) {
 		assertWarehouseSqlAllowed(database_id, context);
 	}
-	const templateWarnings = env.BETA_STORY_FILTERS_ENABLED ? validateSqlFilterTemplate(sql_query) : [];
+	const templateWarnings = validateSqlFilterTemplate(sql_query);
 	const effectiveSql = stripSqlFilterBlocks(sql_query);
 	if (templateWarnings.length > 0 && sqlIncludesFilterTemplate(effectiveSql)) {
 		throw new Error(`Invalid story filter SQL template: ${templateWarnings.join(' ')}`);
@@ -246,12 +245,8 @@ const LOCAL_ONLY_DESCRIPTION = [
 function buildExecuteSqlToolDescription() {
 	return [
 		'Execute a SQL query against the connected database and return the results. If multiple databases are configured, specify the database_id.',
-		...(env.BETA_STORY_FILTERS_ENABLED
-			? [
-					'Story filters may be embedded as {% filter <id> %} ... {% endfilter %} SQL template blocks, which are stripped when this tool runs in chat; the story tool describes their syntax.',
-					'Placeholders outside a block are rejected; other invalid templates return template_warnings.',
-				]
-			: []),
+		'Story filters may be embedded as {% filter <id> %} ... {% endfilter %} SQL template blocks, which are stripped when this tool runs in chat; the story tool describes their syntax.',
+		'Placeholders outside a block are rejected; other invalid templates return template_warnings.',
 		'To edit a previous query in-place (keep the same query_id for charts/stories), pass query_id from an earlier execute_sql result.',
 	].join(' ');
 }

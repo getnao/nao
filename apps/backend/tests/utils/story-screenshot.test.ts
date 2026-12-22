@@ -96,16 +96,76 @@ describe.skipIf(!isChromeAvailable)('rendering a story screenshot', () => {
 		expect(screenshot.blank).toBe(false);
 	});
 
-	it('ignores block errors outside the captured first screen', async () => {
+	it.each([
+		{ capture: undefined, blockErrors: [] },
+		{ capture: { type: 'jpeg' as const, maxHeight: VIEWPORT.height }, blockErrors: ['Lower error'] },
+	])(
+		'reports block errors below the first screen only when the capture goes past it: $capture',
+		async ({ capture, blockErrors }) => {
+			const screenshot = await renderStoryScreenshot(
+				readyPage(
+					`<p>content</p><div class="nao-block__state--error" style="margin-top: ${VIEWPORT.height * 2}px">Lower error</div>`,
+				),
+				VIEWPORT,
+				[],
+				capture,
+			);
+
+			expect(screenshot.blockErrors).toEqual(blockErrors);
+		},
+	);
+
+	it.each([
+		{ contentHeight: 1200, maxHeight: 4000, imageHeight: 1200 },
+		{ contentHeight: 1200, maxHeight: 900, imageHeight: 900 },
+	])(
+		'captures a $contentHeight px page past the viewport up to $maxHeight px',
+		async ({ contentHeight, maxHeight, imageHeight }) => {
+			const screenshot = await renderStoryScreenshot(
+				readyPage(`<div style="height: ${contentHeight}px">content</div>`),
+				{ width: 400, height: 200 },
+				[],
+				{ type: 'jpeg', maxHeight },
+			);
+
+			expect(screenshot.contentHeight).toBe(contentHeight);
+			expect(await sharp(screenshot.image).metadata()).toMatchObject({
+				format: 'jpeg',
+				width: 400,
+				height: imageHeight,
+			});
+		},
+	);
+
+	it('measures the page at each requested width', async () => {
 		const screenshot = await renderStoryScreenshot(
-			readyPage(
-				`<p>content</p><div class="nao-block__state--error" style="margin-top: ${VIEWPORT.height * 2}px">Hidden error</div>`,
-			),
-			VIEWPORT,
+			readyPage(`<style>div { height: 250px; min-width: 400px } @media (max-width: 500px) { div { height: 300px } }</style>
+				<div>content</div>`),
+			{ width: 696, height: 200 },
 			[],
+			{ type: 'jpeg', maxHeight: 900, measuredWidths: [320, 696] },
 		);
 
-		expect(screenshot.blockErrors).toEqual([]);
+		expect(screenshot.measures).toEqual([
+			{ width: 320, height: 300, overflows: true },
+			{ width: 696, height: 250, overflows: false },
+		]);
+	});
+
+	it.each([
+		{ scroller: 'a scroll area of the page', className: 'calendar', overflows: true },
+		{ scroller: 'a story-kit table', className: 'nao-table-display__scroll', overflows: false },
+	])('tells whether $scroller scrolls sideways', async ({ className, overflows }) => {
+		const screenshot = await renderStoryScreenshot(
+			readyPage(
+				`<div class="${className}" style="overflow-x: auto"><div style="min-width: 560px">content</div></div>`,
+			),
+			{ width: 696, height: 200 },
+			[],
+			{ type: 'jpeg', maxHeight: 900, measuredWidths: [320, 696] },
+		);
+
+		expect(screenshot.measures.map((measure) => measure.overflows)).toEqual([overflows, false]);
 	});
 
 	it('waits for chart plugins that are still drawing', async () => {
@@ -123,6 +183,55 @@ describe.skipIf(!isChromeAvailable)('rendering a story screenshot', () => {
 		);
 
 		expect(screenshot.blank).toBe(false);
+	});
+
+	it('pages through a deck and reports how each slide is built and what does not fit', async () => {
+		const frame = 'class="nao-slide" style="position: relative; width: 1280px; height: 720px; overflow: hidden"';
+		const screenshot = await renderStoryScreenshot(
+			readyPage(
+				`<div data-nao-slide-index="0" style="display: contents">
+					<div ${frame}><h2 class="nao-slide__title">Overview</h2>
+						<div style="height: 40px; overflow: hidden"><p style="margin: 0; line-height: 20px">Row 1</p>
+						<p style="margin: 0; line-height: 20px">Row 2</p><p style="margin: 0; line-height: 20px">Row 3</p></div>
+					</div>
+				</div>
+				<div data-nao-slide-index="1" style="display: none">
+					<div ${frame}>
+						<div style="width: 80px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis">A label shortened on purpose</div>
+						<canvas width="100" height="100" style="position: absolute; top: 700px; left: 0"></canvas>
+					</div>
+				</div>
+				<div data-nao-slide-index="2" style="display: none"><div ${frame}>A</div><div ${frame}>B</div></div>
+				<div data-nao-slide-index="3" style="display: none">Plain text</div>
+				<div data-nao-slide-index="4" style="display: none">
+					<div ${frame}><section class="nao-block" style="height: 50px"><canvas width="100" height="100" style="display: block"></canvas></section></div>
+				</div>`,
+				`const slots = document.querySelectorAll('[data-nao-slide-index]');
+				let current = 0;
+				window.addEventListener('keydown', (event) => {
+					if (event.key === 'ArrowRight' && current < slots.length - 1) {
+						slots[current].style.display = 'none';
+						slots[++current].style.display = 'contents';
+					}
+				});`,
+			),
+			VIEWPORT,
+			[],
+			{ inspectDeck: true },
+		);
+
+		expect(screenshot.deck).toEqual([
+			{ frames: [{ title: 'Overview', cutOffPx: expect.any(Number), cutOffText: 'Row 3' }] },
+			{ frames: [{ title: '', cutOffPx: 80, cutOffText: '' }] },
+			{
+				frames: [
+					{ title: '', cutOffPx: 0, cutOffText: '' },
+					{ title: '', cutOffPx: 0, cutOffText: '' },
+				],
+			},
+			{ frames: [] },
+			{ frames: [{ title: '', cutOffPx: 50, cutOffText: '' }] },
+		]);
 	});
 
 	it('is broken when the app never finishes mounting', { timeout: 60_000 }, async () => {

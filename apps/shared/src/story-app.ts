@@ -227,6 +227,9 @@ export const STORY_PENDING_CHARTS_ATTRIBUTE = 'data-nao-pending-charts';
 /** Set to the printed Canvas dimensions, as `{width}x{height}`. */
 export const STORY_PRINT_CANVAS_ATTRIBUTE = 'data-nao-print-canvas';
 
+/** Marks the theme variables so a live swap can rewrite them without changing where they sit in the cascade. */
+export const STORY_THEME_STYLE_ID = 'nao-story-theme';
+
 /** Marks the story's own stylesheets, which the kit rebases on a fixed frame (Slides, Canvas). */
 export const STORY_STYLE_ATTRIBUTE = 'data-nao-story-style';
 
@@ -323,7 +326,9 @@ export type StoryFrameMessage =
 	| { type: 'nao-story:ask-block'; block: StoryBlockReference }
 	| ({ type: 'nao-story:ask' } & StoryElementAsk)
 	| ({ type: 'nao-story:keydown' } & KeydownSnapshot)
-	| { type: 'nao-story:open-url'; url: string };
+	| { type: 'nao-story:open-url'; url: string }
+	| { type: 'nao-story:size'; height: number }
+	| { type: 'nao-story:drawn' };
 
 export interface StoryElementAsk {
 	block: StoryBlockReference;
@@ -359,7 +364,7 @@ export type StoryHostMessage =
 	| { type: 'nao-story:editing'; enabled: boolean }
 	| { type: 'nao-story:inspector'; enabled: boolean; selectsElements: boolean }
 	| ({ type: 'nao-story:highlight' } & StoryElementAsk)
-	| { type: 'nao-story:theme'; theme: StoryTheme }
+	| { type: 'nao-story:theme'; theme: StoryTheme; css?: string }
 	| { type: 'nao-story:shortcuts'; shortcuts: Shortcut[] }
 	| ({ type: 'nao-story:keydown' } & KeydownSnapshot);
 
@@ -406,6 +411,8 @@ export const isStoryFrameMessage = (value: unknown): value is StoryFrameMessage 
 			'nao-story:ask',
 			'nao-story:keydown',
 			'nao-story:open-url',
+			'nao-story:size',
+			'nao-story:drawn',
 		].includes(value.type)
 	);
 };
