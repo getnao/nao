@@ -11,7 +11,8 @@ import s, {
 	type NewAutomation,
 	type NewAutomationRun,
 } from '../db/abstractSchema';
-import { db, type DBTransaction } from '../db/db';
+import { db, type DBExecutor } from '../db/db';
+import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import type { AutomationIntegrationResult } from '../types/automation';
 import { type AutomationRole, hasAutomationRole, resolveAutomationRoles } from './automation-share.queries';
 
@@ -287,7 +288,7 @@ export const setAutomationPaused = async (id: string, paused: boolean): Promise<
 
 /** Also hands over the chats of past runs so the new owner can open the run history. */
 export const transferAutomationOwnership = async (id: string, newOwnerId: string): Promise<void> => {
-	await db.transaction((tx) => moveAutomationsToOwner(tx, eq(s.automation.id, id), newOwnerId));
+	await runStepsInTransaction(() => moveAutomationsToOwner(eq(s.automation.id, id), newOwnerId));
 };
 
 export const transferProjectAutomationsOfUser = async (
@@ -296,7 +297,7 @@ export const transferProjectAutomationsOfUser = async (
 	newOwnerId: string,
 ): Promise<number> => {
 	const ownedByUser = and(eq(s.automation.projectId, projectId), eq(s.automation.userId, fromUserId));
-	return db.transaction((tx) => moveAutomationsToOwner(tx, ownedByUser, newOwnerId));
+	return runStepsInTransaction(() => moveAutomationsToOwner(ownedByUser, newOwnerId));
 };
 
 export const countProjectAutomationsOfUser = async (projectId: string, userId: string): Promise<number> => {
@@ -824,30 +825,43 @@ function parseChartPart(
 	};
 }
 
-/** The new owner also gets the chats of past runs, so they can read them. */
-async function moveAutomationsToOwner(tx: DBTransaction, where: SQL | undefined, newOwnerId: string): Promise<number> {
-	const moved = await tx
-		.update(s.automation)
-		.set({ userId: newOwnerId })
-		.where(where)
-		.returning({ id: s.automation.id })
-		.execute();
+/**
+ * The new owner also gets the chats of past runs, so they can read them. Their stories stop sharing with the owner's
+ * row-level data rights: an admin approved the previous owner's rows, not the new owner's.
+ */
+function* moveAutomationsToOwner(where: SQL | undefined, newOwnerId: string): Steps<number> {
+	const moved = yield* rows((executor) =>
+		executor.update(s.automation).set({ userId: newOwnerId }).where(where).returning({ id: s.automation.id }),
+	);
 	if (moved.length === 0) {
 		return 0;
 	}
 
-	const runChatIds = tx
-		.select({ chatId: s.automationRun.chatId })
-		.from(s.automationRun)
-		.where(
-			and(
+	const movedIds = moved.map((automation) => automation.id);
+	const runChatIds = (executor: DBExecutor) =>
+		executor
+			.select({ chatId: s.automationRun.chatId })
+			.from(s.automationRun)
+			.where(and(inArray(s.automationRun.automationId, movedIds), isNotNull(s.automationRun.chatId)));
+	yield* write((executor) =>
+		executor
+			.update(s.chat)
+			.set({ userId: newOwnerId })
+			.where(inArray(s.chat.id, runChatIds(executor))),
+	);
+	yield* write((executor) =>
+		executor
+			.update(s.sharedStory)
+			.set({ rowSecurityBypass: null })
+			.where(
 				inArray(
-					s.automationRun.automationId,
-					moved.map((automation) => automation.id),
+					s.sharedStory.storyId,
+					executor
+						.select({ id: s.story.id })
+						.from(s.story)
+						.where(inArray(s.story.chatId, runChatIds(executor))),
 				),
-				isNotNull(s.automationRun.chatId),
 			),
-		);
-	await tx.update(s.chat).set({ userId: newOwnerId }).where(inArray(s.chat.id, runChatIds)).execute();
+	);
 	return moved.length;
 }

@@ -2,6 +2,7 @@ import { extractQueryIds } from '@nao/shared/story-segments';
 import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restrictions';
 import {
 	DOWNLOAD_FORMATS,
+	type RowSecurityBypassStatus,
 	SHARE_ROLES,
 	SHARE_VISIBILITY,
 	STORY_DOWNLOAD_FORMATS,
@@ -46,10 +47,17 @@ import {
 	getStoryQueryData,
 	refreshStoryForActivity,
 	resolveRestrictedViewerId,
+	type StoryViewerOptions,
 } from '../services/live-story';
 import { listShareableGroups } from '../services/project-sharing.service';
 import { filterShareableUserGroupIds } from '../services/shareable-user-groups.service';
-import { canUserAccessShare, listSharedStoriesForViewer, unshareStory } from '../services/shared-story.service';
+import {
+	borrowsOwnerRowsOnStoryPage,
+	canOpenSharedStoryPage,
+	canUserAccessShare,
+	listSharedStoriesForViewer,
+	unshareStory,
+} from '../services/shared-story.service';
 import {
 	filterOptionsRequestSchema,
 	getStoryFilterOptions,
@@ -69,6 +77,7 @@ import { assertStoryCanRefresh } from '../services/story-refresh.service';
 import {
 	assertCanManageStoryShare,
 	getStoryShareSettings,
+	reviewRowSecurityBypass,
 	saveStoryShareSettings,
 	type ShareActor,
 } from '../services/story-share-settings.service';
@@ -113,7 +122,7 @@ const shareAccessProcedure = resourceProjectProcedure(
 	'storyId',
 	sharedStoryQueries.getSharedStoryByStoryId,
 	'Shared story',
-	canUserAccessShare,
+	canOpenSharedStoryPage,
 ).meta({ readsInMcpApp: true });
 const cloudBillingShareAccessProcedure = shareAccessProcedure.use(
 	cloudBillingMiddleware<{ resource: { projectId: string } }>(({ resource }) => ({
@@ -163,7 +172,7 @@ export const sharedStoryRoutes = {
 							deferRefresh: canRefresh && lastRefreshFailure !== null,
 							deferFirstRefresh: canRefresh,
 							storyVersionId: shared.storyVersionId,
-							viewerUserId: ctx.user.id,
+							...(await storyViewerOf(ctx.resource, ctx.user.id)),
 						})
 					: await getStandaloneStoryLiveQueryData(shared.storyId, shared.code, isLive, cacheSchedule, {
 							deferRefresh: canRefresh && lastRefreshFailure !== null,
@@ -254,10 +263,15 @@ export const sharedStoryRoutes = {
 						input.versionNumber,
 						ctx.user.id,
 						input.inputs,
+						(await storyViewerOf(shared, ctx.user.id)).rowSecurityUserId,
 					);
 				}
 				return getStandaloneCustomStoryQueryData(shared.storyId, input.queryId, input.versionNumber, {
-					rerun: { inputs: input.inputs, viewerId: ctx.user.id },
+					rerun: {
+						inputs: input.inputs,
+						viewerId: ctx.user.id,
+						rowSecurityUserId: (await storyViewerOf(shared, ctx.user.id)).rowSecurityUserId,
+					},
 				});
 			} catch (error) {
 				throw toCustomStoryQueryTrpcError(error);
@@ -316,7 +330,11 @@ export const sharedStoryRoutes = {
 		const shared = ctx.resource;
 		try {
 			return shared.chatId
-				? await getSharedCustomStoryNarratives(shared.chatId, shared.slug, ctx.user.id)
+				? await getSharedCustomStoryNarratives(
+						shared.chatId,
+						shared.slug,
+						await storyViewerOf(shared, ctx.user.id),
+					)
 				: await getStandaloneCustomStoryNarratives(shared.storyId);
 		} catch (error) {
 			throw toCustomStoryTrpcError(error);
@@ -403,8 +421,8 @@ export const sharedStoryRoutes = {
 			if (!shared.chatId) {
 				return { queryData: (await getStandaloneStoryQueryData(shared.storyId, version.code)).queryData };
 			}
-			const viewerUserId = await resolveRestrictedViewerId(shared.chatId, ctx.user.id);
-			if (!viewerUserId) {
+			const viewer = await storyViewerOf(shared, ctx.user.id);
+			if (!(await resolveRestrictedViewerId(shared.chatId, viewer))) {
 				return { queryData: await sharedStoryQueries.getQueryDataFromCode(shared.chatId, version.code) };
 			}
 			const { queryData } = await getStoryQueryData(
@@ -413,7 +431,7 @@ export const sharedStoryRoutes = {
 				version.code,
 				version.isLive,
 				version.cacheSchedule,
-				{ storyVersionId: version.id, viewerUserId },
+				{ storyVersionId: version.id, ...viewer },
 			);
 			return { queryData };
 		}),
@@ -427,7 +445,10 @@ export const sharedStoryRoutes = {
 			}
 			const options = { billingAccessVerifiedProjectId: shared.projectId, storyCode: shared.code };
 			return shared.chatId
-				? executeLiveQuery(shared.chatId, input.queryId, { ...options, viewerUserId: ctx.user.id })
+				? executeLiveQuery(shared.chatId, input.queryId, {
+						...options,
+						...(await storyViewerOf(shared, ctx.user.id)),
+					})
 				: executeStoryLiveQuery({ id: shared.storyId, chatId: null }, input.queryId, options);
 		}),
 
@@ -441,7 +462,7 @@ export const sharedStoryRoutes = {
 			return shared.chatId
 				? getStoryFilterOptions(shared.chatId, shared.slug, filterId, request, {
 						...options,
-						viewerUserId: ctx.user.id,
+						...(await storyViewerOf(shared, ctx.user.id)),
 					})
 				: getStoryFilterOptionsByStoryId(shared.storyId, filterId, request, options);
 		}),
@@ -459,7 +480,7 @@ export const sharedStoryRoutes = {
 			return shared.chatId
 				? getFilteredStoryQueryData(shared.chatId, shared.slug, input.selections, {
 						...options,
-						viewerUserId: ctx.user.id,
+						...(await storyViewerOf(shared, ctx.user.id)),
 					})
 				: getFilteredStoryQueryDataByStoryId(shared.storyId, input.selections, options);
 		}),
@@ -596,11 +617,19 @@ export const sharedStoryRoutes = {
 				groups: z.array(shareGrantInput).default([]),
 				notify: z.boolean().default(false),
 				folderId: z.string().nullable().optional(),
+				bypassRowSecurity: z.boolean().optional(),
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {
 			const { story, actor } = await loadManagedStory(input.storyId, ctx);
 			await saveStoryShareSettings(story, actor, input);
+		}),
+
+	reviewRowSecurityBypass: adminProtectedProcedure
+		.input(z.object({ storyId: z.string(), isApproved: z.boolean() }))
+		.mutation(async ({ input, ctx }) => {
+			const { story, actor } = await loadManagedStory(input.storyId, ctx);
+			await reviewRowSecurityBypass(story, actor, input.isApproved);
 		}),
 
 	togglePin: adminProtectedProcedure.input(z.object({ storyId: z.string() })).mutation(async ({ input, ctx }) => {
@@ -658,7 +687,7 @@ export const sharedStoryRoutes = {
 						version.code,
 						version.isLive,
 						version.cacheSchedule,
-						{ storyVersionId: version.id, viewerUserId: ctx.user.id },
+						{ storyVersionId: version.id, ...(await storyViewerOf(shared, ctx.user.id)) },
 					)
 				: await getStandaloneDownloadData(shared.storyId, version, input.versionNumber !== undefined);
 
@@ -701,6 +730,22 @@ function findStoryToShare(input: StoryToShare): Promise<DBStory | null> {
 	return 'storyId' in input
 		? storyQueries.getStoryById(input.storyId)
 		: storyQueries.getStoryByChatAndSlug(input.chatId, input.storySlug);
+}
+
+/** Once an admin approves sharing with the owner's row-level data rights, viewers read the owner's rows within their own tables and columns. */
+async function storyViewerOf(
+	share: {
+		storyId: string;
+		projectId: string;
+		rowSecurityBypass: RowSecurityBypassStatus | null;
+		ownerUserId: string;
+	},
+	userId: string,
+): Promise<StoryViewerOptions> {
+	return {
+		viewerUserId: userId,
+		rowSecurityUserId: (await borrowsOwnerRowsOnStoryPage(share, userId)) ? share.ownerUserId : undefined,
+	};
 }
 
 async function getStoryRefreshAccess(

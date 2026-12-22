@@ -87,7 +87,7 @@ vi.mock('../../src/queries/shared-story.queries', () => ({
 	getStoryShareAccess: vi.fn(async () => null),
 	getSharedStoryInfo: vi.fn(async () => null),
 	getStoryShareRole: mocks.getStoryShareRole,
-	replaceSharedStoryAccess: vi.fn(),
+	replaceSharedStoryAccess: vi.fn(async () => true),
 	getSharedStoryAllowedUserIds: vi.fn(async () => []),
 	getSharedStoryAllowedGroupIds: vi.fn(async () => []),
 	pinSharedStory: mocks.pinSharedStory,

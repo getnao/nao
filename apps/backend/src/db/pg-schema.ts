@@ -42,6 +42,7 @@ import {
 	MEMBER_BUDGET_PERIODS,
 	NOTIFICATION_CATEGORIES,
 	RECIPIENT_MODES,
+	ROW_SECURITY_BYPASS_STATUSES,
 	SHARE_ROLES,
 	SHARE_VISIBILITY,
 	STORY_ACTIONS,
@@ -1138,6 +1139,7 @@ export const sharedStory = pgTable(
 			.references(() => user.id, { onDelete: 'cascade' }),
 		visibility: text('visibility', { enum: SHARE_VISIBILITY }).default('project').notNull(),
 		projectRole: text('project_role', { enum: SHARE_ROLES }).default('viewer').notNull(),
+		rowSecurityBypass: text('row_security_bypass', { enum: ROW_SECURITY_BYPASS_STATUSES }),
 		isPinned: boolean('is_pinned').default(false).notNull(),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 	},
@@ -1910,6 +1912,7 @@ export const notification = pgTable(
 	(t) => [
 		index('notification_user_read_idx').on(t.userId, t.readAt),
 		index('notification_user_project_read_idx').on(t.userId, t.projectId, t.readAt),
+		index('notification_project_category_idx').on(t.projectId, t.category),
 		index('notification_createdAt_idx').on(t.createdAt),
 	],
 );

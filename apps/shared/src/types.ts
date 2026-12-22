@@ -546,6 +546,10 @@ export type Visibility = (typeof SHARE_VISIBILITY)[number];
 export const SHARE_ROLES = ['viewer', 'editor'] as const;
 export type ShareRole = (typeof SHARE_ROLES)[number];
 
+/** A story shared with its owner's row-level data rights shows viewers the owner's rows only once an admin approves it. */
+export const ROW_SECURITY_BYPASS_STATUSES = ['pending', 'approved'] as const;
+export type RowSecurityBypassStatus = (typeof ROW_SECURITY_BYPASS_STATUSES)[number];
+
 export type StoryAccessRole = 'owner' | ShareRole;
 
 export type StorySharingInfo = {
