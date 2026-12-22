@@ -6,7 +6,7 @@ export const CONTINUE_PROMPT = 'Continue where you left off.';
 /** Says that an answer stops short because the model reached its output limit, which providers report as a normal finish. */
 export function OutputLimitNotice({ onContinue }: { onContinue?: () => void }) {
 	return (
-		<Callout variant='warning' className='max-w-xl px-4 py-3 text-sm'>
+		<Callout role='status' variant='warning' className='max-w-xl px-4 py-3 text-sm'>
 			<p className='font-medium'>The answer reached the model&apos;s output limit</p>
 			<p className='mt-1 text-muted-foreground'>
 				It was cut off before the end.

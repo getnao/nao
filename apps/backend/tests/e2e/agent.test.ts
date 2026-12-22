@@ -1,7 +1,7 @@
 import { beforeAll, expect, it } from 'vitest';
 
-import { CONTINUE_AFTER_OUTPUT_LIMIT, TOOL_NOT_RUN_ERROR_TEXT } from '../../src/agents/output-limit';
-import { MALFORMED_TOOL_INPUT_ERROR_TEXT } from '../../src/utils/ai';
+import { TOOL_NOT_RUN_ERROR_TEXT } from '../../src/agents/output-limit';
+import { CONTINUE_AFTER_OUTPUT_LIMIT, MALFORMED_TOOL_INPUT_ERROR_TEXT } from '../../src/utils/ai';
 import { useE2eStack } from '../helpers/e2e-server';
 import { readToolResults } from '../helpers/fake-llm-server';
 

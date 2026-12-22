@@ -17,6 +17,12 @@ export const MALFORMED_TOOL_INPUT_ERROR_TEXT =
 	'The input shown is what could be recovered from the partial arguments. ' +
 	'If the call is still needed, make it again with complete arguments, splitting the work into smaller calls if they were too long.';
 
+export const CONTINUE_AFTER_OUTPUT_LIMIT =
+	'Your last response was cut off because it reached the output token limit. ' +
+	'Continue from the exact character where it stopped, even in the middle of a word, a table or a code block, ' +
+	'without apologizing, recapping or repeating anything. ' +
+	'If nothing was written yet, think less and answer now.';
+
 export const convertToTokenUsage = (usage: LanguageModelUsage): TokenUsage => ({
 	inputTotalTokens: usage.inputTokens,
 	inputNoCacheTokens: usage.inputTokenDetails.noCacheTokens,
@@ -242,9 +248,10 @@ export function findFirstNonSystemMessageIndex(messages: ModelMessage[]): number
 	return -1;
 }
 
+/** Where the current turn starts: the request to continue a cut-off answer is part of the turn it continues. */
 export function findLastUserMessageIndex(messages: ModelMessage[]): number {
 	for (let i = messages.length - 1; i >= 0; i--) {
-		if (messages[i].role === 'user') {
+		if (messages[i].role === 'user' && messages[i].content !== CONTINUE_AFTER_OUTPUT_LIMIT) {
 			return i;
 		}
 	}

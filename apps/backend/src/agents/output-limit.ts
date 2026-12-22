@@ -8,18 +8,12 @@ import {
 } from 'ai';
 
 import type { AgentTools, UIMessage } from '../types/chat';
-import { MALFORMED_TOOL_INPUT_ERROR_TEXT } from '../utils/ai';
+import { CONTINUE_AFTER_OUTPUT_LIMIT, MALFORMED_TOOL_INPUT_ERROR_TEXT } from '../utils/ai';
 
 type Chunk = InferUIMessageChunk<UIMessage>;
 
 /** Times a turn may go on after a cut-off answer, before the user is told about it and asked to continue. */
 export const MAX_OUTPUT_LIMIT_CONTINUATIONS = 2;
-
-export const CONTINUE_AFTER_OUTPUT_LIMIT =
-	'Your last response was cut off because it reached the output token limit. ' +
-	'Continue from the exact character where it stopped, even in the middle of a word, a table or a code block, ' +
-	'without apologizing, recapping or repeating anything. ' +
-	'If nothing was written yet, think less and answer now.';
 
 export const TOOL_NOT_RUN_ERROR_TEXT =
 	'This tool call did not run, because the response that made it reached the output token limit. ' +

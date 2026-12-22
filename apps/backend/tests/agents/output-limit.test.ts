@@ -36,12 +36,13 @@ describe('writeUntilEnding', () => {
 		]);
 	});
 
-	it('closes the cut-off text when the run starts with a tool call', async () => {
-		expect((await writeRun([START_STEP, ...THOUGHT, TOOL_CALL], 'cut-off')).written).toEqual([
-			{ type: 'text-end', id: 'cut-off' },
-			...THOUGHT,
-			TOOL_CALL,
-		]);
+	it.each([
+		{ name: 'starts with a tool call', next: [TOOL_CALL] },
+		{ name: 'only contains reasoning', next: ENDING },
+	])('closes the cut-off text when the run $name', async ({ next }) => {
+		const { written, ending } = await writeRun([START_STEP, ...THOUGHT, ...next], 'cut-off');
+
+		expect([...written, ...ending]).toEqual([{ type: 'text-end', id: 'cut-off' }, ...THOUGHT, ...next]);
 	});
 });
 
