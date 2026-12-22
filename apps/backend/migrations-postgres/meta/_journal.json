@@ -936,8 +936,22 @@
     {
       "idx": 133,
       "version": "7",
-      "when": 1797873899897,
-      "tag": "0133_user_attributes",
+      "when": 1797514452192,
+      "tag": "0133_mcp_app_session",
+      "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "7",
+      "when": 1797937072887,
+      "tag": "0134_share_row_security_bypass",
+      "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "7",
+      "when": 1797949835962,
+      "tag": "0135_user_attributes",
       "breakpoints": true
     }
   ]

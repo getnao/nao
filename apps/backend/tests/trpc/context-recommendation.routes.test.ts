@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../src/auth', () => ({ getSession: vi.fn() }));
 vi.mock('../../src/env', async (importOriginal) => {
 	const actual = await importOriginal<typeof EnvModule>();
-	return { ...actual, env: { ...actual.env, BETA_CONTEXT_RECOMMENDATIONS_ENABLED: true } };
+	return { ...actual, env: { ...actual.env, CONTEXT_RECOMMENDATIONS_ENABLED: true } };
 });
 vi.mock('../../src/handlers/context-recommendations.handler', () => ({
 	ensureContextRecommendationsSchedule: vi.fn(),

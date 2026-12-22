@@ -1,5 +1,6 @@
 import { redactSecrets } from '@nao/shared/secret-redaction';
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouterState } from '@tanstack/react-router';
 import {
 	Activity,
 	CircleAlert,
@@ -31,6 +32,7 @@ import {
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
+import { InboxBreadcrumb } from '@/components/inbox-breadcrumb';
 import { StoryChatButton } from '@/components/story-chat-button';
 import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
@@ -45,6 +47,7 @@ import {
 } from '@/components/story-header-actions';
 import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
+import { StoryRenameDialog, StoryRenameMenuItem } from '@/components/story-rename';
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
 import { Button } from '@/components/ui/button';
 import {
@@ -57,6 +60,7 @@ import { SwitchIndicator } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useMovableStory } from '@/hooks/use-movable-story';
 import { useTimeAgo } from '@/hooks/use-time-ago';
+import { useMcpAppHost } from '@/lib/mcp-app-session';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 import { requestAsk } from '@/stores/ask-bar';
@@ -133,7 +137,15 @@ export interface StoryPageHeaderProps {
 	elementSelection?: CustomStoryElementSelection;
 }
 
-export function StoryPageHeader({
+export function StoryPageHeader(props: StoryPageHeaderProps) {
+	const host = useMcpAppHost();
+	if (!host) {
+		return <StoryPageHeaderContent {...props} />;
+	}
+	return <StoryPageHeaderContent {...withoutConversationRefusals(props, host.canAsk)} isInConversation />;
+}
+
+function StoryPageHeaderContent({
 	title,
 	authorName,
 	storyChat,
@@ -149,8 +161,10 @@ export function StoryPageHeader({
 	viewModeControls,
 	versionControls,
 	elementSelection,
-}: StoryPageHeaderProps) {
+	isInConversation = false,
+}: StoryPageHeaderProps & { isInConversation?: boolean }) {
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
+	const [isRenaming, setIsRenaming] = useState(false);
 	const movableStory = useMovableStory(storyId);
 	const liveMenu = live?.isLive && live.isInActionsMenu ? live : undefined;
 	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
@@ -206,8 +220,9 @@ export function StoryPageHeader({
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align='end' className='w-auto min-w-20'>
 								{download && <StoryDownloadMenu {...download} />}
-								{storyId && <StoryCertifyMenuItem storyId={storyId} />}
+								{storyId && !isInConversation && <StoryCertifyMenuItem storyId={storyId} />}
 								{storyId && <StoryFavoriteMenuItem storyId={storyId} />}
+								{canRename && storyId && <StoryRenameMenuItem onSelect={() => setIsRenaming(true)} />}
 								{movableStory && (
 									<StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />
 								)}
@@ -237,8 +252,35 @@ export function StoryPageHeader({
 			{movableStory && isFolderPickerOpen && (
 				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
 			)}
+			{storyId && isRenaming && (
+				<StoryRenameDialog storyId={storyId} title={title} onClose={() => setIsRenaming(false)} />
+			)}
 		</div>
 	);
+}
+
+/**
+ * Drops what a conversation refuses: sharing, the story chat and the full editor. Picking blocks stays when the
+ * conversation takes questions, since they are asked there.
+ */
+function withoutConversationRefusals(props: StoryPageHeaderProps, canAskHost: boolean): StoryPageHeaderProps {
+	const { viewModeControls } = props;
+	const elementSelection = canAskHost ? props.elementSelection : undefined;
+	return {
+		...props,
+		storyChat: undefined,
+		live: props.live && { ...props.live, onRefresh: undefined },
+		onShare: undefined,
+		elementSelection,
+		viewModeControls:
+			viewModeControls && isCustomStoryViewModeControls(viewModeControls)
+				? {
+						...viewModeControls,
+						elementSelection: canAskHost ? viewModeControls.elementSelection : undefined,
+						unsavedFiles: undefined,
+					}
+				: viewModeControls && { ...viewModeControls, canEdit: false, onSave: undefined },
+	};
 }
 
 /**
@@ -260,11 +302,13 @@ function StoryTitleRow({
 }) {
 	const [hiddenOrigin, setHiddenOrigin] = useState<string | null>(null);
 	const [isTooltipOpen, setIsTooltipOpen] = useState(false);
+	const isFromInbox = useRouterState({ select: (state) => state.location.state.fromInbox === true });
 
 	return (
 		<Tooltip open={isTooltipOpen && !!hiddenOrigin} onOpenChange={setIsTooltipOpen}>
 			<TooltipTrigger asChild>
 				<div className='-ml-1 flex h-6 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden pl-1'>
+					{isFromInbox && <InboxBreadcrumb />}
 					<EditableStoryTitle
 						storyId={storyId}
 						title={title}

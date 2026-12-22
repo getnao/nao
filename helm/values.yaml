@@ -142,6 +142,11 @@ config:
   # -- OAuth callback URL override, when it cannot be derived from betterAuthUrl
   gitlabRedirectUri: ""
 
+  # -- Recurring prompt automations. The deprecated betaAutomationsEnabled key still wins when it is set.
+  automationsEnabled: true
+  # -- Context recommendations in the project settings.
+  # The deprecated betaContextRecommendationsEnabled key still wins when it is set.
+  contextRecommendationsEnabled: true
   # -- Custom stories and their theming in Appearance settings.
   # The deprecated betaCustomStoriesEnabled key still wins when it is set.
   customStoriesEnabled: true
@@ -149,10 +154,6 @@ config:
   # ---------------------------------------------------------------------------
   # Beta feature flags
   # ---------------------------------------------------------------------------
-  # -- Recurring prompt automations
-  betaAutomationsEnabled: true
-  # -- Context recommendations in the project settings
-  betaContextRecommendationsEnabled: true
 
   # ---------------------------------------------------------------------------
   # Git sync — populates the `context` PVC via an initContainer git-clone.

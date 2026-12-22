@@ -17,7 +17,7 @@ export function registerContextAdminTools(server: McpServer, ctx: McpContext): v
 	}
 	registerChatHistoryTools(server, ctx);
 	registerTestTools(server, ctx);
-	if (env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED) {
+	if (env.CONTEXT_RECOMMENDATIONS_ENABLED) {
 		registerRecommendationTools(server, ctx);
 	}
 }

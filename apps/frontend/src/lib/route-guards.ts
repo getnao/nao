@@ -3,7 +3,7 @@ import { redirect } from '@tanstack/react-router';
 import { queryClient, trpc } from '@/main';
 
 export async function requireAdvancedSettingsAccess(pathname: string) {
-	if (pathname.startsWith('/settings/account')) {
+	if (pathname.startsWith('/settings/account') || pathname.startsWith('/settings/notifications')) {
 		return;
 	}
 	const [project, access] = await Promise.all([
@@ -118,7 +118,7 @@ export async function requireNonViewer() {
 
 export async function requireAutomationsEnabled() {
 	const config = await queryClient.ensureQueryData(trpc.system.getPublicConfig.queryOptions());
-	if (!config.betaAutomationsEnabled) {
+	if (!config.automationsEnabled) {
 		throw redirect({ to: '/' });
 	}
 }

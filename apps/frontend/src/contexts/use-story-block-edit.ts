@@ -3,12 +3,14 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { replaceUniqueStoryBlockTag } from './story-chart-edit-utils';
 import { trpc } from '@/main';
 
-interface StoryBlockEditParams {
+export interface StoryBlockEditParams {
 	chatId: string;
 	storySlug: string;
 	storyTitle: string;
 	storyCode: string;
 	storyVersion?: number;
+	/** Set for a story outside any chat, whose versions are saved on the story itself. */
+	standaloneStoryId?: string;
 }
 
 export interface StoryBlockEdit {
@@ -39,10 +41,11 @@ export function useStoryBlockEdit({
 	storyTitle,
 	storyCode,
 	storyVersion,
+	standaloneStoryId,
 }: StoryBlockEditParams): StoryBlockEdit {
 	const queryClient = useQueryClient();
 	const latestStoryQueryKey = trpc.story.getLatest.queryKey({ chatId, storySlug });
-	const queueKey = `${chatId}/${storySlug}`;
+	const queueKey = standaloneStoryId ?? `${chatId}/${storySlug}`;
 
 	const { mutateAsync: createVersion, isPending: isSaving } = useMutation(
 		trpc.story.createVersion.mutationOptions({
@@ -71,6 +74,32 @@ export function useStoryBlockEdit({
 		}),
 	);
 
+	const { mutateAsync: createStandaloneVersion, isPending: isSavingStandalone } = useMutation(
+		trpc.story.createStandaloneVersion.mutationOptions({
+			onSuccess: (_created, { storyId: savedStoryId }) => {
+				void queryClient.invalidateQueries({
+					queryKey: trpc.story.listStandaloneVersions.queryKey({ storyId: savedStoryId }),
+				});
+				void queryClient.invalidateQueries({ queryKey: trpc.story.listStandalone.queryKey() });
+				void queryClient.invalidateQueries({
+					queryKey: trpc.story.getStandalone.queryKey({ storyId: savedStoryId }),
+				});
+			},
+		}),
+	);
+	const saveVersion = useCallback(
+		(code: string, basedOnVersion: number | undefined) => {
+			if (!standaloneStoryId) {
+				return createVersion({ chatId, storySlug, title: storyTitle, code, action: 'replace', basedOnVersion });
+			}
+			if (basedOnVersion === undefined) {
+				throw new Error('Reload the story and edit again.');
+			}
+			return createStandaloneVersion({ storyId: standaloneStoryId, code, basedOnVersion });
+		},
+		[standaloneStoryId, chatId, storySlug, storyTitle, createVersion, createStandaloneVersion],
+	);
+
 	useEffect(() => {
 		const queue = getSaveQueue(queueKey, storyCode, storyVersion);
 		queue.subscribers += 1;
@@ -97,14 +126,7 @@ export function useStoryBlockEdit({
 					}
 					queue.code = nextCode;
 					try {
-						const created = await createVersion({
-							chatId,
-							storySlug,
-							title: storyTitle,
-							code: nextCode,
-							action: 'replace',
-							basedOnVersion: queue.version,
-						});
+						const created = await saveVersion(nextCode, queue.version);
 						queue.version = created.version;
 					} catch (error) {
 						queue.code = currentCode;
@@ -118,10 +140,10 @@ export function useStoryBlockEdit({
 			queue.tail = run.catch(() => {});
 			return run;
 		},
-		[chatId, storySlug, storyTitle, storyCode, storyVersion, queueKey, createVersion],
+		[storyCode, storyVersion, queueKey, saveVersion],
 	);
 
-	return { replaceBlock, isSaving };
+	return { replaceBlock, isSaving: isSaving || isSavingStandalone };
 }
 
 function getSaveQueue(key: string, code: string, version: number | undefined): StoryBlockSaveQueue {

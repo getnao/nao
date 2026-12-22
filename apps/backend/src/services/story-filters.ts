@@ -9,7 +9,6 @@ import { resolveSemanticQueryParameters } from '@nao/shared/story-parameter-temp
 import { extractQueryIds, getStoryFiltersFromCode } from '@nao/shared/story-segments';
 import { TRPCError } from '@trpc/server';
 
-import { env } from '../env';
 import type { StoredSqlQuery } from '../queries/execute-sql.queries';
 import * as storyQueries from '../queries/story.queries';
 import {
@@ -25,6 +24,7 @@ import {
 	type StoryExecutionContext,
 	type StoryQueryData,
 	type StoryQueryScope,
+	type StoryViewerOptions,
 } from './live-story';
 import { compileSemanticQuery, describeSemanticLayerCached, type SemanticQuery } from './semantic-layer.service';
 import {
@@ -35,9 +35,8 @@ import {
 } from './semantic-story-bindings';
 import { loadStorySqlQueries } from './story-sql-queries';
 
-interface StoryFilterExecutionOptions {
+interface StoryFilterExecutionOptions extends StoryViewerOptions {
 	billingAccessVerifiedProjectId?: string;
-	viewerUserId?: string;
 }
 
 interface FilterableStory {
@@ -62,12 +61,6 @@ interface StoryQuerySqlDescription {
 
 /** Filter ids per query id; queries no filter can change are left out. */
 export type StoryFilterTargets = Record<string, string[]>;
-
-export function assertStoryFiltersEnabled() {
-	if (!env.BETA_STORY_FILTERS_ENABLED) {
-		throw new TRPCError({ code: 'FORBIDDEN', message: 'Story filters are disabled on this instance.' });
-	}
-}
 
 export async function getFilteredStoryQueryData(
 	chatId: string,
@@ -123,13 +116,11 @@ async function executeFilteredQueries(
 	selections: StoryFilterSelections,
 	executionOptions: StoryFilterExecutionOptions,
 ): Promise<StoryQueryData> {
-	const viewerUserId = story.chatId
-		? await resolveRestrictedViewerId(story.chatId, executionOptions.viewerUserId)
-		: undefined;
+	const viewerUserId = story.chatId ? await resolveRestrictedViewerId(story.chatId, executionOptions) : undefined;
 	const ownerScope = await story.resolveScope();
 	const scope = viewerUserId ? runBy(ownerScope, viewerUserId) : ownerScope;
 	const executionContext = viewerUserId
-		? await createViewerExecutionContext(scope, viewerUserId)
+		? await createViewerExecutionContext(scope, viewerUserId, executionOptions.rowSecurityUserId)
 		: await story.createExecutionContext();
 	const specs = filterSpecsFromCode(story.code);
 

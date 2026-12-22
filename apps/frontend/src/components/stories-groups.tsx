@@ -13,7 +13,7 @@ import {
 	BadgeCheck,
 	Star,
 } from 'lucide-react';
-import { memo, useRef } from 'react';
+import { memo, useRef, useState } from 'react';
 import type { DragEvent, MouseEvent, ReactNode } from 'react';
 import type { StoryPanelDisplayMode } from '@nao/shared/types';
 
@@ -34,6 +34,7 @@ import {
 import { BoardFileCard } from '@/components/board-file-card';
 import { CustomStoryThumbnail } from '@/components/custom-story-thumbnail';
 import { StoryDuplicateMenuItem } from '@/components/story-header-actions';
+import { StoryRenameDialog, StoryRenameMenuItem } from '@/components/story-rename';
 import { StoryThumbnail } from '@/components/story-thumbnail';
 import {
 	DropdownMenu,
@@ -126,6 +127,7 @@ const SavedStoryCard = memo(function SavedStoryCard({
 	const { role, isAdmin, isViewer } = usePermissions();
 	const isHomePage = useRouterState({ select: (s) => s.location.pathname === '/' });
 	const storyTheme = useActiveStoryTheme();
+	const [isRenaming, setIsRenaming] = useState(false);
 	const { running: isAgentEditingStory } = useChatActivity(item.chatId ?? '');
 
 	const draggableId = `drag-story-${dragIdPrefix ? `${dragIdPrefix}-` : ''}${item.storyId}`;
@@ -139,6 +141,7 @@ const SavedStoryCard = memo(function SavedStoryCard({
 	});
 	const style = transform ? { transform: CSS.Translate.toString(transform) } : undefined;
 	const moveHandler = canMove ? onMoveToFolder : undefined;
+	const renameHandler = isOwnedByUser && !isViewer ? () => setIsRenaming(true) : undefined;
 
 	const canSelect =
 		!!role &&
@@ -266,10 +269,18 @@ const SavedStoryCard = memo(function SavedStoryCard({
 							/>
 						)}
 						{!selectionActive && (
-							<StoryGridActions item={item} showArchived={showArchived} onMoveToFolder={moveHandler} />
+							<StoryGridActions
+								item={item}
+								showArchived={showArchived}
+								onRename={renameHandler}
+								onMoveToFolder={moveHandler}
+							/>
 						)}
 					</div>
 				</div>
+				{isRenaming && (
+					<StoryRenameDialog storyId={item.storyId} title={item.title} onClose={() => setIsRenaming(false)} />
+				)}
 			</>
 		);
 	}
@@ -358,10 +369,12 @@ function StoryCheckbox({
 function StoryGridActions({
 	item,
 	showArchived,
+	onRename,
 	onMoveToFolder,
 }: {
 	item: StoryItem;
 	showArchived: boolean;
+	onRename?: () => void;
 	onMoveToFolder?: (item: StoryItem) => void;
 }) {
 	const pin = useStoryPinToggle(item);
@@ -370,7 +383,13 @@ function StoryGridActions({
 		<>
 			{item.isPinned && <StoryPinButton item={item} pin={pin} />}
 			{item.isFavorited && <StoryFavoriteButton item={item} />}
-			<StoryActionsMenu item={item} pin={pin} showArchived={showArchived} onMoveToFolder={onMoveToFolder} />
+			<StoryActionsMenu
+				item={item}
+				pin={pin}
+				showArchived={showArchived}
+				onRename={onRename}
+				onMoveToFolder={onMoveToFolder}
+			/>
 		</>
 	);
 }
@@ -379,11 +398,13 @@ function StoryActionsMenu({
 	item,
 	pin,
 	showArchived,
+	onRename,
 	onMoveToFolder,
 }: {
 	item: StoryItem;
 	pin: StoryPinToggle;
 	showArchived: boolean;
+	onRename?: () => void;
 	onMoveToFolder?: (item: StoryItem) => void;
 }) {
 	const { isAdmin, isViewer } = usePermissions();
@@ -453,6 +474,7 @@ function StoryActionsMenu({
 					<Star />
 					{item.isFavorited ? 'Remove from favorites' : 'Add to favorites'}
 				</DropdownMenuItem>
+				{onRename && <StoryRenameMenuItem onSelect={onRename} />}
 				{!showArchived && onMoveToFolder && (
 					<DropdownMenuItem onSelect={() => onMoveToFolder(item)}>
 						<FolderInput />

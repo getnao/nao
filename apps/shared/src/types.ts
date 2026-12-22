@@ -45,6 +45,7 @@ export const NOTIFICATION_CATEGORIES = [
 	'subscription',
 	'test_run',
 	'story_health',
+	'request',
 ] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
@@ -57,6 +58,7 @@ export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> 
 	subscription: 'Subscriptions',
 	test_run: 'Scheduled tests',
 	story_health: 'Story monitoring',
+	request: 'Requests',
 };
 
 export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<NotificationCategory, string> = {
@@ -68,7 +70,55 @@ export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<NotificationCategory, st
 	subscription: "When you're added to a story's scheduled delivery.",
 	test_run: 'When a scheduled run of the tests you scheduled fails.',
 	story_health: 'When a story you edit goes over its daily cost limit or fails to deliver.',
+	request: 'When someone asks you to approve sharing, or the decision on a request you sent.',
 };
+
+export const NOTIFICATION_SETTING_KINDS = [
+	{
+		id: 'requests',
+		label: 'Requests to review',
+		description: 'Approvals waiting for you, and the outcome of requests you sent.',
+		categories: ['request'],
+		inboxLocked: true,
+	},
+	{
+		id: 'problems',
+		label: 'Problems with my stories and automations',
+		description: 'Failed refreshes, deliveries, cost limits and other things you can fix.',
+		categories: ['story_health'],
+		inboxLocked: true,
+	},
+	{
+		id: 'shared',
+		label: 'Shared with me',
+		description: 'When someone shares a story or chat with you, or makes you the owner.',
+		categories: ['shared'],
+		inboxLocked: false,
+	},
+	{
+		id: 'refreshes',
+		label: 'Story refreshes and subscriptions',
+		description: 'Refresh results and being added to a scheduled delivery.',
+		categories: ['story_refresh', 'subscription'],
+		inboxLocked: false,
+	},
+	{
+		id: 'feedback',
+		label: 'Feedback',
+		description: 'When someone leaves feedback on a chat or a story.',
+		categories: ['feedback'],
+		inboxLocked: false,
+	},
+	{
+		id: 'budgets',
+		label: 'Budgets, seats and scheduled tests',
+		description: 'Budget limits, seat changes and failed scheduled tests.',
+		categories: ['budget', 'test_run', 'seats'],
+		inboxLocked: false,
+	},
+] as const;
+
+export type NotificationSettingKindId = (typeof NOTIFICATION_SETTING_KINDS)[number]['id'];
 
 export const FEEDBACK_VOTES = ['up', 'down'] as const;
 export type FeedbackVote = (typeof FEEDBACK_VOTES)[number];
@@ -179,6 +229,61 @@ export type StoryTransferNotificationPayload = {
 	storyTitle: string | null;
 	previousOwnerName: string | null;
 };
+
+export const ROW_SECURITY_REVIEW_ROLES = ['approver', 'requester'] as const;
+export const ROW_SECURITY_REVIEW_NOTE_MAX_LENGTH = 2000;
+export type RowSecurityReviewRole = (typeof ROW_SECURITY_REVIEW_ROLES)[number];
+
+export type RowSecurityReviewNotificationPayload = {
+	kind: 'row_security_review';
+	storyId: string;
+	storyTitle: string;
+	requesterId: string;
+	requesterName: string;
+	ownerName: string;
+	audienceLabel: string | null;
+	status: 'pending' | 'approved' | 'declined';
+	role: RowSecurityReviewRole;
+	decidedByName?: string;
+	decidedById?: string;
+	note?: string | null;
+};
+
+/** Problems with the user's own work, which always stay in the Inbox whatever the user mutes. */
+export function isProblemNotification(notification: { category: NotificationCategory; payload?: unknown }): boolean {
+	if (notification.category === 'story_health') {
+		return true;
+	}
+	const { payload } = notification;
+	return (
+		notification.category === 'story_refresh' &&
+		typeof payload === 'object' &&
+		payload !== null &&
+		'status' in payload &&
+		payload.status === 'failed'
+	);
+}
+
+/** Waits for the user until handled: a request they must review, or a problem they haven't read. */
+export function isWaitingNotification(notification: {
+	category: NotificationCategory;
+	payload?: unknown;
+	readAt: Date | string | null;
+}): boolean {
+	return (
+		isPendingApproverReview(notification.payload) || (isProblemNotification(notification) && !notification.readAt)
+	);
+}
+
+export function isPendingApproverReview(payload: unknown): payload is RowSecurityReviewNotificationPayload {
+	return isRowSecurityReviewPayload(payload) && payload.role === 'approver' && payload.status === 'pending';
+}
+
+export function isRowSecurityReviewPayload(payload: unknown): payload is RowSecurityReviewNotificationPayload {
+	return (
+		typeof payload === 'object' && payload !== null && 'kind' in payload && payload.kind === 'row_security_review'
+	);
+}
 
 export const MAX_PRELOADED_SKILLS = 50;
 
@@ -545,6 +650,10 @@ export type Visibility = (typeof SHARE_VISIBILITY)[number];
 
 export const SHARE_ROLES = ['viewer', 'editor'] as const;
 export type ShareRole = (typeof SHARE_ROLES)[number];
+
+/** A story shared with its owner's row-level data rights shows viewers the owner's rows only once an admin approves it. */
+export const ROW_SECURITY_BYPASS_STATUSES = ['pending', 'approved'] as const;
+export type RowSecurityBypassStatus = (typeof ROW_SECURITY_BYPASS_STATUSES)[number];
 
 export type StoryAccessRole = 'owner' | ShareRole;
 

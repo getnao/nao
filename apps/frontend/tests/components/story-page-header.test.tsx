@@ -3,10 +3,11 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDropdownMenu } from '../helpers/dropdown-menu';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { setMcpAppSession } from '@/lib/mcp-app-session';
 
 const {
 	favoritesQuery,
@@ -16,6 +17,7 @@ const {
 	submitStoryFeedback,
 	archiveStory,
 	queryClient,
+	historyState,
 } = vi.hoisted(() => ({
 	favoritesQuery: { data: undefined as { storyIds: string[] } | undefined },
 	resolvedStoryQuery: {
@@ -26,6 +28,17 @@ const {
 	submitStoryFeedback: vi.fn(),
 	archiveStory: vi.fn(),
 	queryClient: { invalidateQueries: vi.fn() },
+	historyState: { fromInbox: false },
+}));
+
+vi.mock('@tanstack/react-router', () => ({
+	Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) => (
+		<a href={to} className={className}>
+			{children}
+		</a>
+	),
+	useRouterState: ({ select }: { select: (state: { location: { state: typeof historyState } }) => unknown }) =>
+		select({ location: { state: historyState } }),
 }));
 
 vi.mock('@tanstack/react-query', () => ({
@@ -114,6 +127,11 @@ vi.mock('@/main', () => ({
 			},
 			submitStoryFeedback: {
 				mutationOptions: () => ({}),
+			},
+		},
+		monitoring: {
+			getStoryUnseen: {
+				queryOptions: () => ({}),
 			},
 		},
 	},
@@ -260,6 +278,17 @@ describe('StoryPageHeader actions', () => {
 		expect(screen.queryAllByRole('menuitem', { name: 'Move to folder' })).toHaveLength(expectedCount);
 	});
 
+	it.each([
+		['can rename the story', true, 1],
+		['cannot rename the story', false, 0],
+	])('offers to rename the story only when the user %s', (_, canRename, expectedCount) => {
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1', canRename });
+
+		openDropdownMenu('More actions');
+
+		expect(screen.queryAllByRole('menuitem', { name: 'Rename' })).toHaveLength(expectedCount);
+	});
+
 	it('renders a share button that calls onShare', () => {
 		const onShare = vi.fn();
 		renderPageHeader({ title: 'Revenue', onShare });
@@ -311,6 +340,46 @@ describe('StoryPageHeader actions', () => {
 	});
 });
 
+describe('StoryPageHeader in a conversation', () => {
+	const viewer = { id: 'user-1', name: 'User', email: 'user@example.com' };
+	const storyChat = { storyId: 'story-1', isOwner: true, canChat: true };
+
+	afterEach(() => {
+		cleanup();
+		setMcpAppSession(null);
+		vi.restoreAllMocks();
+	});
+
+	it('keeps the actions that save the story directly, without sharing it', () => {
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer,
+			projectId: 'project-1',
+			host: { canAsk: false, canDownload: false },
+		});
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1', onShare: vi.fn() });
+
+		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Good story' })).toBeTruthy();
+	});
+
+	it('opens the monitoring of the story in the view instead of asking the conversation', () => {
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer,
+			projectId: 'project-1',
+			host: { canAsk: true, canDownload: false },
+		});
+		const onOpenAnalytics = vi.fn();
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1', storyChat, onOpenAnalytics });
+
+		openDropdownMenu('More actions');
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Monitoring' }));
+
+		expect(onOpenAnalytics).toHaveBeenCalledOnce();
+	});
+});
+
 describe('StoryPageHeader story origin', () => {
 	it.each([
 		['shows', true],
@@ -325,6 +394,16 @@ describe('StoryPageHeader story origin', () => {
 		});
 
 		expect(Boolean(screen.queryByText('origin of story-1'))).toBe(hasVersions);
+	});
+
+	it.each([true, false])('links back to the inbox only when opened from it (fromInbox: %s)', (fromInbox) => {
+		historyState.fromInbox = fromInbox;
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
+		historyState.fromInbox = false;
+
+		expect(screen.queryByRole('link', { name: 'Inbox' })?.getAttribute('href') ?? null).toBe(
+			fromInbox ? '/inbox' : null,
+		);
 	});
 });
 

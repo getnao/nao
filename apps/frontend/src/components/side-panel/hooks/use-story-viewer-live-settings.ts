@@ -7,7 +7,7 @@ export type LiveStoryTarget = { chatId: string; storySlug: string } | { storyId:
 
 type UseStoryViewerLiveSettingsParams = LiveStoryTarget & { enabled?: boolean };
 
-interface LiveSettings {
+export interface LiveSettings {
 	isLive: boolean;
 	isLiveTextDynamic: boolean;
 	cacheSchedule: string | null;

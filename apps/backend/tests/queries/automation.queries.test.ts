@@ -49,6 +49,18 @@ describe('transferProjectAutomationsOfUser', () => {
 			{ id: 'leaver-own-chat', projectId: PROJECT_ID, userId: LEAVER_ID },
 		]);
 		await db.insert(s.automationRun).values({ automationId: 'leaver-automation', chatId: 'leaver-run-chat' });
+		await db.insert(s.story).values([
+			{ id: 'run-story', chatId: 'leaver-run-chat', slug: 'run', title: 'Run' },
+			{ id: 'own-story', chatId: 'leaver-own-chat', slug: 'own', title: 'Own' },
+		]);
+		await db.insert(s.sharedStory).values(
+			['run-story', 'own-story'].map((storyId) => ({
+				storyId,
+				projectId: PROJECT_ID,
+				userId: LEAVER_ID,
+				rowSecurityBypass: 'approved' as const,
+			})),
+		);
 	});
 
 	afterAll(async () => {
@@ -57,7 +69,10 @@ describe('transferProjectAutomationsOfUser', () => {
 	});
 
 	it("hands the member's automations in the project and their run chats to the new owner", async () => {
-		await expect(transferProjectAutomationsOfUser(PROJECT_ID, LEAVER_ID, RECIPIENT_ID)).resolves.toBe(1);
+		await expect(transferProjectAutomationsOfUser(PROJECT_ID, LEAVER_ID, RECIPIENT_ID)).resolves.toEqual({
+			count: 1,
+			resetStoryIds: ['run-story'],
+		});
 
 		const owners = await db.select({ id: s.automation.id, userId: s.automation.userId }).from(s.automation);
 		expect(Object.fromEntries(owners.map((row) => [row.id, row.userId]))).toEqual({
@@ -69,6 +84,13 @@ describe('transferProjectAutomationsOfUser', () => {
 		expect(Object.fromEntries(chats.map((row) => [row.id, row.userId]))).toEqual({
 			'leaver-run-chat': RECIPIENT_ID,
 			'leaver-own-chat': LEAVER_ID,
+		});
+		const shares = await db
+			.select({ storyId: s.sharedStory.storyId, rowSecurityBypass: s.sharedStory.rowSecurityBypass })
+			.from(s.sharedStory);
+		expect(Object.fromEntries(shares.map((row) => [row.storyId, row.rowSecurityBypass]))).toEqual({
+			'run-story': null,
+			'own-story': 'approved',
 		});
 	});
 });
