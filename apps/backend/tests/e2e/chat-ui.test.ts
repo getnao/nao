@@ -6,6 +6,7 @@ import {
 	signInThroughLoginPage,
 	submitAuthForm,
 	useE2eBrowser,
+	waitForChatPath,
 	waitForPath,
 } from '../helpers/e2e-browser';
 import { type E2eClient, type E2eMember, useE2eStack } from '../helpers/e2e-server';
@@ -129,7 +130,7 @@ describe('sharing', () => {
 		const held = stack.llm.hold();
 		await sendChatMessage(page, 'A private question');
 		await held.reached;
-		await page.waitForFunction(() => /^\/[0-9a-f-]{36}$/.test(location.pathname));
+		await waitForChatPath(page);
 
 		const link = await shareOpenChat(page);
 		held.release();
