@@ -2,6 +2,7 @@ import { ExternalLink } from 'lucide-react';
 import type { MouseEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { openLinkInHost } from '@/lib/mcp-app-host';
 
 interface OpenInNaoButtonProps {
 	url: string;
@@ -19,9 +20,7 @@ export function OpenInNaoButton({ url }: OpenInNaoButtonProps) {
 }
 
 function openLinkViaHost(event: MouseEvent<HTMLAnchorElement>, url: string) {
-	if (window.parent === window) {
-		return;
+	if (openLinkInHost(url)) {
+		event.preventDefault();
 	}
-	event.preventDefault();
-	window.parent.postMessage({ type: 'nao-open-link', url }, '*');
 }

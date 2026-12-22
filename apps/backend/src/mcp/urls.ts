@@ -28,6 +28,11 @@ export function automationUrl(automationId: string): string {
 	return appUrl(`/automations/${automationId}`);
 }
 
+/** The code rides in the fragment, which browsers never send to the server or in a Referer header. */
+export function mcpAppStoryUrl(storyId: string, entryCode: string): string {
+	return appUrl(`/app-view${storyPath(storyId)}#code=${encodeURIComponent(entryCode)}`);
+}
+
 export function storyEmbedUrl(storyId: string, projectId: string, viewerId: string): string {
 	const token = generateEmbedToken('story', storyId, projectId, viewerId);
 	return storyEmbedUrlWithToken(storyId, token);

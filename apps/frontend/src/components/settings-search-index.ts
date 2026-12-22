@@ -1138,6 +1138,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'list_stories',
 			'get_story',
 			'archive_story',
+			'unarchive_story',
 			'delete_story',
 			'list_story_folders',
 			'move_story',

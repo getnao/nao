@@ -1,5 +1,4 @@
-import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
-import { ArchiveRestoreIcon } from 'lucide-react';
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
 
 import type { StoryElementAsk } from '@nao/shared/story-app';
@@ -13,7 +12,6 @@ import { StoryElementPicker } from '@/components/story-element-picker';
 import { StoryTabbedContent } from '@/components/story-tabbed-content';
 import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
-import { Button } from '@/components/ui/button';
 import { trpc } from '@/main';
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
@@ -21,12 +19,11 @@ import { ShareDialog } from '@/components/share-dialog';
 import { StoryPageBody } from '@/components/story-page-body';
 import { StoryAskBar } from '@/components/story-ask-bar';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
+import { ArchivedBanner } from '@/components/side-panel/story-archived-banner';
 import { StoryPageHeader } from '@/components/story-page-header';
-import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
+import { useCloseViewsWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { SelectionProvider } from '@/contexts/text-selection';
-import { StoryChartEditProvider } from '@/contexts/story-chart-edit';
-import { StoryMapEditProvider } from '@/contexts/story-map-edit';
-import { StoryTableEditProvider } from '@/contexts/story-table-edit';
+import { StoryBlockEditProviders } from '@/contexts/story-block-edit-providers';
 import { requestAskAboutCode, requestAskAboutElement, requestAskAboutSelection } from '@/stores/ask-bar';
 import { useChatActivity } from '@/hooks/use-chat-activity';
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
@@ -37,7 +34,6 @@ import { useStoryPageEditor } from '@/hooks/use-story-page-editor';
 import { useStoryVersionQueryData } from '@/hooks/use-story-version-query-data';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
-import { invalidateStoryArchiveCaches } from '@/lib/stories-cache';
 
 export function OwnedStoryPage({
 	chatId,
@@ -49,7 +45,6 @@ export function OwnedStoryPage({
 	isOwner: boolean;
 }) {
 	const { data: story } = useSuspenseQuery(trpc.story.getLatest.queryOptions({ chatId, storySlug }));
-	const queryClient = useQueryClient();
 	const { running: isChatRunning } = useChatActivity(chatId);
 	const [isLiveSettingsOpen, setIsLiveSettingsOpen] = useState(false);
 	const [isShareDialogOpen, setIsShareDialogOpen] = useState(false);
@@ -99,10 +94,6 @@ export function OwnedStoryPage({
 		isViewingLatest: editor.versionNav.isViewingLatest,
 		latestQueryData: story.queryData as QueryDataMap | null,
 	});
-	const unarchiveMutation = useMutation(
-		trpc.story.unarchive.mutationOptions({ onSuccess: () => invalidateStoryArchiveCaches(queryClient) }),
-	);
-
 	const isArchived = Boolean(story.archivedAt);
 	const canEditCharts = !isArchived;
 	const storyTheme = useStoryThemeForCurrentMode(story.theme);
@@ -130,7 +121,7 @@ export function OwnedStoryPage({
 		isEditing,
 		conversationChatId: questionChatId,
 	});
-	useCloseWhenUneditable(presence.canEdit || editor.isCodeDirty, () => {
+	useCloseViewsWhenUneditable(presence.canEdit || editor.isCodeDirty, () => {
 		if (editor.viewMode !== 'preview') {
 			editor.setViewMode('preview');
 		}
@@ -154,7 +145,7 @@ export function OwnedStoryPage({
 				}}
 				download={{ chatId, storySlug, isOwner: true }}
 				storyId={storyId}
-				canRename={isOwner && presence.canEdit}
+				canRename={isOwner && presence.canEditBlocks}
 				isShared={isShared}
 				onShare={isOwner ? () => setIsShareDialogOpen(true) : undefined}
 				onOpenAnalytics={isOwner ? () => setIsAnalyticsOpen(true) : undefined}
@@ -194,19 +185,7 @@ export function OwnedStoryPage({
 			<StoryEditPresenceBanner presence={presence} />
 
 			{story.archivedAt && isOwner && (
-				<div className='flex items-center justify-between gap-3 border-b bg-muted/50 px-4 py-2 md:px-6'>
-					<span className='text-xs text-muted-foreground'>This story has been archived.</span>
-					<Button
-						variant='outline'
-						size='sm'
-						className='gap-1.5 shrink-0 rounded-full'
-						onClick={() => unarchiveMutation.mutate({ chatId, storySlug })}
-						disabled={unarchiveMutation.isPending}
-					>
-						<ArchiveRestoreIcon className='size-3' />
-						<span>Unarchive</span>
-					</Button>
-				</div>
+				<ArchivedBanner chatId={chatId} storySlug={storySlug} className='md:px-6' />
 			)}
 
 			<div className='relative flex min-h-0 flex-1 flex-col'>
@@ -225,19 +204,20 @@ export function OwnedStoryPage({
 									storySlug={storySlug}
 									onPick={askAboutElement}
 								>
-									{renderWithChartEditProvider(
-										canEditCharts &&
+									<StoryBlockEditProviders
+										enabled={
+											canEditCharts &&
 											editor.versionNav.isViewingLatest &&
 											!isChatRunning &&
-											presence.canEdit &&
-											!editor.isCodeDirty,
-										{
-											chatId,
-											storySlug,
-											storyTitle: story.title,
-											storyCode: editor.code,
-											storyVersion: editor.versionNav.storedVersionNumber || undefined,
-										},
+											presence.canEditBlocks &&
+											!editor.isCodeDirty
+										}
+										chatId={chatId}
+										storySlug={storySlug}
+										storyTitle={story.title}
+										storyCode={editor.code}
+										storyVersion={editor.versionNav.storedVersionNumber || undefined}
+									>
 										<PreviewContent
 											code={editor.codeDraft}
 											queryData={queryData}
@@ -250,8 +230,8 @@ export function OwnedStoryPage({
 											filtersEnabled={editor.versionNav.isViewingLatest && !editor.isCodeDirty}
 											isDataPending={isQueryDataPending}
 											isViewingLatest={editor.versionNav.isViewingLatest}
-										/>,
-									)}
+										/>
+									</StoryBlockEditProviders>
 								</StoryElementPicker>
 							</>
 						}
@@ -292,44 +272,6 @@ export function OwnedStoryPage({
 				</>
 			)}
 		</div>
-	);
-}
-
-function renderWithChartEditProvider(
-	enabled: boolean,
-	params: { chatId: string; storySlug: string; storyTitle: string; storyCode: string; storyVersion?: number },
-	children: React.ReactNode,
-) {
-	if (!enabled) {
-		return children;
-	}
-
-	return (
-		<StoryChartEditProvider
-			chatId={params.chatId}
-			storySlug={params.storySlug}
-			storyTitle={params.storyTitle}
-			storyCode={params.storyCode}
-			storyVersion={params.storyVersion}
-		>
-			<StoryTableEditProvider
-				chatId={params.chatId}
-				storySlug={params.storySlug}
-				storyTitle={params.storyTitle}
-				storyCode={params.storyCode}
-				storyVersion={params.storyVersion}
-			>
-				<StoryMapEditProvider
-					chatId={params.chatId}
-					storySlug={params.storySlug}
-					storyTitle={params.storyTitle}
-					storyCode={params.storyCode}
-					storyVersion={params.storyVersion}
-				>
-					{children}
-				</StoryMapEditProvider>
-			</StoryTableEditProvider>
-		</StoryChartEditProvider>
 	);
 }
 
