@@ -466,10 +466,13 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 
 			{viewMode === 'data' ? (
 				<div
-					className={cn('min-h-0 overflow-auto', hasFixedAspect && 'flex-1')}
+					className={cn('flex min-h-0 flex-col overflow-auto', hasFixedAspect && 'flex-1')}
 					style={resolvedCardHeight !== undefined ? { height: resolvedCardHeight } : undefined}
 				>
-					<SqlResultDisplay output={sourceData} />
+					<SqlResultDisplay
+						output={sourceData}
+						fillHeight={hasFixedAspect || resolvedCardHeight !== undefined}
+					/>
 				</div>
 			) : viewMode === 'query' && sqlQuery ? (
 				resolvedCardHeight !== undefined ? (
