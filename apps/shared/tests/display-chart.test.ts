@@ -75,9 +75,11 @@ describe('display chart table columns', () => {
 			query_id: 'query-1',
 			chart_type: 'table',
 			columns: [{ key: 'revenue', label: 'Net revenue' }, { key: 'region' }],
+			original_columns: [{ key: 'region' }, { key: 'revenue', label: 'Revenue' }],
 		});
 
 		expect(input.columns).toEqual([{ key: 'revenue', label: 'Net revenue' }, { key: 'region' }]);
+		expect(input.original_columns).toEqual([{ key: 'region' }, { key: 'revenue', label: 'Revenue' }]);
 	});
 
 	it('rejects duplicate columns case-insensitively', () => {

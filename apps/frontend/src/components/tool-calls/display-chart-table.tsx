@@ -39,10 +39,6 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 	const { open: openSidePanel, getState: getSidePanelState } = useSidePanelActions();
 	const [isEditOpen, setIsEditOpen] = useState(false);
 	const [columnDraft, setColumnDraft] = useState<EditableTableColumn[]>([]);
-	const [originalColumnsSnapshot, setOriginalColumnsSnapshot] = useState<{
-		toolCallId: string;
-		columns: EditableTableColumn[];
-	}>();
 	const [pendingSaves, setPendingSaves] = useState(0);
 	const [saveError, setSaveError] = useState<string>();
 
@@ -90,14 +86,10 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		() => config?.columns ?? columns.map((key) => ({ key, label: undefined })),
 		[config?.columns, columns],
 	);
-	useEffect(() => {
-		if (configuredColumns.length === 0) {
-			return;
-		}
-		setOriginalColumnsSnapshot((current) =>
-			current?.toolCallId === toolCallId ? current : { toolCallId, columns: normalizeColumns(configuredColumns) },
-		);
-	}, [configuredColumns, toolCallId]);
+	const originalColumns = useMemo(
+		() => normalizeColumns(config?.original_columns ?? configuredColumns),
+		[config?.original_columns, configuredColumns],
+	);
 	useEffect(() => {
 		if (pendingSavesRef.current > 0) {
 			return;
@@ -133,6 +125,9 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 				columns: nextColumns ?? baseConfig.columns,
 				conditional_formats: nextFormats,
 			};
+			if (nextColumns && !nextConfig.original_columns) {
+				nextConfig.original_columns = originalColumns;
+			}
 			latestConfigRef.current = nextConfig;
 			agent?.setMessages(applyTableConfigToMessages(getMessages(), toolCallId, nextConfig));
 			setSaveError(undefined);
@@ -167,7 +162,7 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 			saveQueueRef.current = save;
 			return save;
 		},
-		[agent, columns, config, getMessages, toolCallId, updateChart],
+		[agent, columns, config, getMessages, originalColumns, toolCallId, updateChart],
 	);
 
 	const commitColumns = useCallback(
@@ -181,8 +176,6 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		[conditionalFormats, persistConfig],
 	);
 
-	const originalColumns =
-		originalColumnsSnapshot?.toolCallId === toolCallId ? originalColumnsSnapshot.columns : configuredColumns;
 	const hasColumnChanges = !sameColumns(normalizeColumns(displayedColumns), originalColumns);
 	const handleRevertColumns = useCallback(() => {
 		setColumnDraft(originalColumns);

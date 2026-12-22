@@ -273,6 +273,9 @@ export const TableInputSchema = z.object({
 	chart_type: z.literal('table').describe('Display the query result as an editable table.'),
 	title: z.string().describe('A concise, descriptive title of what the table shows.').optional(),
 	columns: TableColumnsSchema.optional(),
+	original_columns: TableColumnsSchema.describe(
+		'Original table columns retained by the editor for reverting user changes. Do not set this field.',
+	).optional(),
 	conditional_formats: ColumnConditionalFormatsSchema.optional(),
 });
 
@@ -295,6 +298,9 @@ const BaseInputSchema = z.object({
 		'Type of visualization to display. Use "table" for tabular results or an available custom chart type.',
 	),
 	columns: TableColumnsSchema.optional(),
+	original_columns: TableColumnsSchema.describe(
+		'Original table columns retained by the editor for reverting user changes. Do not set this field.',
+	).optional(),
 	x_axis_key: z.string().describe('Column name for X-axis/category labels. Required for charts.').optional(),
 	x_axis_type: XAxisTypeEnum.nullable()
 		.describe(

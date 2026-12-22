@@ -130,6 +130,10 @@ describe('DisplayChartTable', () => {
 			{ key: 'revenue' },
 			{ key: 'customer_id', label: 'Customer ID' },
 		]);
+		expect(mocks.updateChart.mock.calls[1]?.[0].config.original_columns).toEqual([
+			{ key: 'customer_id' },
+			{ key: 'revenue' },
+		]);
 
 		secondSave.resolve();
 	});
@@ -150,6 +154,28 @@ describe('DisplayChartTable', () => {
 
 		await waitFor(() => expect(mocks.updateChart).toHaveBeenCalledTimes(2));
 		expect(mocks.updateChart.mock.calls[1]?.[0].config.columns).toEqual([{ key: 'revenue', label: 'Sales' }]);
+		expect(mocks.updateChart.mock.calls[1]?.[0].config.original_columns).toEqual([
+			{ key: 'revenue', label: 'Sales' },
+		]);
+	});
+
+	it('can revert persisted column edits after reopening', async () => {
+		mocks.updateChart.mockReset().mockResolvedValue(undefined);
+
+		renderTable({
+			chart_type: 'table',
+			query_id: 'query-1',
+			columns: [{ key: 'revenue', label: 'Net sales' }],
+			original_columns: [{ key: 'revenue', label: 'Sales' }],
+		});
+
+		fireEvent.click(screen.getByRole('button', { name: 'Revert to original' }));
+
+		await waitFor(() => expect(mocks.updateChart).toHaveBeenCalledTimes(1));
+		expect(mocks.updateChart.mock.calls[0]?.[0].config).toMatchObject({
+			columns: [{ key: 'revenue', label: 'Sales' }],
+			original_columns: [{ key: 'revenue', label: 'Sales' }],
+		});
 	});
 });
 

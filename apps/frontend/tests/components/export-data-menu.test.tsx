@@ -41,11 +41,19 @@ describe('ExportDataMenu', () => {
 
 		expect(downloadXlsx).toHaveBeenCalledWith('sales.xlsx', columns, data, { preset: 'american' }, undefined);
 	});
+
+	it('forwards display labels to XLSX exports', async () => {
+		const columnLabels = { day: 'Launch day' };
+		renderMenu(columnLabels);
+		await selectMenuItem('Excel (XLSX)');
+
+		expect(downloadXlsx).toHaveBeenCalledWith('sales.xlsx', columns, data, { preset: 'american' }, columnLabels);
+	});
 });
 
-function renderMenu() {
+function renderMenu(columnLabels?: Record<string, string>) {
 	render(
-		<ExportDataMenu columns={columns} data={data} filename='sales'>
+		<ExportDataMenu columns={columns} columnLabels={columnLabels} data={data} filename='sales'>
 			<button type='button'>Export</button>
 		</ExportDataMenu>,
 	);
