@@ -48,3 +48,20 @@ messages:
                 database_id: duckdb-jaffle-shop
                 sql_query: SELECT count(*) AS orders FROM orders
           - text: There are 99 orders.
+    - user: Count the orders again and again
+      turns:
+          - tool: execute_sql
+            input:
+                database_id: duckdb-jaffle-shop
+                sql_query: SELECT count(*) AS orders FROM orders
+          - tool: execute_sql
+            input:
+                database_id: duckdb-jaffle-shop
+                sql_query: SELECT count(*) AS orders FROM orders
+          - text: 'Let me check '
+            cut_off: true
+          - tool: execute_sql
+            input:
+                database_id: duckdb-jaffle-shop
+                sql_query: SELECT count(*) AS orders FROM orders
+          - text: This is one step too many.
