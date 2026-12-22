@@ -11,16 +11,16 @@ const mocks = vi.hoisted(() => ({
 	storyFiltersEnabled: false,
 }));
 
-vi.mock('../../src/queries/execute-sql.queries', () => ({
-	getLatestSqlQueriesByIds: mocks.getLatestSqlQueriesByIds,
-}));
-
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryDataCacheByStoryId: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock('../../src/queries/story-query.queries', () => ({
 	listStoryQueries: vi.fn().mockResolvedValue({}),
+}));
+
+vi.mock('../../src/queries/execute-sql.queries', () => ({
+	getLatestSqlQueriesByIds: mocks.getLatestSqlQueriesByIds,
 }));
 
 vi.mock('../../src/env', () => ({
