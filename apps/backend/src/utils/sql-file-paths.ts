@@ -28,17 +28,17 @@ const REMOTE_URL = /^[a-z][a-z0-9+.-]*:\/\//i;
 export const rewriteFileLiterals = (
 	sql: string,
 	toRealStoragePath: (relativePath: string) => string,
-	toRealProjectPaths: (projectPath: string) => string[] = (projectPath) => [projectPath],
+	toRealProjectPaths: (projectPath: string, isWholePath: boolean) => string[] = (projectPath) => [projectPath],
 ): RewrittenSql => {
 	const storagePaths: string[] = [];
 
-	const rewritten = mapStringLiterals(sql, (literal, beforeLiteral) => {
+	const rewritten = mapStringLiterals(sql, (literal, beforeLiteral, afterLiteral) => {
 		const position = filePathPosition(beforeLiteral);
 		if (!position) {
 			return quoteLiteral(literal);
 		}
 		if (isProjectFileLiteral(literal)) {
-			const paths = toRealProjectPaths(literal).map(quoteLiteral);
+			const paths = toRealProjectPaths(literal, isEndOfItem(afterLiteral)).map(quoteLiteral);
 			return position === 'argument' && paths.length > 1 ? `[${paths.join(', ')}]` : paths.join(', ');
 		}
 		if (!isStoragePath(literal)) {
@@ -102,7 +102,10 @@ export const referencedQueryIds = (sql: string): string[] => {
  * doubled-quote escape. Dollar-quoted strings are left alone: they are vanishingly rare in a path
  * argument, and leaving one is the safe failure.
  */
-const mapStringLiterals = (sql: string, map: (literal: string, beforeLiteral: string) => string): string => {
+const mapStringLiterals = (
+	sql: string,
+	map: (literal: string, beforeLiteral: string, afterLiteral: string) => string,
+): string => {
 	let result = '';
 	let index = 0;
 
@@ -139,7 +142,7 @@ const mapStringLiterals = (sql: string, map: (literal: string, beforeLiteral: st
 			break;
 		}
 
-		result += map(literal.value, result);
+		result += map(literal.value, result, sql.slice(literal.endIndex));
 		index = literal.endIndex;
 	}
 
@@ -162,6 +165,11 @@ const filePathPosition = (beforeLiteral: string): 'argument' | 'list-item' | nul
 		return 'argument';
 	}
 	return /^\s*\[\s*(?:,\s*)*$/.test(structure) ? 'list-item' : null;
+};
+
+/** Whether a literal is a whole argument or list item, rather than part of a computed one. */
+const isEndOfItem = (afterLiteral: string): boolean => {
+	return /^\s*[,)\]]/.test(stripSqlComments(afterLiteral));
 };
 
 const hasKnownFilePathArgument = (sql: string, call: RegExpMatchArray): boolean => {

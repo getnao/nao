@@ -74,7 +74,7 @@ export async function runQueryOnLocalFiles(
 interface ProjectFiles {
 	allowedPaths: string[];
 	/** The real files a path in the query stands for: one, or every match of a glob. */
-	realPathsOf: (projectPath: string) => string[];
+	realPathsOf: (projectPath: string, isWholePath: boolean) => string[];
 }
 
 /**
@@ -94,9 +94,9 @@ async function openProjectFilesFor(sql: string, context: ToolContext | ChatlessT
 
 	return {
 		allowedPaths,
-		realPathsOf: (projectPath) => {
+		realPathsOf: (projectPath, isWholePath) => {
 			const realPath = toRealProjectPath(projectPath, context.projectFolder);
-			if (hasUnknownPath) {
+			if (!isWholePath) {
 				return [realPath];
 			}
 
@@ -114,7 +114,8 @@ async function openProjectFilesFor(sql: string, context: ToolContext | ChatlessT
 /** Project paths are rooted at the project folder, as the file tools show them; a real path inside it is kept. */
 function toRealProjectPath(projectPath: string, projectFolder: string): string {
 	const root = path.resolve(projectFolder);
-	return projectPath.startsWith(root + path.sep) ? projectPath : path.join(root, projectPath);
+	const isRealPath = projectPath === root || projectPath.startsWith(root + path.sep);
+	return isRealPath ? projectPath : path.join(root, projectPath);
 }
 
 function matchesPath(

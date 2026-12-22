@@ -104,6 +104,23 @@ describe('rewriteFileLiterals', () => {
 
 		expect(rewriteFileLiterals(sql, toRealPath).sql).toBe(sql);
 	});
+
+	it.each([
+		['a whole argument', "'/a.csv')", true],
+		['a whole argument before a comment', `'/a.csv' /* note */ --${'-'.repeat(5000)}\n, header = true)`, true],
+		['a list item', "['/a.csv'])", true],
+		['part of a computed path', "'/a' || '.csv')", false],
+		['part of a computed path, behind a long comment', `'/a' --${'-'.repeat(5000)}\n || '.csv')`, false],
+	])('tells whether a project path is whole: %s', (_case, argument, expected) => {
+		const seen: boolean[] = [];
+
+		rewriteFileLiterals(`SELECT * FROM read_csv(${argument}`, toRealPath, (projectPath, isWholePath) => {
+			seen.push(isWholePath);
+			return [projectPath];
+		});
+
+		expect(seen).toEqual([expected]);
+	});
 });
 
 describe('referencedQueryIds', () => {

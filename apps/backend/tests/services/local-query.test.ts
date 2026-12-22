@@ -67,6 +67,7 @@ describe('querying saved files', () => {
 		['the path the file tools show', () => "'/data/2026-01.csv'"],
 		['a relative path', () => "'data/2026-01.csv'"],
 		['a computed path', () => "'/data/' || '2026-01.csv'"],
+		['a path computed from the real project folder', () => `'${projectFolder}' || '/data/2026-01.csv'`],
 		['its real path', () => `'${projectFolder}/data/2026-01.csv'`],
 	])('reads a project file by %s', async (_case, filePath) => {
 		await writeProjectFile('data/2026-01.csv', 'amount\n1\n');
@@ -91,6 +92,18 @@ describe('querying saved files', () => {
 		const result = await run(`SELECT amount FROM read_csv(${files}) ORDER BY amount`);
 
 		expect(result.data).toEqual(amounts.map((amount) => ({ amount })));
+	});
+
+	it('expands a glob next to a computed path', async () => {
+		await writeProjectFile('data/2026-01.csv', 'id\n1\n');
+		await writeProjectFile('data/2026-02.csv', 'id\n2\n');
+		await writeProjectFile('lookup.csv', 'id,name\n2,EU\n');
+
+		const result = await run(
+			"SELECT name FROM read_csv('/data/*.csv' /* all months */) JOIN read_csv('/look' || 'up.csv') USING (id)",
+		);
+
+		expect(result.data).toEqual([{ name: 'EU' }]);
 	});
 
 	it.each(['/data/nope.csv', '/data/*.parquet', '/../outside.csv'])(
