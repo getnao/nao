@@ -20,7 +20,7 @@ import { partAttributes } from '@nao/shared/story-parts';
 import { formatCellValue, formatColumnLabel } from '@nao/shared/story-table-utils';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Download, GripVertical, Maximize2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Copy, Download, GripVertical, Maximize2 } from 'lucide-react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import type { DragEndEvent, DragStartEvent } from '@dnd-kit/core';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
@@ -375,8 +375,6 @@ function EditableColumnHeader({
 	}, [column.key, setColumnTransforms, transformValue, transition]);
 	const label = column.label ?? header.label;
 	const labelOnFocusRef = useRef(label);
-	const SortIcon =
-		header.sortDirection === 'asc' ? ArrowUp : header.sortDirection === 'desc' ? ArrowDown : ArrowUpDown;
 
 	return (
 		<div ref={setNodeRef} className='flex w-full min-w-0 items-center gap-0.5'>
@@ -416,7 +414,20 @@ function EditableColumnHeader({
 				aria-label={`Sort by ${label}`}
 				className='flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/60 hover:bg-accent hover:text-foreground'
 			>
-				<SortIcon className='size-3' />
+				<span className='inline-flex shrink-0 flex-col -space-y-1'>
+					<ChevronUp
+						className={cn(
+							'size-3',
+							header.sortDirection === 'asc' ? 'text-foreground' : 'text-muted-foreground/50',
+						)}
+					/>
+					<ChevronDown
+						className={cn(
+							'size-3',
+							header.sortDirection === 'desc' ? 'text-foreground' : 'text-muted-foreground/50',
+						)}
+					/>
+				</span>
 			</button>
 		</div>
 	);
