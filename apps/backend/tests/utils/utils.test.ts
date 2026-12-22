@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import type { LanguageModelUsage } from 'ai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { UIMessage, UIMessagePart } from '../../src/types/chat';
@@ -8,6 +9,8 @@ import {
 	MALFORMED_TOOL_INPUT_ERROR_TEXT,
 	recoverMalformedToolInputs,
 	settleInterruptedToolParts,
+	sumReportedUsages,
+	sumTokenUsages,
 } from '../../src/utils/ai';
 import { ManagedCreditsExhaustedError } from '../../src/utils/error';
 import {
@@ -405,5 +408,53 @@ describe('excludeFailedRequests', () => {
 
 	it('keeps the message being answered', () => {
 		expect(excludeFailedRequests([nextMessage, imageMessage])[1]).toBe(imageMessage);
+	});
+});
+
+describe('sumTokenUsages', () => {
+	it('adds each count, and leaves the ones no usage reports undefined', () => {
+		const usage = {
+			inputTotalTokens: 100,
+			inputNoCacheTokens: 40,
+			inputCacheReadTokens: 60,
+			inputCacheWriteTokens: undefined,
+			outputTotalTokens: 30,
+			outputTextTokens: 30,
+			outputReasoningTokens: undefined,
+			totalTokens: 130,
+		};
+
+		expect(sumTokenUsages([usage, { ...usage, outputReasoningTokens: 5 }])).toEqual({
+			inputTotalTokens: 200,
+			inputNoCacheTokens: 80,
+			inputCacheReadTokens: 120,
+			inputCacheWriteTokens: undefined,
+			outputTotalTokens: 60,
+			outputTextTokens: 60,
+			outputReasoningTokens: 5,
+			totalTokens: 260,
+		});
+	});
+});
+
+describe('sumReportedUsages', () => {
+	const usage: LanguageModelUsage = {
+		inputTokens: 100,
+		inputTokenDetails: { noCacheTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0 },
+		outputTokens: 30,
+		outputTokenDetails: { textTokens: 30, reasoningTokens: 0 },
+		totalTokens: 130,
+	};
+	const failed = () => Promise.reject(new Error('No output generated.'));
+
+	it('keeps the usage of the runs that finished when a later one fails', async () => {
+		expect(await sumReportedUsages([Promise.resolve(usage), Promise.resolve(usage), failed()])).toMatchObject({
+			outputTotalTokens: 60,
+			totalTokens: 260,
+		});
+	});
+
+	it('is undefined when no run reported a usage', async () => {
+		expect(await sumReportedUsages([failed()])).toBeUndefined();
 	});
 });

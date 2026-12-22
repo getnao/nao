@@ -72,7 +72,7 @@ it('signs in, charts the answer to a question, and shows it again after a reload
 	);
 });
 
-it('says that an answer reached the output limit, and continues it on request', async () => {
+it('says that an answer still reached the output limit after two continuations, and continues it on request', async () => {
 	const { page } = browser;
 	await signInThroughLoginPage(page, stack.server.baseUrl, owner);
 
@@ -81,9 +81,9 @@ it('says that an answer reached the output limit, and continues it on request', 
 	expect(await page.$('::-p-text(No response)')).toBeNull();
 
 	await sendChatMessage(page, 'Write a long report on orders');
-	await page.waitForSelector('::-p-text(The report starts with completed orders, which)');
+	await page.waitForSelector('::-p-text(goes on with shipped orders, then with returned orders, which)');
 	await page.locator('button::-p-text(Continue)').click();
-	await page.waitForSelector('::-p-text(are most of them.)');
+	await page.waitForSelector('::-p-text(are only four.)');
 	expect(await page.$('button::-p-text(Continue)')).toBeNull();
 });
 

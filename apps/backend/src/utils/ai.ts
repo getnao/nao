@@ -17,6 +17,12 @@ export const MALFORMED_TOOL_INPUT_ERROR_TEXT =
 	'The input shown is what could be recovered from the partial arguments. ' +
 	'If the call is still needed, make it again with complete arguments, splitting the work into smaller calls if they were too long.';
 
+export const CONTINUE_AFTER_OUTPUT_LIMIT =
+	'Your last response was cut off because it reached the output token limit. ' +
+	'Continue from the exact character where it stopped, even in the middle of a word, a table or a code block, ' +
+	'without apologizing, recapping or repeating anything. ' +
+	'If nothing was written yet, think less and answer now.';
+
 export const convertToTokenUsage = (usage: LanguageModelUsage): TokenUsage => ({
 	inputTotalTokens: usage.inputTokens,
 	inputNoCacheTokens: usage.inputTokenDetails.noCacheTokens,
@@ -28,6 +34,27 @@ export const convertToTokenUsage = (usage: LanguageModelUsage): TokenUsage => ({
 	outputReasoningTokens: usage.outputTokenDetails.reasoningTokens,
 	totalTokens: usage.totalTokens,
 });
+
+export function sumTokenUsages(usages: TokenUsage[]): TokenUsage {
+	return usages.reduce((total, usage) => {
+		const keys = Object.keys(usage) as (keyof TokenUsage)[];
+		const sums = keys.map((key) => [key, addTokens(total[key], usage[key])]);
+		return Object.fromEntries(sums) as TokenUsage;
+	});
+}
+
+/** Leaves out the runs that failed before their provider reported a usage, whose promise rejects. */
+export async function sumReportedUsages(usages: PromiseLike<LanguageModelUsage>[]): Promise<TokenUsage | undefined> {
+	const settled = await Promise.allSettled(usages);
+	const reported = settled.flatMap((usage) =>
+		usage.status === 'fulfilled' ? [convertToTokenUsage(usage.value)] : [],
+	);
+	return reported.length > 0 ? sumTokenUsages(reported) : undefined;
+}
+
+function addTokens(left: number | undefined, right: number | undefined): number | undefined {
+	return left === undefined && right === undefined ? undefined : (left ?? 0) + (right ?? 0);
+}
 
 export const convertToCost = (
 	usage: TokenUsage,
@@ -230,9 +257,10 @@ export function findFirstNonSystemMessageIndex(messages: ModelMessage[]): number
 	return -1;
 }
 
+/** Where the current turn starts: the request to continue a cut-off answer is part of the turn it continues. */
 export function findLastUserMessageIndex(messages: ModelMessage[]): number {
 	for (let i = messages.length - 1; i >= 0; i--) {
-		if (messages[i].role === 'user') {
+		if (messages[i].role === 'user' && messages[i].content !== CONTINUE_AFTER_OUTPUT_LIMIT) {
 			return i;
 		}
 	}

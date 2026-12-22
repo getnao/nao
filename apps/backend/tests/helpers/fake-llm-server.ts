@@ -71,7 +71,7 @@ interface Hold {
 
 /**
  * An OpenAI-compatible Chat Completions endpoint that plays the recordings of `tests/e2e/recordings`. The latest user
- * message picks the recorded message it contains, and the assistant steps since then pick its turn, so the server
+ * message found in a recording picks the recorded message, and the assistant steps since then pick its turn, so the server
  * keeps no state and picks up edited recordings. Background requests (titles, memory, follow-ups) carry no agent tools and get a fixed answer.
  */
 export async function startFakeLlmServer(options: { port?: number } = {}): Promise<FakeLlmServer> {
@@ -171,20 +171,37 @@ export function readToolResults(request: ChatCompletionRequest, toolName: string
 const BACKGROUND_REPLY = 'E2E background answer';
 
 function nextTurn(recordedMessages: RecordedMessage[], request: ChatCompletionRequest): Turn {
-	const lastUserIndex = request.messages.findLastIndex((message) => message.role === 'user');
-	const userText = messageText(request.messages[lastUserIndex]);
-	const recorded = recordedMessages
-		.filter((candidate) => userText.includes(candidate.user))
-		.sort((left, right) => right.user.length - left.user.length)[0];
+	const questionIndex = request.messages.findLastIndex(
+		(message) => message.role === 'user' && findRecorded(recordedMessages, message),
+	);
+	const recorded = findRecorded(recordedMessages, request.messages[questionIndex]);
 	if (!recorded) {
 		return { text: `No recording matches this message. Add one in ${RECORDINGS_DIR}.` };
 	}
-	const step = request.messages.slice(lastUserIndex).filter((message) => message.role === 'assistant').length;
+	const step = countTurns(request.messages.slice(questionIndex + 1));
 	const turn = recorded.turns[step];
 	if (!turn) {
 		return { text: `The recording ${recorded.recording} has no turn ${step + 1} for "${recorded.user}".` };
 	}
 	return 'tool' in turn ? { tool: turn.tool, input: fillPlaceholders(turn.input, request) } : turn;
+}
+
+function findRecorded(
+	recordedMessages: RecordedMessage[],
+	message: ChatCompletionMessage | undefined,
+): RecordedMessage | undefined {
+	const text = messageText(message);
+	return recordedMessages
+		.filter((candidate) => text.includes(candidate.user))
+		.sort((left, right) => right.user.length - left.user.length)[0];
+}
+
+/** The turns played since the question: each reply, and each request to go on after a turn that left no reply. */
+function countTurns(messages: ChatCompletionMessage[]): number {
+	return messages.filter(
+		(message, index) =>
+			message.role === 'assistant' || (message.role === 'user' && messages[index - 1]?.role !== 'assistant'),
+	).length;
 }
 
 /** Replaces `{{ last_query_id }}` with the id of the latest query result the model received. */
