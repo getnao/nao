@@ -19,6 +19,7 @@ import { isViewableStoryFile, normalizeStoryFilePath } from '../utils/story-file
 import {
 	appendKitBlock,
 	applyKitBlockChange,
+	findLayoutFile,
 	matchesKitBlock,
 	parseKitSource,
 	type StoryKitAppendedBlock,
@@ -302,9 +303,9 @@ async function appendBlock(
 ): Promise<{ version: number }> {
 	const story = await getEditableCustomStory(input);
 	const draft = await loadDraftMatchingLatestVersion(story.id, input.versionNumber);
-	const entry = findEntryFile(draft);
-	const content = await formatStoryFile(entry.path, appendKitBlock(entry.path, entry.content, input.block));
-	const files = draft.map((file) => (file.path === entry.path ? { path: file.path, content } : file));
+	const layout = findLayoutFile(draft, findEntryFile(draft));
+	const content = await formatStoryFile(layout.path, appendKitBlock(layout.path, layout.content, input.block));
+	const files = draft.map((file) => (file.path === layout.path ? { path: file.path, content } : file));
 	await assertWriterAddsNoChatQueries(story, input.authorId, files);
 
 	const build = await buildStoryApp(files);
@@ -312,7 +313,7 @@ async function appendBlock(
 		throw new StoryBlockEditError(`Adding this block would break the story: ${build.errors[0]}`);
 	}
 
-	const edit = { path: entry.path, content };
+	const edit = { path: layout.path, content };
 	const version = await publishFileEdits(story.id, input, draft, [edit], build.app, imageIds);
 	return { version: version.version };
 }

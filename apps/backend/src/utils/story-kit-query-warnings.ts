@@ -3,10 +3,9 @@ import { posix } from 'node:path';
 import type { JSXAttribute, JSXElement, Program } from '@babel/types';
 import { traverseFast } from '@babel/types';
 
-import { parseScript, STORY_KIT_MODULE } from './story-kit-jsx';
+import { moduleKey, parseScript, SCRIPT_EXTENSION, STORY_KIT_MODULE } from './story-kit-jsx';
 
 const RECHARTS_MODULE = 'recharts';
-const SCRIPT_EXTENSION = /\.[jt]sx?$/i;
 const NAMESPACE_IMPORT = '*';
 const BLOCK_COMPONENT = 'Block';
 const KIT_VISUALS = new Set([BLOCK_COMPONENT, 'KpiCard', 'BarChart', 'LineChart', 'Chart', 'DataTable', 'PointMap']);
@@ -228,12 +227,4 @@ function isQuerySource(attribute: JSXAttribute): boolean {
 		expression.type !== 'NullLiteral' &&
 		!(expression.type === 'Identifier' && expression.name === 'undefined')
 	);
-}
-
-/** Imports leave out the extension and an `/index` file name, so paths are compared without them. */
-function moduleKey(path: string): string {
-	return posix
-		.normalize(path)
-		.replace(SCRIPT_EXTENSION, '')
-		.replace(/\/index$/, '');
 }

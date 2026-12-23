@@ -98,6 +98,29 @@ describe('custom story file edits', () => {
 			expect(published.content).toContain('import { KpiCard, Chart } from "@nao/story-kit";');
 		});
 
+		it('adds the chart to the component file when the entry only renders that component', async () => {
+			const entry =
+				'import Report from "./components/Report";\n\nexport default function App() {\n  return <Report />;\n}\n';
+			await storyFileQueries.writeDraftFile(STORY_ID, { path: 'app.jsx', content: entry });
+			await storyFileQueries.writeDraftFile(STORY_ID, { path: 'components/Report.jsx', content: APP_SOURCE });
+			await storyFileQueries.cutVersionFromDraft({
+				storyId: STORY_ID,
+				action: 'update',
+				source: 'assistant',
+				origin: 'agent',
+				authorId: 'user-1',
+				sourceChatId: 'chat-1',
+			});
+
+			await expect(appendChart(2)).resolves.toEqual({ version: 3 });
+
+			const published = await storyFileQueries.listVersionFiles(await latestVersionId());
+			expect(published.find((file) => file.path === 'app.jsx')?.content).toBe(entry);
+			expect(published.find((file) => file.path === 'components/Report.jsx')?.content).toMatch(
+				/<Chart\s+queryId="query_2"[\s\S]*\/>\s*<\/main>/,
+			);
+		});
+
 		it('leaves the story alone while the agent has unpublished changes', async () => {
 			await storyFileQueries.writeDraftFile(STORY_ID, { path: 'app.jsx', content: `${APP_SOURCE}\n// wip\n` });
 
@@ -248,12 +271,12 @@ describe('custom story file edits', () => {
 	});
 });
 
-function appendChart() {
+function appendChart(versionNumber = 1) {
 	return appendCustomStoryBlock({
 		chatId: 'chat-1',
 		authorId: 'user-1',
 		storySlug: 'revenue',
-		versionNumber: 1,
+		versionNumber,
 		block: PLUGIN_CHART,
 	});
 }

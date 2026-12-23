@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	appendKitBlock,
 	applyKitBlockChange,
+	findLayoutFile,
 	injectDataTableFormats,
 	matchesKitBlock,
 	parseKitSource,
@@ -196,6 +197,40 @@ export default function App() {
 		const source = "import { memo } from 'react';\n\nexport default memo(() => <main />);\n";
 
 		expect(() => appendKitBlock('app.jsx', source, PLUGIN_CHART)).toThrow(StoryKitJsxEditError);
+	});
+});
+
+describe('findLayoutFile', () => {
+	const rendering = (element: string, imports: string) =>
+		`${imports}\n\nexport default function Component() {\n\treturn ${element};\n}\n`;
+
+	it.each([
+		[
+			'follows a component the entry only renders to its file',
+			rendering('<Report />', "import Report from './report';"),
+			rendering('<Deck />', "import Deck from '../slides';"),
+			'slides/index.jsx',
+		],
+		[
+			'keeps the entry when the component wraps the blocks',
+			rendering('<Report><h1>Sales</h1></Report>', "import Report from './report';"),
+			rendering('<main />', ''),
+			'app.jsx',
+		],
+		[
+			'stops on components that render each other',
+			rendering('<Report />', "import Report from './report';"),
+			rendering('<App />', "import App from '../app';"),
+			'app.jsx',
+		],
+	])('%s', (_case, app, report, expected) => {
+		const files = [
+			{ path: 'app.jsx', content: app },
+			{ path: 'report/index.jsx', content: report },
+			{ path: 'slides/index.jsx', content: rendering('<main></main>', '') },
+		];
+
+		expect(findLayoutFile(files, files[0]).path).toBe(expected);
 	});
 });
 
