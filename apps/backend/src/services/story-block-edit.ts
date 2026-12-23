@@ -27,7 +27,7 @@ import {
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { storyHasLocalState, storyUsesState } from '../utils/story-state-usage';
 import { CustomStoryNotFoundError, getStoredCustomStoryQueryDataByStoryId } from './custom-story';
-import { assertWriterAddsNoChatQueries } from './custom-story-query-access';
+import { assertWriterAddsNoChatQueries, assertWriterAddsNoMarkdownChatQueries } from './custom-story-query-access';
 import { queueCustomStoryThumbnail } from './custom-story-thumbnail';
 import { buildStoryApp, resolveStoryEntry } from './story-app-build';
 import {
@@ -56,10 +56,14 @@ interface StoryBlockAppendInput {
 	block: StoryKitBlockRef;
 }
 
-interface StoryImageAppendInput {
+interface ClassicBlockAppendInput {
 	chatId: string;
 	authorId: string;
 	storySlug: string;
+	tabIndex?: number;
+}
+
+interface StoryImageAppendInput extends ClassicBlockAppendInput {
 	sourceChatId: string;
 	imageId: string;
 }
@@ -162,39 +166,9 @@ export async function assertChatImageCanJoinStory(
 /** The image goes at the end of the story, in its last tab when it has tabs, as the markdown a classic story reads. */
 export async function appendClassicStoryImage(input: StoryImageAppendInput): Promise<{ version: number }> {
 	const imageId = await findSourceChatImage(input);
-	const latest = await storyQueries.getLatestVersionByChatAndSlug(input.chatId, input.storySlug);
-	if (!latest || latest.format === 'custom') {
-		throw new CustomStoryNotFoundError();
-	}
-	if (latest.archivedAt) {
-		throw new StoryBlockEditError(ARCHIVED_MESSAGE);
-	}
 	const image = `![${ATTACHED_IMAGE_ALT}](${storyAttachmentSource(imageId)})`;
-	const { code } = appendBlockToStoryCode(latest.code, image, { usingVisibleStory: false, activeTabIndex: 0 });
-	try {
-		const version = await runStepsInTransaction(function* () {
-			const saved = yield* storyQueries.createStoryVersionSteps({
-				chatId: input.chatId,
-				slug: input.storySlug,
-				title: latest.title,
-				code,
-				action: 'update',
-				source: 'user',
-				basedOnVersion: latest.version,
-				origin: 'editor',
-				authorId: input.authorId,
-				sourceChatId: null,
-			});
-			yield* storyImageQueries.linkStoryImagesSteps(saved.storyId, [imageId]);
-			return saved;
-		});
-		return { version: version.version };
-	} catch (error) {
-		if (error instanceof storyQueries.StoryVersionConflictError) {
-			throw new StoryBlockEditError(NEWER_VERSION_MESSAGE);
-		}
-		throw error;
-	}
+	const { version } = await appendClassicBlock(input, image, [imageId]);
+	return { version };
 }
 
 export async function saveCustomStoryFiles(input: StoryFilesSaveInput): Promise<StoryFilesSaveResult> {
@@ -316,6 +290,50 @@ async function appendBlock(
 	const edit = { path: layout.path, content };
 	const version = await publishFileEdits(story.id, input, draft, [edit], build.app, imageIds);
 	return { version: version.version };
+}
+
+/** A block lands in the tab the editor is looking at, or else at the end of the story, in its last tab when it has tabs. */
+async function appendClassicBlock(
+	input: ClassicBlockAppendInput,
+	block: string,
+	imageIds: string[] = [],
+): Promise<{ version: number; tabIndex: number }> {
+	const latest = await storyQueries.getLatestVersionByChatAndSlug(input.chatId, input.storySlug);
+	if (!latest || latest.format === 'custom') {
+		throw new CustomStoryNotFoundError();
+	}
+	if (latest.archivedAt) {
+		throw new StoryBlockEditError(ARCHIVED_MESSAGE);
+	}
+	const { code, tabIndex } = appendBlockToStoryCode(latest.code, block, {
+		usingVisibleStory: input.tabIndex !== undefined,
+		activeTabIndex: input.tabIndex ?? 0,
+	});
+	await assertWriterAddsNoMarkdownChatQueries(input.chatId, input.storySlug, input.authorId, code);
+	try {
+		const version = await runStepsInTransaction(function* () {
+			const saved = yield* storyQueries.createStoryVersionSteps({
+				chatId: input.chatId,
+				slug: input.storySlug,
+				title: latest.title,
+				code,
+				action: 'update',
+				source: 'user',
+				basedOnVersion: latest.version,
+				origin: 'editor',
+				authorId: input.authorId,
+				sourceChatId: null,
+			});
+			yield* storyImageQueries.linkStoryImagesSteps(saved.storyId, imageIds);
+			return saved;
+		});
+		return { version: version.version, tabIndex };
+	} catch (error) {
+		if (error instanceof storyQueries.StoryVersionConflictError) {
+			throw new StoryBlockEditError(NEWER_VERSION_MESSAGE);
+		}
+		throw error;
+	}
 }
 
 /** Only an image of the chat it is added from can join the story, so nobody shows an image from a conversation they cannot read. */
