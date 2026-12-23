@@ -78,6 +78,9 @@ function PickOutline({ element }: { element: Element }) {
 		const resizeObserver = new ResizeObserver(place);
 		place();
 		resizeObserver.observe(element);
+		for (const { ancestor } of clippingAncestors(element)) {
+			resizeObserver.observe(ancestor);
+		}
 		window.addEventListener('scroll', place, options);
 		window.addEventListener('resize', place, options);
 		return () => {
@@ -112,19 +115,31 @@ function placeOver(outline: HTMLElement, element: Element) {
 /** The outline is portaled out of the story, so it is cut where the story's scrolling ancestors cut the element. */
 function visibleRect(element: Element, rect: DOMRect) {
 	let { top, right, bottom, left } = rect;
-	for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
-		const { overflowX, overflowY } = getComputedStyle(ancestor);
+	for (const { ancestor, clipsX, clipsY } of clippingAncestors(element)) {
 		const bounds = ancestor.getBoundingClientRect();
-		if (CLIPPING_OVERFLOW.test(overflowY)) {
+		if (clipsY) {
 			top = Math.max(top, bounds.top);
 			bottom = Math.min(bottom, bounds.bottom);
 		}
-		if (CLIPPING_OVERFLOW.test(overflowX)) {
+		if (clipsX) {
 			left = Math.max(left, bounds.left);
 			right = Math.min(right, bounds.right);
 		}
 	}
 	return { top, right: Math.max(left, right), bottom: Math.max(top, bottom), left };
+}
+
+function clippingAncestors(element: Element) {
+	const ancestors: { ancestor: Element; clipsX: boolean; clipsY: boolean }[] = [];
+	for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+		const { overflowX, overflowY } = getComputedStyle(ancestor);
+		const clipsX = CLIPPING_OVERFLOW.test(overflowX);
+		const clipsY = CLIPPING_OVERFLOW.test(overflowY);
+		if (clipsX || clipsY) {
+			ancestors.push({ ancestor, clipsX, clipsY });
+		}
+	}
+	return ancestors;
 }
 
 function hasTextSelection(): boolean {
