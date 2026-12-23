@@ -64,8 +64,10 @@ export async function readEmbedStoryImages(
 	sources: string[],
 	sessionViewerId?: string,
 ): Promise<Record<string, StoryImageResult>> {
-	const { projectId } = await authorizeEmbedStory(storyId, token, sessionViewerId);
+	const { projectId, viewerId } = await authorizeEmbedStory(storyId, token, sessionViewerId);
 	const version = await getLatestStoryVersion(storyId);
+	const ownerId = await storyQueries.getStoryOwnerId(storyId);
+	await assertViewerCanOpenStandaloneStory(version, projectId, ownerId, viewerId);
 	return readClassicStoryImages({ id: storyId, projectId, code: version.code }, sources);
 }
 
@@ -108,6 +110,21 @@ async function getLatestStoryVersion(storyId: string) {
 	return version;
 }
 
+/** Standalone stories cannot be rebuilt with restricted warehouse access, so only their owner opens them then. */
+async function assertViewerCanOpenStandaloneStory(
+	version: { chatId: string | null },
+	projectId: string,
+	ownerId: string | undefined,
+	viewerId: string | undefined,
+): Promise<void> {
+	if (version.chatId || !viewerId || viewerId === ownerId) {
+		return;
+	}
+	if (await hasEffectiveWarehouseRestrictions(projectId, viewerId)) {
+		throw new HandlerError('FORBIDDEN', 'Standalone story embeds are unavailable with restricted data access.');
+	}
+}
+
 async function loadEmbedStoryData(
 	version: Awaited<ReturnType<typeof storyQueries.getLatestVersionByStoryId>>,
 	projectId: string,
@@ -117,10 +134,8 @@ async function loadEmbedStoryData(
 	if (!version) {
 		throw new HandlerError('NOT_FOUND', 'Story not found.');
 	}
+	await assertViewerCanOpenStandaloneStory(version, projectId, ownerId, viewerId);
 	if (!version.chatId) {
-		if (viewerId && viewerId !== ownerId && (await hasEffectiveWarehouseRestrictions(projectId, viewerId))) {
-			throw new HandlerError('FORBIDDEN', 'Standalone story embeds are unavailable with restricted data access.');
-		}
 		if (version.isLive) {
 			const live = await getStandaloneStoryLiveQueryData(
 				version.storyId,

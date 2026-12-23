@@ -369,6 +369,22 @@ describe('embedded Story query data', () => {
 			() => mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] }),
 			'UNAUTHORIZED',
 		],
+		[
+			'a viewer with restricted data access on a standalone story',
+			() => {
+				mocks.verifyEmbedToken.mockReturnValue({
+					type: 'story',
+					resourceId: 'story-1',
+					projectId: 'project-1',
+					viewerId: 'viewer-1',
+				});
+				mocks.getUserRoleInProject.mockResolvedValue('viewer');
+				mocks.hasEffectiveWarehouseRestrictions.mockResolvedValue(true);
+				mocks.getLatestVersionByStoryId.mockResolvedValue(storyVersion({ chatId: null }));
+				mocks.getStoryOwnerId.mockResolvedValue('owner-1');
+			},
+			'FORBIDDEN',
+		],
 	])('reads no embed image for %s', async (_case, arrange, codeMessage) => {
 		arrange();
 
