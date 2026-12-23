@@ -15,6 +15,7 @@ import { UpgradeToEnterprise } from '@/components/settings/upgrade-to-enterprise
 import { ProjectColumnSecurity } from '@/components/settings/project-column-security';
 import { ProjectRowSecurity } from '@/components/settings/project-row-security';
 import { ProjectUsersTable } from '@/components/settings/project-users-table';
+import { ProjectUserAttributes } from '@/components/settings/user-attributes';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -39,6 +40,7 @@ type UserGroupsEntitlement = 'loading' | 'error' | 'free' | 'unlimited';
 const USER_GROUPS_PAGE_TABS: Array<{ id: UserGroupsPageTab; label: string }> = [
 	{ id: 'users', label: 'Users' },
 	{ id: 'groups', label: 'Manage Groups' },
+	{ id: 'attributes', label: 'User attributes' },
 	{ id: 'security', label: 'Data protection' },
 ];
 
@@ -186,6 +188,7 @@ function UserGroupsContent({
 						}}
 					/>
 				)}
+				{tab === 'attributes' && <ProjectUserAttributes />}
 				{tab === 'security' && (
 					<div className='flex flex-col gap-8'>
 						<ProjectRowSecurity

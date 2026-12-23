@@ -10,6 +10,9 @@ import {
 	type StoredLegacyDatabaseContextAccessV2,
 	type StoredProjectColumnSecurity,
 	type StoredProjectRowSecurity,
+	type StoredProjectUserAttributes,
+	type StoredSyncedUserAttributes,
+	type StoredUserAttributeOverrides,
 	type StoredUserGroupColumnPolicies,
 	type StoredUserGroupConfig,
 	type StoredUserGroupContextAccess,
@@ -155,6 +158,7 @@ export const user = sqliteTable('user', {
 	email: text('email').notNull().unique(),
 	emailVerified: integer('email_verified', { mode: 'boolean' }).default(false).notNull(),
 	image: text('image'),
+	syncedAttributes: text('synced_attributes', { mode: 'json' }).$type<StoredSyncedUserAttributes>(),
 	requiresPasswordReset: integer('requires_password_reset', { mode: 'boolean' }).default(false).notNull(),
 	memoryEnabled: integer('memory_enabled', { mode: 'boolean' }).default(true).notNull(),
 	messagingProviderCode: text('messaging_provider_code').unique(),
@@ -431,6 +435,7 @@ export const project = sqliteTable(
 			.default('project'),
 		columnSecurity: text('column_security', { mode: 'json' }).$type<StoredProjectColumnSecurity>(),
 		rowSecurity: text('row_security', { mode: 'json' }).$type<StoredProjectRowSecurity>(),
+		userAttributes: text('user_attributes', { mode: 'json' }).$type<StoredProjectUserAttributes>(),
 		viewerCacheRevision: integer('viewer_cache_revision').notNull().default(0),
 		userGroupsConfigAppliedAt: integer('user_groups_config_applied_at', { mode: 'timestamp_ms' }),
 		/** Set from the cloud backoffice: the project is hidden and every background run stops. */
@@ -785,6 +790,7 @@ export const projectMember = sqliteTable(
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
 		role: text('role', { enum: USER_ROLES }).notNull(),
+		attributes: text('attributes', { mode: 'json' }).$type<StoredUserAttributeOverrides>(),
 		createdAt: integer('created_at', { mode: 'timestamp_ms' })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

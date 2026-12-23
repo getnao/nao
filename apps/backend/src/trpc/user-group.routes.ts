@@ -1,6 +1,6 @@
 import {
 	columnSecurityTableKey,
-	compileRowSecurityConditions,
+	compileRowPolicySample,
 	type DatabaseContextAccess,
 	DEFAULT_GROUP_SHARE_TARGETS,
 	DEFAULT_TOOL_CALL_DENSITY_POLICY,
@@ -12,6 +12,7 @@ import {
 	EMPTY_USER_GROUP_COLUMN_POLICIES,
 	FREE_CUSTOM_USER_GROUP_LIMIT,
 	type GroupShareTargets,
+	hasRowSecurityTemplates,
 	isDatabaseContextTableGranted,
 	type McpAccess,
 	normalizeDatabaseContextAccess,
@@ -980,16 +981,17 @@ async function validateGroupRowPolicies(
 				});
 			}
 			try {
-				const predicate =
-					policy.mode === 'guided'
-						? compileRowSecurityConditions(policy.conditions, table.databaseType, policy.combinator)
-						: stripRowSecurityWhereClause(policy.predicate)!;
 				const normalizedPredicate = await validateWarehouseRowPredicate(
-					predicate,
+					compileRowPolicySample(policy),
 					table.constraintColumns,
 					table.databaseType,
 				);
-				return policy.mode === 'sql' ? { ...policy, predicate: `WHERE ${normalizedPredicate}` } : policy;
+				if (policy.mode === 'guided') {
+					return policy;
+				}
+				return hasRowSecurityTemplates(policy.predicate)
+					? { ...policy, predicate: `WHERE ${stripRowSecurityWhereClause(policy.predicate)}` }
+					: { ...policy, predicate: `WHERE ${normalizedPredicate}` };
 			} catch (error) {
 				throw new TRPCError({
 					code: 'BAD_REQUEST',

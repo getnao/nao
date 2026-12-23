@@ -203,7 +203,7 @@ export function UserGroupEffectiveContext({
 					aria-label='Search effective context'
 				/>
 			)}
-			<div data-testid='effective-context-tree' className='h-80 overflow-auto rounded-lg border'>
+			<div data-testid='effective-context-tree' className='max-h-80 overflow-auto rounded-lg border'>
 				<ul>
 					{showDatabaseTree && (
 						<DatabaseAccessTree

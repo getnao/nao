@@ -9,6 +9,7 @@ import {
 	ROW_SECURITY_OPERATORS,
 	stripRowSecurityWhereClause,
 	TOOL_CALL_DENSITIES,
+	USER_ATTRIBUTE_NAME_PATTERN,
 	USER_GROUP_FEATURES,
 	USER_ROLES,
 } from '@nao/shared';
@@ -150,14 +151,18 @@ export const rowSecurityConditionSchema = z
 		column: contextNameSchema,
 		operator: z.enum(ROW_SECURITY_OPERATORS),
 		value: z.string().max(ROW_SECURITY_MAX_VALUE_LENGTH).optional(),
+		attribute: z.string().regex(USER_ATTRIBUTE_NAME_PATTERN).optional(),
 	})
 	.strict()
 	.superRefine((condition, context) => {
 		const needsValue = condition.operator !== 'is-null' && condition.operator !== 'is-not-null';
-		if (needsValue && !condition.value?.trim()) {
+		if (condition.attribute !== undefined && condition.value !== undefined) {
+			context.addIssue({ code: 'custom', path: ['value'], message: 'Compare with a value or an attribute.' });
+		}
+		if (needsValue && condition.attribute === undefined && !condition.value?.trim()) {
 			context.addIssue({ code: 'custom', path: ['value'], message: 'A condition value is required.' });
 		}
-		if (!needsValue && condition.value !== undefined) {
+		if (!needsValue && (condition.value !== undefined || condition.attribute !== undefined)) {
 			context.addIssue({ code: 'custom', path: ['value'], message: 'This operator does not accept a value.' });
 		}
 		if (

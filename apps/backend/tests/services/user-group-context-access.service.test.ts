@@ -21,6 +21,9 @@ vi.mock('../../src/queries/user-group.queries', () => ({
 	getProjectColumnSecurity: vi.fn(async () => ({ version: 1, tables: [] })),
 	getProjectRowSecurity: vi.fn(async () => ({ version: 1, tables: [] })),
 }));
+vi.mock('../../src/services/user-attribute.service', () => ({
+	resolveMemberUserAttributeValues: vi.fn(async () => ({})),
+}));
 vi.mock('../../src/agents/user-rules', () => ({
 	getDatabaseObjectCatalog: vi.fn(),
 }));
@@ -39,6 +42,7 @@ import { getProjectById, getUserRoleInProject } from '../../src/queries/project.
 import { getProjectColumnSecurity, getProjectRowSecurity } from '../../src/queries/user-group.queries';
 import { hasFeature } from '../../src/services/license.service';
 import { skillService } from '../../src/services/skill';
+import { resolveMemberUserAttributeValues } from '../../src/services/user-attribute.service';
 import {
 	type AvailableUserGroupOverview,
 	getAvailableUserGroupOverview,
@@ -375,6 +379,39 @@ describe('warehouse Context access', () => {
 				],
 			},
 		});
+	});
+
+	it('fills SQL row policies with the member attribute values', async () => {
+		protectOrdersByTenant();
+		vi.mocked(resolveMemberUserAttributeValues).mockResolvedValueOnce({ tenants: ['7', '8'] });
+		vi.mocked(resolveUserGroupAccess).mockResolvedValue(
+			userGroupAccess({
+				groupNames: ['All Users'],
+				databaseAccess: { mode: 'all', strict: true },
+				docsAccess: { mode: 'restricted', grants: [] },
+				rowPolicies: [
+					{
+						version: 1,
+						policies: [
+							{
+								...ORDERS_TABLE,
+								access: 'predicate',
+								mode: 'sql',
+								predicate: 'WHERE tenant_id IN ({{user.tenants}})',
+							},
+						],
+					},
+				],
+			}),
+		);
+
+		await expect(resolveProjectContextAccess('project-1', 'user-1', '/project')).resolves.toMatchObject({
+			warehouseRowSecurity: {
+				enforced: true,
+				tables: [{ ...ORDERS_TABLE, access: 'predicate', predicate: '(tenant_id IN (7, 8))' }],
+			},
+		});
+		expect(resolveMemberUserAttributeValues).toHaveBeenCalledWith('project-1', 'user-1');
 	});
 
 	it('does not widen rows with policies excluded by same-group Context filtering', async () => {

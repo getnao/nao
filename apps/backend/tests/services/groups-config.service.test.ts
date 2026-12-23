@@ -216,6 +216,30 @@ protected_tables:
 		}
 	});
 
+	it.each([
+		['region, operator: equals, attribute: region', { column: 'region', operator: 'equals', attribute: 'region' }],
+		[
+			'region, operator: is_one_of, attribute: regions',
+			{ column: 'region', operator: 'is-one-of', attribute: 'regions' },
+		],
+		['region, operator: equals, attribute: Region', null],
+		['region, operator: is_null, attribute: region', null],
+	])('reads the row condition { column: %s }', (condition, expected) => {
+		const yamlText = `
+groups:
+    - id: all_users
+      policies:
+          rows:
+              - { database_type: postgres, database: warehouse, schema: finance, table: invoices, access: predicate, mode: guided, conditions: [{ column: ${condition} }] }
+`;
+		if (expected === null) {
+			expect(() => parseGroupsConfig(yamlText)).toThrow(GroupsConfigError);
+			return;
+		}
+		const [policy] = parseGroupsConfig(yamlText).allUsers.rowPolicies.policies;
+		expect(policy).toMatchObject({ conditions: [expected] });
+	});
+
 	it('reports configuration failures with the dedicated error type', () => {
 		expect(() => parseGroupsConfig('groups: nope')).toThrow(GroupsConfigError);
 	});

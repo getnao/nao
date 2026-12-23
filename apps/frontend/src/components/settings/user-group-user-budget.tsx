@@ -43,7 +43,7 @@ export function UserGroupUserBudget({ userId, isLicensed }: { userId: string; is
 	);
 }
 
-function PersonalBudgetEditor({ userId, isLicensed }: { userId: string; isLicensed: boolean }) {
+export function PersonalBudgetEditor({ userId, isLicensed }: { userId: string; isLicensed: boolean }) {
 	const queryClient = useQueryClient();
 	const budget = useQuery({
 		...trpc.memberBudget.getForMember.queryOptions({ userId }),

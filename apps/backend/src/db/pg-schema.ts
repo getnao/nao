@@ -10,6 +10,9 @@ import {
 	type StoredLegacyDatabaseContextAccessV2,
 	type StoredProjectColumnSecurity,
 	type StoredProjectRowSecurity,
+	type StoredProjectUserAttributes,
+	type StoredSyncedUserAttributes,
+	type StoredUserAttributeOverrides,
 	type StoredUserGroupColumnPolicies,
 	type StoredUserGroupConfig,
 	type StoredUserGroupContextAccess,
@@ -159,6 +162,7 @@ export const user = pgTable('user', {
 	email: text('email').notNull().unique(),
 	emailVerified: boolean('email_verified').default(false).notNull(),
 	image: text('image'),
+	syncedAttributes: jsonb('synced_attributes').$type<StoredSyncedUserAttributes>(),
 	requiresPasswordReset: boolean('requires_password_reset').default(false).notNull(),
 	memoryEnabled: boolean('memory_enabled').default(true).notNull(),
 	messagingProviderCode: text('messaging_provider_code').unique(),
@@ -415,6 +419,7 @@ export const project = pgTable(
 			.default('project'),
 		columnSecurity: jsonb('column_security').$type<StoredProjectColumnSecurity>(),
 		rowSecurity: jsonb('row_security').$type<StoredProjectRowSecurity>(),
+		userAttributes: jsonb('user_attributes').$type<StoredProjectUserAttributes>(),
 		viewerCacheRevision: integer('viewer_cache_revision').notNull().default(0),
 		userGroupsConfigAppliedAt: timestamp('user_groups_config_applied_at'),
 		/** Set from the cloud backoffice: the project is hidden and every background run stops. */
@@ -754,6 +759,7 @@ export const projectMember = pgTable(
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
 		role: text('role', { enum: USER_ROLES }).notNull(),
+		attributes: jsonb('attributes').$type<StoredUserAttributeOverrides>(),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 	},
 	(t) => [primaryKey({ columns: [t.projectId, t.userId] }), index('project_member_userId_idx').on(t.userId)],

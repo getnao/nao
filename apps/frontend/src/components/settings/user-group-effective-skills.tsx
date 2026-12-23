@@ -21,15 +21,14 @@ export function UserGroupEffectiveSkills({
 	const preloadedCount = grantedSkills.filter((skill) => preloadedSkillNames.has(skill.name)).length;
 
 	return (
-		<div className='flex flex-col gap-4'>
-			<div>
-				<h4 className='text-sm font-medium'>Effective skills</h4>
-				<p className='text-xs text-muted-foreground'>
-					Project skills this user can use, combined from all applicable groups. Preloaded skills load in full
-					at the start of every chat.
-				</p>
-			</div>
+		<div className='flex flex-col gap-2'>
 			<div className='flex flex-wrap items-center gap-2'>
+				<h4
+					className='text-sm font-medium'
+					title='Combined from all applicable groups. Preloaded skills load in full at the start of every chat.'
+				>
+					Skills
+				</h4>
 				<Badge variant='secondary'>{skillsAccess.mode === 'all' ? 'Everything' : 'Specific selection'}</Badge>
 				{skills.isSuccess && (
 					<span className='text-xs text-muted-foreground'>
@@ -50,13 +49,12 @@ export function UserGroupEffectiveSkills({
 					<EffectiveAccessStatusRow message='No skills are available to this user.' />
 				) : (
 					grantedSkills.map((skill) => (
-						<li key={skill.location} className='flex items-center justify-between gap-4 px-3 py-2'>
-							<div className='min-w-0'>
-								<p className='truncate text-sm font-medium'>{skill.name}</p>
-								<p className='line-clamp-2 break-words text-xs text-muted-foreground'>
-									{skill.description || skill.location}
-								</p>
-							</div>
+						<li
+							key={skill.location}
+							className='flex min-h-10 items-center justify-between gap-4 px-3 py-2'
+							title={skill.description || skill.location}
+						>
+							<p className='min-w-0 truncate text-sm font-medium'>{skill.name}</p>
 							{preloadedSkillNames.has(skill.name) && (
 								<Badge variant='secondary' className='shrink-0'>
 									Preloaded

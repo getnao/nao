@@ -16,6 +16,7 @@ import {
 	type SemanticLayerMode,
 	type SkillsAccess,
 	unionDatabaseContextAccess,
+	type UserAttributeValues,
 	type UserGroupFeature,
 	type UserGroupRowPolicies,
 	type UserRole,
@@ -34,6 +35,7 @@ import { areAllDatabasesAllowListedOnly } from '../utils/nao-config';
 import { expandDatabaseAccess, type WarehouseTableAccess } from './context-access';
 import { hasFeature, LICENSE_FEATURES } from './license.service';
 import { skillService } from './skill';
+import { resolveMemberUserAttributeValues } from './user-attribute.service';
 import {
 	type AvailableUserGroupOverview,
 	getAvailableUserGroupOverview,
@@ -267,6 +269,8 @@ async function resolveMemberWarehouseAccess(
 			? Promise.resolve(parseStoredProjectRowSecurity(knownProject.rowSecurity))
 			: getProjectRowSecurity(projectId),
 	]);
+	const attributes =
+		isLicensed && rowSecurity.tables.length > 0 ? await resolveMemberUserAttributeValues(projectId, userId) : {};
 	return {
 		effectiveAccess,
 		warehouseColumnSecurity: resolveColumnSecurityAccess(
@@ -274,7 +278,12 @@ async function resolveMemberWarehouseAccess(
 			effectiveAccess.columnPolicies,
 			isLicensed,
 		),
-		warehouseRowSecurity: resolveRowSecurityAccess(rowSecurity, effectiveAccess.rowPolicies, isLicensed),
+		warehouseRowSecurity: resolveRowSecurityAccess(
+			rowSecurity,
+			effectiveAccess.rowPolicies,
+			attributes,
+			isLicensed,
+		),
 	};
 }
 
@@ -306,10 +315,11 @@ async function resolveSkillsAccess(projectId: string, access: SkillsAccess): Pro
 function resolveRowSecurityAccess(
 	registry: ProjectRowSecurity,
 	rowPolicies: readonly UserGroupRowPolicies[],
+	attributes: UserAttributeValues,
 	isLicensed: boolean,
 ): WarehouseRowSecurity {
 	if (isLicensed) {
-		return resolveWarehouseRowSecurity(registry, rowPolicies);
+		return resolveWarehouseRowSecurity(registry, rowPolicies, attributes);
 	}
 	if (registry.tables.length === 0) {
 		return { enforced: false };

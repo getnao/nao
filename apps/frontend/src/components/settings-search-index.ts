@@ -1560,6 +1560,27 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 	{
 		page: '/settings/project/user-groups',
 		pageLabel: 'Users & Groups',
+		section: 'User attributes',
+		search: { tab: 'attributes' },
+		title: 'User attributes',
+		description:
+			'Define per-user values, synced from OIDC or Microsoft Entra or set by an admin, that record rules filter on.',
+		keywords: [
+			'attributes',
+			'claims',
+			'okta',
+			'oidc',
+			'entra',
+			'row-level security',
+			'rls',
+			'user.region',
+			'per user',
+		],
+		adminOnly: true,
+	},
+	{
+		page: '/settings/project/user-groups',
+		pageLabel: 'Users & Groups',
 		section: 'Manage Groups',
 		search: { tab: 'groups' },
 		title: 'Semantic layer',

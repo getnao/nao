@@ -15,15 +15,14 @@ export function UserGroupEffectiveMcp({ mcpAccess }: { mcpAccess: McpAccess }) {
 	const grantedServers = configuredServers.filter((server) => isMcpServerGranted(mcpAccess, server.name));
 
 	return (
-		<div className='flex flex-col gap-4'>
-			<div>
-				<h4 className='text-sm font-medium'>Effective MCP access</h4>
-				<p className='text-xs text-muted-foreground'>
-					MCP servers and tools this user can use in chats, Slack, and automations, combined from all
-					applicable groups.
-				</p>
-			</div>
+		<div className='flex flex-col gap-2'>
 			<div className='flex flex-wrap items-center gap-2'>
+				<h4
+					className='text-sm font-medium'
+					title='Used in chats, Slack, and automations, combined from all applicable groups.'
+				>
+					MCP servers
+				</h4>
 				<Badge variant='secondary'>{mcpAccess.mode === 'all' ? 'Everything' : 'Specific selection'}</Badge>
 				{servers.isSuccess && (
 					<span className='text-xs text-muted-foreground'>

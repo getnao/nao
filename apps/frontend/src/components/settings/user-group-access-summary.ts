@@ -1,6 +1,3 @@
-import { isDatabaseContextTableGranted, isFileTreeFileGranted, USER_GROUP_FEATURE_DEFINITIONS } from '@nao/shared';
-import type { DatabaseContextAccess, DocsContextAccess, FilesContextAccess, UserGroupFeature } from '@nao/shared';
-
 import type { DatabaseContextObject } from '@/components/settings/user-group-context-access';
 import type { UserGroupEditorGroup } from '@/components/settings/user-group-editor';
 import type { FileTreeCatalogEntry } from '@/components/settings/user-group-file-tree-access';
@@ -57,45 +54,4 @@ export function getUserGroupAccessSummary(
 	} · ${docsSummary.startsWith('0 docs') ? 'No docs' : docsSummary} · ${
 		filesSummary.startsWith('0 files') ? 'No files' : filesSummary
 	}`;
-}
-
-export function getEffectiveUserGroupAccessSummary(
-	access: {
-		features: Record<UserGroupFeature, boolean>;
-		databaseAccess: DatabaseContextAccess;
-		docsAccess: DocsContextAccess;
-		filesAccess: FilesContextAccess;
-	},
-	contextObjects: DatabaseContextObject[],
-	docsEntries: FileTreeCatalogEntry[],
-	filesEntries: FileTreeCatalogEntry[],
-): string {
-	const featureCount = USER_GROUP_FEATURE_DEFINITIONS.filter((feature) => access.features[feature.key]).length;
-	const tableCount = new Set(
-		contextObjects
-			.filter((object) => isDatabaseContextTableGranted(access.databaseAccess, object))
-			.map((object) => [object.databaseType, object.database, object.schema, object.table].join('\0')),
-	).size;
-	const docsCount = new Set(
-		docsEntries
-			.filter((entry) => entry.kind === 'file' && isFileTreeFileGranted(access.docsAccess, entry.path))
-			.map((entry) => entry.path),
-	).size;
-	const filesCount = new Set(
-		filesEntries
-			.filter((entry) => entry.kind === 'file' && isFileTreeFileGranted(access.filesAccess, entry.path))
-			.map((entry) => entry.path),
-	).size;
-
-	return [
-		formatCount(featureCount, 'feature'),
-		formatCount(tableCount, 'table'),
-		formatCount(docsCount, 'doc'),
-		formatCount(filesCount, 'file'),
-		access.databaseAccess.strict ? 'Strict' : 'Not strict',
-	].join(' · ');
-}
-
-function formatCount(count: number, singular: string): string {
-	return `${count} ${count === 1 ? singular : `${singular}s`}`;
 }

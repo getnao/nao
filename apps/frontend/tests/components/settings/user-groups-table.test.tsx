@@ -47,13 +47,22 @@ const mocks = vi.hoisted(() => ({
 	mutateAsync: vi.fn(),
 	navigate: vi.fn(),
 	copyText: vi.fn(),
+	memberAttributesQuery: vi.fn(),
 }));
 
 vi.mock('@/hooks/use-license', () => ({ useLicenseFeatures: mocks.useLicenseFeatures }));
 vi.mock('@/hooks/use-custom-stories-enabled', () => ({ useCustomStoriesEnabled: mocks.useCustomStoriesEnabled }));
 vi.mock('@tanstack/react-query', () => ({
-	useQuery: (options?: { queryKey?: string[] }) =>
-		options?.queryKey?.[0] === 'transfer-recipients' ? { data: [] } : mocks.useQuery(options),
+	useQuery: (options?: { queryKey?: string[] }) => {
+		const queryKey = options?.queryKey?.[0];
+		if (queryKey === 'transfer-recipients') {
+			return { data: [] };
+		}
+		if (queryKey === 'member-user-attributes') {
+			return mocks.memberAttributesQuery();
+		}
+		return mocks.useQuery(options);
+	},
 	useQueryClient: () => ({ invalidateQueries: mocks.invalidateQueries, fetchQuery: mocks.fetchQuery }),
 	useMutation: mocks.useMutation,
 }));
@@ -138,6 +147,11 @@ vi.mock('@/main', () => ({
 			getOverview: { queryOptions: vi.fn(() => ({ queryKey: ['member-budget-overview'] })) },
 			getForMember: { queryOptions: vi.fn(() => ({ queryKey: ['member-budget-for-member'] })) },
 			setPersonalBudget: { mutationOptions: vi.fn() },
+		},
+		userAttribute: {
+			listForMember: { queryOptions: vi.fn(() => ({ queryKey: ['member-user-attributes'] })) },
+			settings: { queryOptions: vi.fn(() => ({ queryKey: ['user-attribute-settings'] })) },
+			setOverride: { mutationOptions: vi.fn() },
 		},
 		storyFolder: {
 			listTree: { queryOptions: vi.fn(() => ({ queryKey: ['story-folder-tree'] })) },
@@ -455,6 +469,11 @@ beforeEach(() => {
 	mocks.invalidateQueries.mockReset();
 	mocks.fetchQuery.mockReset();
 	mocks.copyText.mockReset().mockResolvedValue(undefined);
+	mocks.memberAttributesQuery.mockReset().mockReturnValue({
+		isLoading: false,
+		isError: false,
+		data: { attributes: [], canSetValues: true },
+	});
 	stubClipboard(mocks.copyText);
 	mocks.useLicenseFeatures.mockReturnValue({
 		isLoading: false,
@@ -781,6 +800,7 @@ describe('UserGroupsTable', () => {
 		expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
 			'Users',
 			'Manage Groups',
+			'User attributes',
 			'Data protection',
 		]);
 		expect(screen.getByRole('tab', { name: 'Users' }).getAttribute('aria-selected')).toBe('true');
@@ -2080,43 +2100,25 @@ describe('UserGroupEditor', () => {
 });
 
 describe('UserGroupUserDetail', () => {
-	it('shows compact memberships and static feature access', () => {
+	it('shows compact memberships and read-only feature access', () => {
 		const unrelatedGroup = { ...analysts, id: 'finance', name: 'Finance' };
 		renderUserDetail({ groups: [allUsers, analysts, unrelatedGroup] });
 
 		expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+			'Data',
 			'Features',
-			'Data access',
-			'MCP',
-			'Skills',
-			'Data protection',
-			'Budget',
+			'Tools & skills',
 		]);
 		expect(screen.getByRole('heading', { name: 'Project User' })).toBeTruthy();
 		expect(screen.getByText('project@example.com')).toBeTruthy();
 		expect(screen.getByText('Active')).toBeTruthy();
-		expect(screen.getByText('User')).toBeTruthy();
 		expect(screen.getAllByText('All Users').length).toBeGreaterThan(0);
 		expect(screen.getAllByText('Analysts').length).toBeGreaterThan(0);
 		expect(screen.queryByText('Finance')).toBeNull();
 		expect(screen.queryByText('Default')).toBeNull();
-		expect(screen.getByText('1 feature · 0 tables · 0 docs · 0 files · Strict')).toBeTruthy();
-
-		const stories = screen.getByRole('article', { name: /Stories.*Allowed/ });
-		const automations = screen.getByRole('article', { name: /Automations.*Not allowed/ });
-		expect(stories.className).toContain('border-primary');
-		expect(stories.className).toContain('ring-1');
-		expect(automations.className).not.toContain('border-primary');
-		expect(screen.getByTestId('story-creation-preview')).toBeTruthy();
-		expect(screen.getByTestId('automation-creation-preview')).toBeTruthy();
-		expect(screen.queryByRole('button', { name: /Stories/ })).toBeNull();
-		expect(stories.className).not.toMatch(/cursor-pointer|hover:|focus-visible:/);
-		expect(stories.querySelector('.lucide-check')).toBeNull();
-		expect(screen.queryByText('Allowed')).toBeNull();
-		expect(screen.queryByText('Not allowed')).toBeNull();
-		expect(screen.getByText('Compact')).toBeTruthy();
-		expect(screen.getByText('Member may change it')).toBeTruthy();
-		expect(screen.getByText('Yes')).toBeTruthy();
+		expect(screen.getByText('Stories').parentElement?.textContent).toBe('StoriesAllowed');
+		expect(screen.getByText('Automations').parentElement?.textContent).toBe('AutomationsNot allowed');
+		expect(screen.getByText('Tool call density').parentElement?.textContent).toContain('user can change it');
 		expect(screen.queryByRole('switch')).toBeNull();
 		expect(screen.queryByText('Density slider')).toBeNull();
 	});
@@ -2124,7 +2126,6 @@ describe('UserGroupUserDetail', () => {
 	it('shows effective semantic access from all applicable groups', () => {
 		renderUserDetail({ activeTab: 'context', semanticLayerMode: 'exclusive' });
 
-		expect(screen.getByRole('heading', { name: 'Effective semantic access' })).toBeTruthy();
 		expect(screen.getByText('Semantics only')).toBeTruthy();
 		expect(screen.getByText('Semantic queries allowed')).toBeTruthy();
 		expect(screen.getByText('Warehouse SQL blocked')).toBeTruthy();
@@ -2137,6 +2138,7 @@ describe('UserGroupUserDetail', () => {
 				createMcpServer('linear', ['list_issues']),
 				createMcpServer('slack', ['post_message']),
 			],
+			'skill-catalog': [],
 		});
 		renderUserDetail({
 			activeTab: 'mcp',
@@ -2172,6 +2174,7 @@ describe('UserGroupUserDetail', () => {
 				{ name: 'churn', description: 'Churn analysis', location: '/agent/skills/churn/SKILL.md' },
 				{ name: 'secret', description: 'Hidden skill', location: '/agent/skills/secret/SKILL.md' },
 			],
+			'mcp-servers': [],
 		});
 		renderUserDetail({
 			activeTab: 'skills',
@@ -2182,7 +2185,6 @@ describe('UserGroupUserDetail', () => {
 			},
 		});
 
-		expect(screen.getByText('Specific selection')).toBeTruthy();
 		expect(screen.getByText(/2 of 3 skills · 1 of 50 preloaded/)).toBeTruthy();
 		expect(screen.getByText('churn')).toBeTruthy();
 		expect(screen.queryByText('secret')).toBeNull();
@@ -2192,45 +2194,7 @@ describe('UserGroupUserDetail', () => {
 		expect(churnRow?.textContent).not.toContain('Preloaded');
 	});
 
-	it('counts current effective access without overlap, including Everything mode', () => {
-		const contextObjects = [
-			{ databaseType: 'postgres', database: 'app', schema: 'public', table: 'users' },
-			{ databaseType: 'postgres', database: 'app', schema: 'public', table: 'users' },
-			{ databaseType: 'postgres', database: 'app', schema: 'public', table: 'orders' },
-		];
-		const docsEntries = [
-			{ kind: 'folder' as const, path: 'finance' },
-			{ kind: 'file' as const, path: 'finance/kpis.md' },
-			{ kind: 'file' as const, path: 'finance/kpis.md' },
-			{ kind: 'file' as const, path: 'readme.md' },
-		];
-		renderUserDetail({
-			contextObjects,
-			docsEntries,
-			effectiveAccess: {
-				features: {
-					storyCreation: true,
-					customStoryCreation: false,
-					automationCreation: true,
-					personalSkills: false,
-					sqlEditor: false,
-				},
-				toolCallDensityPolicy: { defaultDensity: 'detailed', canChange: false },
-				databaseAccess: { mode: 'all', strict: false },
-				docsAccess: { mode: 'all' },
-				filesAccess: { mode: 'all' },
-				mcpAccess: ALL_MCP_ACCESS,
-				skillsAccess: ALL_SKILLS_ACCESS,
-				preloadedSkills: [],
-				rowPolicies: [],
-			},
-		});
-
-		expect(screen.getByText('2 features · 2 tables · 2 docs · 0 files · Not strict')).toBeTruthy();
-		expect(screen.queryByText(/All tables|All docs|All files/)).toBeNull();
-	});
-
-	it('hides the access summary when context is not synced', () => {
+	it('shows when context is not synced', () => {
 		renderUserDetail({
 			activeTab: 'context',
 			databaseSyncState: 'missing',
@@ -2238,7 +2202,6 @@ describe('UserGroupUserDetail', () => {
 		});
 
 		expect(screen.getAllByText('Not synced')).toHaveLength(2);
-		expect(screen.queryByText('1 feature · 0 tables · 0 docs · 0 files · Strict')).toBeNull();
 	});
 
 	it('shows only allowed context and static dynamic patterns', () => {
@@ -2384,7 +2347,6 @@ describe('UserGroupUserDetail', () => {
 		expect(screen.getByText('sales/main/orders')).toBeTruthy();
 		expect(screen.getByText('Only matching records')).toBeTruthy();
 		const sql = screen.getByText(/"tenant_id" = 7/).textContent ?? '';
-		expect(sql).toContain('WHERE');
 		expect(sql).toContain(' OR ');
 		expect(sql).toContain("(region = 'emea')");
 	});
@@ -2418,11 +2380,23 @@ describe('UserGroupUserDetail', () => {
 		expect(screen.queryByText('WHERE FALSE')).toBeNull();
 	});
 
+	it('shows a retry when the user attributes fail to load', () => {
+		const refetch = vi.fn();
+		mocks.memberAttributesQuery.mockReturnValue({ isLoading: false, isError: true, refetch });
+		enableRowLevelSecurity();
+		renderUserDetail({ activeTab: 'security', projectRowSecurity: rowSecurityRegistry });
+
+		fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+		expect(screen.getByText('Failed to load user attributes')).toBeTruthy();
+		expect(refetch).toHaveBeenCalledOnce();
+	});
+
 	it('shows an empty state when no protected tables are configured', () => {
 		enableRowLevelSecurity();
 		renderUserDetail({ activeTab: 'security' });
 
-		expect(screen.getByText('No record access rules configured.')).toBeTruthy();
+		expect(screen.getByText('No record rules configured.')).toBeTruthy();
 	});
 
 	it('omits protected tables unavailable through effective Context permissions', () => {
@@ -2508,7 +2482,7 @@ describe('UserGroupUserDetail', () => {
 			docsCatalogState: 'error',
 		});
 
-		expect(screen.getByRole('heading', { name: 'Allowed features' })).toBeTruthy();
+		expect(screen.getByText('Tool call density')).toBeTruthy();
 		expect(screen.queryByText(/Loading tables/)).toBeNull();
 		expect(screen.queryByText(/Docs unavailable/)).toBeNull();
 	});
@@ -2529,7 +2503,6 @@ describe('UserGroupUserDetail', () => {
 
 		expect(retryDatabase).toHaveBeenCalledOnce();
 		expect(retryDocs).toHaveBeenCalledOnce();
-		expect(screen.queryByText('1 feature · 0 tables · 0 docs · 0 files · Strict')).toBeNull();
 	});
 });
 

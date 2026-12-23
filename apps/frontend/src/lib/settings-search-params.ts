@@ -4,7 +4,7 @@ export type IntegrationId = (typeof integrationIds)[number];
 const mcpEndpointSections = ['setup', 'tools', 'connect', 'activity'] as const;
 export type McpEndpointSection = (typeof mcpEndpointSections)[number];
 
-const userGroupsPageTabs = ['users', 'groups', 'security'] as const;
+const userGroupsPageTabs = ['users', 'groups', 'attributes', 'security'] as const;
 export type UserGroupsPageTab = (typeof userGroupsPageTabs)[number];
 
 export function isIntegrationId(value: unknown): value is IntegrationId {

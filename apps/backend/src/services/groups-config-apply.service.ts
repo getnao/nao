@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import {
 	columnSecurityTableKey,
-	compileRowSecurityConditions,
+	compileRowPolicySample,
 	EMPTY_PROJECT_COLUMN_SECURITY,
 	EMPTY_PROJECT_ROW_SECURITY,
 	type ProjectColumnSecurity,
@@ -14,7 +14,6 @@ import {
 	serializeUserGroupContextAccess,
 	serializeUserGroupRowPolicies,
 	serializeUserGroupSsoMappings,
-	stripRowSecurityWhereClause,
 } from '@nao/shared';
 
 import type { DBProject, NewProject, NewUserGroup } from '../db/abstractSchema';
@@ -505,11 +504,11 @@ async function assertRowPolicies(config: NormalizedUserGroupsConfig, registry: P
 			) {
 				throw new GroupsConfigError(`Invalid constraint column for ${table.schema}.${table.table}.`);
 			}
-			const predicate =
-				policy.mode === 'guided'
-					? compileRowSecurityConditions(policy.conditions, table.databaseType, policy.combinator)
-					: stripRowSecurityWhereClause(policy.predicate)!;
-			await validateWarehouseRowPredicate(predicate, table.constraintColumns, table.databaseType);
+			await validateWarehouseRowPredicate(
+				compileRowPolicySample(policy),
+				table.constraintColumns,
+				table.databaseType,
+			);
 		}
 	}
 }
