@@ -1,3 +1,6 @@
+import { buildStoryChartBlock, buildStoryTableBlock } from '@nao/shared';
+import { isBuiltinChartType } from '@nao/shared/chart-types';
+import { sanitizeConditionalFormats } from '@nao/shared/conditional-formatting';
 import {
 	isHtmlStoryEntry,
 	type StoryApp,
@@ -5,10 +8,14 @@ import {
 	type StoryKitBlockRef,
 } from '@nao/shared/story-app';
 import { storyAttachmentSource } from '@nao/shared/story-image';
+import { kitBlockFromConfig } from '@nao/shared/story-kit-block';
 import { appendBlockToStoryCode } from '@nao/shared/story-tabs';
+import { displayChart } from '@nao/shared/tools';
 
 import type { DBStory, DBStoryVersion } from '../db/abstractSchema';
 import { runStepsInTransaction, type Steps } from '../db/query-steps';
+import * as chartImageQueries from '../queries/chart-image';
+import * as executeSqlQueries from '../queries/execute-sql.queries';
 import * as imageQueries from '../queries/image.queries';
 import * as storyQueries from '../queries/story.queries';
 import type { StoryFileInput } from '../queries/story-file.queries';
@@ -36,6 +43,7 @@ import {
 	findBlockedStoryImageSources,
 	findStoryAttachmentsToLink,
 } from './story-image';
+import { copyQueriesToStoryChat } from './story-question';
 
 /** A custom story found in its chat by its slug, or outside any chat by its id. */
 type CustomStoryLocator = { chatId: string; storySlug: string } | { storyId: string };
@@ -66,6 +74,11 @@ interface ClassicBlockAppendInput {
 interface StoryImageAppendInput extends ClassicBlockAppendInput {
 	sourceChatId: string;
 	imageId: string;
+}
+
+interface StoryChartAppendInput extends ClassicBlockAppendInput {
+	sourceChatId: string;
+	toolCallId: string;
 }
 
 interface StoryVersionRestoreInput {
@@ -106,6 +119,9 @@ const AGENT_CHANGES_MESSAGE = 'The agent has unpublished changes to this story. 
 const ARCHIVED_MESSAGE = 'This story is archived. Unarchive it to edit it.';
 const IMAGE_NOT_IN_CHAT_MESSAGE = 'This image is not part of this conversation.';
 const ATTACHED_IMAGE_ALT = 'Image attached in the conversation';
+const CHART_NOT_IN_CHAT_MESSAGE = 'This chart is not part of this conversation.';
+const CUSTOM_CHART_IN_CLASSIC_STORY_MESSAGE = 'Custom charts can only be added to custom stories.';
+const CHART_QUERY_NOT_COPYABLE_MESSAGE = 'The data of this chart cannot be added to a story of another conversation.';
 
 export async function editCustomStoryBlock(input: StoryBlockEditInput): Promise<{ version: number }> {
 	const story = await getEditableCustomStory(input);
@@ -169,6 +185,48 @@ export async function appendClassicStoryImage(input: StoryImageAppendInput): Pro
 	const image = `![${ATTACHED_IMAGE_ALT}](${storyAttachmentSource(imageId)})`;
 	const { version } = await appendClassicBlock(input, image, [imageId]);
 	return { version };
+}
+
+/** Checked before a standalone story gets its chat, so a refused chart leaves the story as it was. */
+export async function findChartThatCanJoinStory(
+	story: Pick<DBStory, 'chatId' | 'archivedAt' | 'format'>,
+	input: Pick<StoryChartAppendInput, 'sourceChatId' | 'toolCallId'>,
+): Promise<displayChart.Input> {
+	if (story.archivedAt) {
+		throw new StoryBlockEditError(ARCHIVED_MESSAGE);
+	}
+	const chart = await chartImageQueries.getDisplayConfigInChat(input.sourceChatId, input.toolCallId);
+	if (!chart) {
+		throw new StoryBlockEditError(CHART_NOT_IN_CHAT_MESSAGE);
+	}
+	if (story.format !== 'custom' && displayChart.isChartInput(chart) && !isBuiltinChartType(chart.chart_type)) {
+		throw new StoryBlockEditError(CUSTOM_CHART_IN_CLASSIC_STORY_MESSAGE);
+	}
+	if (story.chatId !== input.sourceChatId) {
+		await assertChartQueryCanBeCopied(input.sourceChatId, chart.query_id);
+	}
+	return chart;
+}
+
+/** A story reads the queries of its own chat, so a chart added from another chat brings its query along. */
+export async function appendChatChart(input: StoryChartAppendInput): Promise<{ version: number; tabIndex?: number }> {
+	const latest = await storyQueries.getLatestVersionByChatAndSlug(input.chatId, input.storySlug);
+	if (!latest) {
+		throw new CustomStoryNotFoundError();
+	}
+	const chart = await findChartThatCanJoinStory(latest, input);
+	const appended =
+		latest.format === 'custom'
+			? await appendBlock({ ...input, versionNumber: latest.version, block: toKitBlock(chart) })
+			: await appendClassicBlock(input, toClassicBlock(chart));
+	if (input.sourceChatId !== input.chatId) {
+		await copyQueriesToStoryChat(
+			{ chatId: input.sourceChatId, queryResults: new Map() },
+			input.chatId,
+			new Set([chart.query_id]),
+		);
+	}
+	return appended;
 }
 
 export async function saveCustomStoryFiles(input: StoryFilesSaveInput): Promise<StoryFilesSaveResult> {
@@ -333,6 +391,33 @@ async function appendClassicBlock(
 			throw new StoryBlockEditError(NEWER_VERSION_MESSAGE);
 		}
 		throw error;
+	}
+}
+
+function toClassicBlock(chart: displayChart.Input): string {
+	return displayChart.isTableInput(chart) ? buildStoryTableBlock(chart) : buildStoryChartBlock(chart);
+}
+
+function toKitBlock(chart: displayChart.Input): StoryKitBlockRef {
+	if (displayChart.isTableInput(chart)) {
+		return {
+			component: 'DataTable',
+			props: {
+				queryId: chart.query_id,
+				title: chart.title || undefined,
+				conditionalFormats: sanitizeConditionalFormats(chart.conditional_formats),
+			},
+		};
+	}
+	const { component, props } = kitBlockFromConfig(chart);
+	return { component, props: { queryId: chart.query_id, ...props } };
+}
+
+/** Queries of admin messages never leave their chat, so a chart reading one would show no data in another chat's story. */
+async function assertChartQueryCanBeCopied(sourceChatId: string, queryId: string): Promise<void> {
+	const query = await executeSqlQueries.getExecuteSqlPartByQueryIdInChat(sourceChatId, queryId);
+	if (!query || query.adminMode) {
+		throw new StoryBlockEditError(CHART_QUERY_NOT_COPYABLE_MESSAGE);
 	}
 }
 

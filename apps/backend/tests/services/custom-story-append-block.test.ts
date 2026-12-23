@@ -1,13 +1,16 @@
 import '../../src/env';
 
+import { parseStoryTabs } from '@nao/shared/story-tabs';
 import { eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
+import { getLatestSqlQueryDataByIds } from '../../src/queries/execute-sql.queries';
 import * as storyQueries from '../../src/queries/story.queries';
 import * as storyFileQueries from '../../src/queries/story-file.queries';
 import {
+	appendChatChart,
 	appendClassicStoryImage,
 	appendCustomStoryBlock,
 	appendCustomStoryImage,
@@ -55,6 +58,19 @@ const PLUGIN_CHART = {
 	component: 'Chart' as const,
 	props: { queryId: 'query_2', type: 'ouistiti', title: 'Top customers', xKey: 'customer' },
 };
+const CHART_CHAT_ID = 'chart-chat';
+const TABBED_STORY_ID = 'story-3';
+const BAR_CHART_CALL = 'bar-chart-call';
+const PLUGIN_CHART_CALL = 'plugin-chart-call';
+const ADMIN_CHART_CALL = 'admin-chart-call';
+const CHART_INPUT = {
+	query_id: 'query_orders',
+	x_axis_key: 'month',
+	x_axis_type: 'category',
+	series: [{ data_key: 'orders' }],
+	title: 'Orders',
+};
+const TABBED_CODE = '<tab title="Overview">\n# Overview\n</tab>\n\n<tab title="Details">\n# Details\n</tab>';
 
 describe('custom story file edits', () => {
 	beforeAll(async () => {
@@ -203,6 +219,95 @@ describe('custom story file edits', () => {
 		});
 	});
 
+	describe('appending a chart shown in a chat', () => {
+		beforeAll(async () => {
+			await db
+				.insert(s.chat)
+				.values({ id: CHART_CHAT_ID, projectId: 'project-1', userId: 'user-1', title: 'Charts' });
+			await insertChatPart(CHART_CHAT_ID, 'sql', ordersQueryPart('query_orders'));
+			await insertChatPart(CHART_CHAT_ID, BAR_CHART_CALL, {
+				type: 'tool-display_chart',
+				toolName: 'display_chart',
+				toolInput: { ...CHART_INPUT, chart_type: 'bar' },
+			});
+			await insertChatPart(CHART_CHAT_ID, PLUGIN_CHART_CALL, {
+				type: 'tool-display_chart',
+				toolName: 'display_chart',
+				toolInput: { ...CHART_INPUT, chart_type: 'ouistiti' },
+			});
+			await insertChatPart(CHART_CHAT_ID, 'admin-sql', ordersQueryPart('query_admin'), 'admin');
+			await insertChatPart(CHART_CHAT_ID, ADMIN_CHART_CALL, {
+				type: 'tool-display_chart',
+				toolName: 'display_chart',
+				toolInput: { ...CHART_INPUT, query_id: 'query_admin', chart_type: 'bar' },
+			});
+			await db
+				.insert(s.story)
+				.values({ id: TABBED_STORY_ID, chatId: CHART_CHAT_ID, slug: 'orders', title: 'Orders' });
+		});
+
+		beforeEach(async () => {
+			await db.insert(s.storyVersion).values({
+				storyId: TABBED_STORY_ID,
+				version: 1,
+				code: TABBED_CODE,
+				action: 'create',
+				source: 'assistant',
+			});
+		});
+
+		it('adds a chart of another chat to a custom story and brings its query to the story chat', async () => {
+			await expect(
+				appendChatChart({
+					chatId: 'chat-1',
+					authorId: 'user-1',
+					storySlug: 'revenue',
+					sourceChatId: CHART_CHAT_ID,
+					toolCallId: BAR_CHART_CALL,
+				}),
+			).resolves.toEqual({ version: 2 });
+
+			const [published] = await storyFileQueries.listVersionFiles(await latestVersionId());
+			expect(published.content).toMatch(
+				/<BarChart\s+queryId="query_orders"[^>]*title="Orders"[^>]*\/>\s*<\/main>/,
+			);
+			expect(await getLatestSqlQueryDataByIds('chat-1', new Set(['query_orders']))).toEqual({
+				query_orders: expect.objectContaining({ data: [{ month: 'Jan', orders: 3 }] }),
+			});
+		});
+
+		it('adds a chart to the tab of a classic story the editor is looking at', async () => {
+			await expect(
+				appendChatChart({
+					chatId: CHART_CHAT_ID,
+					authorId: 'user-1',
+					storySlug: 'orders',
+					sourceChatId: CHART_CHAT_ID,
+					toolCallId: BAR_CHART_CALL,
+					tabIndex: 0,
+				}),
+			).resolves.toEqual({ version: 2, tabIndex: 0 });
+
+			const latest = await storyQueries.getLatestVersionByChatAndSlug(CHART_CHAT_ID, 'orders');
+			const [overview, details] = parseStoryTabs(latest?.code ?? '') ?? [];
+			expect(overview.innerCode).toContain('<chart query_id="query_orders" chart_type="bar"');
+			expect(details.innerCode).not.toContain('<chart');
+		});
+
+		it.each([
+			['a chart of a conversation it was not shown in', CHART_CHAT_ID, 'orders', 'chat-1', BAR_CHART_CALL],
+			['a custom chart in a classic story', CHART_CHAT_ID, 'orders', CHART_CHAT_ID, PLUGIN_CHART_CALL],
+			['an admin chart in a story of another conversation', 'chat-1', 'revenue', CHART_CHAT_ID, ADMIN_CHART_CALL],
+		])('refuses %s', async (_case, chatId, storySlug, sourceChatId, toolCallId) => {
+			const versionsBefore = await db.select().from(s.storyVersion);
+
+			await expect(
+				appendChatChart({ chatId, authorId: 'user-1', storySlug, sourceChatId, toolCallId }),
+			).rejects.toBeInstanceOf(StoryBlockEditError);
+			expect(await db.select().from(s.storyVersion)).toEqual(versionsBefore);
+		});
+	});
+
 	describe('previewing custom story files', () => {
 		it('builds the edited files without publishing them', async () => {
 			const result = await previewCustomStoryFiles({
@@ -289,6 +394,33 @@ function appendImage(imageId: string) {
 		sourceChatId: 'chat-1',
 		imageId,
 	});
+}
+
+function ordersQueryPart(queryId: string) {
+	return {
+		type: 'tool-execute_sql' as const,
+		toolName: 'execute_sql',
+		queryId,
+		toolInput: { sql_query: 'select month, count(*) as orders from orders group by 1' },
+		toolOutput: { id: queryId, columns: ['month', 'orders'], data: [{ month: 'Jan', orders: 3 }], row_count: 1 },
+	};
+}
+
+async function insertChatPart(
+	chatId: string,
+	toolCallId: string,
+	part: Pick<typeof s.messagePart.$inferInsert, 'type' | 'toolName' | 'queryId' | 'toolInput' | 'toolOutput'>,
+	source?: typeof s.chatMessage.$inferInsert.source,
+) {
+	const messageId = `${chatId}-${toolCallId}`;
+	await db.insert(s.chatMessage).values({ id: messageId, chatId, role: 'assistant', source });
+	await db.insert(s.messagePart).values({
+		messageId,
+		order: 0,
+		toolCallId,
+		toolState: 'output-available',
+		...part,
+	} as typeof s.messagePart.$inferInsert);
 }
 
 async function linkedImageIds(storyId = STORY_ID): Promise<string[]> {

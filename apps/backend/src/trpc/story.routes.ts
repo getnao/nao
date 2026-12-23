@@ -50,11 +50,13 @@ import {
 import { listShareableGroups } from '../services/project-sharing.service';
 import { isReviewingRowSecurityBypass, listSharedStoriesForViewer } from '../services/shared-story.service';
 import {
+	appendChatChart,
 	appendClassicStoryImage,
 	appendCustomStoryBlock,
 	appendCustomStoryImage,
 	assertChatImageCanJoinStory,
 	editCustomStoryBlock,
+	findChartThatCanJoinStory,
 	previewCustomStoryFiles,
 	restoreCustomStoryVersion,
 	saveCustomStoryFiles,
@@ -934,6 +936,27 @@ export const storyRoutes = {
 					tabIndex: input.tabIndex,
 				});
 				return { chatId: storyChatId, storySlug: story.slug, version };
+			} catch (error) {
+				throw toStoryBlockEditTrpcError(error);
+			}
+		}),
+
+	addChatChart: chatStoryProcedure
+		.input(chatBlockTargetInput.extend({ toolCallId: z.string() }))
+		.mutation(async ({ input, ctx }) => {
+			const { story, scope } = await findStoryToAddChatBlockTo(input, ctx, 'charts');
+			const chart = { sourceChatId: input.chatId, toolCallId: input.toolCallId };
+			try {
+				await findChartThatCanJoinStory(story, chart);
+				const storyChatId = await ensureStoryChat(story, scope);
+				const appended = await appendChatChart({
+					...chart,
+					chatId: storyChatId,
+					storySlug: story.slug,
+					authorId: ctx.user.id,
+					tabIndex: input.tabIndex,
+				});
+				return { chatId: storyChatId, storySlug: story.slug, ...appended };
 			} catch (error) {
 				throw toStoryBlockEditTrpcError(error);
 			}
