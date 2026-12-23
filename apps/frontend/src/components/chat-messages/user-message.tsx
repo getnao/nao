@@ -12,7 +12,7 @@ import type { MessageMentionConfig, MentionOption, PromptTheme } from 'prompt-me
 import type { ResolvedStory } from '@/hooks/use-mentioned-stories';
 import { cn } from '@/lib/utils';
 import { useAgentActions, useAgentRunning, useOptionalAgentActions } from '@/contexts/agent.provider';
-import { AddImageToStoryMenu } from '@/components/add-image-to-story-menu';
+import { AddImageToStoryMenu } from '@/components/add-to-story-menu';
 import { useEditableChatStories } from '@/hooks/use-mentioned-stories';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { useIsEditingMessage } from '@/hooks/use-is-editing-message-store';

@@ -13,6 +13,8 @@ import { trpc } from '@/main';
 
 export type ResolvedStory = inferRouterOutputs<TrpcRouter>['story']['resolve'];
 
+type OpenableStory = ResolvedStory & { tabIndex?: number };
+
 const NO_STORY_IDS: string[] = [];
 
 /**
@@ -51,13 +53,13 @@ export function useReferencedStory(reference: string) {
 }
 
 /** The owner opens the story beside the conversation; anyone else opens its page. */
-export function useOpenMentionedStory(openInSidePanel: (story: ResolvedStory & { chatId: string }) => void) {
+export function useOpenMentionedStory(openInSidePanel: (story: OpenableStory & { chatId: string }) => void) {
 	const sidePanel = useSidePanel();
 	const navigate = useNavigate();
 	const canOpenInSidePanel = Boolean(sidePanel.chatId) && !sidePanel.isReadonlyMode && !sidePanel.isReplay;
 
 	return useCallback(
-		(story: ResolvedStory) => {
+		(story: OpenableStory) => {
 			if (canOpenInSidePanel && story.isOwner && story.chatId) {
 				openInSidePanel({ ...story, chatId: story.chatId });
 				return;

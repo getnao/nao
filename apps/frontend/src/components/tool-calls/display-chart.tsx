@@ -1,4 +1,4 @@
-import { bucketPieData, buildChart, buildStoryChartBlock, labelize, resolveDataKey, useChartStyle } from '@nao/shared';
+import { bucketPieData, buildChart, labelize, resolveDataKey, useChartStyle } from '@nao/shared';
 import {
 	applyBreakdown,
 	buildSeriesChartConfig,
@@ -16,7 +16,6 @@ import {
 	resolveHorizontalBarHeightLayout,
 } from '@nao/shared/chart-types';
 import { partAttributes } from '@nao/shared/story-parts';
-import { appendBlockToStoryCode } from '@nao/shared/story-tabs';
 import { displayChart } from '@nao/shared/tools';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -45,6 +44,7 @@ import type { ChartConfig } from '@nao/shared/chart-tooltip';
 import type { ChartType } from '@nao/shared/chart-types';
 import type { ToolCallComponentProps } from '.';
 import type { DateRange } from '@/lib/charts.utils';
+import type { ResolvedStory } from '@/hooks/use-mentioned-stories';
 import type { DataExportFormat } from '@/components/export-data-menu';
 import { trpc } from '@/main';
 import {
@@ -58,16 +58,13 @@ import {
 import { useDateFormat } from '@/hooks/use-date-format';
 import { useChatId } from '@/hooks/use-chat-id';
 import { useResizeObserver } from '@/hooks/use-resize-observer';
-import { useStoryIds } from '@/hooks/use-story-ids';
-import { useSidePanelActions } from '@/contexts/side-panel';
+import { useEditableChatStories } from '@/hooks/use-mentioned-stories';
 import { useToolCallContext } from '@/contexts/tool-call';
-import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
+import { AddChartToStoryMenu } from '@/components/add-to-story-menu';
 import { LazyDisplayChartEditDialog } from '@/components/tool-calls/lazy-edit-dialogs';
 import { cn } from '@/lib/utils';
 import { ExportDataMenu } from '@/components/export-data-menu';
 import { useSourceQuery } from '@/hooks/use-source-query';
-import { useAppendCustomStoryBlock } from '@/hooks/use-append-custom-story-block';
-import { kitBlockFromConfig } from '@nao/shared/story-kit-block';
 
 const LEGEND_SCROLL_OFFSET = 120;
 
@@ -79,7 +76,6 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	const isAgentRunning = useAgentRunning();
 	const chatId = useChatId();
 	const queryClient = useQueryClient();
-	const { open: openSidePanel, getState: getSidePanelState } = useSidePanelActions();
 	const { isSettled } = useToolCallContext();
 	const config = state !== 'input-streaming' ? input : undefined;
 	const chartConfig = config && displayChart.isChartInput(config) ? config : undefined;
@@ -91,7 +87,6 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	const isBuiltinChart = chartConfig ? isBuiltinChartType(chartConfig.chart_type) : false;
 	const [dataRange, setDataRange] = useState<DateRange>('all');
 	const [viewMode, setViewMode] = useState<ViewMode>('chart');
-	const storyIds = useStoryIds();
 	const normalSize = useMemo(() => (document.querySelector('[data-selection-container]') ? true : false), []);
 	const chartHeight =
 		chartConfig?.chart_type === 'kpi_card' || chartConfig?.height === undefined
@@ -99,32 +94,11 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 			: displayChart.clampChartHeight(chartConfig.height);
 	const { mutate: logDownload } = useMutation(trpc.analyticsEvent.logChatDownload.mutationOptions());
 
-	const { mutate: addToStory } = useMutation(
-		trpc.story.createVersion.mutationOptions({
-			onSuccess: (_data, variables) => {
-				queryClient.invalidateQueries({
-					queryKey: trpc.story.listVersions.queryKey({
-						chatId: variables.chatId,
-						storySlug: variables.storySlug,
-					}),
-				});
-				queryClient.invalidateQueries({ queryKey: trpc.story.listAll.queryKey() });
-				queryClient.invalidateQueries({
-					queryKey: trpc.story.getLatest.queryKey({
-						chatId: variables.chatId,
-						storySlug: variables.storySlug,
-					}),
-				});
-			},
-		}),
-	);
-
-	const { mutate: addToCustomStory, error: addToCustomStoryError } = useAppendCustomStoryBlock();
-
 	const [isDownloading, setIsDownloading] = useState(false);
-	const [classicStoryError, setClassicStoryError] = useState<string | null>(null);
 	const [isEditOpen, setIsEditOpen] = useState(false);
 	const isEditable = Boolean(agent && !agent.isReadonly && !isAgentRunning && isBuiltinChart);
+	const editableStories = useEditableChatStories(Boolean(agent && !agent.isReadonly));
+	const targetStories = isBuiltinChart ? editableStories : editableStories.filter(isCustomStory);
 
 	const { sourceQuery, sourceData, isLoadingRows } = useSourceQuery(chartConfig?.query_id);
 	const sqlQuery = sourceQuery?.input?.sql_query;
@@ -244,66 +218,6 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 		);
 	}
 
-	const handleAddToStory = async () => {
-		const { isVisible, currentStorySlug, currentStoryTabIndex } = getSidePanelState();
-		const latestStoryId = storyIds[storyIds.length - 1];
-		const usingVisibleStory = Boolean(isVisible && currentStorySlug && storyIds.includes(currentStorySlug));
-		const targetId = usingVisibleStory ? currentStorySlug! : latestStoryId;
-		if (!targetId || !chartConfig || !chatId) {
-			return;
-		}
-		setClassicStoryError(null);
-
-		const data = await queryClient.fetchQuery({
-			...trpc.story.listVersions.queryOptions({ chatId, storySlug: targetId }),
-			staleTime: 0,
-		});
-		const latest = data.versions.at(-1);
-		if (!latest) {
-			return;
-		}
-
-		if (data.format === 'custom') {
-			const { component, props } = kitBlockFromConfig(chartConfig);
-			addToCustomStory({
-				chatId,
-				storySlug: targetId,
-				versionNumber: latest.version,
-				block: { component, props: { queryId: chartConfig.query_id, ...props } },
-			});
-			if (!usingVisibleStory) {
-				openSidePanel(<LazyStoryViewer chatId={chatId} storySlug={targetId} />, targetId);
-			}
-			return;
-		}
-
-		if (!isBuiltinChart) {
-			setClassicStoryError('Custom charts can only be added to custom stories.');
-			return;
-		}
-
-		const chartBlock = buildStoryChartBlock(chartConfig);
-		const { code: newCode, tabIndex: openTabIndex } = appendBlockToStoryCode(latest.code, chartBlock, {
-			usingVisibleStory,
-			activeTabIndex: currentStoryTabIndex,
-		});
-
-		addToStory({
-			chatId,
-			storySlug: targetId,
-			title: data.title,
-			code: newCode,
-			action: 'update',
-		});
-
-		if (!usingVisibleStory) {
-			openSidePanel(
-				<LazyStoryViewer chatId={chatId} storySlug={targetId} initialTabIndex={openTabIndex} />,
-				targetId,
-			);
-		}
-	};
-
 	const isKpiChartView = viewMode === 'chart' && chartConfig.chart_type === 'kpi_card';
 	const plottedRowCount = countPlottedRows(filteredData, chartConfig.x_axis_key, chartConfig.breakdown_key);
 	const horizontalBarLayout = resolveHorizontalBarHeightLayout({
@@ -353,7 +267,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 					<div></div>
 				)}
 				<div className='ml-auto flex items-center gap-1 shrink-0'>
-					<div className='flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover/chart:opacity-100 focus-within:opacity-100'>
+					<div className='flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover/chart:opacity-100 focus-within:opacity-100 has-data-[state=open]:opacity-100'>
 						<Button
 							variant='ghost-muted'
 							size='icon-xs'
@@ -389,16 +303,17 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 								<Code className='size-3 text-muted-foreground/70' strokeWidth={2.25} />
 							</Button>
 						)}
-						{storyIds.length > 0 && (
-							<Button
-								variant='ghost-muted'
-								size='icon-xs'
-								className='rounded-full hover:bg-accent/70'
-								onClick={handleAddToStory}
-								title='Add to story'
-							>
-								<FilePlus className='size-3 text-muted-foreground/70' strokeWidth={2.25} />
-							</Button>
+						{targetStories.length > 0 && (
+							<AddChartToStoryMenu toolCallId={toolCallId} stories={targetStories}>
+								<Button
+									variant='ghost-muted'
+									size='icon-xs'
+									className='rounded-full hover:bg-accent/70'
+									title='Add to story'
+								>
+									<FilePlus className='size-3 text-muted-foreground/70' strokeWidth={2.25} />
+								</Button>
+							</AddChartToStoryMenu>
 						)}
 
 						{viewMode === 'chart' ? (
@@ -446,12 +361,6 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 					)}
 				</div>
 			</div>
-
-			{(classicStoryError || addToCustomStoryError) && (
-				<div className='text-xs text-red-400' role='alert'>
-					Could not add the chart to the story: {classicStoryError ?? addToCustomStoryError?.message}
-				</div>
-			)}
 
 			{isEditable && isEditOpen && editableChartConfig && (
 				<LazyDisplayChartEditDialog
@@ -970,6 +879,11 @@ function ChartPlotWidthObserver({ offset, onWidthChange }: ChartPlotWidthObserve
 	}, [offsetWidth, onWidthChange]);
 
 	return null;
+}
+
+/** A classic story only shows the built-in chart types. */
+function isCustomStory(story: ResolvedStory): boolean {
+	return story.format === 'custom';
 }
 
 const useHorizontalScrollControls = () => {
