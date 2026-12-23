@@ -1439,13 +1439,15 @@ export const projectRoutes = {
 
 		const { isSandboxAvailable } = await import('../agents/tools');
 		const settings = await projectQueries.getAgentSettings(ctx.project.id);
+		const semanticLayer = ctx.project.path ? extractConfiguredSemanticLayer(ctx.project.path) : null;
 
 		return {
 			...settings,
 			readableSources: settings?.readableSources && readableSourcesFromSettings(settings),
 			capabilities: {
 				sandbox: isSandboxAvailable,
-				semanticLayer: ctx.project.path ? extractConfiguredSemanticLayer(ctx.project.path) !== null : false,
+				semanticLayer: semanticLayer !== null,
+				semanticLayerType: semanticLayer?.type ?? null,
 			},
 		};
 	}),

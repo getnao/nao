@@ -9,7 +9,7 @@ import { executeQuery } from './execute-sql';
 
 const DESCRIPTION = [
 	'Query the governed metrics of the semantic layer. nao compiles the metrics, dimensions and filters to SQL with the official definitions and runs it on the database the layer is configured for.',
-	'Discover metrics in semantics/metrics/<metric>.md and dimensions in semantics/dimensions.md first.',
+	'Discover metrics in semantics/metrics/<metric>.md and dimensions in semantics/dimensions.md first; Power BI models list both in semantics/powerbi/queryable.md.',
 	'The result is a normal query result: its query id works with display_chart, stories, page_query_result and the local database.',
 	'For story parameters (letting readers switch the metric or grain), write {{ params.<id> }} placeholders in metrics, group_by, order_by or where and give their defaults in "params"; the query runs with the defaults.',
 ].join(' ');

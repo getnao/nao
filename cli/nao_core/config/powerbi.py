@@ -22,3 +22,10 @@ class PowerBIConfig(BaseModel):
         default_factory=list,
         description="The semantic models to sync. Leave empty to only migrate reports with `nao migrate powerbi`",
     )
+    database: str | None = Field(
+        default=None,
+        description=(
+            "Name of the configured database that holds the models' tables, where measures translated to SQL run. "
+            "Optional when a single database is configured."
+        ),
+    )

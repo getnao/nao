@@ -7,7 +7,7 @@ import {
 	STORY_REFERENCE_TAG,
 } from '@nao/shared';
 import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
-import type { SemanticLayerMode } from '@nao/shared/types';
+import { POWERBI_SEMANTIC_LAYER, type SemanticLayerMode } from '@nao/shared/types';
 
 import type { InternalSkill } from '../../agents/skills';
 import { dbtChartsSkill, listInternalSkills, storyKitSkill } from '../../agents/skills';
@@ -63,6 +63,8 @@ type SystemPromptProps = {
 	trustedStories?: StorySummary[];
 	/** How the run may use the project's semantic layer; null or undefined when the project has none. */
 	semanticLayerMode?: SemanticLayerMode | null;
+	/** The engine behind the semantic layer: dbt MetricFlow unless it is Power BI. */
+	semanticLayerType?: string;
 	templates?: string[];
 	repoNames?: string[];
 	contextPresence?: ContextPresence;
@@ -110,6 +112,7 @@ export function SystemPrompt({
 	sandboxSecrets = [],
 	trustedStories = [],
 	semanticLayerMode = null,
+	semanticLayerType,
 	templates,
 	repoNames = [],
 	contextPresence,
@@ -165,6 +168,7 @@ export function SystemPrompt({
 				repoNames={repoNames}
 				contextPresence={contextPresence}
 				rulesInPrompt={Boolean(userRules)}
+				warehouseSqlEnabled={semanticLayerMode !== 'exclusive'}
 			/>
 			<Title level={2}>Persona</Title>
 			<List>
@@ -272,8 +276,11 @@ export function SystemPrompt({
 					warehouseSqlEnabled={semanticLayerMode !== 'exclusive'}
 				/>
 			)}
-			{semanticLayerMode && (
+			{semanticLayerMode && semanticLayerType !== POWERBI_SEMANTIC_LAYER && (
 				<SemanticLayerBlock mode={semanticLayerMode} canQuery={hasTool('execute_semantic_query')} />
+			)}
+			{semanticLayerMode && semanticLayerType === POWERBI_SEMANTIC_LAYER && hasTool('execute_semantic_query') && (
+				<PowerBISemanticLayerBlock exclusive={semanticLayerMode === 'exclusive'} />
 			)}
 			<Title level={2}>Chart{hasTool('display_map') ? ' & Map' : ''} Rules</Title>
 			<List>
@@ -963,7 +970,41 @@ function SemanticLayerBlock({ mode, canQuery }: { mode: SemanticLayerMode; canQu
 	);
 }
 
-function SemanticLayerQueryRules({ exclusive }: { exclusive: boolean }) {
+function PowerBISemanticLayerBlock({ exclusive }: { exclusive: boolean }) {
+	return (
+		<Block>
+			<Title level={2}>Semantic layer</Title>
+			<Span>
+				This project uses its Power BI semantic models as a semantic layer: nao translates their DAX measures to
+				SQL with fixed rules. <Bold>semantics/powerbi/queryable.md</Bold> lists the measures it can calculate,
+				the dimensions to group or filter them by, and the measures it refuses with the reason. Read it before
+				the first metric query, and use its names exactly.
+			</Span>
+			<List>
+				<SemanticLayerQueryRules exclusive={exclusive} everyMetricHasTime={false} />
+				<ListItem>
+					A measure under <Bold>Context only</Bold>, or a query refused by execute_semantic_query, cannot be
+					calculated by the layer.{' '}
+					{exclusive
+						? 'Say so and give the reason; you may still explain its DAX definition.'
+						: 'Translate its DAX definition to SQL yourself, run it with execute_sql, and tell the user that you translated this measure and that it may differ from Power BI.'}
+				</ListItem>
+				<ListItem>
+					<Bold>metric_time</Bold> only exists for the measures that list it. For the others, use a date
+					dimension.
+				</ListItem>
+			</List>
+		</Block>
+	);
+}
+
+function SemanticLayerQueryRules({
+	exclusive,
+	everyMetricHasTime = true,
+}: {
+	exclusive: boolean;
+	everyMetricHasTime?: boolean;
+}) {
 	return (
 		<>
 			<ListItem>
@@ -990,9 +1031,15 @@ function SemanticLayerQueryRules({ exclusive }: { exclusive: boolean }) {
 			<ListItem>
 				Name group_by items as <Bold>entity__dimension</Bold> exactly as documented (e.g.{' '}
 				<Bold>customer__region</Bold>); time dimensions take a granularity suffix (
-				<Bold>metric_time__month</Bold>, <Bold>order__ordered_at__week</Bold>) and every metric supports{' '}
-				<Bold>metric_time</Bold>. In <Bold>where</Bold>, reference dimensions through templates so the layer
-				resolves the joins: <Bold>{"{{ Dimension('customer__region') }} = 'EMEA'"}</Bold>,{' '}
+				<Bold>metric_time__month</Bold>, <Bold>order__ordered_at__week</Bold>)
+				{everyMetricHasTime && (
+					<>
+						{' '}
+						and every metric supports <Bold>metric_time</Bold>
+					</>
+				)}
+				. In <Bold>where</Bold>, reference dimensions through templates so the layer resolves the joins:{' '}
+				<Bold>{"{{ Dimension('customer__region') }} = 'EMEA'"}</Bold>,{' '}
 				<Bold>{"{{ TimeDimension('metric_time', 'day') }} >= '2024-01-01'"}</Bold>. Prefer start_time and
 				end_time for plain date ranges.
 			</ListItem>

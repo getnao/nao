@@ -9,7 +9,7 @@ import {
 	SQL_QUERY_TAG_TEMPLATE_MAX_LENGTH,
 	type SqlQueryTagConfig,
 } from '@nao/shared/sql-query-tag';
-import { isLlmProvider, type LlmSelectedModel, type RepoProvider } from '@nao/shared/types';
+import { isLlmProvider, type LlmSelectedModel, POWERBI_SEMANTIC_LAYER, type RepoProvider } from '@nao/shared/types';
 import {
 	getWarehouseIdentifierField,
 	isWarehouseProvider,
@@ -171,7 +171,8 @@ export interface WarehouseConfigSummary {
 
 export type ConfiguredSemanticLayer = {
 	type: string;
-	manifestPath: string;
+	/** The dbt manifest; null for Power BI, whose models `nao sync` writes under semantics/powerbi/. */
+	manifestPath: string | null;
 	database: string | null;
 };
 
@@ -1366,7 +1367,7 @@ export function areAllDatabasesAllowListedOnly(projectFolder: string): boolean {
 	return config.databases.every((database) => isRecord(database) && database.allow_listed_only === true);
 }
 
-/** The `semantic_layer` section of nao_config.yaml, or null when the project declares none. */
+/** The `semantic_layer` section of nao_config.yaml, else its Power BI semantic models, or null when the project declares none. */
 export function extractConfiguredSemanticLayer(projectFolder: string): ConfiguredSemanticLayer | null {
 	const configPath = path.join(projectFolder, 'nao_config.yaml');
 	if (!fs.existsSync(configPath)) {
@@ -1374,8 +1375,11 @@ export function extractConfiguredSemanticLayer(projectFolder: string): Configure
 	}
 
 	const config = loadConfig(configPath);
-	if (!isRecord(config) || !isRecord(config.semantic_layer)) {
+	if (!isRecord(config)) {
 		return null;
+	}
+	if (!isRecord(config.semantic_layer)) {
+		return powerbiSemanticLayerFrom(config.powerbi);
 	}
 
 	const semanticLayer = config.semantic_layer;
@@ -1388,6 +1392,13 @@ export function extractConfiguredSemanticLayer(projectFolder: string): Configure
 		manifestPath,
 		database: normalizeString(semanticLayer.database),
 	};
+}
+
+function powerbiSemanticLayerFrom(powerbi: unknown): ConfiguredSemanticLayer | null {
+	if (!isRecord(powerbi) || !Array.isArray(powerbi.semantic_models) || powerbi.semantic_models.length === 0) {
+		return null;
+	}
+	return { type: POWERBI_SEMANTIC_LAYER, manifestPath: null, database: normalizeString(powerbi.database) };
 }
 
 /** The `query_tag` section of nao_config.yaml, or null when the project declares none or an invalid one. */

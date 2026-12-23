@@ -73,7 +73,7 @@ const EXECUTE_SEMANTIC_QUERY_DESCRIPTION =
 	'USE WHEN: the question maps to metrics in the semantic layer. Prefer it over `execute_sql` for any ' +
 	'number that has to match a governed metric.\n' +
 	'BEFORE RUNNING: find metric names with `ls_nao_context` on `semantics/metrics` and dimension names ' +
-	'in `semantics/dimensions.md`.\n\n' +
+	'in `semantics/dimensions.md`. Power BI models list both in `semantics/powerbi/queryable.md`.\n\n' +
 	'The result works like an `execute_sql` result: pass its `query_id` to `display_chart` or embed it in a story.';
 
 const GREP_DESCRIPTION =

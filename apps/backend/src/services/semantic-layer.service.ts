@@ -1,6 +1,6 @@
 import { resolveSemanticQueryParameters } from '@nao/shared/story-parameter-template';
 import type { executeSemanticQuery } from '@nao/shared/tools';
-import { DEFAULT_SEMANTIC_LAYER_MODE, type SemanticLayerMode } from '@nao/shared/types';
+import { defaultSemanticLayerMode, type SemanticLayerMode } from '@nao/shared/types';
 
 import { env } from '../env';
 import type { AgentSettings } from '../types/agent-settings';
@@ -26,7 +26,7 @@ const catalogCache = new Map<string, { expiresAt: number; catalog: Promise<execu
 
 /**
  * The semantic layer routing mode in effect for a run, or null when the project
- * declares no `semantic_layer` in nao_config.yaml. The repo decides whether a layer
+ * declares no semantic layer in nao_config.yaml. The repo decides whether a layer
  * exists; the admin settings decide how the agent uses it.
  */
 export function resolveSemanticLayerMode(
@@ -34,10 +34,11 @@ export function resolveSemanticLayerMode(
 	agentSettings: AgentSettings | null,
 	groupOverride: SemanticLayerMode | null = null,
 ): SemanticLayerMode | null {
-	if (!extractConfiguredSemanticLayer(projectFolder)) {
+	const semanticLayer = extractConfiguredSemanticLayer(projectFolder);
+	if (!semanticLayer) {
 		return null;
 	}
-	return groupOverride ?? agentSettings?.semanticLayer?.mode ?? DEFAULT_SEMANTIC_LAYER_MODE;
+	return groupOverride ?? agentSettings?.semanticLayer?.mode ?? defaultSemanticLayerMode(semanticLayer.type);
 }
 
 /** `execute_semantic_query` is only exposed when the layer exists and the admin lets the agent query it. */
