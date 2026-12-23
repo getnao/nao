@@ -308,7 +308,7 @@ function FixIssueButton({ server, issue, isAdmin }: { server: McpServerStatus; i
 			</>
 		);
 	}
-	return isAdmin || server.toolCount === 0 ? (
+	return isAdmin || !server.discovered ? (
 		<Button variant='outline' size='sm' className='rounded-full' isLoading={isDiscovering} onClick={discover}>
 			{issue === 'failing' ? 'Try again' : 'Test'}
 		</Button>
