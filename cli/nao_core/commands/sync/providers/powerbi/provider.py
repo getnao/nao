@@ -1,8 +1,6 @@
 """Power BI sync provider: writes each semantic model's TMDL definition as agent context."""
 
-import re
 import shutil
-from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -11,28 +9,21 @@ from rich.markup import escape
 from nao_core.commands.sync.markers import with_generated_marker
 from nao_core.config import NaoConfig
 from nao_core.config.powerbi import PowerBIConfig, PowerBISemanticModel
+from nao_core.semantic_layer import SemanticLayerError
+from nao_core.semantic_layer.powerbi import PowerBISemanticLayer
+from nao_core.semantic_layer.powerbi.tmdl import tmdl_objects
 from nao_core.ui import UI
 
 from ..base import SyncProvider, SyncResult
 from .client import PowerBIClient, PowerBIError
 
 README_FILENAME = "README.md"
+QUERYABLE_FILENAME = "queryable.md"
 
 # Cultures hold translations and Q&A linguistic metadata: large, and no help to write SQL.
 SKIPPED_FOLDERS = {"cultures"}
 
-# An object line, with `=` when a DAX or M expression defines it: `measure 'Net Revenue' = ...`, `column amount`.
-TMDL_OBJECT = re.compile(r"(measure|column|partition|hierarchy|relationship)\s+('(?:[^']|'')*'|[^\s=]+)\s*(=)?")
 DAX_OBJECT_KINDS = {"measure": "measure", "column": "calculated column"}
-
-
-@dataclass(frozen=True)
-class TmdlObject:
-    kind: str
-    name: str
-    description: str
-    calculated: bool
-    text: str
 
 
 class PowerBISyncProvider(SyncProvider):
@@ -83,6 +74,7 @@ class PowerBISyncProvider(SyncProvider):
         remove_unconfigured_models(output_path, {model.name for model in config.semantic_models})
         readme = render_readme(config.semantic_models, render_dax_index(output_path, config.semantic_models))
         (output_path / README_FILENAME).write_text(readme, encoding="utf-8")
+        write_queryable_index(output_path)
 
         synced = len(config.semantic_models) - len(failed)
         return SyncResult(
@@ -91,6 +83,65 @@ class PowerBISyncProvider(SyncProvider):
             summary=f"{synced} semantic models synced",
             error=f"Failed to sync Power BI semantic models: {', '.join(failed)}" if failed else None,
         )
+
+
+def write_queryable_index(output_path: Path) -> None:
+    """Lists the measures nao can translate to SQL by itself, and why it refuses the others."""
+    try:
+        layer = PowerBISemanticLayer.load(output_path, None)
+    except SemanticLayerError:
+        return
+    metrics, refused = layer.list_metrics(), layer.list_refused()
+    (output_path / QUERYABLE_FILENAME).write_text(render_queryable_index(layer), encoding="utf-8")
+    UI.print(f"  [dim]{len(metrics)} of {len(metrics) + len(refused)} measures can be translated to SQL by nao[/dim]")
+
+
+def render_queryable_index(layer: PowerBISemanticLayer) -> str:
+    metrics = [
+        f"| `{metric.name}` | {table_cell(metric.label)} | {table_cell(metric.description)} "
+        f"| {', '.join(f'`{table}`' for table in groupable_tables(metric.dimensions))} |"
+        for metric in layer.list_metrics()
+    ]
+    dimensions = [
+        f"| `{dimension.name}` | {dimension.type} | {table_cell(dimension.description)} |"
+        for dimension in layer.list_dimensions()
+    ]
+    refused = [f"- `{item.measure}` (`{item.model}`): {item.reason}" for item in layer.list_refused()]
+    return with_generated_marker(
+        "# Power BI measures nao can calculate\n"
+        "\n"
+        "nao translates these DAX measures to SQL with fixed rules. Query them by name with `execute_semantic_query`. "
+        "When that tool is not available, use the DAX definitions listed in `README.md` instead.\n"
+        "\n"
+        "## Measures\n"
+        "\n"
+        "Group or filter a measure by the dimensions of the tables in its last column. `metric_time` is the date of "
+        "the rows the measure reads.\n"
+        "\n"
+        "| Metric | Power BI measure | Description | Dimension tables |\n"
+        "| --- | --- | --- | --- |\n" + "\n".join(metrics) + "\n"
+        "\n"
+        "## Dimensions\n"
+        "\n"
+        "Named `table__column`. Time dimensions accept a granularity suffix: `__day`, `__week`, `__month`, "
+        "`__quarter`, `__year`.\n"
+        "\n"
+        "| Dimension | Type | Description |\n"
+        "| --- | --- | --- |\n" + "\n".join(dimensions) + "\n"
+        "\n"
+        "## Context only\n"
+        "\n"
+        "nao refuses to translate these measures, because its SQL could give another number than Power BI:\n"
+        "\n" + ("\n".join(refused) or "_None._") + "\n"
+    )
+
+
+def groupable_tables(dimensions: list[str]) -> list[str]:
+    return sorted({dimension.split("__")[0] for dimension in dimensions})
+
+
+def table_cell(value: str | None) -> str:
+    return " ".join((value or "").split()).replace("|", "\\|")
 
 
 def sync_semantic_model(client: PowerBIClient, model: PowerBISemanticModel, target: Path) -> int:
@@ -158,48 +209,6 @@ def dax_objects(tmdl: str) -> list[tuple[str, str, str]]:
         for item in tmdl_objects(tmdl)
         if item.kind in DAX_OBJECT_KINDS and item.calculated
     ]
-
-
-def tmdl_objects(tmdl: str) -> list[TmdlObject]:
-    """Each measure, column, partition, hierarchy and relationship of a TMDL file, with the lines indented under it."""
-    lines = tmdl.splitlines()
-    objects = []
-    description: list[str] = []
-    index = 0
-    while index < len(lines):
-        stripped = lines[index].strip()
-        if stripped.startswith("///"):
-            description.append(stripped.removeprefix("///").strip())
-            index += 1
-            continue
-        match = TMDL_OBJECT.match(stripped)
-        if not match:
-            description = []
-            index += 1
-            continue
-        end = block_end(lines, index)
-        kind, name, equals = match.groups()
-        text = "\n".join(lines[index:end]).rstrip()
-        objects.append(TmdlObject(kind, unquote_name(name), " ".join(description), equals is not None, text))
-        description = []
-        index = end
-    return objects
-
-
-def block_end(lines: list[str], start: int) -> int:
-    indent = indentation(lines[start])
-    end = start + 1
-    while end < len(lines) and (not lines[end].strip() or indentation(lines[end]) > indent):
-        end += 1
-    return end
-
-
-def indentation(line: str) -> int:
-    return len(line) - len(line.lstrip())
-
-
-def unquote_name(name: str) -> str:
-    return name[1:-1].replace("''", "'") if name.startswith("'") else name
 
 
 def render_readme(models: list[PowerBISemanticModel], dax_index: str) -> str:

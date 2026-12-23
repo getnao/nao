@@ -227,6 +227,13 @@ export type SemanticLayerMode = (typeof SEMANTIC_LAYER_MODES)[number];
 
 export const DEFAULT_SEMANTIC_LAYER_MODE: SemanticLayerMode = 'prioritized';
 
+export const POWERBI_SEMANTIC_LAYER = 'powerbi';
+
+/** Power BI models are synced as context first: an admin turns on the translation of their measures to SQL. */
+export function defaultSemanticLayerMode(semanticLayerType: string | null | undefined): SemanticLayerMode {
+	return semanticLayerType === POWERBI_SEMANTIC_LAYER ? 'disabled' : DEFAULT_SEMANTIC_LAYER_MODE;
+}
+
 export const SIDEBAR_MODES = ['classic', 'tasks'] as const;
 export type SidebarMode = (typeof SIDEBAR_MODES)[number];
 

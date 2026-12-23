@@ -1656,6 +1656,53 @@ def test_compile_semantic_query(semantic_layer_project_folder):
     assert "LIMIT 6" in body["sql"]
 
 
+def test_compile_semantic_query_on_powerbi_models():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        table = Path(tmpdir) / "semantics" / "powerbi" / "sales" / "tables" / "Orders.md"
+        table.parent.mkdir(parents=True)
+        table.write_text(
+            "```tmdl\ntable Orders\n\tmeasure Revenue = SUM(Orders[amount])\n"
+            "\tcolumn amount\n\t\tdataType: double\n\t\tsourceColumn: amount\n"
+            "\tpartition Orders = entity\n\t\tsource\n\t\t\tentityName: orders\n\t\t\tschemaName: dbo\n```\n"
+        )
+        config = {
+            "project_name": "test-project",
+            "databases": [
+                {"name": "other", "type": "duckdb", "path": ":memory:"},
+                {
+                    "name": "fabric",
+                    "type": "fabric",
+                    "host": "server",
+                    "database": "db",
+                    "auth_mode": "azure_cli",
+                },
+            ],
+            "powerbi": {
+                "tenant_id": "tenant",
+                "client_id": "client",
+                "client_secret": "secret",
+                "database": "fabric",
+                "semantic_models": [
+                    {
+                        "name": "sales",
+                        "workspace_id": "workspace",
+                        "semantic_model_id": "model",
+                    }
+                ],
+            },
+        }
+        (Path(tmpdir) / "nao_config.yaml").write_text(yaml.dump(config))
+
+        response = TestClient(app, headers=INTERNAL_HEADERS).post(
+            "/semantic_layer/compile",
+            json={"nao_project_folder": tmpdir, "metrics": ["revenue"]},
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["database_id"] == "fabric"
+    assert "FROM [dbo].[orders]" in response.json()["sql"]
+
+
 def test_compile_semantic_query_reports_unknown_metric(semantic_layer_project_folder):
     client = TestClient(app, headers=INTERNAL_HEADERS)
 

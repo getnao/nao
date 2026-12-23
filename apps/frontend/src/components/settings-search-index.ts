@@ -798,10 +798,12 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		section: 'SQL',
 		search: { tab: 'sql' },
 		title: 'Semantic layer',
-		description: 'Choose whether the agent queries metrics through the dbt MetricFlow semantic layer.',
+		description: 'Choose whether the agent queries metrics through the dbt MetricFlow or Power BI semantic layer.',
 		keywords: [
 			'semantic',
 			'metricflow',
+			'power bi',
+			'dax',
 			'dbt',
 			'metrics',
 			'dimensions',

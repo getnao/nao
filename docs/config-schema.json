@@ -2850,6 +2850,19 @@
 					},
 					"title": "Semantic Models",
 					"type": "array"
+				},
+				"database": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Name of the configured database that holds the models' tables, where measures translated to SQL run. Optional when a single database is configured.",
+					"title": "Database"
 				}
 			},
 			"required": ["tenant_id", "client_id", "client_secret"],

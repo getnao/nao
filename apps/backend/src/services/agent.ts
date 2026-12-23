@@ -102,7 +102,7 @@ import {
 } from '../utils/llm';
 import { logger } from '../utils/logger';
 import { pruneReasoningBeforeCurrentTurn, sanitizeToolCalls } from '../utils/model-message';
-import { extractConfiguredDatabases, readProjectContext } from '../utils/nao-config';
+import { extractConfiguredDatabases, extractConfiguredSemanticLayer, readProjectContext } from '../utils/nao-config';
 import { getAssistantMessageTrackingProperties } from '../utils/posthog.utils';
 import { addPromptCache, cachedSystemInstructions } from '../utils/prompt-cache';
 import { type QueryResultSummary, summarizeQueryResults } from '../utils/query-results-summary';
@@ -1042,6 +1042,7 @@ export class AgentManager {
 				sandboxSecrets,
 				trustedStories,
 				semanticLayerMode: this._toolContext.semanticLayerMode,
+				semanticLayerType: extractConfiguredSemanticLayer(this._toolContext.projectFolder)?.type,
 				templates,
 				repoNames,
 				contextPresence,

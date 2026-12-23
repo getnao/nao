@@ -52,6 +52,15 @@ const projectWithSemanticLayer = () =>
 		'  database: warehouse',
 	]);
 
+const powerbiConfig = [
+	'powerbi:',
+	'  database: warehouse',
+	'  semantic_models:',
+	'    - name: sales',
+	'      workspace_id: workspace',
+	'      semantic_model_id: model',
+];
+
 afterEach(() => {
 	while (dirs.length > 0) {
 		fs.rmSync(dirs.pop() as string, { force: true, recursive: true });
@@ -75,6 +84,45 @@ describe('extractConfiguredSemanticLayer', () => {
 	it('ignores a section without a manifest path', () => {
 		const project = writeProject(['project_name: demo', 'semantic_layer:', '  type: metricflow']);
 		expect(extractConfiguredSemanticLayer(project)).toBeNull();
+	});
+});
+
+describe('Power BI semantic layer', () => {
+	it('stays off until an admin or a group turns it on', () => {
+		const dir = writeProject(['project_name: demo', ...powerbiConfig]);
+		expect(resolveSemanticLayerMode(dir, null)).toBe('disabled');
+		expect(resolveSemanticLayerMode(dir, { semanticLayer: { mode: 'prioritized' } })).toBe('prioritized');
+		expect(resolveSemanticLayerMode(dir, null, 'exclusive')).toBe('exclusive');
+	});
+
+	it('leaves the MetricFlow layer in charge when a project declares both', () => {
+		const dir = writeProject([
+			'project_name: demo',
+			'semantic_layer:',
+			'  manifest_path: dbt/target/semantic_manifest.json',
+			...powerbiConfig,
+		]);
+		expect(extractConfiguredSemanticLayer(dir)?.type).toBe('metricflow');
+		expect(resolveSemanticLayerMode(dir, null)).toBe('prioritized');
+	});
+
+	it('is absent when Power BI only migrates reports', () => {
+		expect(extractConfiguredSemanticLayer(writeProject(['powerbi:', '  tenant_id: tenant']))).toBeNull();
+	});
+
+	it.each<[SemanticLayerMode, string[], string | null]>([
+		['disabled', ['execute_sql'], null],
+		['prioritized', ['execute_sql', 'execute_semantic_query'], 'Translate its DAX definition to SQL yourself'],
+		['exclusive', ['execute_sql', 'execute_semantic_query'], 'Say so and give the reason'],
+	])('tells the agent what to do with a refused measure in %s mode', (mode, toolNames, expected) => {
+		const markdown = renderToMarkdown(
+			SystemPrompt({ semanticLayerMode: mode, semanticLayerType: 'powerbi', toolNames }),
+		);
+		if (expected === null) {
+			expect(markdown).not.toContain('## Semantic layer');
+		} else {
+			expect(markdown).toContain(expected);
+		}
 	});
 });
 

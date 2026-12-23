@@ -100,6 +100,10 @@ from nao_core.semantic_layer import (  # noqa: E402
     metricflow_dialect_for,
     runtime_manifest_path,
 )
+from nao_core.semantic_layer.powerbi import (  # noqa: E402
+    POWERBI_MODELS_RELATIVE_PATH,
+    PowerBISemanticLayer,
+)
 from warehouse_provisioning import (  # noqa: E402
     ConfluenceContextValidationError,
     NotionContextValidationError,
@@ -1589,6 +1593,21 @@ def _load_semantic_layer(project_folder: str, env_vars: dict[str, str] | None):
     config = _load_project_config(project_path, env_vars)
 
     semantic_layer = config.semantic_layer
+    if (
+        semantic_layer is None
+        and config.powerbi is not None
+        and config.powerbi.semantic_models
+    ):
+        db_config = _resolve_semantic_layer_database(
+            config, config.powerbi.database, "powerbi"
+        )
+        return (
+            PowerBISemanticLayer.load(
+                project_path / POWERBI_MODELS_RELATIVE_PATH, db_config.type
+            ),
+            db_config,
+            config,
+        )
     if semantic_layer is None:
         raise HTTPException(
             status_code=400,
@@ -1603,7 +1622,9 @@ def _load_semantic_layer(project_folder: str, env_vars: dict[str, str] | None):
     return engine, db_config, config
 
 
-def _resolve_semantic_layer_database(config: NaoConfig, database_name: str | None):
+def _resolve_semantic_layer_database(
+    config: NaoConfig, database_name: str | None, section: str = "semantic_layer"
+):
     if database_name is not None:
         db_config = next(
             (db for db in config.databases if db.name == database_name), None
@@ -1611,14 +1632,14 @@ def _resolve_semantic_layer_database(config: NaoConfig, database_name: str | Non
         if db_config is None:
             raise HTTPException(
                 status_code=400,
-                detail=f"semantic_layer.database '{database_name}' is not a configured database",
+                detail=f"{section}.database '{database_name}' is not a configured database",
             )
         return db_config
     if len(config.databases) == 1:
         return config.databases[0]
     raise HTTPException(
         status_code=400,
-        detail="semantic_layer.database must name the database that runs semantic queries when several are configured",
+        detail=f"{section}.database must name the database that runs semantic queries when several are configured",
     )
 
 
