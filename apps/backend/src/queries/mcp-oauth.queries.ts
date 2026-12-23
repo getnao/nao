@@ -1,4 +1,4 @@
-import { and, count, desc, eq, isNotNull, ne } from 'drizzle-orm';
+import { and, count, desc, eq, gt, isNotNull, isNull, ne, or, type SQL } from 'drizzle-orm';
 
 import type { DBMcpOAuthClient, DBMcpUserToken } from '../db/abstractSchema';
 import s from '../db/abstractSchema';
@@ -158,7 +158,7 @@ export const countMcpConnectedUsers = async (projectId: string): Promise<Map<str
 	const rows = await db
 		.select({ serverName: s.mcpUserToken.serverName, users: count() })
 		.from(s.mcpUserToken)
-		.where(and(eq(s.mcpUserToken.projectId, projectId), isNotNull(s.mcpUserToken.accessToken)))
+		.where(and(eq(s.mcpUserToken.projectId, projectId), isSignedIn()))
 		.groupBy(s.mcpUserToken.serverName)
 		.execute();
 	return new Map(rows.map((row) => [row.serverName, row.users]));
@@ -179,7 +179,7 @@ export const disconnectMcpUser = async (userId: string, projectId: string, serve
 				eq(s.mcpUserToken.projectId, projectId),
 				eq(s.mcpUserToken.serverName, serverName),
 				ne(s.mcpUserToken.userId, userId),
-				isNotNull(s.mcpUserToken.accessToken),
+				isSignedIn(),
 			),
 		)
 		.orderBy(desc(s.mcpUserToken.updatedAt))
@@ -187,3 +187,14 @@ export const disconnectMcpUser = async (userId: string, projectId: string, serve
 		.execute();
 	await setMcpDiscoveryUser(projectId, serverName, successor?.userId ?? null);
 };
+
+/** The rows `getMcpUserConnection` reads as connected. */
+const isSignedIn = (): SQL | undefined =>
+	and(
+		isNotNull(s.mcpUserToken.accessToken),
+		or(
+			isNotNull(s.mcpUserToken.refreshToken),
+			isNull(s.mcpUserToken.expiresAt),
+			gt(s.mcpUserToken.expiresAt, new Date()),
+		),
+	);

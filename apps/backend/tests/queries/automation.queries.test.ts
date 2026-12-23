@@ -178,7 +178,7 @@ describe('countAutomationsByMcpServer', () => {
 		const automation = { projectId: PROJECT_ID, userId: LEAVER_ID, title: 'Report', prompt: 'Run' };
 		await db.insert(s.automation).values([
 			{ ...automation, mcpServers: ['linear', 'notion'] },
-			{ ...automation, mcpServers: ['linear'] },
+			{ ...automation, mcpServers: ['linear', 'linear'] },
 			{ ...automation, mcpServers: null },
 			{ ...automation, mcpServers: ['notion'], mcpEnabled: false },
 			{ ...automation, mcpServers: ['notion'], userId: COLLEAGUE_ID },

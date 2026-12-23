@@ -12,13 +12,15 @@ import { adminProtectedProcedure, canSendProcedure, projectProtectedProcedure, r
 export const mcpRoutes = router({
 	getServers: projectProtectedProcedure.query(async ({ ctx }) => {
 		const access = await resolveMcpSettingsAccess(ctx.project.id, ctx.user.id, ctx.userRole);
-		const [servers, connectedUsers, automations] = await Promise.all([
+		const [servers, usageAccess, connectedUsers, automations] = await Promise.all([
 			mcpService.getServersStatus(ctx.project.id, ctx.user.id, access),
+			resolveMcpUsageAccess(ctx.project.id, ctx.user.id),
 			countMcpConnectedUsers(ctx.project.id),
 			countAutomationsByMcpServer(ctx.project.id, ctx.user.id),
 		]);
 		return servers.map((server) => ({
 			...server,
+			usable: isMcpServerGranted(usageAccess, server.name),
 			connectedUserCount: connectedUsers.get(server.name) ?? 0,
 			automationCount: automations.get(server.name) ?? 0,
 		}));

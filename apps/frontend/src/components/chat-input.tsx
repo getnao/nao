@@ -55,7 +55,7 @@ import type { AgentHelpers, SubmittedMessage } from '@/hooks/use-agent';
 import type { ChatAllowanceExhaustedScope } from '@/lib/ai';
 import type { StoryReferences } from '@/lib/story-reference';
 import type { QueuedMessage } from '@/types/chat-message-queue';
-import { needsMcpSignIn } from '@/lib/mcp-connection';
+import { isMcpUsable, needsMcpSignIn } from '@/lib/mcp-connection';
 import { useMcpContext } from '@/contexts/mcp';
 import { ContextWindowRing } from '@/components/ui/chat-input-context-window-ring';
 import { SimpleTooltip } from '@/components/ui/tooltip';
@@ -277,10 +277,12 @@ function ChatInputBase({
 		enabled: mentionsEnabled,
 	});
 	const chatId = useChatId();
+	const [mentionedConnectors, setMentionedConnectors] = useState('');
 	const updateInputText = useCallback(
 		(value: string) => {
 			inputTextRef.current = value;
 			setHasInputText(value.trim().length > 0);
+			setMentionedConnectors(extractConnectorMentions(value).join('\n'));
 			syncFollowUpPrompt(chatId, value, fillsFromFollowUps);
 		},
 		[chatId, fillsFromFollowUps],
@@ -825,20 +827,19 @@ function ChatInputBase({
 	);
 
 	const { servers } = useMcpContext();
-	const [mentionedConnectors, setMentionedConnectors] = useState('');
 	const handlePromptChange = useCallback(
 		(value: string) => {
 			if (value.length > 0) {
 				setMentionsActivated(true);
 			}
 			updateInputText(value);
-			setMentionedConnectors(extractConnectorMentions(value).join('\n'));
 			saveDraftOf(value);
 		},
 		[updateInputText, saveDraftOf],
 	);
 	const connectorToConnect = servers?.find(
-		(server) => server.enabled && mentionedConnectors.split('\n').includes(server.name) && needsMcpSignIn(server),
+		(server) =>
+			isMcpUsable(server) && mentionedConnectors.split('\n').includes(server.name) && needsMcpSignIn(server),
 	);
 
 	const newSkillDialog = useMemo(

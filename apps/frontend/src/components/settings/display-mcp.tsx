@@ -301,7 +301,7 @@ function FixIssueButton({ server, issue, isAdmin }: { server: McpServerStatus; i
 			</Button>
 		);
 	}
-	return isAdmin ? (
+	return isAdmin || server.toolCount === 0 ? (
 		<Button variant='outline' size='sm' className='rounded-full' isLoading={isDiscovering} onClick={discover}>
 			{issue === 'failing' ? 'Try again' : 'Test'}
 		</Button>
@@ -437,7 +437,10 @@ const getServerIssue = (server: McpServerStatus): ServerIssue | null => {
 	if (server.toolCount > 0) {
 		return null;
 	}
-	return server.oauth ? 'sign-in' : 'untested';
+	if (server.oauth && !server.oauthConnected) {
+		return 'sign-in';
+	}
+	return server.connectionOk ? null : 'untested';
 };
 
 const describeSignIn = (server: McpServerStatus): string => {

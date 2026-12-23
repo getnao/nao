@@ -23,7 +23,11 @@ const createServer = (overrides: Partial<McpServerStatus>): McpServerStatus => (
 describe('MCP connection', () => {
 	it.each([
 		[{ oauthConnected: true }, 'connected', 'Connected'],
-		[{ oauthConnected: true, connectedAt: '2020-03-04T12:00:00.000Z' }, 'connected', 'Connected since 4 Mar'],
+		[
+			{ oauthConnected: true, connectedAt: new Date(2020, 2, 4, 12).toISOString() },
+			'connected',
+			'Connected since 4 Mar',
+		],
 		[{ oauthExpired: true }, 'expired', 'Sign-in expired'],
 		[{}, 'signed-out', 'Not connected'],
 		[{ oauth: false }, 'shared', 'Ready, no sign-in needed'],

@@ -38,6 +38,9 @@ const formatConnectedAt = (connectedAt?: string): string => {
 	return isToday ? ' today' : ` since ${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
 };
 
+/** Whether nao can use the server when it answers this user, once they are signed in. */
+export const isMcpUsable = (server: McpServerStatus): boolean => server.enabled && server.usable !== false;
+
 export const isMcpSignInExpired = (server: McpServerStatus): boolean => getMcpConnectionState(server) === 'expired';
 
 export const needsMcpSignIn = (server: McpServerStatus): boolean =>

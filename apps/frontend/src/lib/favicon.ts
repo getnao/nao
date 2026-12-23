@@ -48,11 +48,15 @@ export const rememberFavicon = (url: string | null | undefined, src: string | nu
 
 /** The first candidate that loads, for places that cannot try them one by one. */
 export const findFavicon = async (url?: string | null): Promise<string | null> => {
-	for (const candidate of resolveFaviconCandidates(url)) {
+	const candidates = resolveFaviconCandidates(url);
+	for (const candidate of candidates) {
 		if (await canLoadImage(candidate)) {
 			rememberFavicon(url, candidate);
 			return candidate;
 		}
+	}
+	if (candidates.length > 0) {
+		rememberFavicon(url, null);
 	}
 	return null;
 };

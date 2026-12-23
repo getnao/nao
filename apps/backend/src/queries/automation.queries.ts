@@ -66,7 +66,7 @@ export const countAutomationsByMcpServer = async (projectId: string, userId: str
 		)
 		.execute();
 	const counts = new Map<string, number>();
-	for (const server of automations.flatMap((automation) => automation.mcpServers ?? [])) {
+	for (const server of automations.flatMap((automation) => [...new Set(automation.mcpServers)])) {
 		counts.set(server, (counts.get(server) ?? 0) + 1);
 	}
 	return counts;

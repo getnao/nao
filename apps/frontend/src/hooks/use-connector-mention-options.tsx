@@ -5,7 +5,7 @@ import type { MentionOption } from 'prompt-mentions';
 import McpIcon from '@/components/icons/model-context-protocol.svg';
 import { useMcpContext } from '@/contexts/mcp';
 import { findFavicon } from '@/lib/favicon';
-import { getMcpConnectionName, isMcpSignInExpired, needsMcpSignIn } from '@/lib/mcp-connection';
+import { getMcpConnectionName, isMcpSignInExpired, isMcpUsable, needsMcpSignIn } from '@/lib/mcp-connection';
 import { cn } from '@/lib/utils';
 
 /** Up to this many connectors are listed directly in the `@` menu, where users discover them; more get a submenu. */
@@ -23,9 +23,7 @@ export function useConnectorMentionOptions(enabled: boolean): {
 
 	return useMemo(() => {
 		const connectors = enabled
-			? servers
-					.filter((server) => server.enabled)
-					.map((server) => toConnectorOption(server, favicons[server.name]))
+			? servers.filter(isMcpUsable).map((server) => toConnectorOption(server, favicons[server.name]))
 			: [];
 		if (connectors.length === 0) {
 			return { connectors, browseConnectors: [] };

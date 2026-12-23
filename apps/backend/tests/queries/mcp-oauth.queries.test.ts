@@ -24,6 +24,7 @@ vi.mock('../../src/db/db', async () => {
 const PROJECT_ID = 'mcp-oauth-project';
 const ADMIN_ID = 'mcp-oauth-admin';
 const MEMBER_ID = 'mcp-oauth-member';
+const EXPIRED_ID = 'mcp-oauth-expired';
 const HOUR_MS = 60 * 60 * 1000;
 
 describe('MCP user connections', () => {
@@ -57,6 +58,7 @@ describe('MCP user connections', () => {
 			isConnected,
 			isExpired,
 		});
+		await expect(countMcpConnectedUsers(PROJECT_ID)).resolves.toEqual(new Map(isConnected ? [['linear', 1]] : []));
 	});
 
 	it('does not read an abandoned first sign-in as an expired one', async () => {
@@ -88,8 +90,10 @@ describe('MCP user connections', () => {
 	});
 
 	it('hands tool discovery to another connected user when its owner disconnects', async () => {
+		await db.insert(s.user).values({ id: EXPIRED_ID, name: 'Expired', email: 'mcp-expired@example.com' });
 		await connect(ADMIN_ID);
 		await connect(MEMBER_ID);
+		await connect(EXPIRED_ID, { refreshToken: null, expiresAt: hoursFromNow(-1) });
 		await setMcpDiscoveryUser(PROJECT_ID, 'linear', ADMIN_ID);
 		await expect(countMcpConnectedUsers(PROJECT_ID)).resolves.toEqual(new Map([['linear', 2]]));
 

@@ -13,7 +13,13 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 import { useMcpContext } from '@/contexts/mcp';
 import { useIsMobile } from '@/hooks/use-is-mobile';
-import { getMcpConnectionName, getMcpConnectionState, isMcpSignInExpired, needsMcpSignIn } from '@/lib/mcp-connection';
+import {
+	getMcpConnectionName,
+	getMcpConnectionState,
+	isMcpSignInExpired,
+	isMcpUsable,
+	needsMcpSignIn,
+} from '@/lib/mcp-connection';
 import { cn } from '@/lib/utils';
 
 /** The connectors inside the "+" menu. A phone has no room for a submenu, so it opens the page instead. */
@@ -52,16 +58,17 @@ export function McpReconnectShortcut() {
 }
 
 function ReconnectButton({ server }: { server: McpServerStatus }) {
-	const { connect, isConnecting } = useMcpConnect(server);
+	const { connect, isConnecting, error } = useMcpConnect(server);
 	return (
 		<button
 			type='button'
 			disabled={isConnecting}
 			onClick={connect}
+			title={error}
 			className='inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
 		>
 			{isConnecting ? <Spinner className='size-3.5' /> : <AttentionDot />}
-			Reconnect {getMcpConnectionName(server.name)}
+			{error && !isConnecting ? 'Sign-in failed, try again' : `Reconnect ${getMcpConnectionName(server.name)}`}
 		</button>
 	);
 }
@@ -112,14 +119,22 @@ function ReadyItem({
 				<span className='hidden text-xs group-focus/item:inline'>
 					{isOwn ? 'Disconnect' : state === 'shared' ? 'Shared' : 'Not responding'}
 				</span>
-				<Check className='size-3.5 group-focus/item:hidden' aria-label='Connected' />
+				{state === 'unavailable' ? (
+					<span
+						role='img'
+						aria-label='Not responding'
+						className='block size-1.5 rounded-full bg-red-500 group-focus/item:hidden'
+					/>
+				) : (
+					<Check className='size-3.5 group-focus/item:hidden' aria-label='Connected' />
+				)}
 			</span>
 		</DropdownMenuItem>
 	);
 }
 
 function SignInItem({ server }: { server: McpServerStatus }) {
-	const { connect, isConnecting } = useMcpConnect(server);
+	const { connect, isConnecting, error } = useMcpConnect(server);
 	const isExpired = isMcpSignInExpired(server);
 	const connectInPlace = (event: Event) => {
 		event.preventDefault();
@@ -127,21 +142,28 @@ function SignInItem({ server }: { server: McpServerStatus }) {
 	};
 
 	return (
-		<DropdownMenuItem className='group/item' disabled={isConnecting} onSelect={connectInPlace}>
+		<DropdownMenuItem className='group/item' disabled={isConnecting} onSelect={connectInPlace} title={error}>
 			<ConnectorName server={server} isDimmed />
 			<span
 				className={cn(
 					'ml-auto shrink-0 whitespace-nowrap text-xs',
-					isExpired
+					error || isExpired
 						? 'text-amber-600 dark:text-amber-500'
 						: 'text-muted-foreground group-focus/item:text-foreground',
 				)}
 			>
-				{isConnecting ? <Spinner className='size-3.5' /> : isExpired ? 'Reconnect' : 'Connect'}
+				{isConnecting ? <Spinner className='size-3.5' /> : getSignInLabel(isExpired, error)}
 			</span>
 		</DropdownMenuItem>
 	);
 }
+
+const getSignInLabel = (isExpired: boolean, error?: string): string => {
+	if (error) {
+		return 'Failed, try again';
+	}
+	return isExpired ? 'Reconnect' : 'Connect';
+};
 
 function ConnectorName({ server, isDimmed }: { server: McpServerStatus; isDimmed?: boolean }) {
 	return (
@@ -157,6 +179,6 @@ function AttentionDot() {
 }
 
 const useMcpConnectors = () => {
-	const servers = (useMcpContext().servers ?? []).filter((server) => server.enabled);
+	const servers = (useMcpContext().servers ?? []).filter(isMcpUsable);
 	return { servers, hasExpired: servers.some(isMcpSignInExpired) };
 };

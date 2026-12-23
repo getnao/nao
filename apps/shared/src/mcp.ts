@@ -60,6 +60,8 @@ export interface McpServerStatus {
 	oauthExpired: boolean;
 	/** When the requesting user first signed in. */
 	connectedAt?: string;
+	/** Whether the requesting user's groups let nao use this server for them: admins also see the others in the settings. */
+	usable?: boolean;
 	/** How many users signed in to this server, only counted for the settings and the chat input. */
 	connectedUserCount?: number;
 	/** How many of the requesting user's automations name this server, counted alongside `connectedUserCount`. */
