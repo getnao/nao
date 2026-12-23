@@ -7,6 +7,8 @@ import { STORY_OVERLAY_Z_INDEX, useCitedElementHighlight } from '@/hooks/use-cit
 import { cn } from '@/lib/utils';
 import { describeElement, findInspectableElement } from '@/story-runtime/story-elements';
 
+const CLIPPING_OVERFLOW = /^(auto|scroll|hidden|clip)$/;
+
 interface StoryElementPickerProps {
 	isPicking: boolean;
 	storySlug?: string;
@@ -71,7 +73,7 @@ function PickOutline({ element }: { element: Element }) {
 		if (!outline) {
 			return;
 		}
-		const place = () => placeOver(outline, element.getBoundingClientRect());
+		const place = () => placeOver(outline, element);
 		const options = { capture: true, passive: true };
 		const resizeObserver = new ResizeObserver(place);
 		place();
@@ -95,13 +97,34 @@ function PickOutline({ element }: { element: Element }) {
 	);
 }
 
-function placeOver(element: HTMLElement, rect: DOMRect) {
-	Object.assign(element.style, {
+function placeOver(outline: HTMLElement, element: Element) {
+	const rect = element.getBoundingClientRect();
+	const visible = visibleRect(element, rect);
+	Object.assign(outline.style, {
 		top: `${rect.top}px`,
 		left: `${rect.left}px`,
 		width: `${rect.width}px`,
 		height: `${rect.height}px`,
+		clipPath: `inset(${visible.top - rect.top}px ${rect.right - visible.right}px ${rect.bottom - visible.bottom}px ${visible.left - rect.left}px)`,
 	});
+}
+
+/** The outline is portaled out of the story, so it is cut where the story's scrolling ancestors cut the element. */
+function visibleRect(element: Element, rect: DOMRect) {
+	let { top, right, bottom, left } = rect;
+	for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+		const { overflowX, overflowY } = getComputedStyle(ancestor);
+		const bounds = ancestor.getBoundingClientRect();
+		if (CLIPPING_OVERFLOW.test(overflowY)) {
+			top = Math.max(top, bounds.top);
+			bottom = Math.min(bottom, bounds.bottom);
+		}
+		if (CLIPPING_OVERFLOW.test(overflowX)) {
+			left = Math.max(left, bounds.left);
+			right = Math.min(right, bounds.right);
+		}
+	}
+	return { top, right: Math.max(left, right), bottom: Math.max(top, bottom), left };
 }
 
 function hasTextSelection(): boolean {
