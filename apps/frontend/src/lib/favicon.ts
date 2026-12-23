@@ -2,6 +2,11 @@ import { createLocalStorage } from '@/lib/local-storage';
 
 const FAVICON_PATHS = ['/favicon.ico', '/favicon.png', '/apple-touch-icon.png'];
 
+/** Services that serve no icon at any of the usual paths. */
+const KNOWN_FAVICONS: Record<string, string> = {
+	'https://mcp.notion.com': 'https://www.notion.com/front-static/favicon.ico',
+};
+
 /** How long a browser trusts what it found for a service before looking again. */
 const LOOKUP_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -16,6 +21,10 @@ let lookups: Record<string, FaviconLookup> | null = null;
  * Services that turned out to have no icon return none, so a browser stops asking them.
  */
 export const resolveFaviconCandidates = (url?: string | null): string[] => {
+	const published = KNOWN_FAVICONS[getServiceKey(url) ?? ''];
+	if (published) {
+		return [published];
+	}
 	const known = getKnownFavicon(url);
 	if (known) {
 		return known.src ? [known.src] : [];
@@ -36,6 +45,25 @@ export const rememberFavicon = (url: string | null | undefined, src: string | nu
 		// A browser refusing to store leaves the lookup in memory for this page load.
 	}
 };
+
+/** The first candidate that loads, for places that cannot try them one by one. */
+export const findFavicon = async (url?: string | null): Promise<string | null> => {
+	for (const candidate of resolveFaviconCandidates(url)) {
+		if (await canLoadImage(candidate)) {
+			rememberFavicon(url, candidate);
+			return candidate;
+		}
+	}
+	return null;
+};
+
+const canLoadImage = (src: string): Promise<boolean> =>
+	new Promise((resolve) => {
+		const image = new Image();
+		image.onload = () => resolve(true);
+		image.onerror = () => resolve(false);
+		image.src = src;
+	});
 
 /** Icons a service may serve for itself, best guess first, never fetched from a third party. */
 export const getFaviconCandidates = (url?: string): string[] => {

@@ -30,6 +30,8 @@ export const NAO_INTERNAL_MCP_SERVER = 'nao__internal';
 export interface McpToolSummary {
 	name: string;
 	description?: string;
+	/** Whether the server declares that the tool only reads, absent when it does not say. */
+	readOnly?: boolean;
 	/** Whether the agent is allowed to use this tool (server enabled and tool not disabled). */
 	enabled: boolean;
 }
@@ -54,6 +56,14 @@ export interface McpServerStatus {
 	oauth: boolean;
 	/** Whether the requesting user has connected their account for this OAuth server. */
 	oauthConnected: boolean;
+	/** Whether the requesting user had connected, and has to sign in again. */
+	oauthExpired: boolean;
+	/** When the requesting user first signed in. */
+	connectedAt?: string;
+	/** How many users signed in to this server, only counted for the settings and the chat input. */
+	connectedUserCount?: number;
+	/** How many of the requesting user's automations name this server, counted alongside `connectedUserCount`. */
+	automationCount?: number;
 	toolCount: number;
 	enabledToolCount: number;
 	tools: McpToolSummary[];

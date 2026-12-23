@@ -51,6 +51,27 @@ export const listProjectAutomationModelSelections = async (
 		.execute();
 };
 
+/** How many of the user's automations were set up to use each MCP server by name. */
+export const countAutomationsByMcpServer = async (projectId: string, userId: string): Promise<Map<string, number>> => {
+	const automations = await db
+		.select({ mcpServers: s.automation.mcpServers })
+		.from(s.automation)
+		.where(
+			and(
+				eq(s.automation.projectId, projectId),
+				eq(s.automation.userId, userId),
+				eq(s.automation.mcpEnabled, true),
+				isNotNull(s.automation.mcpServers),
+			),
+		)
+		.execute();
+	const counts = new Map<string, number>();
+	for (const server of automations.flatMap((automation) => automation.mcpServers ?? [])) {
+		counts.set(server, (counts.get(server) ?? 0) + 1);
+	}
+	return counts;
+};
+
 /** The automations the user owns or that are shared with them. */
 export const listAutomations = async (projectId: string, userId: string): Promise<AutomationListItem[]> => {
 	await failStaleAutomationRuns();

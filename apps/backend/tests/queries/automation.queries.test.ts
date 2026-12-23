@@ -1,10 +1,11 @@
 import '../../src/env';
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import {
+	countAutomationsByMcpServer,
 	getAutomationById,
 	listProjectAutomations,
 	markAutomationRunRead,
@@ -164,5 +165,34 @@ describe('automation paused is whether it is on', () => {
 	it('stays off when its schedule was put back to pending after a pause during a run', async () => {
 		await expect(getAutomationById('paused-automation')).resolves.toMatchObject({ enabled: false, paused: true });
 		await expect(listProjectAutomations(projectId)).resolves.toEqual([expect.objectContaining({ enabled: false })]);
+	});
+});
+
+describe('countAutomationsByMcpServer', () => {
+	it("counts the user's automations that name a server, not those left on every server", async () => {
+		await db.insert(s.user).values([
+			{ id: LEAVER_ID, name: 'Owner', email: 'mcp-owner@example.com' },
+			{ id: COLLEAGUE_ID, name: 'Colleague', email: 'mcp-colleague@example.com' },
+		]);
+		await db.insert(s.project).values({ id: PROJECT_ID, name: 'Project', type: 'local', path: '/tmp/mcp-count' });
+		const automation = { projectId: PROJECT_ID, userId: LEAVER_ID, title: 'Report', prompt: 'Run' };
+		await db.insert(s.automation).values([
+			{ ...automation, mcpServers: ['linear', 'notion'] },
+			{ ...automation, mcpServers: ['linear'] },
+			{ ...automation, mcpServers: null },
+			{ ...automation, mcpServers: ['notion'], mcpEnabled: false },
+			{ ...automation, mcpServers: ['notion'], userId: COLLEAGUE_ID },
+		]);
+		onTestFinished(async () => {
+			await db.delete(s.project).execute();
+			await db.delete(s.user).execute();
+		});
+
+		await expect(countAutomationsByMcpServer(PROJECT_ID, LEAVER_ID)).resolves.toEqual(
+			new Map([
+				['linear', 2],
+				['notion', 1],
+			]),
+		);
 	});
 });

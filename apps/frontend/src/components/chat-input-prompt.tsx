@@ -28,6 +28,7 @@ import { usePermissions } from '@/hooks/use-permissions';
 import { useCustomStoriesEnabled } from '@/hooks/use-custom-stories-enabled';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { isMenuItemMarkedWith } from '@/hooks/use-highlighted-mention';
+import { useConnectorMentionOptions } from '@/hooks/use-connector-mention-options';
 import { useReferenceableStories, useReferenceMentionMenu } from '@/hooks/use-reference-mention-menu';
 import { useActiveProjectId } from '@/lib/active-project';
 import { CITATION_MENTION_TRIGGER, writeCitedText } from '@/lib/citation-mention';
@@ -379,8 +380,12 @@ function useReferenceOptions(enabled: boolean, chatObjects: 'all' | 'none') {
 		enabled,
 		chatObjects,
 	});
+	const { browseConnectors, connectors } = useConnectorMentionOptions(enabled);
 	const originOwner = useId();
-	const shownOptions = isSearching ? searchOptions : browseOptions;
+	const shownOptions = useMemo(
+		() => (isSearching ? [...connectors, ...searchOptions] : [...browseOptions, ...browseConnectors]),
+		[isSearching, connectors, searchOptions, browseOptions, browseConnectors],
+	);
 	const options = useMemo(
 		() => shownOptions.map((option) => withOriginMarker(option, originOwner)),
 		[shownOptions, originOwner],

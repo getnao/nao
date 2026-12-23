@@ -17,6 +17,7 @@ import type { DBMcpOAuthClient } from '../db/abstractSchema';
 import { env, isCloud } from '../env';
 import {
 	deleteMcpUserToken,
+	expireMcpUserToken,
 	getMcpOAuthClient,
 	getMcpUserToken,
 	saveMcpCodeVerifier,
@@ -117,7 +118,7 @@ export async function getValidAccessToken(opts: {
 			projectId: opts.projectId,
 			context: { server: opts.server, error: String(error) },
 		});
-		await deleteMcpUserToken(opts.userId, opts.projectId, opts.server);
+		await expireMcpUserToken(opts.userId, opts.projectId, opts.server);
 		return null;
 	}
 }

@@ -2,9 +2,12 @@ import {
 	canRoleManagePersonalSkills,
 	CITATION_MENTION_TRIGGER,
 	type CustomBoundarySet,
+	getConnectorFromMentionId,
 	getSchemaKeyFromMentionId,
+	isMcpServerGranted,
 	isSkillGranted,
 	isTableMentionId,
+	type McpAccess,
 	NAO_INTERNAL_MCP_SERVER,
 	normalizeCitationMarkers,
 	quoteCitationTokens,
@@ -222,6 +225,12 @@ export function resolveStoryMode(
 		return 'custom';
 	}
 	return mentioned(story.MENTION_ID) ? 'classic' : null;
+}
+
+/** The MCP servers a message mentions, except those the user's groups do not grant. */
+export function getMentionedConnectors(mentions: Mention[] | undefined, access: McpAccess): string[] {
+	const servers = (mentions ?? []).flatMap((mention) => getConnectorFromMentionId(mention.id) ?? []);
+	return [...new Set(servers)].filter((server) => isMcpServerGranted(access, server));
 }
 
 const MAX_SCHEMA_TABLES_WITH_COLUMNS = 15;
@@ -942,7 +951,8 @@ export class AgentManager {
 		const uiMessagesWithCitation = this._addCitationContext(uiMessagesWithSkills);
 		const uiMessagesWithStoryFilters = await this._addStoryFilterContext(uiMessagesWithCitation, storyFilters);
 		const uiMessagesWithDbContext = this._addDatabaseContext(uiMessagesWithStoryFilters, mentions);
-		const uiMessagesWithChartAndQueryMentions = describeChartAndQueryMentions(uiMessagesWithDbContext);
+		const uiMessagesWithConnectors = this._addMentionedConnectors(uiMessagesWithDbContext, mentions);
+		const uiMessagesWithChartAndQueryMentions = describeChartAndQueryMentions(uiMessagesWithConnectors);
 		const uiMessagesWithStoryQuestion = addStoryQuestionReference(
 			uiMessagesWithChartAndQueryMentions,
 			this.chat.forkMetadata,
@@ -1438,6 +1448,17 @@ export class AgentManager {
 		return this._transformLastUserMessageText(
 			messages,
 			(text) => `${text}\n\n---\nReferenced tables:\n${dbContext}`,
+		);
+	}
+
+	private _addMentionedConnectors(messages: UIMessage[], mentions?: Mention[]): UIMessage[] {
+		const servers = getMentionedConnectors(mentions, this._toolContext.mcpAccess);
+		if (servers.length === 0) {
+			return messages;
+		}
+		return this._transformLastUserMessageText(
+			messages,
+			(text) => `${text}\n\n---\nThe user wants you to use these MCP servers: ${servers.join(', ')}`,
 		);
 	}
 

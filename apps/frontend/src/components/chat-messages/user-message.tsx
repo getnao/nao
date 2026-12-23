@@ -27,6 +27,7 @@ import { useTimeAgo } from '@/hooks/use-time-ago';
 import { editedMessageIdStore } from '@/stores/chat-edited-message';
 import { trpc } from '@/main';
 import { customStoryMentionOption, storyMentionOption } from '@/components/chat-input-prompt';
+import { useConnectorMentionOptions } from '@/hooks/use-connector-mention-options';
 import { useMentionedStoryOptions, useReferenceMentionMenu } from '@/hooks/use-reference-mention-menu';
 import DiscordIcon from '@/components/icons/discord.svg';
 import MattermostIcon from '@/components/icons/mattermost.svg';
@@ -87,9 +88,10 @@ function useMentionConfigs(text: string): MessageMentionConfig[] {
 	const skills = hasProject ? skillsQuery.data : undefined;
 	const { searchOptions } = useReferenceMentionMenu({ enabled: hasAtMention });
 	const mentionedStoryOptions = useMentionedStoryOptions(text, searchOptions, hasAtMention);
+	const { connectors } = useConnectorMentionOptions(hasAtMention);
 	const referenceOptions = useMemo(
-		() => (hasAtMention ? [...searchOptions, ...mentionedStoryOptions] : []),
-		[hasAtMention, searchOptions, mentionedStoryOptions],
+		() => (hasAtMention ? [...searchOptions, ...mentionedStoryOptions, ...connectors] : []),
+		[hasAtMention, searchOptions, mentionedStoryOptions, connectors],
 	);
 
 	return useMemo(() => {

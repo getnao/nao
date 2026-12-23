@@ -34,9 +34,9 @@ vi.mock('../../src/queries/project.queries', () => ({
 
 vi.mock('../../src/queries/mcp-oauth.queries', () => ({
 	claimMcpDiscoveryUser: async () => false,
-	deleteMcpUserToken: async () => undefined,
+	expireMcpUserToken: async () => undefined,
 	getMcpOAuthClient: async () => null,
-	hasMcpUserToken: async () => false,
+	getMcpUserConnection: async () => null,
 }));
 
 vi.mock('../../src/services/mcp-oauth', async (importOriginal) => ({

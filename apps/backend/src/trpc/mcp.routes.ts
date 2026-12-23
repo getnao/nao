@@ -2,7 +2,8 @@ import { isMcpServerGranted } from '@nao/shared';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
-import { claimMcpDiscoveryUser } from '../queries/mcp-oauth.queries';
+import { countAutomationsByMcpServer } from '../queries/automation.queries';
+import { claimMcpDiscoveryUser, countMcpConnectedUsers, disconnectMcpUser } from '../queries/mcp-oauth.queries';
 import { setMcpServerEnabled, setMcpToolEnabled, setMcpToolsEnabled } from '../queries/project.queries';
 import { mcpService } from '../services/mcp';
 import { resolveMcpSettingsAccess, resolveMcpUsageAccess } from '../services/user-group-context-access.service';
@@ -11,7 +12,16 @@ import { adminProtectedProcedure, canSendProcedure, projectProtectedProcedure, r
 export const mcpRoutes = router({
 	getServers: projectProtectedProcedure.query(async ({ ctx }) => {
 		const access = await resolveMcpSettingsAccess(ctx.project.id, ctx.user.id, ctx.userRole);
-		return mcpService.getServersStatus(ctx.project.id, ctx.user.id, access);
+		const [servers, connectedUsers, automations] = await Promise.all([
+			mcpService.getServersStatus(ctx.project.id, ctx.user.id, access),
+			countMcpConnectedUsers(ctx.project.id),
+			countAutomationsByMcpServer(ctx.project.id, ctx.user.id),
+		]);
+		return servers.map((server) => ({
+			...server,
+			connectedUserCount: connectedUsers.get(server.name) ?? 0,
+			automationCount: automations.get(server.name) ?? 0,
+		}));
 	}),
 
 	getUsableServers: projectProtectedProcedure.query(async ({ ctx }) => {
@@ -20,6 +30,11 @@ export const mcpRoutes = router({
 	}),
 
 	getConfigError: projectProtectedProcedure.query(({ ctx }) => mcpService.getConfigError(ctx.project.id)),
+
+	/** Open to every member whatever their groups grant, so an account can always be taken back. */
+	disconnect: projectProtectedProcedure
+		.input(z.object({ serverName: z.string() }))
+		.mutation(({ ctx, input }) => disconnectMcpUser(ctx.user.id, ctx.project.id, input.serverName)),
 
 	discover: adminProtectedProcedure.mutation(async ({ ctx }) => {
 		await mcpService.discover(ctx.project.id);
