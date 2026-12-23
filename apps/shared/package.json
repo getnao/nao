@@ -48,6 +48,7 @@
 		"./story-brand-mark": "./src/story-brand-mark.tsx",
 		"./story-document": "./src/story-document.ts",
 		"./story-image": "./src/story-image.ts",
+		"./story-kit-block": "./src/story-kit-block.ts",
 		"./story-kit-styles": "./src/story-kit-styles.ts",
 		"./story-map-tiles": "./src/story-map-tiles.ts",
 		"./story-theme": "./src/story-theme.ts",

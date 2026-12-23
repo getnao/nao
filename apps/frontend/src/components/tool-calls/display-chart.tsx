@@ -67,7 +67,7 @@ import { cn } from '@/lib/utils';
 import { ExportDataMenu } from '@/components/export-data-menu';
 import { useSourceQuery } from '@/hooks/use-source-query';
 import { useAppendCustomStoryBlock } from '@/hooks/use-append-custom-story-block';
-import { kitBlockFromConfig } from '@/story-runtime/story-kit/block-config';
+import { kitBlockFromConfig } from '@nao/shared/story-kit-block';
 
 const LEGEND_SCROLL_OFFSET = 120;
 

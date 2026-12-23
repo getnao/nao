@@ -59,6 +59,10 @@ export function joinWithAnd(items: string[]): string {
 	return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 }
 
+export function withoutUndefined<T extends object>(value: T): T {
+	return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T;
+}
+
 function safeJsonParse(raw: string): unknown {
 	try {
 		return JSON.parse(raw);
