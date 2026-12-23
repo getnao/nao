@@ -41,7 +41,10 @@ describe('email.service SMTP auth user', () => {
 
 		expect(emailService.isEnabled()).toBe(true);
 		expect(createTransport).toHaveBeenCalledWith(
-			expect.objectContaining({ auth: { user: 'from@example.com', pass: 'secret' } }),
+			expect.objectContaining({
+				auth: { user: 'from@example.com', pass: 'secret' },
+				tls: { ecdhCurve: 'X25519MLKEM768:P-384' },
+			}),
 		);
 	});
 

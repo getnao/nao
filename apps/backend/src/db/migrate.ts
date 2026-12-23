@@ -6,6 +6,7 @@ import { migrate as migratePostgres } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 
 import { env } from '../env';
+import { postgresSsl } from '../utils/tls-groups';
 import { Dialect } from './dbConfig';
 
 interface MigrationOptions {
@@ -50,8 +51,7 @@ async function runPostgresMigrations(connectionString: string, migrationsPath: s
 	console.log(`🗃️  Connecting to PostgreSQL...`);
 
 	// Use postgres.js for Bun compatibility
-	const ssl = env.DB_SSL ? 'require' : undefined;
-	const sql = postgres(connectionString, { max: 1, ssl });
+	const sql = postgres(connectionString, { max: 1, ssl: postgresSsl(env.DB_SSL) });
 	const db = drizzlePostgres(sql);
 
 	console.log('🚀 Running PostgreSQL migrations...');

@@ -332,6 +332,8 @@ async function main(): Promise<void> {
 	}
 
 	await import('./env');
+	const { installOutboundFetchTlsGroups } = await import('./utils/tls-groups');
+	installOutboundFetchTlsGroups();
 	// Ensure auth secret is available before any command that needs the database
 	ensureAuthSecret();
 

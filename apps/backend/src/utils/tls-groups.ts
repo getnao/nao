@@ -1,0 +1,204 @@
+export const TLS_GROUP_LIST = 'X25519MLKEM768:P-384';
+
+const MAX_FETCH_REDIRECTS = 20;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+type BunRequestInit = RequestInit & { tls?: { ecdhCurve?: string; rejectUnauthorized?: boolean } };
+type InstalledFetch = typeof fetch & { tlsGroupsInstalled?: boolean };
+
+declare module 'bun' {
+	interface TLSOptions {
+		ecdhCurve?: string;
+	}
+}
+
+export function postgresSsl(enabled: boolean): { rejectUnauthorized: false; ecdhCurve: string } | undefined {
+	if (!enabled) {
+		return undefined;
+	}
+	return { rejectUnauthorized: false, ecdhCurve: TLS_GROUP_LIST };
+}
+
+export function nodemailerTls(): { ecdhCurve: string } {
+	return { ecdhCurve: TLS_GROUP_LIST };
+}
+
+export function tlsGroupsForHost(hostname: string): string | undefined {
+	const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+	if (host === 'github.com' || host.endsWith('.github.com')) {
+		return undefined;
+	}
+	return TLS_GROUP_LIST;
+}
+
+export function installOutboundFetchTlsGroups(): void {
+	const current = globalThis.fetch as InstalledFetch;
+	if (current.tlsGroupsInstalled) {
+		return;
+	}
+	const originalFetch = current.bind(globalThis);
+	const wrappedFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+		return fetchWithTlsGroups(originalFetch, input, init);
+	}) as InstalledFetch;
+	wrappedFetch.tlsGroupsInstalled = true;
+	globalThis.fetch = wrappedFetch;
+}
+
+async function fetchWithTlsGroups(
+	originalFetch: typeof fetch,
+	input: RequestInfo | URL,
+	init?: RequestInit,
+): Promise<Response> {
+	const url = requestUrl(input);
+	if (!url || url.protocol !== 'https:' || !tlsGroupsForHost(url.hostname)) {
+		return originalFetch(input, init);
+	}
+	if (redirectMode(input, init) !== 'follow') {
+		return originalFetch(input, withTlsGroups(url, init));
+	}
+	return followRedirectsWithTlsGroups(originalFetch, input, init, url);
+}
+
+async function followRedirectsWithTlsGroups(
+	originalFetch: typeof fetch,
+	input: RequestInfo | URL,
+	init: RequestInit | undefined,
+	startUrl: URL,
+): Promise<Response> {
+	let currentInput: RequestInfo | URL = input instanceof Request ? input.clone() : input;
+	let currentInit = init;
+	let currentUrl = startUrl;
+	for (let hop = 0; hop <= MAX_FETCH_REDIRECTS; hop++) {
+		const response = await originalFetch(currentInput, {
+			...withTlsGroups(currentUrl, currentInit),
+			redirect: 'manual',
+		});
+		if (!REDIRECT_STATUSES.has(response.status)) {
+			return response;
+		}
+		const location = response.headers.get('location');
+		if (!location) {
+			return response;
+		}
+		await response.body?.cancel();
+		if (hop === MAX_FETCH_REDIRECTS) {
+			throw new TypeError('redirect count exceeded');
+		}
+		const nextUrl = new URL(location, currentUrl);
+		currentInit = redirectedInit(
+			requestInit(hop === 0 ? input : currentInput, currentInit),
+			response.status,
+			nextUrl.origin !== currentUrl.origin,
+		);
+		currentInput = nextUrl;
+		currentUrl = nextUrl;
+	}
+	throw new TypeError('redirect count exceeded');
+}
+
+function withTlsGroups(url: URL, init?: RequestInit): BunRequestInit {
+	const bunInit = init as BunRequestInit | undefined;
+	if (url.protocol !== 'https:') {
+		return { ...bunInit };
+	}
+	const groups = tlsGroupsForHost(url.hostname);
+	if (!groups) {
+		if (!bunInit?.tls) {
+			return { ...bunInit };
+		}
+		const tls = { ...bunInit.tls };
+		delete tls.ecdhCurve;
+		return { ...bunInit, tls };
+	}
+	return {
+		...bunInit,
+		tls: { ...bunInit?.tls, ecdhCurve: bunInit?.tls?.ecdhCurve ?? groups },
+	};
+}
+
+function requestInit(input: RequestInfo | URL, init?: RequestInit): RequestInit {
+	if (!(input instanceof Request)) {
+		return { ...init };
+	}
+	const merged: RequestInit = {
+		method: input.method,
+		headers: input.headers,
+		body: input.body,
+		credentials: input.credentials,
+		cache: input.cache,
+		integrity: input.integrity,
+		keepalive: input.keepalive,
+		mode: input.mode,
+		redirect: input.redirect,
+		referrer: input.referrer,
+		referrerPolicy: input.referrerPolicy,
+		signal: input.signal,
+	};
+	if (!init) {
+		return merged;
+	}
+	for (const [key, value] of Object.entries(init)) {
+		if (value !== undefined) {
+			(merged as Record<string, unknown>)[key] = value;
+		}
+	}
+	return merged;
+}
+
+function redirectedInit(init: RequestInit, status: number, crossesOrigin: boolean): RequestInit {
+	const headers = new Headers(init.headers);
+	if (crossesOrigin) {
+		headers.delete('authorization');
+		headers.delete('cookie');
+	}
+	const method = (init.method ?? 'GET').toUpperCase();
+	if (!rewritesToGet(status, method)) {
+		return { ...init, headers, method, redirect: 'follow' };
+	}
+	headers.delete('content-encoding');
+	headers.delete('content-language');
+	headers.delete('content-location');
+	headers.delete('content-type');
+	headers.delete('content-length');
+	return {
+		...init,
+		headers,
+		method: 'GET',
+		body: undefined,
+		redirect: 'follow',
+	};
+}
+
+function rewritesToGet(status: number, method: string): boolean {
+	if ((status === 301 || status === 302) && method === 'POST') {
+		return true;
+	}
+	return status === 303 && method !== 'GET' && method !== 'HEAD';
+}
+
+function redirectMode(input: RequestInfo | URL, init?: RequestInit): RequestRedirect {
+	if (init?.redirect) {
+		return init.redirect;
+	}
+	if (typeof Request !== 'undefined' && input instanceof Request) {
+		return input.redirect;
+	}
+	return 'follow';
+}
+
+function requestUrl(input: RequestInfo | URL): URL | undefined {
+	try {
+		if (typeof input === 'string') {
+			return new URL(input);
+		}
+		if (input instanceof URL) {
+			return input;
+		}
+		if (typeof Request !== 'undefined' && input instanceof Request) {
+			return new URL(input.url);
+		}
+	} catch {
+		return undefined;
+	}
+	return undefined;
+}

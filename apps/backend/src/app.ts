@@ -134,6 +134,9 @@ import { drainInFlightRequests, isDraining, trackInFlightRequests } from './util
 import { reportSecuritySignalOfError } from './utils/security-signal';
 import { isBuiltAssetPath, setSpaHeaders } from './utils/spa-headers';
 import { FRONTEND_DEV_ORIGIN, staticRoot } from './utils/static-root';
+import { installOutboundFetchTlsGroups } from './utils/tls-groups';
+
+installOutboundFetchTlsGroups();
 
 const isDev = env.MODE !== 'prod';
 const HEALTH_PATH = '/api/health';
