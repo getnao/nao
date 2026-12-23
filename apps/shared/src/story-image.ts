@@ -9,7 +9,13 @@ import {
 	parseSourceLocation,
 } from './readable-source';
 import type { StoryApp, StoryQueryResult } from './story-app';
-import { type Segment, splitCodeIntoSegments } from './story-segments';
+import { type ResolvedStoryParameter, substituteStoryParameters } from './story-parameter-template';
+import {
+	getStoryParametersFromCode,
+	type ParsedParameterBlock,
+	type Segment,
+	splitCodeIntoSegments,
+} from './story-segments';
 import { parseStoryTabs, stripStoryTabsMarkup } from './story-tabs';
 
 export type StoryImageResult = { dataUri: string } | { error: string };
@@ -26,6 +32,9 @@ const MAX_STORY_IMAGE_SOURCE_CHARS_PER_REQUEST = 2048;
 
 /** Most links a scan finds are not images, so the scan stops before a story full of links costs much. */
 const MAX_STORY_IMAGE_CANDIDATES = 200;
+
+const PARAMETER_MARKER_PREFIX = 'nao-story-parameter-';
+const MAX_PARAMETER_IMAGE_SOURCES = 200;
 
 const STORY_IMAGE_MEDIA_TYPES: Record<string, string> = {
 	png: 'image/png',
@@ -79,10 +88,18 @@ export function findStoryAttachmentIds(code: string[]): string[] {
 		}
 		return [
 			...[...text.matchAll(STORY_ATTACHMENT_PATTERN)].map((match) => match[2]),
-			...findMarkdownImageSources(text).flatMap((src) => storyAttachmentId(src) ?? []),
+			...findClassicStoryImageSources(text).flatMap((src) => storyAttachmentId(src) ?? []),
 		];
 	});
 	return [...new Set(imageIds)];
+}
+
+/** A reader can pick any option of a parameter, so a link with `{{ params.<id> }}` names one image per option. */
+export function findClassicStoryImageSources(code: string): string[] {
+	const parameters = getStoryParametersFromCode(code);
+	const markers = Object.fromEntries(parameters.map((parameter, index) => [parameter.id, parameterMarker(index)]));
+	const sources = findMarkdownImageSources(substituteStoryParameters(code, markers));
+	return [...new Set(sources.flatMap((src) => fillParameterMarkers(src, parameters)))];
 }
 
 /**
@@ -213,6 +230,28 @@ export function storyImageMediaTypeFromPath(path: string): string | null {
 
 export function isStoryImageMediaType(mediaType: string): boolean {
 	return Object.values(STORY_IMAGE_MEDIA_TYPES).includes(mediaType);
+}
+
+function parameterMarker(index: number): ResolvedStoryParameter {
+	return { value: `${PARAMETER_MARKER_PREFIX}${index}-value`, label: `${PARAMETER_MARKER_PREFIX}${index}-label` };
+}
+
+function fillParameterMarkers(src: string, parameters: ParsedParameterBlock[]): string[] {
+	return parameters.reduce(
+		(sources, parameter, index) => {
+			const { value, label } = parameterMarker(index);
+			return sources
+				.flatMap((source) =>
+					source.includes(value) || source.includes(label)
+						? parameter.options.map((option) =>
+								source.replaceAll(value, option.value).replaceAll(label, option.label),
+							)
+						: [source],
+				)
+				.slice(0, MAX_PARAMETER_IMAGE_SOURCES);
+		},
+		[src],
+	);
 }
 
 function linksInText(text: string): string[] {

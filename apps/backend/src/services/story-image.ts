@@ -2,6 +2,7 @@ import { isImageMediaType } from '@nao/shared/attachments';
 import { isReadableSource, parseSourceLocation } from '@nao/shared/readable-source';
 import type { StoryApp, StoryQueryResult } from '@nao/shared/story-app';
 import {
+	findClassicStoryImageSources,
 	findDirectStoryImageSources,
 	findEmbeddableStoryImageSources,
 	findMarkdownImageSources,
@@ -19,12 +20,8 @@ import {
 	storyImageMediaTypeFromPath,
 	type StoryImageResult,
 } from '@nao/shared/story-image';
-import { type ResolvedStoryParameter, substituteStoryParameters } from '@nao/shared/story-parameter-template';
-import {
-	getStoryParametersFromCode,
-	type ParsedParameterBlock,
-	resolveStoryParameters,
-} from '@nao/shared/story-segments';
+import { substituteStoryParameters } from '@nao/shared/story-parameter-template';
+import { getStoryParametersFromCode, resolveStoryParameters } from '@nao/shared/story-segments';
 
 import * as imageQueries from '../queries/image.queries';
 import * as storyQueries from '../queries/story.queries';
@@ -40,8 +37,6 @@ const REQUEST_BUDGET_MESSAGE = 'Too many large images were asked for at once.';
 const NOT_READABLE_MESSAGE = `nao cannot read this image source. Ask an admin to add it in ${READABLE_SOURCES_SETTINGS}.`;
 const NOT_IN_STORY_MESSAGE = 'This attached image is not part of this story.';
 const NOT_SHOWN_MESSAGE = 'This story does not show this image.';
-const PARAMETER_MARKER_PREFIX = 'nao-story-parameter-';
-const MAX_PARAMETER_IMAGE_SOURCES = 200;
 const LARGE_IMAGE_BYTES = 512 * 1024;
 const MAX_IMAGE_SIDE = 2000;
 const JPEG_QUALITY = 85;
@@ -160,40 +155,10 @@ export function describeUnknownStoryAttachmentsToEditor(sources: string[]): stri
 	return `This story shows attached images that are not part of it (${sources.join(', ')}). Remove them, or add the image from the chat it was attached in.`;
 }
 
-/** A reader can pick any option of a parameter, so a link with `{{ params.<id> }}` names one image per option. */
-function findClassicStoryImageSources(code: string): string[] {
-	const parameters = getStoryParametersFromCode(code);
-	const markers = Object.fromEntries(parameters.map((parameter, index) => [parameter.id, parameterMarker(index)]));
-	const sources = findMarkdownImageSources(substituteStoryParameters(code, markers));
-	return [...new Set(sources.flatMap((src) => fillParameterMarkers(src, parameters)))];
-}
-
 /** A downloaded or emailed story renders each parameter with its default. */
 function findDefaultClassicStoryImageSources(code: string): string[] {
 	const defaults = resolveStoryParameters(getStoryParametersFromCode(code));
 	return findMarkdownImageSources(substituteStoryParameters(code, defaults));
-}
-
-function parameterMarker(index: number): ResolvedStoryParameter {
-	return { value: `${PARAMETER_MARKER_PREFIX}${index}-value`, label: `${PARAMETER_MARKER_PREFIX}${index}-label` };
-}
-
-function fillParameterMarkers(src: string, parameters: ParsedParameterBlock[]): string[] {
-	return parameters.reduce(
-		(sources, parameter, index) => {
-			const { value, label } = parameterMarker(index);
-			return sources
-				.flatMap((source) =>
-					source.includes(value) || source.includes(label)
-						? parameter.options.map((option) =>
-								source.replaceAll(value, option.value).replaceAll(label, option.label),
-							)
-						: [source],
-				)
-				.slice(0, MAX_PARAMETER_IMAGE_SOURCES);
-		},
-		[src],
-	);
 }
 
 async function getStoryReadableSources(storyId: string): Promise<string[]> {

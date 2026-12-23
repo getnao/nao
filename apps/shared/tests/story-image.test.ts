@@ -33,6 +33,11 @@ describe('story attachments', () => {
 		expect(findStoryAttachmentIds([code])).toEqual([IMAGE_ID]);
 	});
 
+	it('finds the attached image of every option a classic story parameter can pick', () => {
+		const code = `<parameter id="photo" options='["${IMAGE_ID}","${OTHER_IMAGE_ID}"]' />\n\n![Photo](attachment://{{ params.photo }})`;
+		expect(findStoryAttachmentIds([code])).toEqual([IMAGE_ID, OTHER_IMAGE_ID]);
+	});
+
 	it.each([
 		[`attachment://${IMAGE_ID}`, IMAGE_ID],
 		[`attachment://${IMAGE_ID}.png`, null],
