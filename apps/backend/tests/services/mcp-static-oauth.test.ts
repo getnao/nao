@@ -145,7 +145,7 @@ describe('static OAuth client', () => {
 
 	it('refreshes expired tokens with the configured client', async () => {
 		mockExpiredToken();
-		vi.spyOn(queries, 'saveMcpUserTokens').mockResolvedValue();
+		vi.spyOn(queries, 'renewMcpUserTokens').mockResolvedValue(true);
 
 		const token = await getValidAccessToken({ ...base, staticClient });
 
@@ -154,6 +154,16 @@ describe('static OAuth client', () => {
 			clientInformation: { client_id: 'meta-app-id', client_secret: 'meta-app-secret' },
 			refreshToken: 'refresh',
 		});
+	});
+
+	it('does not hand out a refreshed token once the user disconnected', async () => {
+		mockExpiredToken();
+		vi.spyOn(queries, 'renewMcpUserTokens').mockImplementation(async () => {
+			vi.spyOn(queries, 'getMcpUserToken').mockResolvedValue(null);
+			return false;
+		});
+
+		await expect(getValidAccessToken({ ...base, staticClient })).resolves.toBeNull();
 	});
 
 	it('marks the sign-in as expired when the provider refuses to refresh it', async () => {

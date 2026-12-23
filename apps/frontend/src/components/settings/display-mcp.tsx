@@ -292,13 +292,20 @@ function ServerStatusLine({ server, issue }: { server: McpServerStatus; issue: S
 }
 
 function FixIssueButton({ server, issue, isAdmin }: { server: McpServerStatus; issue: ServerIssue; isAdmin: boolean }) {
-	const { connect, isConnecting } = useMcpConnect(server);
+	const { connect, isConnecting, error } = useMcpConnect(server);
 	const { discover, isDiscovering } = useDiscoverServer(server);
 	if (issue === 'sign-in') {
 		return (
-			<Button variant='outline' size='sm' className='rounded-full' isLoading={isConnecting} onClick={connect}>
-				Sign in
-			</Button>
+			<>
+				{error && (
+					<span title={error} className='max-w-56 truncate text-xs text-red-600 dark:text-red-400'>
+						{error}
+					</span>
+				)}
+				<Button variant='outline' size='sm' className='rounded-full' isLoading={isConnecting} onClick={connect}>
+					Sign in
+				</Button>
+			</>
 		);
 	}
 	return isAdmin || server.toolCount === 0 ? (

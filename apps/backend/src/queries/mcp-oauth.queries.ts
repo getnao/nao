@@ -88,11 +88,18 @@ export const saveMcpCodeVerifier = async (
 		.execute();
 };
 
+interface McpTokenValues {
+	accessToken: string;
+	refreshToken: string | null;
+	expiresAt: Date | null;
+	scope: string | null;
+}
+
 export const saveMcpUserTokens = async (
 	userId: string,
 	projectId: string,
 	serverName: string,
-	values: { accessToken: string; refreshToken: string | null; expiresAt: Date | null; scope: string | null },
+	values: McpTokenValues,
 ): Promise<void> => {
 	await db
 		.insert(s.mcpUserToken)
@@ -102,6 +109,30 @@ export const saveMcpUserTokens = async (
 			set: { ...values, codeVerifier: null, updatedAt: new Date() },
 		})
 		.execute();
+};
+
+/** Replaces the tokens a refresh started from, unless the user disconnected or signed in again while it ran. */
+export const renewMcpUserTokens = async (
+	userId: string,
+	projectId: string,
+	serverName: string,
+	usedRefreshToken: string,
+	values: McpTokenValues,
+): Promise<boolean> => {
+	const renewed = await db
+		.update(s.mcpUserToken)
+		.set({ ...values, updatedAt: new Date() })
+		.where(
+			and(
+				eq(s.mcpUserToken.userId, userId),
+				eq(s.mcpUserToken.projectId, projectId),
+				eq(s.mcpUserToken.serverName, serverName),
+				eq(s.mcpUserToken.refreshToken, usedRefreshToken),
+			),
+		)
+		.returning({ userId: s.mcpUserToken.userId })
+		.execute();
+	return renewed.length > 0;
 };
 
 export const deleteMcpUserToken = async (userId: string, projectId: string, serverName: string): Promise<void> => {

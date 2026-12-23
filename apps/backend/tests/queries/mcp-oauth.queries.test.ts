@@ -10,6 +10,8 @@ import {
 	expireMcpUserToken,
 	getMcpOAuthClient,
 	getMcpUserConnection,
+	getMcpUserToken,
+	renewMcpUserTokens,
 	saveMcpCodeVerifier,
 	saveMcpUserTokens,
 	setMcpDiscoveryUser,
@@ -103,6 +105,37 @@ describe('MCP user connections', () => {
 
 		await disconnectMcpUser(MEMBER_ID, PROJECT_ID, 'linear');
 		await expect(discoveryUser()).resolves.toBeNull();
+	});
+
+	it.each([
+		['renews the sign-in it started from', async () => undefined, true, true],
+		[
+			'does not bring back an account disconnected meanwhile',
+			() => disconnectMcpUser(ADMIN_ID, PROJECT_ID, 'linear'),
+			false,
+			undefined,
+		],
+		[
+			'does not replace a newer sign-in',
+			() => connect(ADMIN_ID, { refreshToken: 'newer', expiresAt: hoursFromNow(-1) }),
+			false,
+			false,
+		],
+	])('a token refresh %s', async (_label, happensMeanwhile, isRenewed, isRotated) => {
+		await connect(ADMIN_ID, { refreshToken: 'used', expiresAt: hoursFromNow(-1) });
+		await happensMeanwhile();
+
+		await expect(
+			renewMcpUserTokens(ADMIN_ID, PROJECT_ID, 'linear', 'used', {
+				accessToken: 'fresh',
+				refreshToken: 'rotated',
+				expiresAt: null,
+				scope: null,
+			}),
+		).resolves.toBe(isRenewed);
+
+		const token = await getMcpUserToken(ADMIN_ID, PROJECT_ID, 'linear');
+		expect(token ? token.refreshToken === 'rotated' : undefined).toBe(isRotated);
 	});
 
 	it('leaves tool discovery alone when another user disconnects', async () => {
