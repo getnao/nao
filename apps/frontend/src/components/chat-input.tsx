@@ -15,7 +15,7 @@ import {
 	SquarePlus,
 } from 'lucide-react';
 import { ATTACHMENT_ACCEPT, IMAGE_ATTACHMENT_ACCEPT } from '@nao/shared/attachments';
-import { toStoryReferenceMentionId } from '@nao/shared';
+import { extractConnectorMentions, toStoryReferenceMentionId } from '@nao/shared';
 import { story } from '@nao/shared/tools';
 import { isModifierPressed } from '@nao/shared/keyboard-shortcut';
 import { Button, ChatButton, MicButton } from './ui/button';
@@ -34,6 +34,8 @@ import {
 import { ChatInputAnimatedBorder } from './chat-input-animated-border';
 import { ConversationCostWarning } from './chat-input-conversation-cost-warning';
 import { ChatInputModelSelect } from './chat-input-model-select';
+import { McpDisconnectDialog } from './mcp-connection-row';
+import { McpConnectorsSubmenu, McpReconnectShortcut } from './mcp-connectors-menu';
 import { ChatInputMessageQueue, SteerOrQueueButton, steerOnEnterStorage } from './chat-input-message-queue';
 import { ChatInputAttachmentPreview } from './chat-input-attachment-preview';
 import { ManagedCreditsExhausted } from './managed-credits-exhausted';
@@ -45,6 +47,7 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from './ui/dropdown-menu';
+import type { McpServerStatus } from '@nao/shared';
 import type { MentionOption, PromptHandle, SelectedMention } from 'prompt-mentions';
 import type { FormEvent } from 'react';
 import type { CitationData } from '@nao/shared/types';
@@ -52,6 +55,8 @@ import type { AgentHelpers, SubmittedMessage } from '@/hooks/use-agent';
 import type { ChatAllowanceExhaustedScope } from '@/lib/ai';
 import type { StoryReferences } from '@/lib/story-reference';
 import type { QueuedMessage } from '@/types/chat-message-queue';
+import { isMcpUsable, needsMcpSignIn } from '@/lib/mcp-connection';
+import { useMcpContext } from '@/contexts/mcp';
 import { ContextWindowRing } from '@/components/ui/chat-input-context-window-ring';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 
@@ -272,10 +277,12 @@ function ChatInputBase({
 		enabled: mentionsEnabled,
 	});
 	const chatId = useChatId();
+	const [mentionedConnectors, setMentionedConnectors] = useState('');
 	const updateInputText = useCallback(
 		(value: string) => {
 			inputTextRef.current = value;
 			setHasInputText(value.trim().length > 0);
+			setMentionedConnectors(extractConnectorMentions(value).join('\n'));
 			syncFollowUpPrompt(chatId, value, fillsFromFollowUps);
 		},
 		[chatId, fillsFromFollowUps],
@@ -819,6 +826,7 @@ function ChatInputBase({
 		[promptRef, activateMentions],
 	);
 
+	const { servers } = useMcpContext();
 	const handlePromptChange = useCallback(
 		(value: string) => {
 			if (value.length > 0) {
@@ -828,6 +836,10 @@ function ChatInputBase({
 			saveDraftOf(value);
 		},
 		[updateInputText, saveDraftOf],
+	);
+	const connectorToConnect = servers?.find(
+		(server) =>
+			isMcpUsable(server) && mentionedConnectors.split('\n').includes(server.name) && needsMcpSignIn(server),
 	);
 
 	const newSkillDialog = useMemo(
@@ -880,7 +892,11 @@ function ChatInputBase({
 					/>
 					<BudgetBanner fallback={conversationCostWarning} />
 					{allowQueueing && !isAdminMode && (
-						<ChatInputSuggestions storyCreationEnabled={storyCreationEnabled} isHidden={hasInputText} />
+						<ChatInputSuggestions
+							storyCreationEnabled={storyCreationEnabled}
+							isHidden={hasInputText}
+							mentionedConnector={connectorToConnect?.name}
+						/>
 					)}
 				</>
 			)}
@@ -958,6 +974,9 @@ function ChatInputBase({
 						{isTranscribeReady && isRecording && <SlidingWaveform analyserRef={analyserRef} />}
 
 						<div className='flex shrink-0 items-center gap-1.5 md:gap-2 ml-auto relative'>
+							{mode !== 'onboarding' && !isAdminMode && !isRecording && !connectorToConnect && (
+								<McpReconnectShortcut />
+							)}
 							{mode !== 'onboarding' && (
 								<ChatInputPlusMenu
 									hasDatabases={hasDatabases}
@@ -1176,6 +1195,7 @@ function ChatInputPlusMenu({
 	onMenuOpen: () => void;
 }) {
 	const pendingActionRef = useRef<(() => void) | null>(null);
+	const [disconnecting, setDisconnecting] = useState<McpServerStatus | null>(null);
 
 	/** The menu takes focus back while closing, so what an item opens is opened once the menu has closed. */
 	const deferUntilClosed = (open: () => void) => {
@@ -1193,82 +1213,88 @@ function ChatInputPlusMenu({
 	};
 
 	return (
-		<DropdownMenu
-			onOpenChange={(open) => {
-				if (open) {
-					onMenuOpen();
-				}
-			}}
-		>
-			<DropdownMenuTrigger asChild>
-				<button
-					type='button'
-					aria-label='Add context'
-					className='inline-flex items-center justify-center rounded-full size-7 text-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer'
-				>
-					<Plus className='size-4 transition-transform duration-200 [[data-state=open]_&]:rotate-45' />
-				</button>
-			</DropdownMenuTrigger>
-			<DropdownMenuContent
-				side='top'
-				align='start'
-				collisionPadding={12}
-				className='min-w-44'
-				onCloseAutoFocus={(e) => {
-					e.preventDefault();
-					requestAnimationFrame(restorePromptFocus);
+		<>
+			<DropdownMenu
+				onOpenChange={(open) => {
+					if (open) {
+						onMenuOpen();
+					}
 				}}
 			>
-				<DropdownMenuItem onSelect={onAddAttachment}>
-					<Paperclip className='size-4' />
-					<span>Attach file</span>
-				</DropdownMenuItem>
-				{hasDatabases && (
-					<DropdownMenuItem onSelect={() => deferUntilClosed(() => onOpenReferenceMenu(TABLES_ROOT_ID))}>
-						<Database className='size-4' />
-						<span>Database tables</span>
+				<DropdownMenuTrigger asChild>
+					<button
+						type='button'
+						aria-label='Add context'
+						className='inline-flex items-center justify-center rounded-full size-7 text-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer'
+					>
+						<Plus className='size-4 transition-transform duration-200 [[data-state=open]_&]:rotate-45' />
+					</button>
+				</DropdownMenuTrigger>
+				<DropdownMenuContent
+					side='top'
+					align='start'
+					collisionPadding={12}
+					className='min-w-44'
+					onCloseAutoFocus={(e) => {
+						e.preventDefault();
+						requestAnimationFrame(restorePromptFocus);
+					}}
+				>
+					<DropdownMenuItem onSelect={onAddAttachment}>
+						<Paperclip className='size-4' />
+						<span>Attach file</span>
 					</DropdownMenuItem>
-				)}
-				{hasStoryReferences && (
-					<DropdownMenuItem onSelect={() => deferUntilClosed(() => onOpenReferenceMenu(STORIES_ROOT_ID))}>
-						<Library className='size-4' />
-						<span>Reference stories</span>
-					</DropdownMenuItem>
-				)}
-				{storyMentions.map((mention) => (
-					<DropdownMenuItem key={mention.id} onSelect={() => onAddStory(mention)}>
-						{mention.icon}
-						<span>{mention.label}</span>
-					</DropdownMenuItem>
-				))}
-				{hasSkills && (
-					<DropdownMenuItem onSelect={() => deferUntilClosed(() => onOpenMentionMenu(SKILL_MENTION_TRIGGER))}>
-						<PencilRuler className='size-4' />
-						<span>Skills</span>
-					</DropdownMenuItem>
-				)}
-				{canCreateSkill && (
-					<DropdownMenuItem onSelect={() => deferUntilClosed(onCreateSkill)}>
-						<SquarePlus className='size-4' />
-						<span>Create a skill</span>
-					</DropdownMenuItem>
-				)}
-				{canChatWithNaoData && (
-					<>
-						<DropdownMenuSeparator />
-						<DropdownMenuItem
-							onSelect={onSelectAdminMode}
-							disabled={adminModeLocked && isAdminMode}
-							title={adminModeLocked && !isAdminMode ? 'Start a new chat in admin mode' : undefined}
-						>
-							<Shield className='size-4' />
-							<span>Admin mode</span>
-							{isAdminMode && <Check className='size-4 ml-auto' />}
+					{!isAdminMode && <McpConnectorsSubmenu onDisconnect={setDisconnecting} />}
+					{hasDatabases && (
+						<DropdownMenuItem onSelect={() => deferUntilClosed(() => onOpenReferenceMenu(TABLES_ROOT_ID))}>
+							<Database className='size-4' />
+							<span>Database tables</span>
 						</DropdownMenuItem>
-					</>
-				)}
-			</DropdownMenuContent>
-		</DropdownMenu>
+					)}
+					{hasStoryReferences && (
+						<DropdownMenuItem onSelect={() => deferUntilClosed(() => onOpenReferenceMenu(STORIES_ROOT_ID))}>
+							<Library className='size-4' />
+							<span>Reference stories</span>
+						</DropdownMenuItem>
+					)}
+					{storyMentions.map((mention) => (
+						<DropdownMenuItem key={mention.id} onSelect={() => onAddStory(mention)}>
+							{mention.icon}
+							<span>{mention.label}</span>
+						</DropdownMenuItem>
+					))}
+					{hasSkills && (
+						<DropdownMenuItem
+							onSelect={() => deferUntilClosed(() => onOpenMentionMenu(SKILL_MENTION_TRIGGER))}
+						>
+							<PencilRuler className='size-4' />
+							<span>Skills</span>
+						</DropdownMenuItem>
+					)}
+					{canCreateSkill && (
+						<DropdownMenuItem onSelect={() => deferUntilClosed(onCreateSkill)}>
+							<SquarePlus className='size-4' />
+							<span>Create a skill</span>
+						</DropdownMenuItem>
+					)}
+					{canChatWithNaoData && (
+						<>
+							<DropdownMenuSeparator />
+							<DropdownMenuItem
+								onSelect={onSelectAdminMode}
+								disabled={adminModeLocked && isAdminMode}
+								title={adminModeLocked && !isAdminMode ? 'Start a new chat in admin mode' : undefined}
+							>
+								<Shield className='size-4' />
+								<span>Admin mode</span>
+								{isAdminMode && <Check className='size-4 ml-auto' />}
+							</DropdownMenuItem>
+						</>
+					)}
+				</DropdownMenuContent>
+			</DropdownMenu>
+			<McpDisconnectDialog server={disconnecting} onClose={() => setDisconnecting(null)} />
+		</>
 	);
 }
 

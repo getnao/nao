@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const sdk = vi.hoisted(() => ({
 	providers: [] as OAuthClientProvider[],
 	refreshCalls: [] as unknown[],
+	refreshError: null as Error | null,
 	registerClient: vi.fn(),
 }));
 
@@ -24,6 +25,9 @@ vi.mock('@modelcontextprotocol/sdk/client/auth.js', async (importOriginal) => ({
 	}),
 	refreshAuthorization: async (_url: URL, options: unknown) => {
 		sdk.refreshCalls.push(options);
+		if (sdk.refreshError) {
+			throw sdk.refreshError;
+		}
 		return { access_token: 'fresh', token_type: 'Bearer', expires_in: 3600 };
 	},
 }));
@@ -41,6 +45,7 @@ const base = { projectId: 'project', userId: 'user', server: 'meta-ads', serverU
 beforeEach(() => {
 	sdk.providers.length = 0;
 	sdk.refreshCalls.length = 0;
+	sdk.refreshError = null;
 	sdk.registerClient.mockReset();
 });
 
@@ -139,6 +144,38 @@ describe('static OAuth client', () => {
 	});
 
 	it('refreshes expired tokens with the configured client', async () => {
+		mockExpiredToken();
+		vi.spyOn(queries, 'renewMcpUserTokens').mockResolvedValue(true);
+
+		const token = await getValidAccessToken({ ...base, staticClient });
+
+		expect(token).toBe('fresh');
+		expect(sdk.refreshCalls[0]).toMatchObject({
+			clientInformation: { client_id: 'meta-app-id', client_secret: 'meta-app-secret' },
+			refreshToken: 'refresh',
+		});
+	});
+
+	it('does not hand out a refreshed token once the user disconnected', async () => {
+		mockExpiredToken();
+		vi.spyOn(queries, 'renewMcpUserTokens').mockImplementation(async () => {
+			vi.spyOn(queries, 'getMcpUserToken').mockResolvedValue(null);
+			return false;
+		});
+
+		await expect(getValidAccessToken({ ...base, staticClient })).resolves.toBeNull();
+	});
+
+	it('marks the sign-in as expired when the provider refuses to refresh it', async () => {
+		mockExpiredToken();
+		sdk.refreshError = new Error('invalid_grant');
+		const expire = vi.spyOn(queries, 'expireMcpUserToken').mockResolvedValue();
+
+		await expect(getValidAccessToken({ ...base, staticClient })).resolves.toBeNull();
+		expect(expire).toHaveBeenCalledWith('user', 'project', 'meta-ads');
+	});
+
+	function mockExpiredToken(): void {
 		vi.spyOn(queries, 'getMcpUserToken').mockResolvedValue({
 			userId: 'user',
 			projectId: 'project',
@@ -153,16 +190,7 @@ describe('static OAuth client', () => {
 		});
 		vi.spyOn(queries, 'getMcpOAuthClient').mockResolvedValue(null);
 		vi.spyOn(queries, 'upsertMcpOAuthClient').mockResolvedValue();
-		vi.spyOn(queries, 'saveMcpUserTokens').mockResolvedValue();
-
-		const token = await getValidAccessToken({ ...base, staticClient });
-
-		expect(token).toBe('fresh');
-		expect(sdk.refreshCalls[0]).toMatchObject({
-			clientInformation: { client_id: 'meta-app-id', client_secret: 'meta-app-secret' },
-			refreshToken: 'refresh',
-		});
-	});
+	}
 });
 
 describe('OAuth popup result page', () => {

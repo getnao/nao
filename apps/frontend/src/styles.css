@@ -871,6 +871,20 @@ code.dollar:before {
 	height: 0.85em;
 }
 
+/* Connector logos are images, and not monochrome like the other icons */
+.prompt-container .mention-pill .mention-pill-icon:has(img),
+.message-container .mention-pill .mention-pill-icon:has(img) {
+	opacity: 1;
+}
+
+.mention-pill .mention-pill-icon .connector-mention-icon,
+.mention-pill .mention-pill-icon img {
+	display: block;
+	width: 0.85em;
+	height: 0.85em;
+	max-width: none;
+}
+
 /* Fading the icons promotes them to their own layer, which rounds them to other pixels and makes them jump */
 .prompt-container .mention-pill-icon-original,
 .prompt-container .mention-pill-icon-delete {
@@ -942,6 +956,16 @@ body > .prompt-container {
 	max-width: 100%;
 	white-space: nowrap;
 	direction: ltr;
+}
+
+/* Connectors: one line each, what the connector still needs on the right */
+.mention-menu .mention-menu-item:has(.connector-mention-icon) {
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	grid-template-areas: 'icon label label-right';
+}
+
+.mention-menu .mention-menu-item:has(.connector-mention-expired) .mention-menu-item-label-right {
+	color: var(--color-amber-600);
 }
 
 /* Skills menu: one compact line per skill, "/name description…" */

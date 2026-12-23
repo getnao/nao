@@ -19,6 +19,9 @@ const SCHEMA_REFERENCE_PREFIX = 'schema:';
 const CHART_REFERENCE_PREFIX = 'chart:';
 const QUERY_REFERENCE_PREFIX = 'query:';
 const FILE_REFERENCE_PREFIX = 'file:';
+const CONNECTOR_REFERENCE_PREFIX = 'connector:';
+/** Unlike other ids, a server name may hold spaces. */
+const CONNECTOR_REFERENCE_TOKEN = new RegExp(`@\\[${CONNECTOR_REFERENCE_PREFIX}([^\\]]+)\\]`, 'g');
 const CHART_OR_QUERY_REFERENCE_TOKEN = new RegExp(
 	`@\\[(${CHART_REFERENCE_PREFIX}|${QUERY_REFERENCE_PREFIX})([^\\]\\s]+)\\]`,
 	'g',
@@ -105,6 +108,20 @@ export function getFilePathFromMentionId(mentionId: string): string | null {
 	return mentionId.startsWith(FILE_REFERENCE_PREFIX) ? mentionId.slice(FILE_REFERENCE_PREFIX.length) : null;
 }
 
+/** An MCP server the user wants nao to use, by its name in `mcp.json`. */
+export function toConnectorMentionId(server: string): string {
+	return `${CONNECTOR_REFERENCE_PREFIX}${server}`;
+}
+
+export function getConnectorFromMentionId(mentionId: string): string | null {
+	return mentionId.startsWith(CONNECTOR_REFERENCE_PREFIX) ? mentionId.slice(CONNECTOR_REFERENCE_PREFIX.length) : null;
+}
+
+/** Names of the MCP servers a message mentions with `@[connector:<name>]`, in order of first appearance. */
+export function extractConnectorMentions(text: string): string[] {
+	return extractTokenIds(text, CONNECTOR_REFERENCE_TOKEN);
+}
+
 export function replaceChartAndQueryReferences(
 	text: string,
 	replace: { chart: (toolCallId: string) => string; query: (queryId: string) => string },
@@ -123,6 +140,7 @@ export function isTableMentionId(mentionId: string): boolean {
 		CHART_REFERENCE_PREFIX,
 		QUERY_REFERENCE_PREFIX,
 		FILE_REFERENCE_PREFIX,
+		CONNECTOR_REFERENCE_PREFIX,
 	].some((prefix) => mentionId.startsWith(prefix));
 }
 

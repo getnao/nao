@@ -158,6 +158,15 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		keywords: ['delete account', 'remove'],
 	},
 
+	// ── Connectors ───────────────────────────────────────────
+	{
+		page: '/settings/connectors',
+		pageLabel: 'Connectors',
+		title: 'Connectors',
+		description: 'Connect and disconnect the apps nao can use when it answers you.',
+		keywords: ['mcp', 'apps', 'connect', 'disconnect', 'reconnect', 'sign in', 'account', 'oauth', 'integration'],
+	},
+
 	// ── Notifications ────────────────────────────────────────
 	{
 		page: '/settings/notifications',

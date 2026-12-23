@@ -46,6 +46,12 @@ const settingsNavGroups: NavGroup[] = [
 				exact: true,
 			},
 			{
+				label: 'Connectors',
+				to: '/settings/connectors',
+				visible: ({ isViewer }) => !isViewer,
+				requiresProject: true,
+			},
+			{
 				label: 'Notifications',
 				to: '/settings/notifications',
 				exact: true,
