@@ -2,8 +2,10 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { toStoryReferenceMentionId } from '@nao/shared';
 
+import type { Steps } from '../db/query-steps';
 import * as chatQueries from '../queries/chat.queries';
 import * as executeSqlQueries from '../queries/execute-sql.queries';
+import * as storyImageQueries from '../queries/story-image.queries';
 import * as storyReferenceQueries from '../queries/story-reference.queries';
 import type { ForkMetadata, UIMessage, UIMessagePart } from '../types/chat';
 import type { LinkedStory, QueryResult } from '../types/tools';
@@ -16,6 +18,12 @@ interface StoryQuestion {
 	chatId: string;
 	queryResults: Map<string, QueryResult>;
 	adminMode?: boolean;
+}
+
+/** What joins a story with its new version, in the same transaction. */
+export interface StoryVersionAdditions {
+	imageIds?: string[];
+	queryCopy?: chatQueries.UpsertedMessage | null;
 }
 
 /** The story a quick question is about, editable from it by the users who can edit the story. */
@@ -90,6 +98,16 @@ export async function buildStoryChatQueryCopy(
 		...(await fromStoredQueriesOutdatedInStoryChat(question.chatId, storyChatId, storedIds)),
 	];
 	return parts.length > 0 ? { chatId: storyChatId, role: 'assistant', isForked: true, parts } : null;
+}
+
+export function* saveStoryVersionAdditionsSteps(
+	storyId: string,
+	{ imageIds = [], queryCopy }: StoryVersionAdditions,
+): Steps<void> {
+	yield* storyImageQueries.linkStoryImagesSteps(storyId, imageIds);
+	if (queryCopy) {
+		yield* chatQueries.upsertMessageSteps(queryCopy);
+	}
 }
 
 /** A local query reads the queries it names, so they join the story chat with it or it could not refresh there. */

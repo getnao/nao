@@ -7,6 +7,7 @@ import { renderToModelOutput, StoryOutput } from '../../components/tool-outputs'
 import type { DBStory } from '../../db/abstractSchema';
 import { runStepsInTransaction } from '../../db/query-steps';
 import { getDisplayChartTableFormatsForChat } from '../../queries/chart-image';
+import type { UpsertedMessage } from '../../queries/chat.queries';
 import * as storyQueries from '../../queries/story.queries';
 import type { StoryFileInput } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
@@ -37,7 +38,7 @@ import {
 	findStoryAttachmentsToLink,
 } from '../../services/story-image';
 import { customStoryAuthoringError, isCustomStoriesEnabled } from '../../services/story-mount';
-import { copyQueriesToStoryChat } from '../../services/story-question';
+import { buildStoryChatQueryCopy, saveStoryVersionAdditionsSteps } from '../../services/story-question';
 import {
 	getSavedStoryTemplateWarnings,
 	getStoryTemplateWarnings,
@@ -372,6 +373,7 @@ async function saveClassicVersion(
 		return fail(slug, `Story "${existingStory.title}" was not saved. ${images.error}`, latest);
 	}
 	const chatId = await ensureStoryChat(existingStory, context);
+	const queryCopy = await storyChatQueryCopy(context, chatId, extractQueryIds(change.code));
 	try {
 		const version = await runStepsInTransaction(function* () {
 			const saved = yield* storyQueries.createStoryVersionSteps({
@@ -383,7 +385,7 @@ async function saveClassicVersion(
 				basedOnVersion: latest.version,
 				...agentProvenance(context),
 			});
-			yield* storyImageQueries.linkStoryImagesSteps(saved.storyId, images.imageIds);
+			yield* saveStoryVersionAdditionsSteps(saved.storyId, { imageIds: images.imageIds, queryCopy });
 			return saved;
 		});
 		return classicResult({ ...existingStory, chatId }, version, context);
@@ -423,7 +425,7 @@ async function classicResult(
 ): Promise<story.Output> {
 	const { slug: id, chatId: storyChatId } = savedStory;
 	const queryIds = extractQueryIds(version.code);
-	await rememberEditedStory(context, storyChatId, id, version.title, queryIds);
+	rememberStoryOfThisChat(context, storyChatId, id, version.title);
 	const renderErrors = await checkClassicStoryData(
 		savedStory,
 		version.code,
@@ -639,11 +641,13 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 		}
 
 		await carryOverDataTableFormatting(existingStory.id, draft, context.chatId);
+		const storyChatId = await ensureStoryChat(existingStory, context);
+		const queryCopy = await storyChatQueryCopy(context, storyChatId, extractCustomStoryQueryIds(draft));
 		const result = await publishCustomStoryDraft(
 			existingStory,
 			context,
 			{ source: 'assistant', ...agentProvenance(context) },
-			attachments.imageIds,
+			{ imageIds: attachments.imageIds, queryCopy },
 		);
 		if (!result.ok) {
 			return {
@@ -657,13 +661,7 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 				build_errors: result.buildErrors.map(redactSecrets),
 			};
 		}
-		await rememberEditedStory(
-			context,
-			await ensureStoryChat(existingStory, context),
-			existingStory.slug,
-			existingStory.title,
-			extractCustomStoryQueryIds(draft),
-		);
+		rememberStoryOfThisChat(context, storyChatId, existingStory.slug, existingStory.title);
 		const renderErrors = await checkCustomStoryRender(existingStory.id, queryData);
 		return {
 			...customResult(existingStory.slug, { title: existingStory.title, version: result.version }, result.files),
@@ -788,19 +786,20 @@ async function storyBoardReports(context: ToolContext, code: string): Promise<{ 
 	}
 }
 
-/** Only stories of this chat are its artifacts; another chat's story needs the queries its new version uses. */
-async function rememberEditedStory(
-	context: ToolContext,
-	storyChatId: string,
-	id: string,
-	title: string,
-	queryIds: Set<string>,
-): Promise<void> {
+/** Only stories of this chat are its artifacts. */
+function rememberStoryOfThisChat(context: ToolContext, storyChatId: string, id: string, title: string): void {
 	if (storyChatId === context.chatId) {
 		rememberStoryArtifact(context, id, title);
-		return;
 	}
-	await copyQueriesToStoryChat(context, storyChatId, queryIds);
+}
+
+/** Another chat's story needs the queries its new version uses, saved with that version. */
+async function storyChatQueryCopy(
+	context: ToolContext,
+	storyChatId: string,
+	queryIds: Set<string>,
+): Promise<UpsertedMessage | null> {
+	return storyChatId === context.chatId ? null : buildStoryChatQueryCopy(context, storyChatId, queryIds);
 }
 
 function agentProvenance(context: ToolContext): storyQueries.VersionProvenance {

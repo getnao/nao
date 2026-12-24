@@ -15,13 +15,11 @@ import { displayChart } from '@nao/shared/tools';
 import type { DBStory, DBStoryVersion } from '../db/abstractSchema';
 import { runStepsInTransaction, type Steps } from '../db/query-steps';
 import * as chartImageQueries from '../queries/chart-image';
-import * as chatQueries from '../queries/chat.queries';
 import * as executeSqlQueries from '../queries/execute-sql.queries';
 import * as imageQueries from '../queries/image.queries';
 import * as storyQueries from '../queries/story.queries';
 import type { StoryFileInput } from '../queries/story-file.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
-import * as storyImageQueries from '../queries/story-image.queries';
 import { formatStoryFile } from '../utils/story-file-format';
 import { isViewableStoryFile, normalizeStoryFilePath } from '../utils/story-file-path';
 import {
@@ -44,7 +42,7 @@ import {
 	findBlockedStoryImageSources,
 	findStoryAttachmentsToLink,
 } from './story-image';
-import { buildStoryChatQueryCopy } from './story-question';
+import { buildStoryChatQueryCopy, saveStoryVersionAdditionsSteps, type StoryVersionAdditions } from './story-question';
 
 /** A custom story found in its chat by its slug, or outside any chat by its id. */
 type CustomStoryLocator = { chatId: string; storySlug: string } | { storyId: string };
@@ -111,12 +109,6 @@ export type StoryFilesPreviewResult =
 	| { success: false; buildErrors: string[] };
 
 type EditorInput = Pick<StoryBlockEditInput, 'authorId' | 'versionNumber'>;
-
-/** What joins the story with its new version, in the same transaction. */
-interface StoryVersionAdditions {
-	imageIds?: string[];
-	queryCopy?: chatQueries.UpsertedMessage | null;
-}
 
 export class StoryBlockEditError extends Error {}
 
@@ -392,7 +384,7 @@ async function appendClassicBlock(
 				authorId: input.authorId,
 				sourceChatId: null,
 			});
-			yield* saveVersionAdditionsSteps(saved.storyId, additions);
+			yield* saveStoryVersionAdditionsSteps(saved.storyId, additions);
 			return saved;
 		});
 		return { version: version.version, tabIndex };
@@ -473,7 +465,7 @@ function publishFileEdits(
 		for (const file of changedFiles) {
 			yield* storyFileQueries.writeDraftFileSteps(storyId, file);
 		}
-		yield* saveVersionAdditionsSteps(storyId, additions);
+		yield* saveStoryVersionAdditionsSteps(storyId, additions);
 		const cut = yield* storyFileQueries.cutVersionFromDraftSteps({
 			storyId,
 			action: 'update',
@@ -486,13 +478,6 @@ function publishFileEdits(
 		yield* storyFileQueries.setVersionBundleSteps(cut.version.id, app);
 		return cut.version;
 	});
-}
-
-function* saveVersionAdditionsSteps(storyId: string, { imageIds = [], queryCopy }: StoryVersionAdditions): Steps<void> {
-	yield* storyImageQueries.linkStoryImagesSteps(storyId, imageIds);
-	if (queryCopy) {
-		yield* chatQueries.upsertMessageSteps(queryCopy);
-	}
 }
 
 /** Each edit creates the version right after the one it started from, so a concurrent edit loses on the unique constraint. */
