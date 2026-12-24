@@ -40,6 +40,7 @@ export interface ShareModel {
 export interface SharePublicLink {
 	url: string | null;
 	canEnable: boolean;
+	isBlockedByProject: boolean;
 }
 
 interface SharePlacement {
@@ -275,6 +276,7 @@ function toStoryModel(settings: StoryShareSettings): ShareModel {
 			? {
 					url: settings.publicLinkToken && buildPublicStoryUrl(settings.publicLinkToken),
 					canEnable: settings.canEnablePublicLink,
+					isBlockedByProject: settings.isPublicLinkBlockedByProject,
 				}
 			: null,
 	};

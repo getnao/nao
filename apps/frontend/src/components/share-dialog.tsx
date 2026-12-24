@@ -278,7 +278,7 @@ function ShareDialogBody({
 				<div className='flex items-center gap-2'>
 					<CopyLinkButtons
 						shareUrl={model.isShared ? model.shareUrl : null}
-						publicUrl={model.publicLink?.url ?? null}
+						publicUrl={model.publicLink?.isBlockedByProject ? null : (model.publicLink?.url ?? null)}
 					/>
 				</div>
 				<div className='ml-auto flex items-center gap-2'>
@@ -601,7 +601,10 @@ export function CopyShareLinkButton({
 	);
 }
 
-/** Only an admin turns a public link on; whoever manages the share can turn it off. */
+/**
+ * Only an admin turns a public link on, and only in a project that restricts no warehouse row or column; whoever
+ * manages the share can turn it off.
+ */
 function PublicLinkToggle({
 	publicLink,
 	isPending,
@@ -616,7 +619,7 @@ function PublicLinkToggle({
 	return (
 		<div className='flex min-h-8 items-center justify-between gap-3'>
 			<label htmlFor='public-link' className={cn('text-sm font-medium', !canToggle && 'text-muted-foreground')}>
-				{canToggle ? 'Public link: anyone can view, no sign-in' : 'Public link: only an admin can turn it on'}
+				{describePublicLink(publicLink, isOn, canToggle)}
 			</label>
 			<Switch
 				id='public-link'
@@ -627,6 +630,15 @@ function PublicLinkToggle({
 			/>
 		</div>
 	);
+}
+
+function describePublicLink(publicLink: SharePublicLink, isOn: boolean, canToggle: boolean): string {
+	if (publicLink.isBlockedByProject) {
+		return isOn
+			? 'Public link: paused while this project restricts rows or columns'
+			: 'Public link: unavailable while this project restricts rows or columns';
+	}
+	return canToggle ? 'Public link: anyone can view, no sign-in' : 'Public link: only an admin can turn it on';
 }
 
 function ShareActionError({

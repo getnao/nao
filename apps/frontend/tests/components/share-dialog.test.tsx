@@ -132,7 +132,7 @@ describe('ShareDialog', () => {
 		{
 			case: 'an admin turns on a link that is off',
 			isShared: true,
-			publicLink: { url: null, canEnable: true },
+			publicLink: { url: null, canEnable: true, isBlockedByProject: false },
 			switchDisabled: false,
 			label: 'Public link: anyone can view, no sign-in',
 			copyButtons: ['Copy link'],
@@ -140,23 +140,51 @@ describe('ShareDialog', () => {
 		{
 			case: 'an owner who is not an admin cannot turn it on',
 			isShared: true,
-			publicLink: { url: null, canEnable: false },
+			publicLink: { url: null, canEnable: false, isBlockedByProject: false },
 			switchDisabled: true,
 			label: 'Public link: only an admin can turn it on',
 			copyButtons: ['Copy link'],
 		},
 		{
+			case: 'nobody can turn it on in a project that restricts rows or columns',
+			isShared: true,
+			publicLink: { url: null, canEnable: false, isBlockedByProject: true },
+			switchDisabled: true,
+			label: 'Public link: unavailable while this project restricts rows or columns',
+			copyButtons: ['Copy link'],
+		},
+		{
 			case: 'an owner who is not an admin can copy and turn off a link that is on',
 			isShared: true,
-			publicLink: { url: 'https://nao.test/shared-story/public/token', canEnable: false },
+			publicLink: {
+				url: 'https://nao.test/shared-story/public/token',
+				canEnable: false,
+				isBlockedByProject: false,
+			},
 			switchDisabled: false,
 			label: 'Public link: anyone can view, no sign-in',
 			copyButtons: ['Copy link', 'Copy public link'],
 		},
 		{
+			case: 'a link left on once the project restricts rows or columns can be turned off but not copied',
+			isShared: true,
+			publicLink: {
+				url: 'https://nao.test/shared-story/public/token',
+				canEnable: false,
+				isBlockedByProject: true,
+			},
+			switchDisabled: false,
+			label: 'Public link: paused while this project restricts rows or columns',
+			copyButtons: ['Copy link'],
+		},
+		{
 			case: 'a story shared with nobody only offers its public link',
 			isShared: false,
-			publicLink: { url: 'https://nao.test/shared-story/public/token', canEnable: true },
+			publicLink: {
+				url: 'https://nao.test/shared-story/public/token',
+				canEnable: true,
+				isBlockedByProject: false,
+			},
 			switchDisabled: false,
 			label: 'Public link: anyone can view, no sign-in',
 			copyButtons: ['Copy public link'],
@@ -175,7 +203,11 @@ describe('ShareDialog', () => {
 	it('turns the public link off from its switch', async () => {
 		mocks.setPublicLink.mockResolvedValue(undefined);
 		mocks.model = storyModel({
-			publicLink: { url: 'https://nao.test/shared-story/public/token', canEnable: true },
+			publicLink: {
+				url: 'https://nao.test/shared-story/public/token',
+				canEnable: true,
+				isBlockedByProject: false,
+			},
 		});
 		renderDialog();
 

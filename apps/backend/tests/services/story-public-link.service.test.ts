@@ -90,13 +90,22 @@ describe('setStoryPublicLink', () => {
 
 describe('getStoryPublicLinkSettings', () => {
 	it.each([
-		['someone who cannot manage the share', ADMIN, false, { publicLinkToken: null, canEnablePublicLink: false }],
-		['the owner', OWNER, true, { publicLinkToken: 'token', canEnablePublicLink: false }],
-		['an admin', ADMIN, true, { publicLinkToken: 'token', canEnablePublicLink: true }],
-	])('shows %s the link it may see', async (_label, actor, canManage, expected) => {
-		mocks.getStoryPublicLinkToken.mockResolvedValue('token');
+		['someone who cannot manage the share', ADMIN, false, true, [null, false, false]],
+		['the owner', OWNER, true, true, ['token', false, false]],
+		['an admin', ADMIN, true, true, ['token', true, false]],
+		['an admin in a project that restricts rows or columns', ADMIN, true, false, ['token', false, true]],
+	] as const)(
+		'shows %s the link it may see, and why it cannot turn it on',
+		async (_label, actor, canManage, projectAllows, [token, canEnable, isBlocked]) => {
+			mocks.getStoryPublicLinkToken.mockResolvedValue('token');
+			mocks.projectAllowsStoryGuests.mockResolvedValue(projectAllows);
 
-		await expect(getStoryPublicLinkSettings('story-1', actor, canManage)).resolves.toEqual(expected);
-		expect(mocks.getStoryPublicLinkToken).toHaveBeenCalledTimes(canManage ? 1 : 0);
-	});
+			await expect(getStoryPublicLinkSettings('story-1', actor, canManage)).resolves.toEqual({
+				publicLinkToken: token,
+				canEnablePublicLink: canEnable,
+				isPublicLinkBlockedByProject: isBlocked,
+			});
+			expect(mocks.getStoryPublicLinkToken).toHaveBeenCalledTimes(canManage ? 1 : 0);
+		},
+	);
 });

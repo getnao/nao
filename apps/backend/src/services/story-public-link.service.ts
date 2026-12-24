@@ -12,7 +12,12 @@ const PUBLIC_LINK_TOKEN_BYTES = 32;
 
 export type PublicLinkActor = { id: string; role: UserRole | null; projectId: string };
 
-export type StoryPublicLinkSettings = { publicLinkToken: string | null; canEnablePublicLink: boolean };
+export type StoryPublicLinkSettings = {
+	publicLinkToken: string | null;
+	canEnablePublicLink: boolean;
+	/** The project restricts warehouse rows or columns, so not even an admin can turn the link on. */
+	isPublicLinkBlockedByProject: boolean;
+};
 
 /** Anyone holding the token reads the story, so it only reaches the people who manage the story's share. */
 export async function getStoryPublicLinkSettings(
@@ -21,13 +26,17 @@ export async function getStoryPublicLinkSettings(
 	canManage: boolean,
 ): Promise<StoryPublicLinkSettings> {
 	if (!canManage) {
-		return { publicLinkToken: null, canEnablePublicLink: false };
+		return { publicLinkToken: null, canEnablePublicLink: false, isPublicLinkBlockedByProject: false };
 	}
 	const [publicLinkToken, projectAllowsLink] = await Promise.all([
 		storyPublicLinkQueries.getStoryPublicLinkToken(storyId),
 		projectAllowsStoryGuests(actor.projectId),
 	]);
-	return { publicLinkToken, canEnablePublicLink: actor.role === 'admin' && projectAllowsLink };
+	return {
+		publicLinkToken,
+		canEnablePublicLink: actor.role === 'admin' && projectAllowsLink,
+		isPublicLinkBlockedByProject: !projectAllowsLink,
+	};
 }
 
 /**
