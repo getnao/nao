@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { isReadableSource } from '../src/readable-source';
 import {
+	findClassicStoryImageSources,
 	findMarkdownImageSources,
 	findStoryAttachmentIds,
 	findStoryImageSources,
@@ -36,6 +37,11 @@ describe('story attachments', () => {
 	it('finds the attached image of every option a classic story parameter can pick', () => {
 		const code = `<parameter id="photo" options='["${IMAGE_ID}","${OTHER_IMAGE_ID}"]' />\n\n![Photo](attachment://{{ params.photo }})`;
 		expect(findStoryAttachmentIds([code])).toEqual([IMAGE_ID, OTHER_IMAGE_ID]);
+	});
+
+	it('keeps the dollar signs of a parameter option in the image link', () => {
+		const code = `<parameter id="photo" options='["a$&b.png"]' />\n\n![Photo](https://cdn.acme.com/brand/{{ params.photo }})`;
+		expect(findClassicStoryImageSources(code)).toEqual(['https://cdn.acme.com/brand/a$&b.png']);
 	});
 
 	it.each([
