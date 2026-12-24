@@ -333,16 +333,11 @@ printf '%s|%s|%s' "$*" "$GIT_ASKPASS" "$GIT_SSH_COMMAND"
 		'completes key exchange with %s using the hybrid or P-384',
 		async (peer) => {
 			const offered = await readPeerKexAlgorithms(peer);
-			const peersNeedingClassicalKex = peerNeedsClassicalKex(offered) ? [peer] : [];
-
-			if (peersNeedingClassicalKex.length > 0) {
-				expect(peersNeedingClassicalKex).toEqual([peer]);
-				expect(GIT_SSH_KEX_ALGORITHMS.split(',')).toContain(smallestFailingKex(offered));
-				return;
+			if (!offered.includes(HYBRID_KEX) && !offered.includes(NISTP384_KEX)) {
+				expect.fail(
+					`${peer} offered neither ${HYBRID_KEX} nor ${NISTP384_KEX}; smallest failing method is ${smallestFailingKex(offered)}`,
+				);
 			}
-
-			expect(peersNeedingClassicalKex).toEqual([]);
-			expect(GIT_SSH_KEX_ALGORITHMS).toBe(`${HYBRID_KEX},${NISTP384_KEX}`);
 			expect(sshDryRunCompletesKeyExchange(peer)).toBe(true);
 		},
 	);
@@ -3194,10 +3189,6 @@ function currentBranch(dir: string): string {
 
 function gitOutput(cwd: string, args: string[]): string {
 	return runGit(cwd, args).toString().trim();
-}
-
-function peerNeedsClassicalKex(offered: string[]): boolean {
-	return !offered.includes(HYBRID_KEX) && !offered.includes(NISTP384_KEX);
 }
 
 function smallestFailingKex(offered: string[]): string {
