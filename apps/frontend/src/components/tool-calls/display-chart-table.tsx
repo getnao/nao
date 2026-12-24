@@ -1,15 +1,14 @@
 import { sanitizeConditionalFormats } from '@nao/shared/conditional-formatting';
-import { buildStoryTableBlock } from '@nao/shared';
+import { buildStoryTableBlock, formatCount } from '@nao/shared';
 import { appendBlockToStoryCode } from '@nao/shared/story-tabs';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FilePlus, Pencil, RotateCcw } from 'lucide-react';
 import { DataTableCard } from '../data-table-card';
 import { Button } from '../ui/button';
 import { ToolCallWrapper } from './tool-call-wrapper';
 import { LazyTableFormatEditDialog } from './lazy-edit-dialogs';
 import type { EditableTableColumn } from '../data-table-card';
-import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type { displayChart } from '@nao/shared/tools';
 import type { UIMessage, UIToolPart } from '@nao/backend/chat';
 import { useAgentMessagesGetter, useAgentRunning, useOptionalAgentActions } from '@/contexts/agent.provider';
@@ -48,7 +47,29 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 	const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 	const latestConfigRef = useRef(config);
 	const lastPersistedConfigRef = useRef(config);
-	const { sourceData, isLoadingRows } = useSourceQuery(config?.query_id);
+	const { sourceQuery, sourceData, isLoadingRows } = useSourceQuery(config?.query_id);
+	const sourceToolCallId = sourceQuery?.toolCallId;
+	const sourceRevision = sourceQuery?.output.revision;
+	const totalsSource = sourceToolCallId ? { toolCallId, sourceToolCallId, revision: sourceRevision } : undefined;
+	const totalsOptionsInput = !outputError && (config?.show_totals || isEditOpen) ? totalsSource : undefined;
+	const {
+		data: totalsOptions,
+		isError: totalsOptionsError,
+		isPending: isCheckingTotals,
+	} = useQuery({
+		...trpc.chart.getTableTotalsOptions.queryOptions(totalsOptionsInput ?? skipToken),
+		enabled: !isAgentRunning,
+		staleTime: Infinity,
+		gcTime: 0,
+	});
+	const calculation = useMutation(trpc.chart.calculateTableTotals.mutationOptions({ retry: false }));
+	const calculationIsCurrent =
+		totalsSource &&
+		calculation.variables?.toolCallId === totalsSource.toolCallId &&
+		calculation.variables.sourceToolCallId === totalsSource.sourceToolCallId &&
+		calculation.variables.revision === totalsSource.revision;
+	const matchingTotals = config?.show_totals && calculationIsCurrent ? calculation.data : undefined;
+	const matchingValues = useMemo(() => (matchingTotals ? new Map(matchingTotals.sums) : undefined), [matchingTotals]);
 
 	const { mutateAsync: updateChart } = useMutation(
 		trpc.chart.updateConfig.mutationOptions({
@@ -81,7 +102,11 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		isPending: isAddingToCustomStory,
 	} = useAppendCustomStoryBlock();
 	const columns = sourceData?.columns ?? EMPTY_COLUMNS;
+	const summableColumns = totalsOptions?.summable_columns;
+	const nonFiniteValueCounts = sourceData?.non_finite_value_counts;
+	const legacyNonFiniteColumns = sourceData?.non_finite_columns;
 	const rows = (sourceData?.data as Record<string, unknown>[] | undefined) ?? EMPTY_ROWS;
+	const hasFullResult = !isLoadingRows && !sourceData?.is_preview && sourceData?.row_count === rows.length;
 	const configuredColumns = useMemo(
 		() => config?.columns ?? columns.map((key) => ({ key, label: undefined })),
 		[config?.columns, columns],
@@ -99,6 +124,30 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		lastPersistedConfigRef.current = config;
 	}, [config, configuredColumns]);
 	const displayedColumns = columnDraft.length > 0 ? columnDraft : configuredColumns;
+	const totals = useMemo(() => {
+		if (!hasFullResult || !config?.show_totals || !summableColumns) {
+			return undefined;
+		}
+		return sumReturnedRows(
+			rows,
+			columns.filter((key) => summableColumns.includes(key)),
+			nonFiniteValueCounts,
+			legacyNonFiniteColumns,
+		);
+	}, [
+		columns,
+		config?.show_totals,
+		hasFullResult,
+		legacyNonFiniteColumns,
+		nonFiniteValueCounts,
+		rows,
+		summableColumns,
+	]);
+	const returnedRowTotals = displayedColumns.some(({ key }) => totals?.values.has(key)) ? totals : undefined;
+	const rowTotals =
+		matchingTotals && matchingValues
+			? { values: matchingValues, matchingRowCount: matchingTotals.count }
+			: returnedRowTotals;
 	const columnLabels = useMemo(
 		() =>
 			Object.fromEntries(
@@ -112,20 +161,16 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 	);
 
 	const persistConfig = useCallback(
-		(
-			nextFormats: ColumnConditionalFormats,
-			nextColumns?: NonNullable<displayChart.TableInput['columns']>,
-		): Promise<void> => {
+		(changes: Pick<displayChart.TableInput, 'columns' | 'conditional_formats' | 'show_totals'>): Promise<void> => {
 			const baseConfig = latestConfigRef.current ?? config;
 			if (!baseConfig) {
 				return Promise.resolve();
 			}
 			const nextConfig: displayChart.TableInput = {
 				...baseConfig,
-				columns: nextColumns ?? baseConfig.columns,
-				conditional_formats: nextFormats,
+				...changes,
 			};
-			if (nextColumns && !nextConfig.original_columns) {
+			if (changes.columns && !nextConfig.original_columns) {
 				nextConfig.original_columns = originalColumns;
 			}
 			latestConfigRef.current = nextConfig;
@@ -171,7 +216,7 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 			setColumnDraft(normalizedColumns);
 			const nextFormats =
 				sanitizeConditionalFormats(latestConfigRef.current?.conditional_formats) ?? conditionalFormats;
-			void persistConfig(nextFormats, normalizedColumns).catch(() => undefined);
+			void persistConfig({ columns: normalizedColumns, conditional_formats: nextFormats }).catch(() => undefined);
 		},
 		[conditionalFormats, persistConfig],
 	);
@@ -295,8 +340,8 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 						size='icon-xs'
 						className='hover:rounded-full hover:bg-accent/70'
 						onClick={() => setIsEditOpen(true)}
-						title='Edit conditional formatting'
-						aria-label='Edit conditional formatting'
+						title='Edit table'
+						aria-label='Edit table'
 					>
 						<Pencil className='size-3 text-muted-foreground/70' />
 					</Button>
@@ -338,6 +383,8 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		<div className='my-2'>
 			<DataTableCard
 				data={rows}
+				nonFiniteRowIndexes={hasFullResult ? sourceData.non_finite_row_indexes : undefined}
+				rowTotals={rowTotals}
 				columns={displayedColumns.map(({ key }) => key)}
 				columnLabels={columnLabels}
 				title={config.title}
@@ -355,6 +402,18 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 						: undefined
 				}
 			/>
+
+			{config.show_totals && !rowTotals && (
+				<p className='mt-1 text-xs text-muted-foreground'>
+					{!hasFullResult
+						? 'Totals are unavailable until all returned rows are loaded.'
+						: summableColumns
+							? 'No summable values were identified for this table.'
+							: totalsOptionsError || !sourceToolCallId
+								? 'Could not identify summable columns for this table.'
+								: 'Checking which columns can be totaled…'}
+				</p>
+			)}
 
 			{saveError && (
 				<div className='mt-1 text-xs text-red-400' role='alert'>
@@ -376,13 +435,80 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 					columnLabels={columnLabels}
 					data={rows}
 					formats={conditionalFormats}
-					onSave={persistConfig}
+					showTotals={config.show_totals ?? false}
+					returnedRowsLabel={hasFullResult ? formatCount(rows.length, 'row') : undefined}
+					hasMatchingTotals={Boolean(matchingTotals)}
+					isCheckingTotals={Boolean(totalsOptionsInput) && isCheckingTotals}
+					totalsOptionsError={totalsOptionsError}
+					onCalculateTotals={
+						totalsSource && totalsOptions?.can_total_all_matching_rows
+							? () => calculation.mutateAsync(totalsSource)
+							: undefined
+					}
+					isCalculatingTotals={calculation.isPending}
+					calculationError={calculationIsCurrent ? calculation.error?.message : undefined}
+					onSave={async (formats, showTotals, totalsScope) => {
+						await persistConfig({
+							conditional_formats: formats,
+							...(showTotals !== undefined && { show_totals: showTotals }),
+						});
+						if (showTotals === false || totalsScope === 'returned') {
+							calculation.reset();
+						}
+					}}
 					isSaving={pendingSaves > 0}
-					description='Apply conditional formatting to table columns. Changes are saved to the chat.'
+					description='Customize how this table displays its results.'
 				/>
 			)}
 		</div>
 	);
+}
+
+function sumReturnedRows(
+	rows: Record<string, unknown>[],
+	columns: string[],
+	nonFiniteValueCounts: [string, number][] | undefined,
+	legacyNonFiniteColumns: string[] | undefined,
+) {
+	const values = new Map<string, number>();
+	const skippedValueCounts = new Map<string, number>();
+	const recordedCounts = new Map(nonFiniteValueCounts);
+	const hasMetadata = nonFiniteValueCounts !== undefined || legacyNonFiniteColumns !== undefined;
+	for (const column of columns) {
+		if (!nonFiniteValueCounts && legacyNonFiniteColumns?.includes(column)) {
+			continue;
+		}
+		const result = sumColumn(rows, column, hasMetadata ? (recordedCounts.get(column) ?? 0) : undefined);
+		if (result) {
+			values.set(column, result.total);
+			if (result.skipped > 0) {
+				skippedValueCounts.set(column, result.skipped);
+			}
+		}
+	}
+	return { values, skippedValueCounts };
+}
+
+function sumColumn(rows: Record<string, unknown>[], column: string, serializedNonFiniteCount: number | undefined) {
+	let total: number | undefined;
+	let nulls = 0;
+	let skipped = serializedNonFiniteCount ?? 0;
+	for (const row of rows) {
+		const value = row[column];
+		if (value === null) {
+			if (serializedNonFiniteCount === undefined) {
+				return undefined;
+			}
+			nulls++;
+		} else if (typeof value === 'number' && Number.isFinite(value)) {
+			total = (total ?? 0) + value;
+		} else {
+			skipped++;
+		}
+	}
+	if (total !== undefined && Number.isFinite(total) && nulls >= (serializedNonFiniteCount ?? 0)) {
+		return { total, skipped };
+	}
 }
 
 function resolveConfiguredColumns(config: displayChart.TableInput, sourceColumns: string[]): EditableTableColumn[] {

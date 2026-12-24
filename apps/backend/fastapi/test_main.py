@@ -14,6 +14,7 @@ import yaml
 from api_models import EnforcedTableAccess
 from fastapi.testclient import TestClient as FastApiTestClient
 from main import app
+from nao_core.semantic_layer import SYNCED_MANIFEST_RELATIVE_PATH
 from pydantic import ValidationError
 
 INTERNAL_SECRET = "test-internal-secret-at-least-20-characters"
@@ -26,7 +27,12 @@ UNENFORCED_ROW_SECURITY = {"enforced": False}
 class TestClient(FastApiTestClient):
     def request(self, method, url, **kwargs):
         request_json = kwargs.get("json")
-        if url in {"/execute_sql", "/validate_sql", "/dbt_charts/render"} and isinstance(request_json, dict):
+        if url in {
+            "/execute_sql",
+            "/validate_sql",
+            "/dbt_charts/render",
+            "/table_totals",
+        } and isinstance(request_json, dict):
             kwargs["json"] = {
                 "column_security": UNENFORCED_COLUMN_SECURITY,
                 "row_security": UNENFORCED_ROW_SECURITY,
@@ -1132,7 +1138,7 @@ def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatc
         {
             "id": pd.array([1, None], dtype="Int64"),
             "amount": [1.5, float("nan")],
-            "price": [main.Decimal("9.99"), None],
+            "price": [main.Decimal("9.99"), main.Decimal("Infinity")],
             "day": [main.date(2024, 1, 2), None],
             "created_at": pd.to_datetime(["2024-01-02 03:04:05.123456", None]).tz_localize("UTC"),
             "precise_at": pd.to_datetime(["2024-01-02 03:04:05.000000001", None]),
@@ -1167,6 +1173,8 @@ def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatc
     )
 
     assert response.status_code == 200, response.text
+    assert response.json()["non_finite_value_counts"] == [["amount", 1], ["price", 1]]
+    assert response.json()["non_finite_row_indexes"] == [["price", [1]]]
     assert_sql_result(
         response.json(),
         row_count=2,
@@ -1222,6 +1230,257 @@ def test_execute_sql_simple_duckdb(duckdb_project_folder):
         columns=["id", "message"],
         expected_data=[{"id": 1, "message": "hello"}],
     )
+    assert response.json()["non_finite_value_counts"] == []
+
+
+def test_query_result_marks_nan_when_raw_rows_keep_it_distinct_from_null():
+    result = main.TabularResult(columns=["amount"], rows=[(None,), (float("nan"),), (0,)])
+
+    output = json.loads(main._query_result_response(result, "postgres").body)
+
+    assert output["non_finite_value_counts"] == [["amount", 1]]
+    assert output["non_finite_row_indexes"] == [["amount", [1]]]
+    assert output["data"] == [{"amount": None}, {"amount": None}, {"amount": 0}]
+
+
+def test_execute_sql_tracks_non_finite_numbers_beyond_the_preview(duckdb_project_folder):
+    response = TestClient(app, headers=INTERNAL_HEADERS).post(
+        "/execute_sql",
+        json={
+            "sql": (
+                "SELECT CASE WHEN i = 117 THEN NULL WHEN i = 118 THEN 'NaN'::DOUBLE "
+                "WHEN i = 119 THEN 'Infinity'::DOUBLE ELSE 1 END AS amount "
+                "FROM range(120) AS t(i) ORDER BY i"
+            ),
+            "nao_project_folder": duckdb_project_folder,
+            "table_access": UNENFORCED_TABLE_ACCESS,
+        },
+    )
+    assert response.status_code == 200, response.text
+    output = response.json()
+    assert output["non_finite_row_indexes"] == [["amount", [119]]]
+    assert output["data"][99] == {"amount": 1.0}
+    assert output["data"][117:] == [{"amount": None}] * 3
+
+
+@pytest.fixture
+def duckdb_project_with_orders(tmp_path: Path) -> Path:
+    database_path = tmp_path / "test.duckdb"
+    with duckdb.connect(str(database_path)) as connection:
+        connection.execute("CREATE TABLE orders AS SELECT id, 1 AS amount, 0.5 AS rate FROM range(1, 126) AS ids(id)")
+        connection.execute("CREATE TABLE order_lines AS SELECT id AS order_id FROM orders CROSS JOIN range(2)")
+    (tmp_path / "nao_config.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "project_name": "test-project",
+                "databases": [
+                    {
+                        "name": "test-duckdb",
+                        "type": "duckdb",
+                        "path": str(database_path),
+                    },
+                ],
+            }
+        )
+    )
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("database_id", "sql", "summable_columns", "can_total_all_matching_rows"),
+    [
+        ("test-duckdb", "SELECT COUNT(*) AS n FROM main.orders GROUP BY id LIMIT 100", ["n"], True),
+        ("legacy-database-name", "SELECT COUNT(*) AS n FROM main.orders GROUP BY id LIMIT 100", ["n"], True),
+        ("test-duckdb", "SELECT COUNT(*) AS n FROM main.orders GROUP BY id LIMIT 100 OFFSET 0", ["n"], False),
+        ("test-duckdb", "SELECT id, amount, rate FROM main.orders LIMIT 100", [], False),
+    ],
+)
+def test_table_totals_options_uses_saved_query_metadata_without_running_sql(
+    duckdb_project_with_orders: Path,
+    database_id: str,
+    sql: str,
+    summable_columns: list[str],
+    can_total_all_matching_rows: bool,
+):
+    client = TestClient(app, headers=INTERNAL_HEADERS)
+    query = {
+        "sql": sql,
+        "nao_project_folder": str(duckdb_project_with_orders),
+        "database_id": database_id,
+    }
+    with patch.object(
+        main,
+        "plan_result_totals",
+        side_effect=AssertionError("SQL must not check totals"),
+    ):
+        response = client.post("/execute_sql", json={**query, "table_access": UNENFORCED_TABLE_ACCESS})
+    assert response.status_code == 200
+    output = response.json()
+    assert "summable_columns" not in output
+
+    with patch.object(
+        main.DuckDBConfig,
+        "connect",
+        side_effect=AssertionError("Totals must not connect"),
+    ):
+        response = client.post(
+            "/table_totals_options",
+            json={**query, "columns": output["columns"], "dialect": output["dialect"]},
+        )
+    assert response.status_code == 200
+    assert response.json() == {
+        "summable_columns": summable_columns,
+        "can_total_all_matching_rows": can_total_all_matching_rows,
+    }
+
+
+@pytest.mark.parametrize(
+    ("sql", "extra_columns"),
+    [
+        ('SELECT id, amount AS "Net amount", rate FROM main.orders WHERE id <= 120 ORDER BY id LIMIT 100', []),
+        (
+            "SELECT id, amount AS \"Net amount\", rate, CASE WHEN id <= 60 THEN 'Paid' ELSE 'Unpaid' END AS status "
+            "FROM main.orders WHERE id <= 120 ORDER BY id LIMIT 100",
+            ["status"],
+        ),
+        (
+            "WITH paid AS (SELECT id, amount AS net, rate FROM main.orders WHERE id <= 120) "
+            'SELECT p.id, p.net AS "Net amount", p.rate FROM paid p ORDER BY id LIMIT 100',
+            [],
+        ),
+        (
+            'SELECT o.id, o.amount AS "Net amount", o.rate, lines.amount AS line_count FROM main.orders o '
+            "LEFT JOIN (SELECT CAST(li.order_id AS BIGINT) AS k, COUNT(*) AS amount FROM main.order_lines li "
+            "GROUP BY CAST(li.order_id AS BIGINT)) lines ON CAST(o.id AS BIGINT) = lines.k "
+            "WHERE o.id <= 120 ORDER BY o.id LIMIT 100",
+            ["line_count"],
+        ),
+    ],
+)
+def test_table_totals_reuses_synced_semantic_measures(
+    duckdb_project_with_orders: Path, sql: str, extra_columns: list[str]
+):
+    project = duckdb_project_with_orders
+    config_path = project / "nao_config.yaml"
+    config = yaml.safe_load(config_path.read_text())
+    config["semantic_layer"] = {"manifest_path": "unused.json", "database": "test-duckdb"}
+    config_text = yaml.safe_dump(config)
+    config_path.write_text(config_text)
+    manifest_path = project / SYNCED_MANIFEST_RELATIVE_PATH
+    manifest_path.parent.mkdir(parents=True)
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "semantic_models": [
+                    {
+                        "node_relation": {"database": "test", "schema_name": "main", "alias": "orders"},
+                        "measures": [
+                            {"agg": "sum", "expr": "amount"},
+                            {"agg": "sum", "expr": "rate", "non_additive_dimension": {"name": "day"}},
+                            {"agg": "sum", "expr": "id * amount"},
+                        ],
+                    }
+                ]
+            }
+        )
+    )
+    request = {
+        "sql": sql,
+        "columns": ["id", "Net amount", "rate", *extra_columns],
+        "nao_project_folder": str(project),
+        "database_id": "test-duckdb",
+    }
+
+    client = TestClient(app, headers=INTERNAL_HEADERS)
+    options = client.post("/table_totals_options", json=request)
+    assert options.status_code == 200, options.text
+    assert options.json() == {"summable_columns": ["Net amount"], "can_total_all_matching_rows": True}
+    summary = client.post("/table_totals", json={**request, "table_access": UNENFORCED_TABLE_ACCESS})
+    assert summary.status_code == 200, summary.text
+    assert summary.json() == {"count": 120, "sums": [["Net amount", 120]]}
+    assert config_path.read_text() == config_text
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'SELECT id, amount, rate, COUNT(*) AS "Order count" FROM main.orders '
+        "WHERE id <= 122 GROUP BY id, amount, rate ORDER BY id LIMIT 100;",
+        "WITH paid AS (SELECT * FROM main.orders WHERE id <= 122) "
+        'SELECT id, amount, rate, COUNT(*) AS "Order count" FROM paid GROUP BY id, amount, rate ORDER BY id LIMIT 100;',
+        "WITH lines AS (SELECT CAST(li.order_id AS BIGINT) AS k, COUNT(*) AS n FROM main.order_lines li "
+        "GROUP BY CAST(li.order_id AS BIGINT)) "
+        'SELECT o.id, o.amount, o.rate, COUNT(*) AS "Order count", COUNT(l.n) AS "Joined count" FROM main.orders o '
+        "JOIN lines l ON l.k = CAST(o.id AS BIGINT) WHERE o.id <= 122 "
+        "GROUP BY o.id, o.amount, o.rate ORDER BY o.id LIMIT 100;",
+    ],
+)
+def test_table_totals_aggregates_one_summary_with_saved_filters_and_current_row_security(
+    duckdb_project_with_orders: Path, sql: str
+):
+    client = TestClient(app, headers=INTERNAL_HEADERS)
+    query = {
+        "sql": sql,
+        "nao_project_folder": str(duckdb_project_with_orders),
+        "database_id": "test-duckdb",
+        "table_access": UNENFORCED_TABLE_ACCESS,
+        "row_security": {
+            "enforced": True,
+            "tables": [
+                {
+                    "database_type": "duckdb",
+                    "database": "test",
+                    "schema": "main",
+                    "table": "orders",
+                    "constraint_columns": ["id"],
+                    "access": "predicate",
+                    "predicate": "id > 2",
+                }
+            ],
+        },
+    }
+    detail = client.post("/execute_sql", json=query)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["row_count"] == 100
+    assert sum(row["Order count"] for row in detail.json()["data"]) == 100
+
+    with patch.object(main, "_execute_on_connection", wraps=main._execute_on_connection) as execute:
+        summary = client.post(
+            "/table_totals",
+            json={
+                **query,
+                "columns": detail.json()["columns"],
+                "dialect": detail.json()["dialect"],
+            },
+        )
+    assert summary.status_code == 200, summary.text
+    assert summary.json() == {
+        "count": 120,
+        "sums": [["Order count", 120]],
+    }
+    execute.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("limit", "enforced", "status"),
+    [("LIMIT 100 OFFSET 1", False, 400), ("LIMIT 100", True, 403)],
+)
+def test_table_totals_does_not_execute_unsupported_or_denied_sql(
+    duckdb_project_with_orders: Path, limit: str, enforced: bool, status: int
+):
+    with patch.object(main, "_execute_on_connection") as execute:
+        response = TestClient(app, headers=INTERNAL_HEADERS).post(
+            "/table_totals",
+            json={
+                "sql": f"SELECT COUNT(*) AS n FROM main.orders GROUP BY id {limit}",
+                "columns": ["n"],
+                "nao_project_folder": str(duckdb_project_with_orders),
+                "database_id": "test-duckdb",
+                "table_access": {"enforced": True, "tables": []} if enforced else UNENFORCED_TABLE_ACCESS,
+            },
+        )
+    assert response.status_code == status, response.text
+    execute.assert_not_called()
 
 
 def test_execute_sql_blocks_star_with_excluded_columns(

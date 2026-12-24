@@ -10,6 +10,7 @@ from .metricflow import (
     SemanticLayerUnavailableError,
     SemanticQuery,
     SemanticQueryError,
+    load_sum_measure_columns,
     metricflow_dialect_for,
     runtime_manifest_path,
 )
@@ -24,6 +25,7 @@ __all__ = [
     "SemanticLayerUnavailableError",
     "SemanticQuery",
     "SemanticQueryError",
+    "load_sum_measure_columns",
     "metricflow_dialect_for",
     "runtime_manifest_path",
 ]

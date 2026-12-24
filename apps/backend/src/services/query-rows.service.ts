@@ -16,7 +16,7 @@ export interface QueryRowsRequest {
 	sort?: { column: string; direction: SortDirection };
 }
 
-export interface QueryRowsPage {
+export interface QueryRowsPage extends Pick<QueryResult, 'non_finite_row_indexes'> {
 	columns: string[];
 	rows: Record<string, unknown>[];
 	totalRows: number;
@@ -30,7 +30,15 @@ export async function getQueryRowsPage(request: QueryRowsRequest): Promise<Query
 
 	const rows = request.sort ? sortTableRows(result.data, request.sort.column, request.sort.direction) : result.data;
 	const end = request.limit === undefined ? undefined : request.offset + request.limit;
-	return { columns: result.columns, rows: rows.slice(request.offset, end), totalRows: rows.length };
+	const hasFullResult = request.offset === 0 && !request.sort && request.limit === undefined;
+	return {
+		columns: result.columns,
+		rows: rows.slice(request.offset, end),
+		totalRows: rows.length,
+		...(hasFullResult && result.non_finite_row_indexes?.length
+			? { non_finite_row_indexes: result.non_finite_row_indexes }
+			: {}),
+	};
 }
 
 /** The rows an inline page reads of a chat query, up to its cap; the running turn's result wins over a saved one. */
@@ -46,7 +54,7 @@ export async function getChatQueryResult(chatId: string, queryId: string): Promi
 async function findQueryResult(chatId: string, toolCallId: string, queryId: string): Promise<QueryResult | null> {
 	const persisted = await getQueryToolOutputInChat(chatId, toolCallId);
 	if (persisted?.id === queryId && Array.isArray(persisted.columns) && Array.isArray(persisted.data)) {
-		return { columns: persisted.columns, data: persisted.data };
+		return persisted;
 	}
 	return agentService.get(chatId)?.getQueryResult(queryId) ?? null;
 }

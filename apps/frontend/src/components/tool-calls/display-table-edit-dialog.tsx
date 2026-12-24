@@ -1,11 +1,12 @@
 import { colorToHex, DEFAULT_THRESHOLD_COLOR, getColorScaleEndpoints } from '@nao/shared/conditional-formatting';
 import { formatColumnLabel, getFormattableColumnType } from '@nao/shared/story-table-utils';
-import { Pipette } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { LoaderCircle, Pipette } from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { Switch } from '../ui/switch';
 import { TabBar, TabPanel } from '../ui/tab-bar';
 import type {
 	ColumnConditionalFormats,
@@ -52,6 +53,11 @@ const DEFAULT_TRUE_COLOR = 'rgba(34, 197, 94, 0.32)';
 const DEFAULT_FALSE_COLOR = 'rgba(239, 68, 68, 0.32)';
 const DEFAULT_TRUE_HEX = '#22c55e';
 const DEFAULT_FALSE_HEX = '#ef4444';
+const TABLE_SETTINGS_TABS = [
+	{ id: 'formatting', label: 'Conditional formatting' },
+	{ id: 'totals', label: 'Totals' },
+] as const;
+type TotalsScope = 'returned' | 'matching';
 
 interface TableFormatEditDialogProps extends Omit<TableFormatEditFormProps, 'onCancel' | 'onSaved'> {
 	open: boolean;
@@ -59,7 +65,6 @@ interface TableFormatEditDialogProps extends Omit<TableFormatEditFormProps, 'onC
 	description?: string;
 }
 
-/** Presentational dialog for editing table conditional formatting. */
 export function TableFormatEditDialog({
 	open,
 	onOpenChange,
@@ -70,7 +75,7 @@ export function TableFormatEditDialog({
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent className='min-w-0 max-h-[90vh] overflow-x-hidden overflow-y-auto sm:max-w-xl'>
 				<DialogHeader>
-					<DialogTitle>Conditional formatting</DialogTitle>
+					<DialogTitle>{form.showTotals === undefined ? 'Conditional formatting' : 'Edit table'}</DialogTitle>
 					<DialogDescription className='text-sm text-muted-foreground font-medium'>
 						{description}
 					</DialogDescription>
@@ -98,7 +103,15 @@ interface TableFormatEditFormProps {
 	columnLabels?: Record<string, string>;
 	data: Record<string, unknown>[];
 	formats: ColumnConditionalFormats;
-	onSave: (formats: ColumnConditionalFormats) => Promise<void>;
+	showTotals?: boolean;
+	returnedRowsLabel?: string;
+	hasMatchingTotals?: boolean;
+	isCheckingTotals?: boolean;
+	totalsOptionsError?: boolean;
+	onCalculateTotals?: () => Promise<unknown>;
+	isCalculatingTotals?: boolean;
+	calculationError?: string;
+	onSave: (formats: ColumnConditionalFormats, showTotals?: boolean, totalsScope?: TotalsScope) => Promise<void>;
 	isSaving?: boolean;
 	onCancel: () => void;
 	onSaved: () => void;
@@ -109,14 +122,31 @@ function TableFormatEditForm({
 	columnLabels,
 	data,
 	formats,
+	showTotals,
+	returnedRowsLabel,
+	hasMatchingTotals,
+	isCheckingTotals,
+	totalsOptionsError,
+	onCalculateTotals,
+	isCalculatingTotals,
+	calculationError,
 	onSave,
 	isSaving = false,
 	onCancel,
 	onSaved,
 }: TableFormatEditFormProps) {
+	const formId = useId();
+	const totalsSwitchId = `${formId}-show-totals`;
+	const [activeTab, setActiveTab] = useState<(typeof TABLE_SETTINGS_TABS)[number]['id']>('formatting');
 	const [formatDraft, setFormatDraft] = useState(formats);
+	const [totalsDraft, setTotalsDraft] = useState(showTotals);
+	const [scopeDraft, setScopeDraft] = useState<TotalsScope>(hasMatchingTotals ? 'matching' : 'returned');
 	const [selectedColumnKey, setSelectedColumnKey] = useState<string>();
 	const [error, setError] = useState<string | null>(null);
+	const matchingAvailable = Boolean(onCalculateTotals);
+	const totalsScope = matchingAvailable || isCheckingTotals ? scopeDraft : 'returned';
+	const shouldCalculate = totalsDraft && totalsScope === 'matching' && !hasMatchingTotals;
+	const busy = Boolean(isSaving || isCalculatingTotals);
 
 	const formattableColumns = useMemo(
 		() =>
@@ -145,25 +175,159 @@ function TableFormatEditForm({
 
 	const handleSubmit = async (event: React.FormEvent) => {
 		event.preventDefault();
+		const calculateOnSave = shouldCalculate ? onCalculateTotals : undefined;
+		if (busy || (shouldCalculate && !calculateOnSave)) {
+			return;
+		}
+		setError(null);
 		try {
-			await onSave(formatDraft);
-			onSaved();
+			if (totalsDraft === undefined) {
+				await onSave(formatDraft);
+			} else {
+				await onSave(formatDraft, totalsDraft, totalsScope);
+			}
 		} catch (err) {
 			setError(err instanceof Error ? err.message : 'Failed to update table.');
+			return;
 		}
+		if (calculateOnSave) {
+			try {
+				await calculateOnSave();
+			} catch {
+				return;
+			}
+		}
+		onSaved();
 	};
+
+	const formatting = (
+		<ColumnFormattingTabs
+			columns={formattableColumns}
+			activeColumnKey={activeFormattingColumnKey}
+			onColumnChange={setSelectedColumnKey}
+			formats={formatDraft}
+			onRuleChange={setColumnRule}
+		/>
+	);
 
 	return (
 		<form onSubmit={handleSubmit} className='flex min-w-0 max-w-full flex-col gap-3'>
-			<ColumnFormattingTabs
-				columns={formattableColumns}
-				activeColumnKey={activeFormattingColumnKey}
-				onColumnChange={setSelectedColumnKey}
-				formats={formatDraft}
-				onRuleChange={setColumnRule}
-			/>
+			{totalsDraft === undefined ? (
+				formatting
+			) : (
+				<>
+					<TabBar
+						tabs={[...TABLE_SETTINGS_TABS]}
+						activeTab={activeTab}
+						onTabChange={setActiveTab}
+						idBase={formId}
+						label='Table settings'
+						className='border-b border-border'
+					/>
+					{activeTab === 'formatting' ? (
+						<TabPanel idBase={formId} tabId='formatting'>
+							{formatting}
+						</TabPanel>
+					) : (
+						<TabPanel idBase={formId} tabId='totals' className='space-y-4 py-2'>
+							<div className='flex items-start justify-between gap-4'>
+								<div className='space-y-1'>
+									<label htmlFor={totalsSwitchId} className='cursor-pointer text-sm font-medium'>
+										Show totals row
+									</label>
+									<p id={`${totalsSwitchId}-description`} className='text-sm text-muted-foreground'>
+										Adds a footer for summable columns. IDs, text, and percentages stay blank.
+									</p>
+								</div>
+								<Switch
+									id={totalsSwitchId}
+									aria-describedby={`${totalsSwitchId}-description`}
+									checked={totalsDraft}
+									onCheckedChange={setTotalsDraft}
+									disabled={busy}
+								/>
+							</div>
+							{totalsDraft && (
+								<div className='space-y-2'>
+									<fieldset disabled={busy} className='space-y-2'>
+										<legend className='mb-2 text-sm text-muted-foreground'>
+											Rows included in totals
+										</legend>
+										<TotalsScopeOption
+											name={`${formId}-totals-scope`}
+											label='Returned rows'
+											selected={totalsScope === 'returned'}
+											onSelect={() => setScopeDraft('returned')}
+											description={
+												returnedRowsLabel
+													? `Sum the ${returnedRowsLabel} in this table, across all pages.`
+													: 'Sum the rows in this table, across all pages.'
+											}
+										/>
+										<TotalsScopeOption
+											name={`${formId}-totals-scope`}
+											label='All matching rows'
+											selected={totalsScope === 'matching'}
+											onSelect={() => setScopeDraft('matching')}
+											disabled={!matchingAvailable}
+											description={
+												<>
+													Include all rows that match the filters, even beyond the table’s row
+													limit.
+													{isCheckingTotals ? (
+														<span role='status' className='mt-1 flex items-center gap-1.5'>
+															<LoaderCircle
+																className='size-3 animate-spin'
+																aria-hidden='true'
+															/>
+															Checking whether all matching rows can be totaled…
+														</span>
+													) : totalsOptionsError ? (
+														<span role='alert' className='mt-1 block'>
+															Could not check totals for this query.
+														</span>
+													) : !matchingAvailable ? (
+														<span className='mt-1 block'>
+															All matching rows is unavailable for this query.
+														</span>
+													) : totalsScope === 'matching' ? (
+														<span className='mt-1 block'>
+															Runs a warehouse query that may scan more data.
+														</span>
+													) : null}
+												</>
+											}
+										/>
+									</fieldset>
+									{totalsScope === 'matching' && hasMatchingTotals && onCalculateTotals && (
+										<Button
+											type='button'
+											variant='outline'
+											size='sm'
+											onClick={() => void onCalculateTotals().catch(() => undefined)}
+											disabled={busy}
+										>
+											Recalculate totals
+										</Button>
+									)}
+								</div>
+							)}
+						</TabPanel>
+					)}
+				</>
+			)}
 
 			{error && <p className='text-xs text-destructive'>{error}</p>}
+			{isCalculatingTotals && (
+				<p role='status' className='text-sm text-muted-foreground'>
+					Calculating totals in the warehouse…
+				</p>
+			)}
+			{totalsDraft && totalsScope === 'matching' && calculationError && (
+				<p role='alert' className='text-sm text-destructive'>
+					{calculationError}
+				</p>
+			)}
 
 			<DialogFooter className='shrink-0'>
 				<Button type='button' variant='ghost' className='rounded-full border' onClick={onCancel}>
@@ -173,13 +337,53 @@ function TableFormatEditForm({
 					variant='primary-gradient'
 					type='submit'
 					className='rounded-full'
-					isLoading={isSaving}
-					disabled={isSaving}
+					isLoading={busy}
+					disabled={busy || (shouldCalculate && !matchingAvailable)}
 				>
-					Save
+					{isCalculatingTotals ? 'Calculating…' : shouldCalculate ? 'Calculate totals' : 'Save'}
 				</Button>
 			</DialogFooter>
 		</form>
+	);
+}
+
+function TotalsScopeOption({
+	name,
+	label,
+	description,
+	selected,
+	disabled,
+	onSelect,
+}: {
+	name: string;
+	label: string;
+	description: React.ReactNode;
+	selected: boolean;
+	disabled?: boolean;
+	onSelect: () => void;
+}) {
+	const id = useId();
+	return (
+		<label className='flex items-start gap-3 rounded-xl border p-3 transition-colors has-checked:border-violet/50 has-checked:bg-accent/40 has-enabled:cursor-pointer has-enabled:hover:bg-accent/40 has-disabled:opacity-70'>
+			<input
+				type='radio'
+				name={name}
+				checked={selected}
+				disabled={disabled}
+				aria-labelledby={`${id}-label`}
+				aria-describedby={`${id}-description`}
+				onChange={onSelect}
+				className='mt-0.5 size-4 shrink-0 accent-violet'
+			/>
+			<span className='min-w-0 space-y-0.5'>
+				<span id={`${id}-label`} className='block text-sm font-medium'>
+					{label}
+				</span>
+				<span id={`${id}-description`} className='block text-sm text-muted-foreground'>
+					{description}
+				</span>
+			</span>
+		</label>
 	);
 }
 

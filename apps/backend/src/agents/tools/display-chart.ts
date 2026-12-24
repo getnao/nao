@@ -22,9 +22,10 @@ export default createTool<displayChart.Input, displayChart.Output>({
 					error: `No query result found for query_id "${input.query_id}". Run execute_sql first and reference its Query ID.`,
 				};
 			}
-			const configuredColumnKeys = [...(input.columns ?? []), ...(input.original_columns ?? [])].map(
-				({ key }) => key,
-			);
+			const configuredColumnKeys = [
+				...(input.columns ?? []).map(({ key }) => key),
+				...(input.original_columns ?? []).map(({ key }) => key),
+			];
 			const unknownColumns = [...new Set(configuredColumnKeys)].filter(
 				(key) => !queryResult.columns.includes(key),
 			);

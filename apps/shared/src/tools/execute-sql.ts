@@ -49,6 +49,10 @@ export const OutputSchema = z.object({
 	/** The id of the query result. May be referenced by the `display_chart` tool call. */
 	id: QueryIdSchema,
 	dialect: z.string().optional(),
+	/** Legacy results only tracked affected columns, without counts. */
+	non_finite_columns: z.array(z.string()).optional(),
+	non_finite_value_counts: z.array(z.tuple([z.string(), z.number().int().positive()])).optional(),
+	non_finite_row_indexes: z.array(z.tuple([z.string(), z.array(z.number().int().nonnegative())])).optional(),
 	/**
 	 * The row limit applied by the outermost query (LIMIT/TOP/FETCH FIRST), if any.
 	 * When `row_count` equals this value the result is likely truncated and does not

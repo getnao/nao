@@ -6,6 +6,9 @@ const mocks = vi.hoisted(() => ({
 	getChartOwnerInfo: vi.fn(),
 	getDisplayConfigByToolCallId: vi.fn(),
 	getExecuteSqlPartByQueryIdInChat: vi.fn(),
+	getStoredTableQuery: vi.fn(),
+	getTableTotalsOptions: vi.fn(),
+	calculateTableTotals: vi.fn(),
 	canUserViewChatContent: vi.fn(),
 	generateChartImage: vi.fn(),
 }));
@@ -28,6 +31,11 @@ vi.mock('../../src/queries/chart-image', () => ({
 }));
 vi.mock('../../src/queries/execute-sql.queries', () => ({
 	getExecuteSqlPartByQueryIdInChat: mocks.getExecuteSqlPartByQueryIdInChat,
+	getStoredTableQuery: mocks.getStoredTableQuery,
+}));
+vi.mock('../../src/services/table-totals.service', () => ({
+	getTableTotalsOptions: mocks.getTableTotalsOptions,
+	calculateTableTotals: mocks.calculateTableTotals,
 }));
 vi.mock('../../src/utils/chat-access', () => ({ canUserViewChatContent: mocks.canUserViewChatContent }));
 vi.mock('../../src/components/generate-chart', () => ({ generateChartImage: mocks.generateChartImage }));
@@ -93,5 +101,81 @@ describe('chart.download', () => {
 		expect(mocks.generateChartImage).toHaveBeenCalledWith(
 			expect.objectContaining({ data: [{ month: 'Jan', revenue: 1 }] }),
 		);
+	});
+});
+
+describe('chart table totals', () => {
+	const input = { toolCallId: 'table-call', sourceToolCallId: 'query-call' };
+	const sourceQuery = {
+		toolCallId: input.sourceToolCallId,
+		sqlQuery: 'SELECT amount FROM main.orders',
+		databaseId: 'warehouse',
+		dialect: 'duckdb',
+		columns: ['amount'],
+		adminMode: false,
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.getChartOwnerInfo.mockResolvedValue({
+			projectId: 'table-project',
+			userId: 'table-owner',
+			chatId: 'table-chat',
+		});
+		mocks.canUserViewChatContent.mockResolvedValue(true);
+		mocks.getDisplayConfigByToolCallId.mockResolvedValue({
+			chart_type: 'table',
+			query_id: 'query-orders',
+			show_totals: true,
+		});
+		mocks.getStoredTableQuery.mockResolvedValue(sourceQuery);
+		mocks.getTableTotalsOptions.mockResolvedValue({
+			summable_columns: ['amount'],
+			can_total_all_matching_rows: true,
+		});
+	});
+
+	it('checks only the saved query linked to the readable table', async () => {
+		await expect(caller.getTableTotalsOptions(input)).resolves.toEqual({
+			summable_columns: ['amount'],
+			can_total_all_matching_rows: true,
+		});
+		expect(mocks.canUserViewChatContent).toHaveBeenCalledWith('table-chat', 'table-project', CALLER_ID);
+		expect(mocks.getStoredTableQuery).toHaveBeenCalledWith('table-chat', 'query-orders');
+		expect(mocks.getTableTotalsOptions).toHaveBeenCalledWith('table-project', sourceQuery);
+		expect(mocks.calculateTableTotals).not.toHaveBeenCalled();
+	});
+
+	it.each(['unreadable chat', 'non-table chart', 'different source query'])('rejects a %s', async (scenario) => {
+		switch (scenario) {
+			case 'unreadable chat':
+				mocks.canUserViewChatContent.mockResolvedValue(false);
+				break;
+			case 'non-table chart':
+				mocks.getDisplayConfigByToolCallId.mockResolvedValue(CHART_CONFIG);
+				break;
+			case 'different source query':
+				mocks.getStoredTableQuery.mockResolvedValue({ ...sourceQuery, toolCallId: 'different-call' });
+				break;
+		}
+		await expect(caller.getTableTotalsOptions(input)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+		await expect(caller.calculateTableTotals(input)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+		expect(mocks.getTableTotalsOptions).not.toHaveBeenCalled();
+		expect(mocks.calculateTableTotals).not.toHaveBeenCalled();
+	});
+
+	it('does not let a reader recalculate totals against the warehouse', async () => {
+		await expect(caller.calculateTableTotals(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		expect(mocks.calculateTableTotals).not.toHaveBeenCalled();
+	});
+
+	it('uses the owner and the table’s saved query to calculate matching totals', async () => {
+		const owner = { projectId: 'table-project', userId: CALLER_ID, chatId: 'table-chat' };
+		mocks.getChartOwnerInfo.mockResolvedValue(owner);
+		const result = { count: 120, sums: [['amount', 120]] };
+		mocks.calculateTableTotals.mockResolvedValue(result);
+
+		await expect(caller.calculateTableTotals(input)).resolves.toEqual(result);
+		expect(mocks.calculateTableTotals).toHaveBeenCalledExactlyOnceWith(owner, sourceQuery);
 	});
 });

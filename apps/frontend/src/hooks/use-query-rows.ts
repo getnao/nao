@@ -50,7 +50,15 @@ export function useFullQueryOutput<T extends executeSql.Output>(
 		if (!output || !data) {
 			return { output: shouldLoad && isError ? null : output, isLoadingRows: shouldLoad && isLoading };
 		}
-		return { output: { ...output, data: data.rows, is_preview: false }, isLoadingRows: false };
+		return {
+			output: {
+				...output,
+				data: data.rows,
+				non_finite_row_indexes: data.non_finite_row_indexes,
+				is_preview: false,
+			},
+			isLoadingRows: false,
+		};
 	}, [output, data, shouldLoad, isLoading, isError]);
 }
 

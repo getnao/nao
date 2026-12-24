@@ -69,17 +69,21 @@ describe('display chart height', () => {
 	});
 });
 
-describe('display chart table columns', () => {
-	it('preserves column order and optional display labels', () => {
+describe('display chart table configuration', () => {
+	it('preserves the totals preference but ignores legacy agent-provided summable keys', () => {
 		const input = displayChart.InputSchema.parse({
 			query_id: 'query-1',
 			chart_type: 'table',
 			columns: [{ key: 'revenue', label: 'Net revenue' }, { key: 'region' }],
 			original_columns: [{ key: 'region' }, { key: 'revenue', label: 'Revenue' }],
+			summable_columns: ['revenue'],
+			show_totals: true,
 		});
 
 		expect(input.columns).toEqual([{ key: 'revenue', label: 'Net revenue' }, { key: 'region' }]);
 		expect(input.original_columns).toEqual([{ key: 'region' }, { key: 'revenue', label: 'Revenue' }]);
+		expect(input).not.toHaveProperty('summable_columns');
+		expect(input.show_totals).toBe(true);
 	});
 
 	it('rejects duplicate columns case-insensitively', () => {

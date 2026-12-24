@@ -1,3 +1,4 @@
+import { executeSql } from '@nao/shared/tools';
 import type { InferUIMessageChunk } from 'ai';
 import { describe, expect, it } from 'vitest';
 
@@ -137,11 +138,23 @@ describe('toQueryPartColumns', () => {
 		expect(toQueryPartColumns(toolName, output)).toEqual(expected);
 	});
 
-	it('keeps only the first rows in the preview', () => {
-		const { toolOutputPreview } = toQueryPartColumns('execute_sql', largeOutput);
+	it('keeps full-result invalid counts but not their positions in the preview', () => {
+		const output = executeSql.OutputSchema.parse({
+			...largeOutput,
+			data: [...largeOutput.data.slice(0, QUERY_RESULT_PREVIEW_ROWS), { id: null }],
+			non_finite_value_counts: [['id', 1]],
+			non_finite_row_indexes: [['id', [QUERY_RESULT_PREVIEW_ROWS]]],
+		});
+		const { toolOutputPreview } = toQueryPartColumns('execute_sql', output);
 
-		expect(toolOutputPreview).toMatchObject({ is_preview: true, row_count: QUERY_RESULT_PREVIEW_ROWS + 1 });
-		expect((toolOutputPreview as { data: unknown[] }).data).toHaveLength(QUERY_RESULT_PREVIEW_ROWS);
+		expect(output.non_finite_row_indexes).toEqual([['id', [QUERY_RESULT_PREVIEW_ROWS]]]);
+		expect(toolOutputPreview).toMatchObject({
+			is_preview: true,
+			row_count: QUERY_RESULT_PREVIEW_ROWS + 1,
+			non_finite_value_counts: [['id', 1]],
+			data: largeOutput.data.slice(0, QUERY_RESULT_PREVIEW_ROWS),
+		});
+		expect(toolOutputPreview).not.toHaveProperty('non_finite_row_indexes');
 	});
 });
 

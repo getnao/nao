@@ -45,6 +45,23 @@ describe('getQueryRowsPage', () => {
 		expect(page?.rows).toEqual(ROWS.slice(1));
 	});
 
+	it('returns unreadable cell positions only with the full result in its original order', async () => {
+		const rows = [{ amount: null }, { amount: 10 }, { amount: null }];
+		mockPersistedRows(rows, [['amount', [0]]]);
+
+		expect(await getQueryRowsPage(REQUEST)).toEqual({
+			columns: ['amount'],
+			rows,
+			totalRows: 3,
+			non_finite_row_indexes: [['amount', [0]]],
+		});
+		expect(await getQueryRowsPage({ ...REQUEST, offset: 1 })).not.toHaveProperty('non_finite_row_indexes');
+		expect(await getQueryRowsPage({ ...REQUEST, limit: 1 })).not.toHaveProperty('non_finite_row_indexes');
+		expect(await getQueryRowsPage({ ...REQUEST, sort: { column: 'amount', direction: 'asc' } })).not.toHaveProperty(
+			'non_finite_row_indexes',
+		);
+	});
+
 	it('falls back to the running agent for a query of the current turn', async () => {
 		vi.mocked(getQueryToolOutputInChat).mockResolvedValue(null);
 		const getQueryResult = vi.fn().mockReturnValue({ columns: ['amount'], data: ROWS });
@@ -105,12 +122,13 @@ describe('getChatQueryResult', () => {
 	});
 });
 
-function mockPersistedRows(rows: Record<string, unknown>[]) {
+function mockPersistedRows(rows: Record<string, unknown>[], nonFiniteRowIndexes?: [string, number[]][]) {
 	vi.mocked(getQueryToolOutputInChat).mockResolvedValue({
 		_version: '1',
 		data: rows,
 		row_count: rows.length,
 		columns: ['amount'],
 		id: 'query_abc',
+		non_finite_row_indexes: nonFiniteRowIndexes,
 	});
 }

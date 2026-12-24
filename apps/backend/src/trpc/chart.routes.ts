@@ -5,14 +5,47 @@ import { z } from 'zod/v4';
 
 import { generateChartImage } from '../components/generate-chart';
 import { getChartOwnerInfo, getDisplayConfigByToolCallId, updateChartConfig } from '../queries/chart-image';
-import { getExecuteSqlPartByQueryIdInChat } from '../queries/execute-sql.queries';
+import { getExecuteSqlPartByQueryIdInChat, getStoredTableQuery } from '../queries/execute-sql.queries';
 import { getDisplaySettings } from '../queries/project.queries';
+import { calculateTableTotals, getTableTotalsOptions } from '../services/table-totals.service';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { canUserViewChatContent } from '../utils/chat-access';
 import { logger } from '../utils/logger';
 import { projectProtectedProcedure, protectedProcedure } from './trpc';
 
+const tableSourceProcedure = protectedProcedure
+	.input(z.object({ toolCallId: z.string(), sourceToolCallId: z.string(), revision: z.number().optional() }))
+	.use(async ({ input, ctx, next }) => {
+		const owner = await getChartOwnerInfo(input.toolCallId);
+		if (!owner || !(await canUserViewChatContent(owner.chatId, owner.projectId, ctx.user.id))) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Table not found.' });
+		}
+		const config = await getDisplayConfigByToolCallId(input.toolCallId);
+		if (!displayChart.isTableInput(config)) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Table not found.' });
+		}
+		const query = await getStoredTableQuery(owner.chatId, config.query_id);
+		if (!query || query.toolCallId !== input.sourceToolCallId) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Table query not found.' });
+		}
+		return next({ ctx: { tableOwner: owner, tableConfig: config, tableQuery: query } });
+	});
+
 export const chartRoutes = {
+	getTableTotalsOptions: tableSourceProcedure.query(({ ctx }) =>
+		getTableTotalsOptions(ctx.tableOwner.projectId, ctx.tableQuery),
+	),
+
+	calculateTableTotals: tableSourceProcedure.mutation(({ ctx }) => {
+		if (ctx.tableOwner.userId !== ctx.user.id) {
+			throw new TRPCError({ code: 'FORBIDDEN', message: 'Only the table owner can calculate matching totals.' });
+		}
+		if (!ctx.tableConfig.show_totals) {
+			throw new TRPCError({ code: 'BAD_REQUEST', message: 'Enable totals for this table first.' });
+		}
+		return calculateTableTotals(ctx.tableOwner, ctx.tableQuery);
+	}),
+
 	download: projectProtectedProcedure
 		.input(
 			z.object({

@@ -104,6 +104,7 @@ export async function executeQuery(
 	context.queryResults.set(id, {
 		columns: data.columns,
 		data: data.data,
+		non_finite_row_indexes: data.non_finite_row_indexes,
 		sqlQuery: sql_query,
 		...(database_id && { databaseId: database_id }),
 		...(options.semanticQuery && { semanticQuery: options.semanticQuery }),

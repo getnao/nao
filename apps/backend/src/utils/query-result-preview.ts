@@ -53,7 +53,9 @@ export function toQueryResultPreview<T>(output: T): T {
 	if (!isQueryOutput(output) || output.data.length <= QUERY_RESULT_PREVIEW_ROWS) {
 		return output;
 	}
-	return { ...output, data: output.data.slice(0, QUERY_RESULT_PREVIEW_ROWS), is_preview: true };
+	const preview = { ...output, data: output.data.slice(0, QUERY_RESULT_PREVIEW_ROWS), is_preview: true };
+	delete preview.non_finite_row_indexes;
+	return preview;
 }
 
 /**

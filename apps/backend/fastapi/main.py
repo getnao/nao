@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
+from math import isfinite, isinf
 from pathlib import Path
 from typing import Annotated, Any, TypeVar
 
@@ -47,6 +48,10 @@ from api_models import (  # noqa: E402
     RenderBoardRequest,
     RowSecurity,
     TableAccess,
+    TableTotalsOptions,
+    TableTotalsOptionsRequest,
+    TableTotalsRequest,
+    TableTotalsResult,
     ValidateRowPredicateRequest,
     ValidateRowPredicateResponse,
     ValidateSQLResponse,
@@ -77,6 +82,11 @@ from nao_core.config.databases.query_guard import (  # noqa: E402
     LiveSchemaMetadataCache,
     parse_query,
 )
+from nao_core.config.databases.result_totals import (  # noqa: E402
+    ResultTotalsPlan,
+    build_result_totals_sql,
+    plan_result_totals,
+)
 from nao_core.config.databases.row_security_guard import (  # noqa: E402
     RowSecurityGuardError,
     RowSecurityPolicy,
@@ -96,6 +106,7 @@ from nao_core.semantic_layer import (  # noqa: E402
     SemanticLayerUnavailableError,
     SemanticQuery,
     SemanticQueryError,
+    load_sum_measure_columns,
     metricflow_dialect_for,
     runtime_manifest_path,
 )
@@ -884,6 +895,7 @@ def _query_result_response(
 ) -> Response:
     """Results can hold hundreds of thousands of rows: serialize directly to JSON and skip response model validation."""
     rows: Iterable[Sequence[Any]]
+    preserves_nan = isinstance(result, TabularResult)
     if isinstance(result, TabularResult):
         columns = [str(column) for column in result.columns]
         rows = result.rows
@@ -891,12 +903,27 @@ def _query_result_response(
         columns = [str(column) for column in result.columns]
         column_values = [_column_values(result.iloc[:, index]) for index in range(len(columns))]
         rows = zip(*column_values)
-    data = [dict(zip(columns, map(_json_value, row))) for row in rows]
+    data = []
+    non_finite_value_counts: dict[str, int] = {}
+    non_finite_row_indexes: dict[str, list[int]] = {}
+    for row_index, row in enumerate(rows):
+        record = dict(zip(columns, row))
+        for column, raw_value in record.items():
+            value = _json_value(raw_value)
+            if isinstance(value, float) and not isfinite(value):
+                non_finite_value_counts[column] = non_finite_value_counts.get(column, 0) + 1
+                # DataFrame drivers can use float NaN for SQL NULL, so only mark unambiguous cells.
+                if preserves_nan or isinf(value) or isinstance(raw_value, Decimal):
+                    non_finite_row_indexes.setdefault(column, []).append(row_index)
+            record[column] = value
+        data.append(record)
     payload: dict[str, Any] = {
         "data": data,
         "row_count": len(data),
         "columns": columns,
         "dialect": dialect,
+        "non_finite_value_counts": sorted(non_finite_value_counts.items()),
+        "non_finite_row_indexes": sorted(non_finite_row_indexes.items()),
     }
     if extra_fields:
         payload.update({key: _json_value(value) for key, value in extra_fields.items()})
@@ -906,10 +933,7 @@ def _query_result_response(
 
 def _column_values(column: pd.Series) -> list:
     """Python datetimes serialize natively but drop nanoseconds, which only `pd.Timestamp` keeps."""
-    if (
-        pd.api.types.is_datetime64_any_dtype(column.dtype)
-        and not column.dt.nanosecond.gt(0).any()
-    ):
+    if pd.api.types.is_datetime64_any_dtype(column.dtype) and not column.dt.nanosecond.gt(0).any():
         return column.array.to_pydatetime().tolist()
     return column.tolist()
 
@@ -925,7 +949,7 @@ def _json_value(value: object) -> Any:
     if value is pd.NA or value is pd.NaT:
         return None
     if isinstance(value, Decimal):
-        return float(value) if value.is_finite() else None
+        return float(value) if value.is_finite() else float("nan")
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     if isinstance(value, bytes):
@@ -968,9 +992,9 @@ def _load_project_config(
     return _CONFIG_CACHE.get_or_load(project_path, env_vars)
 
 
-def _load_database(request: ExecuteSQLRequest) -> tuple[Path, Any, str]:
+def _load_database(request: ExecuteSQLRequest, *, project_config: NaoConfig | None = None) -> tuple[Path, Any, str]:
     project_path = Path(request.nao_project_folder)
-    config = _load_project_config(project_path, request.env_vars)
+    config = project_config if project_config is not None else _load_project_config(project_path, request.env_vars)
     db_config, database_folder = _resolve_database(config, request.database_id)
     if isinstance(db_config, BigQueryConfig):
         db_config.ensure_explicit_credentials_on_cloud()
@@ -1276,6 +1300,91 @@ def execute_sql(request: ExecuteSQLRequest):
         raise HTTPException(status_code=403, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/table_totals_options", dependencies=internal_only)
+def table_totals_options(request: TableTotalsOptionsRequest) -> TableTotalsOptions:
+    try:
+        config = _load_project_config(Path(request.nao_project_folder), request.env_vars)
+    except NaoConfigError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    database, _ = _resolve_database(config, request.database_id)
+    if request.dialect is not None and request.dialect != database.type:
+        return TableTotalsOptions(summable_columns=[])
+    plan = _plan_table_totals(request, config, database)
+    return TableTotalsOptions(
+        summable_columns=plan.columns,
+        can_total_all_matching_rows=plan.sql_without_outer_limit is not None,
+    )
+
+
+@app.post("/table_totals", dependencies=internal_only)
+def table_totals(request: TableTotalsRequest) -> TableTotalsResult:
+    try:
+        config = _load_project_config(Path(request.nao_project_folder), request.env_vars)
+        project_path, database, database_folder = _load_database(request, project_config=config)
+        if request.dialect is not None and request.dialect != database.type:
+            raise HTTPException(
+                status_code=400,
+                detail="The saved query's dialect no longer matches the database.",
+            )
+        plan = _plan_table_totals(request, config, database)
+        if plan.sql_without_outer_limit is None:
+            raise HTTPException(
+                status_code=400,
+                detail="All matching rows is unavailable for this query.",
+            )
+        result, _ = _run_sql_for_database(
+            request.model_copy(update={"sql": build_result_totals_sql(plan, database.type)}),
+            project_path,
+            database,
+            database_folder,
+            prefer_tabular=True,
+        )
+    except (
+        AllowListedOnlyGuardError,
+        ColumnAccessError,
+        RowSecurityGuardError,
+        BigQueryServiceAccountRequired,
+    ) as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except NaoConfigError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    rows = result.rows if isinstance(result, TabularResult) else result.itertuples(index=False, name=None)
+    (row,) = rows
+    sums = []
+    for column, raw_value in zip(plan.columns, row[1:], strict=True):
+        value = _json_value(raw_value)
+        sums.append(
+            (
+                column,
+                None if isinstance(value, float) and not isfinite(value) else value,
+            )
+        )
+    return TableTotalsResult(
+        count=_json_value(row[0]),
+        sums=sums,
+    )
+
+
+def _plan_table_totals(
+    request: TableTotalsOptionsRequest | TableTotalsRequest, config: NaoConfig, database: DatabaseConfig
+) -> ResultTotalsPlan:
+    semantic_layer = config.semantic_layer
+    measures = {}
+    if semantic_layer is not None and (
+        semantic_layer.database == database.name or (semantic_layer.database is None and len(config.databases) == 1)
+    ):
+        measures = load_sum_measure_columns(runtime_manifest_path(semantic_layer, Path(request.nao_project_folder)))
+    catalogs = database.get_catalog_names() if measures else []
+    return plan_result_totals(
+        request.sql,
+        database.type,
+        request.columns,
+        sum_measures=measures,
+        default_catalog=catalogs[0] if len(catalogs) == 1 else "",
+    )
 
 
 def _run_sql_for_database(

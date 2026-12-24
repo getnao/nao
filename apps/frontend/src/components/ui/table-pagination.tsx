@@ -1,22 +1,18 @@
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import type { TablePaginationProps as SharedTablePaginationProps } from '@nao/shared/table-display';
 
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 const DEFAULT_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
-interface TablePaginationProps {
-	totalRows: number;
-	pageIndex: number;
-	pageSize: number;
-	pageCount: number;
+interface TablePaginationProps extends SharedTablePaginationProps {
 	pageSizeOptions?: number[];
-	onPageChange: (page: number) => void;
-	onPageSizeChange: (size: number) => void;
 }
 
 export function TablePagination({
 	totalRows,
+	rowCountLabel,
 	pageIndex,
 	pageSize,
 	pageCount,
@@ -30,7 +26,7 @@ export function TablePagination({
 	return (
 		<div className='shrink-0 border-t border-border px-4 py-2'>
 			<div className='flex shrink-0 items-center justify-between'>
-				<span className='text-sm text-muted-foreground'>{totalRows} rows</span>
+				<span className='text-sm text-muted-foreground'>{rowCountLabel ?? `${totalRows} rows`}</span>
 
 				<div className='flex flex-wrap items-center gap-2 justify-end'>
 					<div className='flex items-center gap-2'>

@@ -1,8 +1,9 @@
 import { executeSemanticQuery, executeSql } from '@nao/shared/tools';
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
+import dbConfig, { Dialect } from '../db/dbConfig';
 import { takeFirstOrThrow } from '../utils/queries';
 import { toQueryPartColumns } from '../utils/query-result-preview';
 import { chunk } from '../utils/utils';
@@ -149,12 +150,53 @@ export async function getExecuteSqlPartByQueryIdInChat(
 	semanticQuery?: executeSemanticQuery.SemanticQuery;
 	adminMode: boolean;
 } | null> {
-	const [row] = await db
+	const [row] = await selectLatestQueryPartInChat(chatId, queryId);
+	if (!row?.toolCallId || !row.toolName || !row.toolInput || !row.toolOutput) {
+		return null;
+	}
+
+	return {
+		toolCallId: row.toolCallId,
+		toolName: toQueryToolName(row.toolName),
+		...readQueryPart(row.toolName, row.toolInput, row.toolOutput),
+		adminMode: row.messageSource === 'admin',
+	};
+}
+
+export async function getStoredTableQuery(chatId: string, queryId: string) {
+	const output = sql`coalesce(${s.messagePart.toolOutputPreview}, ${s.messagePart.toolOutput})`;
+	const metadata = (
+		dbConfig.dialect === Dialect.Postgres ? sql`${output} - 'data'` : sql`json_remove(${output}, '$.data')`
+	).mapWith(s.messagePart.toolOutput);
+	const [row] = await selectLatestQueryPartInChat(chatId, queryId, metadata);
+	const result = row?.toolOutput as Pick<executeSql.Output, 'id' | 'columns' | 'dialect'> | null | undefined;
+	if (!row?.toolCallId || !row.toolName || result?.id !== queryId || !Array.isArray(result.columns)) {
+		return null;
+	}
+
+	const { sqlQuery, databaseId } = readStoredSql(row.toolName, row.toolInput, result);
+	return {
+		toolCallId: row.toolCallId,
+		sqlQuery,
+		databaseId,
+		columns: result.columns,
+		dialect: result.dialect,
+		isSemanticQuery: row.toolName === EXECUTE_SEMANTIC_QUERY_TOOL_NAME,
+		adminMode: row.messageSource === 'admin',
+	};
+}
+
+function selectLatestQueryPartInChat(
+	chatId: string,
+	queryId: string,
+	toolOutput: typeof s.messagePart.toolOutput | ReturnType<typeof sql> = s.messagePart.toolOutput,
+) {
+	return db
 		.select({
 			toolCallId: s.messagePart.toolCallId,
 			toolName: s.messagePart.toolName,
 			toolInput: s.messagePart.toolInput,
-			toolOutput: s.messagePart.toolOutput,
+			toolOutput,
 			messageSource: s.chatMessage.source,
 		})
 		.from(s.messagePart)
@@ -170,17 +212,6 @@ export async function getExecuteSqlPartByQueryIdInChat(
 		.orderBy(desc(s.chatMessage.createdAt), desc(s.messagePart.createdAt), desc(s.messagePart.order))
 		.limit(1)
 		.execute();
-
-	if (!row?.toolCallId || !row.toolName || !row.toolInput || !row.toolOutput) {
-		return null;
-	}
-
-	return {
-		toolCallId: row.toolCallId,
-		toolName: toQueryToolName(row.toolName),
-		...readQueryPart(row.toolName, row.toolInput, row.toolOutput),
-		adminMode: row.messageSource === 'admin',
-	};
 }
 
 /** The stored output of one query part, as is: it is only read for its rows, so it is not parsed. */
