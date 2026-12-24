@@ -204,7 +204,7 @@ function HomePage() {
 	const cardLogoSrc = isDark ? '/dark-card-logo.svg' : '/light-card-logo.svg';
 
 	return (
-		<div className='relative flex flex-col h-full flex-1 min-w-72 overflow-hidden justify-center'>
+		<div className='relative flex flex-col h-full flex-1 min-w-72 overflow-hidden'>
 			<MobileHeader showExampleProjectInfo={showExampleProject} />
 			{isEmptyState &&
 				!showExampleProject &&
@@ -234,15 +234,15 @@ function HomePage() {
 					<ChatInput />
 				</>
 			) : (
-				<>
+				<div className='flex min-h-0 flex-1 flex-col overflow-y-auto'>
 					<div
 						className={cn(
 							'relative flex flex-col items-center justify-center gap-4 p-4 w-full flex-1',
 							showExampleProject || showProjectSetupCue
 								? ''
 								: latestStoryItems.length > 0
-									? 'mt-30'
-									: '-mt-30',
+									? 'md:mt-30'
+									: 'md:-mt-30',
 						)}
 					>
 						{showExampleProject ? (
@@ -292,7 +292,7 @@ function HomePage() {
 							</>
 						)}
 					</div>
-				</>
+				</div>
 			)}
 		</div>
 	);
