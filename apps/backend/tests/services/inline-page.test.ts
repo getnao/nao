@@ -1,15 +1,19 @@
 import { pageRender } from '@nao/shared/tools';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as chatQueries from '../../src/queries/chat.queries';
 import * as storyQueries from '../../src/queries/story.queries';
 import { createCustomStoryDraft, publishCustomStoryDraft } from '../../src/services/custom-story-authoring';
 import {
+	editInlinePageBlock,
+	findPageCode,
 	findPreviewedPage,
 	forgetPreviewScreenshots,
 	previewInlinePage,
 	readPreviewScreenshot,
 	saveInlinePageAsStory,
 } from '../../src/services/inline-page';
+import { StoryBlockEditError } from '../../src/services/story-block-edit';
 import { renderStoryScreenshot } from '../../src/utils/story-screenshot';
 import { createToolContext } from '../helpers/tool-context';
 
@@ -20,6 +24,12 @@ vi.mock('../../src/services/custom-story', () => ({ getActiveThemeForProject: as
 vi.mock('../../src/utils/story-screenshot', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/utils/story-screenshot')>()),
 	renderStoryScreenshot: vi.fn(),
+}));
+vi.mock('../../src/queries/chat.queries', () => ({
+	getQueryResultByQueryId: vi.fn(async () => null),
+	getShownPage: vi.fn(),
+	listShownPages: vi.fn(async () => []),
+	updateShownPage: vi.fn(),
 }));
 vi.mock('../../src/queries/story.queries', () => ({ getStoryByChatAndSlug: vi.fn() }));
 vi.mock('../../src/services/custom-story-authoring', () => ({
@@ -44,8 +54,8 @@ const CLEAN_RENDER = {
 	blockErrors: [],
 	contentHeight: 320,
 	measures: [
-		{ width: 320, height: 410, overflows: false },
-		{ width: 696, height: 320, overflows: false },
+		{ width: 344, height: 410, overflows: false },
+		{ width: 720, height: 320, overflows: false },
 	],
 	image: Buffer.from('jpeg'),
 };
@@ -86,8 +96,8 @@ describe('previewInlinePage', () => {
 			app: { kind: 'react', bundle: expect.any(String) },
 			code: PAGE,
 			heights: [
-				[320, 410],
-				[696, 320],
+				[344, 410],
+				[720, 320],
 			],
 		});
 		expect(findPreviewedPage('chat-2', preview_id!)).toBeNull();
@@ -124,8 +134,8 @@ describe('previewInlinePage', () => {
 		vi.mocked(renderStoryScreenshot).mockResolvedValue({
 			...CLEAN_RENDER,
 			measures: [
-				{ width: 320, height: 410, overflows: true },
-				{ width: 696, height: 320, overflows: false },
+				{ width: 344, height: 410, overflows: true },
+				{ width: 720, height: 320, overflows: false },
 			],
 		});
 
@@ -151,6 +161,90 @@ describe('previewInlinePage', () => {
 		expect(output.errors).not.toEqual([]);
 		expect(output.preview_id).toBeUndefined();
 		expect(renderStoryScreenshot).not.toHaveBeenCalled();
+	});
+});
+
+describe('editInlinePageBlock', () => {
+	const block = {
+		component: 'Chart' as const,
+		props: { queryId: 'query_sales', type: 'bar', x: 'month', y: 'amount' },
+	};
+	const edit = {
+		chatId: 'chat-1',
+		projectId: 'project-1',
+		messageId: 'message-1',
+		toolCallId: 'call-1',
+		block,
+		change: { set: { type: 'line' }, unset: [] },
+	};
+	const shownPage = {
+		_version: '1' as const,
+		errors: [],
+		app: { kind: 'react' as const, bundle: 'old' },
+		code: PAGE_READING_A_QUERY,
+		heights: [[344, 100]] as [number, number][],
+	};
+
+	beforeEach(() => {
+		vi.mocked(renderStoryScreenshot).mockReset().mockResolvedValue(CLEAN_RENDER);
+		vi.mocked(chatQueries.getShownPage).mockReset().mockResolvedValue({ partId: 'part-1', toolOutput: shownPage });
+		vi.mocked(chatQueries.updateShownPage).mockReset().mockResolvedValue(true);
+	});
+
+	it('stores the page rebuilt from its changed code, with its new heights', async () => {
+		const output = await editInlinePageBlock(edit);
+
+		expect(output.code).toContain('<Chart queryId="query_sales" type="line" x="month" y="amount" />');
+		expect(output.app?.bundle).toContain('"line"');
+		expect(output.heights).toEqual([
+			[344, 410],
+			[720, 320],
+		]);
+		expect(output.revision).toBe(1);
+		expect(chatQueries.updateShownPage).toHaveBeenCalledWith({ partId: 'part-1', toolOutput: shownPage }, output);
+	});
+
+	it('refuses an edit when another one was saved meanwhile', async () => {
+		vi.mocked(chatQueries.updateShownPage).mockResolvedValue(false);
+
+		await expect(editInlinePageBlock(edit)).rejects.toThrow(StoryBlockEditError);
+	});
+
+	it('keeps the previous heights when the page cannot be measured', async () => {
+		vi.mocked(renderStoryScreenshot).mockRejectedValue(new Error('no Chrome'));
+
+		expect((await editInlinePageBlock(edit)).heights).toEqual([[344, 100]]);
+	});
+
+	it.each([
+		{ reason: 'the page is not in the chat', page: null, props: block.props },
+		{
+			reason: 'the page has no such block',
+			page: { partId: 'part-1', toolOutput: shownPage },
+			props: { ...block.props, type: 'area' },
+		},
+	])('changes nothing when $reason', async ({ page, props }) => {
+		vi.mocked(chatQueries.getShownPage).mockResolvedValue(page);
+
+		await expect(editInlinePageBlock({ ...edit, block: { ...block, props } })).rejects.toThrow(StoryBlockEditError);
+		expect(chatQueries.updateShownPage).not.toHaveBeenCalled();
+	});
+});
+
+describe('findPageCode', () => {
+	it('prefers the code of the shown page, which has the edits of the user, to the preview in memory', async () => {
+		const { preview_id } = await previewInlinePage(PAGE, createToolContext({ chatId: 'chat-1' }), {
+			withScreenshot: false,
+		});
+		expect(await findPageCode('chat-1', preview_id!)).toBe(PAGE);
+
+		vi.mocked(chatQueries.listShownPages).mockResolvedValueOnce([
+			{
+				toolInput: { title: 'Sales', preview_id },
+				toolOutput: { _version: '1', errors: [], code: PAGE_READING_A_QUERY },
+			},
+		]);
+		expect(await findPageCode('chat-1', preview_id!)).toBe(PAGE_READING_A_QUERY);
 	});
 });
 

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { extractStoryReferenceIds, toStoryReferenceMentionId } from '@nao/shared';
 import type { MentionOption } from 'prompt-mentions';
+import type { ChatArtifacts } from '@/lib/chat-artifacts';
 import type {
 	DatabaseObject,
 	ReferenceableStory,
@@ -9,8 +10,10 @@ import type {
 	StoryFolder,
 	StoryFolderItem,
 } from '@/lib/reference-mention-menu';
+import { useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { useChatId } from '@/hooks/use-chat-id';
 import { useActiveProjectId } from '@/lib/active-project';
+import { areChatArtifactsEqual, collectChatArtifacts } from '@/lib/chat-artifacts';
 import { buildReferenceMentionMenu, QUICK_PICK_COUNT, toStoryReferenceOption } from '@/lib/reference-mention-menu';
 import { trpc } from '@/main';
 
@@ -18,15 +21,19 @@ const NO_STORIES: ReferenceableStory[] = [];
 const NO_FOLDERS: StoryFolder[] = [];
 const NO_FOLDER_ITEMS: StoryFolderItem[] = [];
 const NO_DATABASE_OBJECTS: DatabaseObject[] = [];
+const NO_CHAT_ARTIFACTS = collectChatArtifacts([]);
 const EMPTY_REFERENCE_MENU: ReferenceMentionMenu = {
 	browseOptions: [],
 	searchOptions: [],
 	origins: new Map(),
 };
 
-type ReferenceFilter = { excludeCurrentChat?: boolean; enabled?: boolean };
+/** Which objects of the current chat are offered: its files only where picking one attaches it. */
+type ChatObjectsFilter = 'none' | 'withoutFiles' | 'all';
 
-/** The stories, story folders, tables and schemas the user can mention with @. */
+type ReferenceFilter = { excludeCurrentChat?: boolean; enabled?: boolean; chatObjects?: ChatObjectsFilter };
+
+/** The stories, story folders, tables, schemas and objects of the current chat the user can mention with @. */
 export function useReferenceMentionMenu(filter: ReferenceFilter = {}): ReferenceMentionMenu {
 	const enabled = filter.enabled ?? true;
 	const { stories } = useReferenceableStories(filter);
@@ -40,12 +47,20 @@ export function useReferenceMentionMenu(filter: ReferenceFilter = {}): Reference
 		enabled,
 	});
 	const databaseObjects = useProjectDatabaseObjects(enabled);
+	const chatArtifacts = useChatArtifacts(enabled, filter.chatObjects ?? 'withoutFiles');
 	return useMemo(
 		() =>
 			enabled
-				? buildReferenceMentionMenu({ stories, mostViewedStories, folders, folderItems, databaseObjects })
+				? buildReferenceMentionMenu({
+						stories,
+						mostViewedStories,
+						folders,
+						folderItems,
+						databaseObjects,
+						chatArtifacts,
+					})
 				: EMPTY_REFERENCE_MENU,
-		[enabled, stories, mostViewedStories, folders, folderItems, databaseObjects],
+		[enabled, stories, mostViewedStories, folders, folderItems, databaseObjects, chatArtifacts],
 	);
 }
 
@@ -109,6 +124,21 @@ function useFilteredStories(
 		() => stories.filter((story) => !excludeCurrentChat || !chatId || story.chatId !== chatId),
 		[stories, chatId, excludeCurrentChat],
 	);
+}
+
+function useChatArtifacts(enabled: boolean, chatObjects: ChatObjectsFilter): ChatArtifacts {
+	const chatArtifacts = useAgentMessagesSelector(
+		enabled && chatObjects !== 'none' ? collectChatArtifacts : selectNoChatArtifacts,
+		areChatArtifactsEqual,
+	);
+	return useMemo(
+		() => (chatObjects === 'all' ? chatArtifacts : { ...chatArtifacts, files: [] }),
+		[chatArtifacts, chatObjects],
+	);
+}
+
+function selectNoChatArtifacts(): ChatArtifacts {
+	return NO_CHAT_ARTIFACTS;
 }
 
 function toResolvedStoryOptions(results: { data?: { storyId: string; title: string } }[]): MentionOption[] {

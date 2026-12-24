@@ -101,7 +101,7 @@ describe('getUserRules', () => {
 		mockExistsSync.mockReturnValue(true);
 		mockReadFileSync.mockReturnValue('Analyst rules\n');
 
-		expect(getUserRules('/project')).toBe('Analyst rules\n');
+		expect(getUserRules('/project', { enforced: false })).toBe('Analyst rules\n');
 		expect(mockReadFileSync).toHaveBeenCalledWith(join('/project', 'repos/business_context/nao/RULES.md'), 'utf-8');
 	});
 
@@ -109,7 +109,7 @@ describe('getUserRules', () => {
 		mockExistsSync.mockReturnValue(true);
 		mockReadFileSync.mockReturnValue('{% if group("finance") %}\nVisible\n{% endif %}\n');
 
-		expect(getUserRules('/project')).toBe('Visible\n');
+		expect(getUserRules('/project', { enforced: false })).toBe('Visible\n');
 	});
 
 	it('logs a RULES error and omits all content when rendering fails', () => {

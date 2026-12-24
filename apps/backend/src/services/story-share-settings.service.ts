@@ -14,7 +14,14 @@ import * as storyQueries from '../queries/story.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
 import { logActivity } from './activity';
-import { askAdminsToReviewRowSecurity, notifyRowSecurityBypassDecided, notifySharedItem } from './notification.service';
+import {
+	askAdminsToReviewRowSecurity,
+	describeStoryAudience,
+	notifyRowSecurityBypassDecided,
+	notifyRowSecurityBypassRequested,
+	notifySharedItem,
+	withdrawRowSecurityReviews,
+} from './notification.service';
 import { assertCanShareToProject, assertCanShareWith } from './project-sharing.service';
 import { assertShareableUserGroupIds } from './shareable-user-groups.service';
 import { unshareStory } from './shared-story.service';
@@ -153,11 +160,13 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 	if (change.visibility === 'specific') {
 		await storyFolderQueries.keepDeliveryRecipientsWithinShare([story.id], actor.projectId);
 	}
-	if (rowSecurityBypass === 'pending' && previousRowSecurityBypass !== 'pending') {
+	if (rowSecurityBypass === 'pending') {
 		askAdminsToReviewRowSecurity({ projectId: actor.projectId, requesterId: actor.id, storyIds: [story.id] });
 	}
 	if (actor.role === 'admin' && rowSecurityBypass !== previousRowSecurityBypass && rowSecurityBypass !== 'pending') {
 		tellOwnerOfRowSecurityDecision(story, actor, ownerId, rowSecurityBypass === 'approved');
+	} else if (previousRowSecurityBypass === 'pending' && rowSecurityBypass === null) {
+		await withdrawRowSecurityReviews(actor.projectId, [story.id]);
 	}
 
 	const currentRoles = await effectiveRoles(story.id, affectedUserIds);
@@ -183,37 +192,50 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 	}
 }
 
-export async function reviewRowSecurityBypass(story: DBStory, actor: ShareActor, isApproved: boolean): Promise<void> {
+/** An approval made on an audience the admin no longer sees is refused, and the request shows the current one again. */
+export async function reviewRowSecurityBypass(
+	story: DBStory,
+	actor: ShareActor,
+	isApproved: boolean,
+	note?: string | null,
+	seenAudienceLabel?: string,
+): Promise<void> {
 	if (actor.role !== 'admin') {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'Only an admin can review this request.' });
 	}
 	if (isApproved) {
 		await assertProjectHasRowPolicies(actor.projectId);
 	}
+	if (isApproved && seenAudienceLabel !== undefined) {
+		await assertAudienceUnchanged(story, actor, seenAudienceLabel);
+	}
 	const share = await sharedStoryQueries.getSharedStoryInfo(story.id, actor.projectId);
 	if (!share || !(await sharedStoryQueries.decidePendingRowSecurityBypass(share.id, isApproved))) {
 		throw new TRPCError({ code: 'CONFLICT', message: 'This request was already reviewed or withdrawn.' });
 	}
-	tellOwnerOfRowSecurityDecision(story, actor, await storyQueries.getStoryOwnerId(story.id), isApproved);
+	await tellOwnerOfRowSecurityDecision(story, actor, await storyQueries.getStoryOwnerId(story.id), isApproved, note);
 }
 
-/** Whether an admin approves from the banner or by ticking or clearing the option in the share dialog, the owner hears it. */
-function tellOwnerOfRowSecurityDecision(
+/**
+ * Whether an admin approves from the banner or by ticking or clearing the option in the share dialog, the owner hears it.
+ * A failed notification never undoes the decision.
+ */
+async function tellOwnerOfRowSecurityDecision(
 	story: DBStory,
 	actor: ShareActor,
 	ownerId: string | undefined,
 	isApproved: boolean,
-): void {
-	if (!ownerId || ownerId === actor.id) {
-		return;
-	}
-	notifyRowSecurityBypassDecided({
+	note?: string | null,
+): Promise<void> {
+	await notifyRowSecurityBypassDecided({
 		projectId: actor.projectId,
-		ownerId,
+		reviewerId: actor.id,
 		reviewerName: actor.name,
 		storyId: story.id,
 		storyTitle: story.title,
 		isApproved,
+		ownerId,
+		note,
 	}).catch((error) => {
 		console.error('Failed to notify the owner of a row-level data rights review', error);
 	});
@@ -312,20 +334,41 @@ async function resolveRowSecurityBypass(
 	return actor.role === 'admin' ? 'approved' : 'pending';
 }
 
+async function assertAudienceUnchanged(story: DBStory, actor: ShareActor, seenAudienceLabel: string): Promise<void> {
+	if ((await describeStoryAudience(actor.projectId, story.id)) === seenAudienceLabel) {
+		return;
+	}
+	const ownerId = await storyQueries.getStoryOwnerId(story.id);
+	await notifyRowSecurityBypassRequested({
+		projectId: actor.projectId,
+		requesterId: ownerId ?? actor.id,
+		storyIds: [story.id],
+	}).catch((error) => {
+		console.error('Failed to refresh a row-level data rights request', error);
+	});
+	throw new TRPCError({
+		code: 'CONFLICT',
+		message: 'Who this story is shared with changed meanwhile. Check it again before approving.',
+	});
+}
+
 async function assertProjectHasRowPolicies(projectId: string): Promise<void> {
 	if (!(await hasProjectRowPolicies(projectId))) {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: 'This project has no row-level security policies.' });
 	}
 }
 
-/** In a project-wide share, people named on it only get another role: they already had access. */
+/** A project-wide share already reaches every member: naming people on it, or narrowing it to them, reaches nobody new. */
 function reachesNewPeople(
 	existingShare: StoryShareRow | null,
 	change: StoryShareChange,
 	newRecipients: sharedStoryQueries.ShareRecipients,
 ): boolean {
+	if (existingShare?.visibility === 'project') {
+		return false;
+	}
 	if (change.visibility === 'project') {
-		return existingShare?.visibility !== 'project';
+		return true;
 	}
 	return newRecipients.userIds.length > 0 || newRecipients.groupIds.length > 0;
 }

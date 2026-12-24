@@ -326,8 +326,13 @@ describe('ShareDialog', () => {
 			}),
 		);
 
+		fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
 		await act(async () => {
-			fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+			fireEvent.click(
+				within(screen.getByRole('dialog', { name: 'Decline this request?' })).getByRole('button', {
+					name: 'Decline',
+				}),
+			);
 		});
 		await act(async () => {
 			fireEvent.click(screen.getByRole('button', { name: 'Save' }));

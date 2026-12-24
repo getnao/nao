@@ -3,6 +3,10 @@ import crypto from 'crypto';
 
 import { env } from '../env';
 
+export function buildCategoryUnsubscribeScope(channel: NotificationChannel, category: NotificationCategory): string {
+	return `${channel}:category:${category}`;
+}
+
 export function resolveUnsubscribeScope(
 	channel: NotificationChannel,
 	category: NotificationCategory,
@@ -11,7 +15,7 @@ export function resolveUnsubscribeScope(
 	if (category === 'story_refresh' && typeof payload?.storyId === 'string') {
 		return buildStoryUnsubscribeScope(channel, payload.storyId);
 	}
-	return `${channel}:category:${category}`;
+	return buildCategoryUnsubscribeScope(channel, category);
 }
 
 export function buildStoryUnsubscribeScope(channel: NotificationChannel, storyId: string): string {

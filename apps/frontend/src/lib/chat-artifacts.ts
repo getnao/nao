@@ -1,15 +1,19 @@
 import { extractStoryReferenceIds, extractStoryReferenceTags } from '@nao/shared';
 import { isQueryResultPart } from '@nao/shared/execute-sql-parts';
-import { getMessageDocuments, isToolUIPart } from './ai';
+import { getAttachmentRevealTargetId, getMessageDocuments, getMessageImages, isToolUIPart } from './ai';
 import { areStoriesEqual, findStories } from './story.utils';
 import type { UIMessage, UIMessagePart, UIToolPart } from '@nao/backend/chat';
 import type { ChatPanelSection } from '@nao/shared/types';
 import type { StorySummary } from './story.utils';
 
 export interface FileArtifact {
+	/** The storage path of a document, or the URL of an image sent in a message. */
 	path: string;
 	filename: string;
 	origin: 'uploaded' | 'created';
+	kind: 'document' | 'image';
+	/** Where the chat shows the file: its attachment in the user's message, or the latest call that saved it. */
+	revealTargetId: string;
 }
 
 export interface QueryArtifact {
@@ -18,6 +22,13 @@ export interface QueryArtifact {
 	columns: string[];
 	rowCount: number;
 	toolCallId: string;
+}
+
+/** A chart, table or map the agent displayed; `kind` is its chart type, or `map`. */
+export interface ChartArtifact {
+	toolCallId: string;
+	title?: string;
+	kind: string;
 }
 
 /** An existing story of another conversation, handed over by the agent or mentioned by the user. */
@@ -31,6 +42,7 @@ export interface ChatArtifacts {
 	/** The stories laid out as a slide deck. */
 	slideStoryIds: string[];
 	mentionedStories: MentionedStoryArtifact[];
+	charts: ChartArtifact[];
 	files: FileArtifact[];
 	queries: QueryArtifact[];
 }
@@ -52,6 +64,7 @@ interface StoryFileChange {
 const STORAGE_PATH_PREFIX = '/home/';
 const STORY_FILE_PATH_REGEX = /^\/stories\/([^/]+)\/(.+)$/;
 const SLIDES_TAG = '<Slides';
+const IMAGE_NAME = 'image';
 
 const artifactsByMessages = new WeakMap<UIMessage[], ChatArtifacts>();
 const artifactsByMessage = new WeakMap<UIMessage, MessageArtifacts>();
@@ -72,9 +85,12 @@ export function collectChatArtifacts(messages: UIMessage[]): ChatArtifacts {
 		stories,
 		slideStoryIds: findSlideStoryIds(stories, messageArtifacts),
 		mentionedStories: mergeMentionedStories(messageArtifacts.flatMap((message) => message.mentionedStories)),
-		files: mergeLatestBy(
-			messageArtifacts.flatMap((message) => message.files),
-			(file) => file.path,
+		charts: messageArtifacts.flatMap((message) => message.charts),
+		files: numberImages(
+			mergeLatestBy(
+				messageArtifacts.flatMap((message) => message.files),
+				(file) => file.path,
+			),
 		),
 		queries: mergeLatestBy(
 			messageArtifacts.flatMap((message) => message.queries),
@@ -103,9 +119,17 @@ export function findLatestFileEditId(messages: UIMessage[], path: string): strin
 	return latestEditId;
 }
 
+export function labelChart(chart: ChartArtifact): string {
+	if (chart.title) {
+		return chart.title;
+	}
+	return chart.kind === 'map' ? 'Untitled map' : chart.kind === 'table' ? 'Untitled table' : 'Untitled chart';
+}
+
 export function countChatArtifacts(artifacts: ChatArtifacts, sections: readonly ChatPanelSection[]): number {
 	const counts: Record<ChatPanelSection, number> = {
 		stories: artifacts.stories.length,
+		charts: artifacts.charts.length,
 		queries: artifacts.queries.length,
 		files: artifacts.files.length,
 		contextWindow: 0,
@@ -120,6 +144,7 @@ export function areChatArtifactsEqual(left: ChatArtifacts, right: ChatArtifacts)
 		(areStoriesEqual(left.stories, right.stories) &&
 			areListsEqual(left.slideStoryIds, right.slideStoryIds, (a, b) => a === b) &&
 			areMentionedStoriesEqual(left.mentionedStories, right.mentionedStories) &&
+			areListsEqual(left.charts, right.charts, areChartArtifactsEqual) &&
 			areListsEqual(left.files, right.files, areFileArtifactsEqual) &&
 			areListsEqual(left.queries, right.queries, areQueryArtifactsEqual))
 	);
@@ -137,6 +162,7 @@ function getMessageArtifacts(message: UIMessage): MessageArtifacts {
 	}
 	const artifacts: MessageArtifacts = {
 		mentionedStories: listMentionedStories(message),
+		charts: message.parts.map(toChartArtifact).filter((chart) => chart !== undefined),
 		files: message.role === 'user' ? listUploadedFiles(message) : listWrittenFiles(message),
 		queries: message.parts.map(toQueryArtifact).filter((query) => query !== undefined),
 		storyFileChanges: message.parts.flatMap(listStoryFileChanges),
@@ -158,14 +184,51 @@ function listMentionedStories(message: UIMessage): MentionedStoryArtifact[] {
 }
 
 function listUploadedFiles(message: UIMessage): FileArtifact[] {
-	return getMessageDocuments(message).map(({ path, filename }) => ({ path, filename, origin: 'uploaded' }));
+	const images = getMessageImages(message).map(
+		({ url, mediaType }, index): FileArtifact => ({
+			path: url,
+			filename: `${IMAGE_NAME}.${mediaType.split('/')[1]}`,
+			origin: 'uploaded',
+			kind: 'image',
+			revealTargetId: getAttachmentRevealTargetId(message.id, 'image', index),
+		}),
+	);
+	const documents = getMessageDocuments(message).map(
+		({ path, filename }, index): FileArtifact => ({
+			path,
+			filename,
+			origin: 'uploaded',
+			kind: 'document',
+			revealTargetId: getAttachmentRevealTargetId(message.id, 'document', index),
+		}),
+	);
+	return [...images, ...documents];
 }
 
 function listWrittenFiles(message: UIMessage): FileArtifact[] {
-	return message.parts
-		.flatMap(listSavedPaths)
-		.filter((path) => path.startsWith(STORAGE_PATH_PREFIX))
-		.map((path) => ({ path, filename: path.split('/').pop() ?? path, origin: 'created' }));
+	return message.parts.filter(isToolUIPart).flatMap((part) =>
+		listSavedPaths(part)
+			.filter((path) => path.startsWith(STORAGE_PATH_PREFIX))
+			.map(
+				(path): FileArtifact => ({
+					path,
+					filename: path.split('/').pop() ?? path,
+					origin: 'created',
+					kind: 'document',
+					revealTargetId: part.toolCallId,
+				}),
+			),
+	);
+}
+
+/** Sent images have no name, so they are numbered in the order of the conversation. */
+function numberImages(files: FileArtifact[]): FileArtifact[] {
+	let imageCount = 0;
+	return files.map((file) =>
+		file.kind === 'image'
+			? { ...file, filename: file.filename.replace(IMAGE_NAME, `${IMAGE_NAME}-${++imageCount}`) }
+			: file,
+	);
 }
 
 /** A story is a deck while one of its files, in its latest state, holds a `<Slides>` element. */
@@ -287,8 +350,31 @@ function toQueryArtifact(part: UIMessagePart): QueryArtifact | undefined {
 	};
 }
 
+function toChartArtifact(part: UIMessagePart): ChartArtifact | undefined {
+	if (part.type !== 'tool-display_chart' && part.type !== 'tool-display_map') {
+		return undefined;
+	}
+	if (part.state !== 'output-available' || part.output?.error) {
+		return undefined;
+	}
+	return {
+		toolCallId: part.toolCallId,
+		title: part.input.title,
+		kind: part.type === 'tool-display_map' ? 'map' : part.input.chart_type,
+	};
+}
+
+function areChartArtifactsEqual(left: ChartArtifact, right: ChartArtifact): boolean {
+	return left.toolCallId === right.toolCallId && left.title === right.title && left.kind === right.kind;
+}
+
 function areFileArtifactsEqual(left: FileArtifact, right: FileArtifact): boolean {
-	return left.path === right.path && left.filename === right.filename && left.origin === right.origin;
+	return (
+		left.path === right.path &&
+		left.filename === right.filename &&
+		left.origin === right.origin &&
+		left.revealTargetId === right.revealTargetId
+	);
 }
 
 function areQueryArtifactsEqual(left: QueryArtifact, right: QueryArtifact): boolean {

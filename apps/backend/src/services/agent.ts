@@ -2,11 +2,12 @@ import {
 	canRoleManagePersonalSkills,
 	CITATION_MENTION_TRIGGER,
 	type CustomBoundarySet,
+	getConnectorFromMentionId,
 	getSchemaKeyFromMentionId,
-	isSchemaMentionId,
+	isMcpServerGranted,
 	isSkillGranted,
-	isStoryFolderMentionId,
-	isStoryReferenceMentionId,
+	isTableMentionId,
+	type McpAccess,
 	NAO_INTERNAL_MCP_SERVER,
 	normalizeCitationMarkers,
 	quoteCitationTokens,
@@ -117,7 +118,12 @@ import { replaceForeignWebToolParts } from '../utils/web-tool-parts';
 import { assertUserIsActive } from './account-status.service';
 import { resolveUserBackgroundModel } from './background-model.service';
 import { listChartPlugins } from './chart-plugin';
-import { appendChatArtifacts, collapseStoryToolOutputs, safeGetChatArtifacts } from './chat-artifacts';
+import {
+	appendChatArtifacts,
+	collapseStoryToolOutputs,
+	describeChartAndQueryMentions,
+	safeGetChatArtifacts,
+} from './chat-artifacts';
 import { assertProjectCloudBillingAccess, assertProjectUserHasSeat } from './cloud-billing-access.service';
 import { compactionService, RunCompaction } from './compaction';
 import { assertManagedAiCreditsAvailable } from './credit-wallet.service';
@@ -219,6 +225,12 @@ export function resolveStoryMode(
 		return 'custom';
 	}
 	return mentioned(story.MENTION_ID) ? 'classic' : null;
+}
+
+/** The MCP servers a message mentions, except those the user's groups do not grant. */
+export function getMentionedConnectors(mentions: Mention[] | undefined, access: McpAccess): string[] {
+	const servers = (mentions ?? []).flatMap((mention) => getConnectorFromMentionId(mention.id) ?? []);
+	return [...new Set(servers)].filter((server) => isMcpServerGranted(access, server));
 }
 
 const MAX_SCHEMA_TABLES_WITH_COLUMNS = 15;
@@ -939,7 +951,12 @@ export class AgentManager {
 		const uiMessagesWithCitation = this._addCitationContext(uiMessagesWithSkills);
 		const uiMessagesWithStoryFilters = await this._addStoryFilterContext(uiMessagesWithCitation, storyFilters);
 		const uiMessagesWithDbContext = this._addDatabaseContext(uiMessagesWithStoryFilters, mentions);
-		const uiMessagesWithStoryQuestion = addStoryQuestionReference(uiMessagesWithDbContext, this.chat.forkMetadata);
+		const uiMessagesWithConnectors = this._addMentionedConnectors(uiMessagesWithDbContext, mentions);
+		const uiMessagesWithChartAndQueryMentions = describeChartAndQueryMentions(uiMessagesWithConnectors);
+		const uiMessagesWithStoryQuestion = addStoryQuestionReference(
+			uiMessagesWithChartAndQueryMentions,
+			this.chat.forkMetadata,
+		);
 		const uiMessagesWithCompaction = keepStoryReferencesThroughCompaction(
 			uiMessagesWithStoryQuestion,
 			compactionService.useLastCompaction(uiMessagesWithStoryQuestion),
@@ -1434,6 +1451,17 @@ export class AgentManager {
 		);
 	}
 
+	private _addMentionedConnectors(messages: UIMessage[], mentions?: Mention[]): UIMessage[] {
+		const servers = getMentionedConnectors(mentions, this._toolContext.mcpAccess);
+		if (servers.length === 0) {
+			return messages;
+		}
+		return this._transformLastUserMessageText(
+			messages,
+			(text) => `${text}\n\n---\nThe user wants you to use these MCP servers: ${servers.join(', ')}`,
+		);
+	}
+
 	private _tableContext(fqdn: string): string | undefined {
 		const content = getTableColumnsContent(
 			this._toolContext.projectFolder,
@@ -1620,6 +1648,9 @@ function describeCitation({ start, end, text, storySlug, block, intent }: Citati
 		const quote = text && text !== block.title ? `:\n"${text}"` : '';
 		return `[The user is asking about ${describeStoryElement(block)} of ${describeStory(storySlug)}${quote}]`;
 	}
+	if (!storySlug) {
+		return `[The user is referring to ${describeStoryElement(block)} of an inline page shown in this chat. Apply their request to that block in the page's app.jsx, then show the page again with page_preview and page_render.]`;
+	}
 	return `[The user is referring to ${describeStoryElement(block)} of ${describeStory(storySlug)}. Apply their request to that block in the story's source and publish again.]`;
 }
 
@@ -1707,10 +1738,6 @@ async function safeInitializeProjectState(projectId: string, knownProjectPath?: 
 			logger.warn(`Failed to initialize MCP for project ${projectId}: ${String(error)}`, { source: 'agent' });
 		}),
 	]);
-}
-
-function isTableMentionId(mentionId: string): boolean {
-	return !isStoryReferenceMentionId(mentionId) && !isStoryFolderMentionId(mentionId) && !isSchemaMentionId(mentionId);
 }
 
 // Singleton instance of the agent service

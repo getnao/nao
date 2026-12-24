@@ -23,9 +23,9 @@ import { isAbsolute, join, relative, resolve, sep } from 'path';
 import { isCloud } from '../env';
 import {
 	claimMcpDiscoveryUser,
-	deleteMcpUserToken,
+	expireMcpUserToken,
 	getMcpOAuthClient,
-	hasMcpUserToken,
+	getMcpUserConnection,
 } from '../queries/mcp-oauth.queries';
 import {
 	getDisabledMcpServers,
@@ -37,7 +37,12 @@ import { repeatInBackground } from '../utils/effect-runtime';
 import { logger } from '../utils/logger';
 import { replaceEnvVars } from '../utils/utils';
 import { getValidAccessToken, isOAuthServer, isUnauthorizedError, McpAuthRequiredError, mcpFetch } from './mcp-oauth';
-import { buildMcpOpenApiDocument, extractToolsFromOpenApi, type McpToolDefinition } from './mcp-openapi';
+import {
+	buildMcpOpenApiDocument,
+	extractToolsFromOpenApi,
+	type McpToolDefinition,
+	type OpenApiToolInfo,
+} from './mcp-openapi';
 
 const HTTP_TRANSPORTS = ['streamable-http', 'sse', 'http'];
 const MCPS_DIR = ['agent', 'mcps'];
@@ -525,7 +530,7 @@ export class McpService {
 				);
 				const discovered = state.discovered[name] !== undefined || existsSync(this._serverDir(name, state));
 				const oauth = await this._ensureOAuthFlag(name, config, state);
-				const oauthConnected = oauth && userId ? await hasMcpUserToken(userId, projectId, name) : false;
+				const connection = oauth && userId ? await getMcpUserConnection(userId, projectId, name) : null;
 				return {
 					name,
 					transport: this._transportOf(config),
@@ -534,7 +539,9 @@ export class McpService {
 					discovered,
 					connectionOk: state.discovered[name] !== undefined && !state.failedConnections[name],
 					oauth,
-					oauthConnected,
+					oauthConnected: connection?.isConnected ?? false,
+					oauthExpired: connection?.isExpired ?? false,
+					connectedAt: connection?.connectedAt.toISOString(),
 					toolCount: tools.length,
 					enabledToolCount: tools.filter((tool) => tool.enabled).length,
 					tools,
@@ -556,6 +563,7 @@ export class McpService {
 			connectionOk: false,
 			oauth: false,
 			oauthConnected: false,
+			oauthExpired: false,
 			toolCount: 0,
 			enabledToolCount: 0,
 			tools: [],
@@ -876,7 +884,7 @@ export class McpService {
 			);
 		} catch (error) {
 			if (isUnauthorizedError(error)) {
-				await deleteMcpUserToken(userId, projectId, server);
+				await expireMcpUserToken(userId, projectId, server);
 				throw new McpAuthRequiredError(server);
 			}
 			throw error;
@@ -1161,6 +1169,7 @@ export class McpService {
 						name: tool.name,
 						description: tool.description,
 						inputSchema: tool.inputSchema,
+						readOnly: tool.annotations?.readOnlyHint,
 					}));
 				},
 				state,
@@ -1178,6 +1187,7 @@ export class McpService {
 						name: tool.name,
 						description: tool.description,
 						inputSchema: tool.inputSchema,
+						readOnly: tool.annotations?.readOnlyHint,
 					}));
 				},
 				state,
@@ -1510,21 +1520,19 @@ export class McpService {
 		return tools.map((tool) => ({
 			name: tool.name,
 			description: tool.description,
+			readOnly: tool.readOnly,
 			enabled: !disabled.servers.has(name) && !disabled.tools.has(this._toolKey(name, tool.name)),
 		}));
 	}
 
-	private async _readSpecTools(
-		name: string,
-		state: ProjectMcpState,
-	): Promise<{ name: string; description?: string }[] | null> {
+	private async _readSpecTools(name: string, state: ProjectMcpState): Promise<OpenApiToolInfo[] | null> {
 		const dir = this._serverDir(name, state);
 		if (!existsSync(dir)) {
 			return null;
 		}
 		try {
 			const files = (await readdir(dir)).filter((file) => file.endsWith('.json'));
-			const tools: { name: string; description?: string }[] = [];
+			const tools: OpenApiToolInfo[] = [];
 			for (const file of files) {
 				const content = await readFile(join(dir, file), 'utf8');
 				tools.push(...extractToolsFromOpenApi(JSON.parse(content)));

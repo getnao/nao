@@ -2,6 +2,7 @@ import { extractQueryIds } from '@nao/shared/story-segments';
 import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restrictions';
 import {
 	DOWNLOAD_FORMATS,
+	ROW_SECURITY_REVIEW_NOTE_MAX_LENGTH,
 	type RowSecurityBypassStatus,
 	SHARE_ROLES,
 	SHARE_VISIBILITY,
@@ -626,10 +627,17 @@ export const sharedStoryRoutes = {
 		}),
 
 	reviewRowSecurityBypass: adminProtectedProcedure
-		.input(z.object({ storyId: z.string(), isApproved: z.boolean() }))
+		.input(
+			z.object({
+				storyId: z.string(),
+				isApproved: z.boolean(),
+				note: z.string().trim().max(ROW_SECURITY_REVIEW_NOTE_MAX_LENGTH).optional(),
+				audienceLabel: z.string().max(100).optional(),
+			}),
+		)
 		.mutation(async ({ input, ctx }) => {
 			const { story, actor } = await loadManagedStory(input.storyId, ctx);
-			await reviewRowSecurityBypass(story, actor, input.isApproved);
+			await reviewRowSecurityBypass(story, actor, input.isApproved, input.note, input.audienceLabel);
 		}),
 
 	togglePin: adminProtectedProcedure.input(z.object({ storyId: z.string() })).mutation(async ({ input, ctx }) => {

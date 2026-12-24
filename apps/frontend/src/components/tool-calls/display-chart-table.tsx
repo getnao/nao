@@ -196,19 +196,23 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 	}
 
 	if (!config || isLoadingRows) {
-		return <div className='my-2 text-foreground/50 text-sm'>Loading table...</div>;
+		return (
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
+				Loading table...
+			</div>
+		);
 	}
 
 	if (!sourceData?.data || sourceData.data.length === 0) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the table because the data is missing.
 			</div>
 		);
 	}
 
 	return (
-		<div className='my-2'>
+		<div className='my-2' data-replay-target-id={toolCallId}>
 			<DataTableCard
 				data={rows}
 				columns={columns}

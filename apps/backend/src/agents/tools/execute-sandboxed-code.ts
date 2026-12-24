@@ -138,7 +138,7 @@ function queryResultToCsv({ columns, data }: QueryResult): string {
 			return '';
 		}
 		const str = String(val);
-		if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+		if (/[",\n\r]/.test(str)) {
 			return `"${str.replace(/"/g, '""')}"`;
 		}
 		return str;

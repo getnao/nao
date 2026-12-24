@@ -1,27 +1,28 @@
-import {
-	ChartArea,
-	ChartBarStacked,
-	ChartColumn,
-	ChartColumnStacked,
-	ChartLine,
-	ChartNoAxesCombined,
-	ChartPie,
-	ChartScatter,
-	SquareSigma,
-} from 'lucide-react';
 import type { ChartType } from '@nao/shared/chart-types';
-import type { ComponentType } from 'react';
+import type { ComponentType, SVGProps } from 'react';
+import ChartArea from '@/components/icons/chart-area.svg';
+import ChartBarStacked from '@/components/icons/chart-bar-stacked.svg';
+import ChartColumn from '@/components/icons/chart-column.svg';
+import ChartColumnStacked from '@/components/icons/chart-column-stacked.svg';
 import ChartDonutIcon from '@/components/icons/chart-donut.svg';
+import ChartLine from '@/components/icons/chart-line.svg';
+import ChartNoAxesCombined from '@/components/icons/chart-no-axes-combined.svg';
+import ChartPie from '@/components/icons/chart-pie.svg';
 import ChartRadarIcon from '@/components/icons/chart-radar.svg';
+import ChartScatter from '@/components/icons/chart-scatter.svg';
 import ChartStackedAreaIcon from '@/components/icons/chart-stacked-area.svg';
+import SquareSigma from '@/components/icons/square-sigma.svg';
 
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
+/** Plain SVGs so they also draw inside mention pills, which are rendered outside of React where lucide icons come out empty. */
+type ChartTypeIcon = ComponentType<SVGProps<SVGSVGElement>>;
+
 interface ChartTypeOption {
 	value: ChartType;
 	label: string;
-	icon: ComponentType<{ className?: string; strokeWidth?: number }>;
+	icon: ChartTypeIcon;
 }
 
 export const CHART_TYPE_OPTIONS: ChartTypeOption[] = [
@@ -78,4 +79,8 @@ export function ChartTypePicker({ value, onValueChange, className }: ChartTypePi
 
 export function chartTypeLabel(value: ChartType): string | undefined {
 	return CHART_TYPE_OPTIONS.find((option) => option.value === value)?.label;
+}
+
+export function chartTypeIcon(value: string): ChartTypeIcon {
+	return CHART_TYPE_OPTIONS.find((option) => option.value === value)?.icon ?? ChartColumn;
 }

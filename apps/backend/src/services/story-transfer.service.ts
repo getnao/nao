@@ -17,7 +17,7 @@ import { withKeyedLock } from '../utils/keyed-lock';
 import { logger } from '../utils/logger';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { agentService } from './agent';
-import { notifyStoryTransfer } from './notification.service';
+import { notifyStoryTransfer, withdrawRowSecurityReviews } from './notification.service';
 import { listShareableMembers } from './project-sharing.service';
 import { freeStandaloneSlug, loadSnapshot, type StorySnapshot } from './story-duplicate';
 import {
@@ -164,6 +164,7 @@ async function handOverStory(
 
 		const handover = { storyId: story.id, previousOwnerId, recipientId: recipient.id, projectId: actor.projectId };
 		await whileNobodyEdits(story, actor.id, (lockHolder) => moveToRecipient(story, handover, lockHolder));
+		await withdrawRowSecurityReviews(actor.projectId, [story.id]);
 		return story;
 	});
 }

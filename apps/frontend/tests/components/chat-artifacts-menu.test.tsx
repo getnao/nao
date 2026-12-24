@@ -135,6 +135,7 @@ function makeFilePart(filename: string): UIMessagePart {
 }
 
 const filePart = makeFilePart('sales.csv');
+const imagePart = { type: 'file', url: '/i/logo', mediaType: 'image/png' } as UIMessagePart;
 
 function makeWritePart(path: string, content = 'hello'): UIMessagePart {
 	return {
@@ -145,6 +146,22 @@ function makeWritePart(path: string, content = 'hello'): UIMessagePart {
 		output: { _version: '1', path, size: content.length },
 	} as unknown as UIMessagePart;
 }
+
+const chartPart = {
+	type: 'tool-display_chart',
+	toolCallId: 'call_chart',
+	state: 'output-available',
+	input: { query_id: 'query_a', chart_type: 'bar', title: 'Revenue by region' },
+	output: { success: true },
+} as unknown as UIMessagePart;
+
+const untitledTablePart = {
+	type: 'tool-display_chart',
+	toolCallId: 'call_table',
+	state: 'output-available',
+	input: { query_id: 'query_a', chart_type: 'table' },
+	output: { success: true },
+} as unknown as UIMessagePart;
 
 const WIDE_COLUMN = 1600;
 const NARROW_COLUMN = 1000;
@@ -182,7 +199,7 @@ describe('ChatArtifactsMenu', () => {
 	beforeEach(() => {
 		localStorage.clear();
 		vi.stubGlobal('ResizeObserver', ResizeObserverMock);
-		mocks.sections = ['stories', 'queries', 'files', 'contextWindow'];
+		mocks.sections = ['stories', 'charts', 'queries', 'files', 'contextWindow'];
 		mocks.density = 'detailed';
 		mocks.contextUsage = {
 			tokensUsed: 1000,
@@ -193,6 +210,7 @@ describe('ChatArtifactsMenu', () => {
 		mocks.features = { storyCreationEnabled: true, customStoryCreationEnabled: true };
 		mocks.messages = [user('u1', filePart), assistant('a1', storyPart, queryPart)];
 		mocks.openSidePanel.mockReset();
+		mocks.revealToolCall.mockReset();
 		mocks.setSections.mockReset();
 		mocks.isReadonly = false;
 		mocks.savedStories = [];
@@ -223,13 +241,14 @@ describe('ChatArtifactsMenu', () => {
 		expect(screen.queryByText('Stories')).toBeNull();
 	});
 
-	it('lists artifacts on demand and opens a story in the side panel', () => {
+	it('lists artifacts on demand and opens a story in the side panel', async () => {
 		renderMenu(NARROW_COLUMN);
 
 		fireEvent.click(screen.getByRole('button', { name: 'Chat details (3)' }));
 		expect(screen.getByText('Stories')).toBeDefined();
 		expect(screen.getByText('Files')).toBeDefined();
-		expect(screen.getByText('12 × 2').getAttribute('title')).toBe('12 rows, 2 columns');
+		act(() => screen.getByText('12 × 2').closest('button')?.focus());
+		expect((await screen.findByRole('tooltip')).textContent).toBe('query_a12 rows, 2 columns');
 
 		fireEvent.click(screen.getByText('Revenue'));
 		expect(mocks.openSidePanel).toHaveBeenCalledWith(expect.anything(), 'revenue');
@@ -259,14 +278,46 @@ describe('ChatArtifactsMenu', () => {
 		expect(sectionHeaderText('Stories')).toBe(`Stories${titles.length}`);
 	});
 
-	it('reveals the tool call of the query it lists', () => {
+	it.each([
+		['query', queryPart, 'Monthly revenue', 'call_query_a'],
+		['chart', chartPart, 'Revenue by region', 'call_chart'],
+		['untitled table by its kind', untitledTablePart, 'Untitled table', 'call_table'],
+	])('reveals the tool call of the %s it lists', (_label, part, label, toolCallId) => {
+		mocks.messages = [assistant('a1', part)];
 		renderMenu(NARROW_COLUMN);
 
-		fireEvent.click(screen.getByRole('button', { name: 'Chat details (3)' }));
-		fireEvent.click(screen.getByText('Monthly revenue'));
+		fireEvent.click(screen.getByRole('button', { name: 'Chat details (1)' }));
+		fireEvent.click(screen.getByText(label));
 
-		expect(mocks.revealToolCall).toHaveBeenCalledWith('call_query_a');
-		expect(screen.queryByText('Queries')).toBeNull();
+		expect(mocks.revealToolCall).toHaveBeenCalledWith(toolCallId);
+		expect(screen.queryByText(label)).toBeNull();
+	});
+
+	it.each([
+		['sent image', user('u1', filePart, imagePart), 'image-1.png', 'u1:image-0'],
+		['sent document', user('u1', imagePart, filePart), 'sales.csv', 'u1:document-0'],
+		['created file', assistant('a1', makeWritePart('/home/notes.txt')), 'notes.txt', 'call_write_/home/notes.txt'],
+	])('reveals the %s in the chat instead of opening it', (_label, message, label, targetId) => {
+		mocks.sections = ['files'];
+		mocks.messages = [message];
+		renderMenu(WIDE_COLUMN);
+
+		fireEvent.click(screen.getByText(label));
+
+		expect(mocks.revealToolCall).toHaveBeenCalledWith(targetId);
+		expect(mocks.openSidePanel).not.toHaveBeenCalled();
+	});
+
+	it('opens a created file directly when tool calls are hidden, as its call cannot be revealed', () => {
+		mocks.density = 'hidden';
+		mocks.sections = ['files'];
+		mocks.messages = [assistant('a1', makeWritePart('/home/notes.txt'))];
+		renderMenu(WIDE_COLUMN);
+
+		fireEvent.click(screen.getByText('notes.txt'));
+
+		expect(mocks.openSidePanel).toHaveBeenCalled();
+		expect(mocks.revealToolCall).not.toHaveBeenCalled();
 	});
 
 	it('folds the query list past two queries and remembers when the user unfolds it', () => {
@@ -294,7 +345,7 @@ describe('ChatArtifactsMenu', () => {
 		expect(screen.queryByText('sales.csv')).toBeNull();
 	});
 
-	it('lists uploaded and created files without an origin icon and cuts long names in the middle', () => {
+	it('lists uploaded and created files without an origin icon', () => {
 		mocks.sections = ['files'];
 		mocks.messages = [
 			user('u1', makeFilePart('quarterly_revenue_breakdown_final.csv')),
@@ -302,9 +353,7 @@ describe('ChatArtifactsMenu', () => {
 		];
 		renderMenu(WIDE_COLUMN);
 
-		const uploaded = screen.getByRole('button', { name: /quarterly_revenue/ });
-		expect(uploaded.textContent).toBe('quarterly_revenue_breakdown_final.csv');
-		expect(screen.getByText('inal.csv').previousElementSibling?.textContent).toBe('quarterly_revenue_breakdown_f');
+		const uploaded = screen.getByRole('button', { name: 'quarterly_revenue_breakdown_final.csv' });
 		const created = screen.getByRole('button', { name: 'notes.txt' });
 		expect([uploaded, created].map((row) => row.querySelectorAll('svg').length)).toEqual([1, 1]);
 	});
@@ -346,7 +395,7 @@ describe('ChatArtifactsMenu', () => {
 		expect(screen.queryByRole('button', { name: 'Create a story' })).toBeNull();
 	});
 
-	it('marks the stories laid out as slides', () => {
+	it('marks the stories laid out as slides', async () => {
 		const deckPart = {
 			...storyPart,
 			toolCallId: 'call_deck',
@@ -372,8 +421,10 @@ describe('ChatArtifactsMenu', () => {
 		];
 		renderMenu(WIDE_COLUMN);
 
-		expect(screen.getByRole('button', { name: 'Deck' }).getAttribute('title')).toBe('Slides');
-		expect(screen.getByRole('button', { name: 'Revenue' }).getAttribute('title')).toBeNull();
+		act(() => screen.getByRole('button', { name: 'Revenue' }).focus());
+		expect(screen.queryByRole('tooltip')).toBeNull();
+		act(() => screen.getByRole('button', { name: 'Deck' }).focus());
+		expect((await screen.findByRole('tooltip')).textContent).toBe('Slides');
 	});
 
 	it('folds a long query list and searches it', () => {
@@ -548,6 +599,7 @@ describe('ChatArtifactsMenu', () => {
 			['Files', 'true'],
 			['Stories', 'true'],
 			['Queries', 'false'],
+			['Charts', 'false'],
 			['Context', 'false'],
 			['Budget', 'false'],
 		]);
@@ -570,6 +622,7 @@ describe('ChatArtifactsMenu', () => {
 			'Stories',
 			'Files',
 			'Queries',
+			'Charts',
 			'Context',
 			'Budget',
 		]);
