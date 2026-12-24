@@ -1704,7 +1704,7 @@ export class ProjectSlackBot {
 				if (!ctx.user) {
 					return null;
 				}
-				const thumbnail = (await canShowStoredCustomStoryThumbnail(previewInput.story.id, ctx.user.id))
+				const thumbnail = (await canShowStoredCustomStoryThumbnail(previewInput.story, ctx.user.id))
 					? ((await getOrRenderCustomStoryThumbnail(previewInput.story, 'light'))?.image ?? null)
 					: await getViewerCustomStoryThumbnail(previewInput.story, ctx.user.id, 'light');
 				content = thumbnail
@@ -1720,7 +1720,7 @@ export class ProjectSlackBot {
 				const canShowStoredData =
 					previewInput.story &&
 					ctx.user &&
-					(await canShowStoredCustomStoryThumbnail(previewInput.story.id, ctx.user.id));
+					(await canShowStoredCustomStoryThumbnail(previewInput.story, ctx.user.id));
 				const [storyWithPreview] =
 					canShowStoredData && previewInput.story
 						? await withKpiPreviewData([{ ...previewInput.story, summary }], (story) => story.id)

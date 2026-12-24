@@ -362,7 +362,10 @@ describe('ProjectSlackBot story delivery', () => {
 
 		expect(ctx.blocks).toEqual([]);
 		expect(postSlackCard).not.toHaveBeenCalled();
-		expect(canShowStoredCustomStoryThumbnail).toHaveBeenCalledWith('database-story-id', 'user-1');
+		expect(canShowStoredCustomStoryThumbnail).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'database-story-id', chatId: 'story-chat' }),
+			'user-1',
+		);
 		expect(withKpiPreviewData).toHaveBeenCalledWith(
 			[
 				expect.objectContaining({
@@ -513,7 +516,10 @@ describe('ProjectSlackBot story delivery', () => {
 			ctx,
 		);
 
-		expect(canShowStoredCustomStoryThumbnail).toHaveBeenCalledWith('custom-story-id', 'user-1');
+		expect(canShowStoredCustomStoryThumbnail).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'custom-story-id', chatId: 'story-chat' }),
+			'user-1',
+		);
 		expect(getOrRenderCustomStoryThumbnail).toHaveBeenCalledWith(
 			expect.objectContaining({ id: 'custom-story-id', format: 'custom' }),
 			'light',
