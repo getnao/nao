@@ -2,11 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
 import type { UserRole } from '@nao/shared/types';
+import { useMcpAppViewer } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 export function usePermissions() {
 	const project = useQuery(trpc.project.getCurrent.queryOptions());
-	const org = useQuery(trpc.organization.get.queryOptions());
+	const isInConversation = !!useMcpAppViewer();
+	const org = useQuery({ ...trpc.organization.get.queryOptions(), enabled: !isInConversation });
 	const role = project.data?.userRole as UserRole | undefined;
 
 	return useMemo(

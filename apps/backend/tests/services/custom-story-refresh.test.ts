@@ -16,10 +16,10 @@ const mocks = vi.hoisted(() => ({
 	blankViewerNarratives: vi.fn(),
 	isCacheExpired: vi.fn(),
 	refreshStoryData: vi.fn(),
-	executeLiveQuery: vi.fn(),
+	executeStoryLiveQuery: vi.fn(),
 }));
 
-vi.mock('../../src/env', () => ({ env: { BETA_CUSTOM_STORIES_ENABLED: false } }));
+vi.mock('../../src/env', () => ({ env: { CUSTOM_STORIES_ENABLED: false } }));
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryByChatAndSlug: mocks.getStoryByChatAndSlug,
 	getLatestVersionByChatAndSlug: mocks.getLatestVersionByChatAndSlug,
@@ -44,7 +44,7 @@ vi.mock('../../src/utils/story-query-data', () => ({
 }));
 vi.mock('../../src/services/live-story', () => ({
 	blankViewerNarratives: mocks.blankViewerNarratives,
-	executeLiveQuery: mocks.executeLiveQuery,
+	executeStoryLiveQuery: mocks.executeStoryLiveQuery,
 	isCacheExpired: mocks.isCacheExpired,
 	loadViewerStorySnapshot: mocks.loadViewerStorySnapshot,
 	refreshStoryData: mocks.refreshStoryData,
@@ -85,7 +85,7 @@ describe('custom story background refresh', () => {
 		mocks.listVersionFiles.mockResolvedValue([]);
 		mocks.resolveRestrictedViewerId.mockResolvedValue(undefined);
 		mocks.refreshStoryData.mockResolvedValue({ queryData: { query_orders: REFRESHED_ORDERS }, narratives: {} });
-		mocks.executeLiveQuery.mockResolvedValue(REFRESHED_ORDERS);
+		mocks.executeStoryLiveQuery.mockResolvedValue(REFRESHED_ORDERS);
 	});
 
 	it('serves a non-live viewer snapshot when row security is configured', async () => {
@@ -94,7 +94,7 @@ describe('custom story background refresh', () => {
 
 		await expect(getViewerOrdersQueryData()).resolves.toEqual(CACHED_ORDERS);
 
-		expect(mocks.resolveRestrictedViewerId).toHaveBeenCalledWith('chat-1', 'viewer-1');
+		expect(mocks.resolveRestrictedViewerId).toHaveBeenCalledWith('chat-1', { viewerUserId: 'viewer-1' });
 		expect(mocks.loadViewerStorySnapshot).toHaveBeenCalledWith(VIEWER_REQUEST, expect.any(Function));
 		expect(mocks.getLatestSqlQueryDataByIds).not.toHaveBeenCalled();
 		expect(mocks.refreshStoryData).not.toHaveBeenCalled();
@@ -117,7 +117,7 @@ describe('custom story background refresh', () => {
 
 		await expect(getViewerOrdersQueryData()).rejects.toThrow('Query data is unavailable with your current access.');
 
-		expect(mocks.executeLiveQuery).not.toHaveBeenCalled();
+		expect(mocks.executeStoryLiveQuery).not.toHaveBeenCalled();
 	});
 
 	it('reads the viewer snapshot of the requested custom story version', async () => {
@@ -141,7 +141,13 @@ describe('custom story background refresh', () => {
 
 		await expect(getViewerOrdersQueryData()).resolves.toEqual(REFRESHED_ORDERS);
 
-		expect(mocks.executeLiveQuery).toHaveBeenCalledWith('chat-1', 'query_orders', { viewerUserId: 'viewer-1' });
+		expect(mocks.executeStoryLiveQuery).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'story-1' }),
+			'query_orders',
+			{
+				viewerUserId: 'viewer-1',
+			},
+		);
 		expect(mocks.getLatestSqlQueryDataByIds).not.toHaveBeenCalled();
 	});
 
@@ -150,7 +156,13 @@ describe('custom story background refresh', () => {
 
 		await expect(getViewerOrdersQueryData()).resolves.toEqual(REFRESHED_ORDERS);
 
-		expect(mocks.executeLiveQuery).toHaveBeenCalledWith('chat-1', 'query_orders', { viewerUserId: 'viewer-1' });
+		expect(mocks.executeStoryLiveQuery).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'story-1' }),
+			'query_orders',
+			{
+				viewerUserId: 'viewer-1',
+			},
+		);
 	});
 
 	it('runs the query as the viewer without a snapshot when the story never caches', async () => {
@@ -160,7 +172,28 @@ describe('custom story background refresh', () => {
 		await expect(getViewerOrdersQueryData()).resolves.toEqual(REFRESHED_ORDERS);
 
 		expect(mocks.loadViewerStorySnapshot).not.toHaveBeenCalled();
-		expect(mocks.executeLiveQuery).toHaveBeenCalledWith('chat-1', 'query_orders', { viewerUserId: 'viewer-1' });
+		expect(mocks.executeStoryLiveQuery).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'story-1' }),
+			'query_orders',
+			{
+				viewerUserId: 'viewer-1',
+			},
+		);
+	});
+
+	it("runs a never-cached story's query as the viewer who borrows the owner's rows", async () => {
+		mocks.getStoryByChatAndSlug.mockResolvedValue({ ...LIVE_STORY, cacheSchedule: NO_CACHE_SCHEDULE });
+		const viewer = { viewerUserId: 'viewer-1', rowSecurityUserId: 'owner-1' };
+
+		await expect(getCustomStoryQueryData('chat-1', 'orders', 'query_orders', viewer)).resolves.toEqual(
+			REFRESHED_ORDERS,
+		);
+
+		expect(mocks.executeStoryLiveQuery).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'story-1' }),
+			'query_orders',
+			viewer,
+		);
 	});
 
 	it.each([

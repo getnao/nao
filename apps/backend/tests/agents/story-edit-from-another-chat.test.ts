@@ -9,8 +9,14 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { __reloadEnvForTesting } from '../../src/env';
 import { getLatestSqlQueriesByIds } from '../../src/queries/execute-sql.queries';
-import { getLatestVersionByChatAndSlug, getStoryById } from '../../src/queries/story.queries';
+import {
+	getLatestVersionByChatAndSlug,
+	getSqlQueriesByIds,
+	getStoryById,
+	upsertStoryDataCacheByStoryId,
+} from '../../src/queries/story.queries';
 import { getDraftFile } from '../../src/queries/story-file.queries';
+import { upsertStoryQueries } from '../../src/queries/story-query.queries';
 import { findEditableStory } from '../../src/services/editable-story';
 import { attachChatToStandaloneStory } from '../../src/services/standalone-story';
 import {
@@ -187,6 +193,31 @@ describe('editing a story from another chat', () => {
 		expect(await db.select().from(s.chat).where(eq(s.chat.title, 'Raced'))).toHaveLength(1);
 	});
 
+	it('keeps a semantic query saved without its compiled SQL readable in the chat a standalone story gets', async () => {
+		const story = {
+			id: 'edit-semantic-story',
+			slug: 'semantic',
+			title: 'Semantic',
+			code: '',
+			format: 'custom' as const,
+		};
+		const semanticQuery = { metrics: ['revenue'], group_by: ['metric_time__month'] };
+		await db.insert(s.story).values({ ...story, userId: OWNER_ID, projectId: PROJECT_ID });
+		await upsertStoryQueries(story.id, { query_semantic: { sqlQuery: '', adminMode: false, semanticQuery } });
+		await upsertStoryDataCacheByStoryId(story.id, {
+			query_semantic: {
+				columns: ['metric_time__month', 'revenue'],
+				data: [{ metric_time__month: '2026-01', revenue: 1 }],
+			},
+		});
+
+		const { chatId } = await attachChatToStandaloneStory(story, { userId: OWNER_ID, projectId: PROJECT_ID });
+
+		expect(await getSqlQueriesByIds(chatId, new Set(['query_semantic']))).toEqual({
+			query_semantic: { sqlQuery: '', adminMode: false, semanticQuery },
+		});
+	});
+
 	it('keeps a standalone story of someone else out of reach of a caller without a chat', async () => {
 		await db.insert(s.story).values({
 			id: 'edit-private-standalone',
@@ -212,7 +243,7 @@ describe('editing a story from another chat', () => {
 	});
 
 	it('mounts the draft of a custom story of another chat under its id', async () => {
-		process.env.BETA_CUSTOM_STORIES_ENABLED = 'true';
+		process.env.CUSTOM_STORIES_ENABLED = 'true';
 		__reloadEnvForTesting();
 		const scope = { chatId: EDITING_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID };
 
@@ -240,7 +271,7 @@ describe('editing a story from another chat', () => {
 	});
 
 	it('finds the files of a custom story of another chat when a search names its id', async () => {
-		process.env.BETA_CUSTOM_STORIES_ENABLED = 'true';
+		process.env.CUSTOM_STORIES_ENABLED = 'true';
 		__reloadEnvForTesting();
 		const scope = { chatId: EDITING_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID };
 		await writeStoryMountFile(scope, `/stories/${CUSTOM_STORY_ID}/app.jsx`, 'export default function App() {}\n');

@@ -13,7 +13,6 @@ import {
 	X,
 } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import type { ShareSource } from '@nao/shared/types';
 import type { StorySummary } from '@/lib/story.utils';
 import type { StoryViewMode } from './story-viewer.types';
@@ -32,6 +31,7 @@ import {
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { useMentionedStoriesContext } from '@/contexts/mentioned-stories';
+import { useChatStories } from '@/hooks/use-chat-stories';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useLiveStoryHint } from '@/hooks/use-live-story-hint';
@@ -48,10 +48,10 @@ import {
 	StoryFeedbackButtons,
 } from '@/components/story-header-actions';
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
+import { StoryRenameDialog, StoryRenameMenuItem } from '@/components/story-rename';
 import { EditableStoryTitle } from '@/components/editable-story-title';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverAnchor, PopoverArrow, PopoverContent } from '@/components/ui/popover';
-import { trpc } from '@/main';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
 	DropdownMenu,
@@ -62,7 +62,7 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { SwitchIndicator } from '@/components/ui/switch';
-import { LiveStoryTimestamp, StoryRefreshButton, StoryRefreshFailureBanner } from '@/components/story-page-header';
+import { LiveStoryTimestamp, StoryRefreshButton, StoryRefreshStatusBanner } from '@/components/story-page-header';
 import { cn } from '@/lib/utils';
 
 interface StoryViewModeControls {
@@ -113,19 +113,6 @@ interface StoryHeaderBaseProps {
 
 export type StoryHeaderProps = StoryHeaderBaseProps & (StoryViewModeControls | CustomStoryViewModeControls);
 
-function mergeStorySummaries(
-	messageStories: StorySummary[],
-	persistedStories: { storySlug: string; title: string }[],
-): StorySummary[] {
-	const storiesBySlug = new Map(messageStories.map((story) => [story.id, story]));
-
-	for (const story of persistedStories) {
-		storiesBySlug.set(story.storySlug, { id: story.storySlug, title: story.title });
-	}
-
-	return Array.from(storiesBySlug.values());
-}
-
 export const StoryHeader = memo(function StoryHeader({
 	title,
 	chatId,
@@ -169,6 +156,7 @@ export const StoryHeader = memo(function StoryHeader({
 	const { viewMode } = viewModeControls;
 	const isMobile = useIsMobile();
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
+	const [isRenaming, setIsRenaming] = useState(false);
 	const movableStory = useMovableStory(storyId);
 	const { customStoryCreationEnabled } = useEffectiveUserGroupFeatures();
 	const { otherStories, switchToStory, mentionedStories, openMentionedStory } = useSwitchableStories({
@@ -183,12 +171,14 @@ export const StoryHeader = memo(function StoryHeader({
 	const customUnsaved = isCustomStoryViewModeControls(viewModeControls) ? viewModeControls.unsavedFiles : undefined;
 	const showSubHeader = isEditing || Boolean(customUnsaved) || !isViewingLatest;
 
+	const canRename = !isReadonlyMode && !isEditLocked;
+
 	const titleElement = hasMultiple ? (
 		<div className='flex min-w-20 flex-1 items-center gap-1'>
 			<EditableStoryTitle
 				storyId={storyId}
 				title={title}
-				canEdit={!isReadonlyMode && !isEditLocked}
+				canEdit={canRename}
 				heading='h3'
 				className='min-w-0 truncate text-sm font-medium'
 				inputClassName='text-sm font-medium'
@@ -230,7 +220,7 @@ export const StoryHeader = memo(function StoryHeader({
 			<EditableStoryTitle
 				storyId={storyId}
 				title={title}
-				canEdit={!isReadonlyMode && !isEditLocked}
+				canEdit={canRename}
 				heading='h3'
 				className='truncate text-sm font-medium'
 				inputClassName='text-sm font-medium'
@@ -368,6 +358,7 @@ export const StoryHeader = memo(function StoryHeader({
 			<DropdownMenuContent align='end' className='w-auto min-w-20'>
 				<StoryDownloadMenu {...downloadOptions} isAgentRunning={isAgentRunning} isSaving={isSaving} />
 				{canFavorite && <StoryFavoriteMenuItem storyId={storyId} />}
+				{canRename && storyId && <StoryRenameMenuItem onSelect={() => setIsRenaming(true)} />}
 				{movableStory && <StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />}
 				{!isReadonlyMode && (
 					<>
@@ -439,7 +430,12 @@ export const StoryHeader = memo(function StoryHeader({
 				</div>
 			)}
 
-			{lastRefreshFailure && <StoryRefreshFailureBanner failure={lastRefreshFailure} isRetrying={isRefreshing} />}
+			<StoryRefreshStatusBanner
+				storyId={storyId}
+				failure={lastRefreshFailure}
+				isRetrying={isRefreshing}
+				hasUnsavedEdits={isCodeDirty || (customUnsaved?.count ?? 0) > 0}
+			/>
 			{customUnsaved ? (
 				<CustomStoryUnsavedFilesBar unsavedFiles={customUnsaved} />
 			) : (
@@ -491,6 +487,9 @@ export const StoryHeader = memo(function StoryHeader({
 			{movableStory && isFolderPickerOpen && (
 				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
 			)}
+			{storyId && isRenaming && (
+				<StoryRenameDialog storyId={storyId} title={title} onClose={() => setIsRenaming(false)} />
+			)}
 		</div>
 	);
 });
@@ -514,15 +513,12 @@ function useSwitchableStories({
 	const mentioned = useMentionedStoriesContext();
 	const conversationChatId = mentioned.conversationChatId ?? chatId;
 	const isConversationStory = conversationChatId === chatId;
-	const { data: persistedStories = [] } = useQuery({
-		...trpc.story.listStories.queryOptions({ chatId: conversationChatId }),
-		enabled: !isReadonlyMode,
-	});
 	const messageStories = isConversationStory ? allStories : mentioned.conversationStories;
-	const otherStories = useMemo(() => {
-		const stories = mergeStorySummaries(messageStories, persistedStories);
-		return isConversationStory ? stories.filter((story) => story.id !== storySlug) : stories;
-	}, [messageStories, persistedStories, isConversationStory, storySlug]);
+	const stories = useChatStories(conversationChatId, messageStories, !isReadonlyMode);
+	const otherStories = useMemo(
+		() => (isConversationStory ? stories.filter((story) => story.id !== storySlug) : stories),
+		[stories, isConversationStory, storySlug],
+	);
 	const mentionedStories = useMemo(
 		() => mentioned.stories.filter((story) => story.chatId !== chatId || story.slug !== storySlug),
 		[mentioned.stories, chatId, storySlug],

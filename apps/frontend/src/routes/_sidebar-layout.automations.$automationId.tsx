@@ -1,3 +1,4 @@
+import { isAutomationActive } from '@nao/shared/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, Check, Loader2, Mail, MoreHorizontal, Play, Share2, Trash, X } from 'lucide-react';
@@ -26,6 +27,7 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { usePermissions } from '@/hooks/use-permissions';
+import { getRunStatusBadgeVariant } from '@/lib/automation-runs';
 import { isMac } from '@/lib/platform';
 import { requireAutomationsEnabled } from '@/lib/route-guards';
 import { cn } from '@/lib/utils';
@@ -106,6 +108,7 @@ function AutomationDetailPage() {
 	const isOwner = automation?.accessRole === 'owner';
 	const canEdit = isOwner || automation?.accessRole === 'editor';
 	const canShare = canEdit || isAdmin;
+	const isActive = automation ? isAutomationActive(automation) : false;
 	const cancellingRunId = cancelRun.isPending ? (cancelRun.variables?.runId ?? null) : null;
 	const automationFormId = `automation-form-${automationId}`;
 	const saveShortcutLabel = getSaveShortcutLabel();
@@ -155,20 +158,20 @@ function AutomationDetailPage() {
 							)}
 						</Button>
 					)}
-					{automation && canEdit && automation.cron && (
+					{automation && canEdit && (
 						<div className='flex items-center gap-2 rounded-md border bg-background/60 px-2.5 py-1.75'>
 							<Switch
-								checked={automation.enabled}
+								checked={isActive}
 								onCheckedChange={handleSetEnabled}
 								disabled={setAutomationEnabled.isPending}
 							/>
 							<button
 								type='button'
 								className='text-sm font-medium cursor-pointer disabled:cursor-not-allowed disabled:opacity-50'
-								onClick={() => handleSetEnabled(!automation.enabled)}
+								onClick={() => handleSetEnabled(!isActive)}
 								disabled={setAutomationEnabled.isPending}
 							>
-								{automation.enabled ? 'Enabled' : 'Paused'}
+								{isActive ? 'Enabled' : 'Paused'}
 							</button>
 						</div>
 					)}
@@ -238,7 +241,6 @@ function AutomationDetailPage() {
 						modelProvider: automation.modelProvider ?? undefined,
 						modelId: automation.modelId ?? undefined,
 						llmConfigId: automation.llmConfigId ?? undefined,
-						enabled: automation.enabled,
 						mcpEnabled: automation.mcpEnabled,
 						mcpServers: automation.mcpServers ?? undefined,
 						integrations: automation.integrations,
@@ -249,6 +251,7 @@ function AutomationDetailPage() {
 						enabled: automation.enabled,
 						scheduleDescription: automation.scheduleDescription,
 						cron: automation.cron,
+						timezone: automation.timezone,
 						webhookEnabled: automation.webhookEnabled,
 						eventTriggers: automation.eventTriggers,
 						nextRunAt: automation.scheduledJob?.runAt,
@@ -258,10 +261,11 @@ function AutomationDetailPage() {
 					isPending={updateAutomation.isPending}
 					aside={
 						<PreviousRuns
+							automationId={automationId}
 							runs={runs}
 							onCancelRun={canEdit ? handleCancelRun : undefined}
 							cancellingRunId={cancellingRunId}
-							canOpenChats={isOwner}
+							isOwner={isOwner}
 						/>
 					}
 					showSubmitButton={false}
@@ -336,17 +340,19 @@ type IntegrationResultGroup = {
 	destinations: IntegrationResult[];
 };
 
-/** Run chats belong to the automation's owner, so only they can open them. */
+/** Run chats belong to the automation's owner: they open them, everyone else gets a read-only view. */
 function PreviousRuns({
+	automationId,
 	runs,
 	onCancelRun,
 	cancellingRunId,
-	canOpenChats,
+	isOwner,
 }: {
+	automationId: string;
 	runs: AutomationRun[];
 	onCancelRun?: (runId: string) => void;
 	cancellingRunId: string | null;
-	canOpenChats: boolean;
+	isOwner: boolean;
 }) {
 	return (
 		<section className='grid gap-2 rounded-xl border bg-background/60 p-4'>
@@ -359,10 +365,11 @@ function PreviousRuns({
 				{runs.map((run) => (
 					<PreviousRunRow
 						key={run.id}
+						automationId={automationId}
 						run={run}
 						onCancelRun={onCancelRun}
 						isCancelling={cancellingRunId === run.id}
-						canOpenChat={canOpenChats && Boolean(run.chatId)}
+						isOwner={isOwner}
 					/>
 				))}
 			</div>
@@ -371,22 +378,30 @@ function PreviousRuns({
 }
 
 function PreviousRunRow({
+	automationId,
 	run,
 	onCancelRun,
 	isCancelling,
-	canOpenChat,
+	isOwner,
 }: {
+	automationId: string;
 	run: AutomationRun;
 	onCancelRun?: (runId: string) => void;
 	isCancelling: boolean;
-	canOpenChat: boolean;
+	isOwner: boolean;
 }) {
 	const navigate = useNavigate();
 	const isRunning = run.status === 'running';
+	const canOpenChat = Boolean(run.chatId);
 
 	function openChat() {
-		if (run.chatId) {
+		if (!run.chatId) {
+			return;
+		}
+		if (isOwner) {
 			navigate({ to: '/$chatId', params: { chatId: run.chatId } });
+		} else {
+			navigate({ to: '/automations/$automationId/runs/$runId', params: { automationId, runId: run.id } });
 		}
 	}
 
@@ -419,7 +434,11 @@ function PreviousRunRow({
 					</Badge>
 				</div>
 			</div>
-			{run.errorMessage && <p className='mt-2 text-xs text-destructive'>{run.errorMessage}</p>}
+			{run.errorMessage && (
+				<p className='mt-2 line-clamp-3 text-xs text-destructive wrap-anywhere' title={run.errorMessage}>
+					{run.errorMessage}
+				</p>
+			)}
 			{run.integrationResults.length > 0 && (
 				<IntegrationResultIcons runId={run.id} results={run.integrationResults} />
 			)}
@@ -448,16 +467,6 @@ function PreviousRunRow({
 			{content}
 		</div>
 	);
-}
-
-function getRunStatusBadgeVariant(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {
-	if (status === 'failed') {
-		return 'destructive';
-	}
-	if (status === 'cancelled') {
-		return 'outline';
-	}
-	return 'secondary';
 }
 
 function IntegrationResultIcons({ runId, results }: { runId: string; results: IntegrationResult[] }) {

@@ -41,7 +41,7 @@ const mocks = vi.hoisted(() => ({
 	role: 'admin' as 'admin' | 'user' | 'viewer',
 	setGroupBudget: vi.fn(),
 	setGroupSharedBudget: vi.fn(),
-	setGroupTeamFolders: vi.fn(),
+	setGroupTeamFolders: vi.fn(async () => []),
 	setUserGroupMembership: vi.fn(),
 	setUserGroupMemberships: vi.fn(),
 	updateUserGroup: vi.fn(),
@@ -241,32 +241,15 @@ describe('user group routes', () => {
 		expect(mocks.updateProjectRowSecurity).not.toHaveBeenCalled();
 	});
 
-	it('rejects constraint column removals that would prune a SQL row policy managed by groups.yaml', async () => {
+	it('rejects security registry edits once groups.yaml manages the project', async () => {
 		mocks.isGroupsConfigManaged.mockResolvedValue(true);
-		mocks.getProjectRowSecurity.mockResolvedValue({
-			version: 1,
-			tables: [{ ...ORDERS_TABLE, constraintColumns: ['tenant_id', 'region'] }],
-		});
-		mocks.getDatabaseContextCatalog.mockReturnValue({
-			syncState: 'ready',
-			objects: [{ ...ORDERS_TABLE, columns: ['tenant_id', 'region'] }],
-		});
-		mocks.listUserGroups.mockResolvedValue([
-			{
-				rowPolicies: {
-					version: 1,
-					policies: [
-						{ ...ORDERS_POLICY_TABLE, access: 'predicate', mode: 'sql', predicate: "WHERE region = 'eu'" },
-					],
-				},
-			},
-		]);
 
-		await expect(caller.updateRowSecurity({ version: 1, tables: [ORDERS_TABLE] })).rejects.toMatchObject({
-			code: 'BAD_REQUEST',
-			message: 'This change would invalidate a row policy managed by groups.yaml.',
+		await expect(caller.updateRowSecurity({ version: 1, tables: [] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		await expect(caller.updateColumnSecurity({ version: 1, tables: [] })).rejects.toMatchObject({
+			code: 'FORBIDDEN',
 		});
 		expect(mocks.updateProjectRowSecurity).not.toHaveBeenCalled();
+		expect(mocks.updateProjectColumnSecurity).not.toHaveBeenCalled();
 	});
 
 	it('limits project constraint columns to the FastAPI maximum', async () => {
@@ -644,7 +627,10 @@ describe('user group routes', () => {
 		expect(mocks.updateUserGroup).not.toHaveBeenCalled();
 
 		await update(['board']);
-		expect(mocks.setGroupTeamFolders).toHaveBeenCalledWith('project-id', 'group-id', ['board'], expect.any(String));
+		expect(mocks.setGroupTeamFolders).toHaveBeenCalledWith('project-id', 'group-id', ['board'], {
+			id: expect.any(String),
+			isAdmin: true,
+		});
 	});
 
 	it.each([
@@ -1709,7 +1695,10 @@ describe('user group budget', () => {
 		await caller.updateLlmAccess({ groupId: 'group-id', llmConfigIds: ['credential-a'] });
 
 		expect(mocks.setGroupBudget).toHaveBeenCalledWith('project-id', 'group-id', 300);
-		expect(mocks.setGroupTeamFolders).toHaveBeenCalledWith('project-id', 'group-id', ['board'], 'user-id');
+		expect(mocks.setGroupTeamFolders).toHaveBeenCalledWith('project-id', 'group-id', ['board'], {
+			id: 'user-id',
+			isAdmin: true,
+		});
 		expect(mocks.updateUserGroupLlmAccess).toHaveBeenCalledWith('project-id', 'group-id', ['credential-a'], {});
 	});
 

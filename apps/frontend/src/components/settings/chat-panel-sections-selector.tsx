@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react';
-import { CHAT_PANEL_SECTIONS } from '@nao/shared/types';
+import { useState } from 'react';
 import type { ChatPanelSection } from '@nao/shared/types';
 import { Button } from '@/components/ui/button';
 import {
@@ -9,21 +9,10 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useChatPanelSections } from '@/hooks/use-user-preferences';
-
-const SECTION_LABELS: Record<ChatPanelSection, string> = {
-	stories: 'Stories',
-	queries: 'Queries',
-	files: 'Files',
-	contextWindow: 'Context',
-	budget: 'Budget',
-};
+import { CHAT_PANEL_SECTION_LABELS, orderChatPanelSections, toggleChatPanelSection } from '@/lib/chat-panel-sections';
 
 export function ChatPanelSectionsSelector() {
-	const [sections, setSections] = useChatPanelSections();
-
-	const toggleSection = (section: ChatPanelSection, isShown: boolean) => {
-		setSections(CHAT_PANEL_SECTIONS.filter((option) => (option === section ? isShown : sections.includes(option))));
-	};
+	const [sections] = useChatPanelSections();
 
 	return (
 		<DropdownMenu>
@@ -34,24 +23,32 @@ export function ChatPanelSectionsSelector() {
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align='end' className='w-48'>
-				{CHAT_PANEL_SECTIONS.map((section) => (
-					<DropdownMenuCheckboxItem
-						key={section}
-						checked={sections.includes(section)}
-						onCheckedChange={(isShown) => toggleSection(section, isShown)}
-						onSelect={(event) => event.preventDefault()}
-					>
-						{SECTION_LABELS[section]}
-					</DropdownMenuCheckboxItem>
-				))}
+				<SectionCheckboxItems />
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
+}
+
+/** Keeps the order the menu opened with, so a toggled section does not jump under the cursor. */
+function SectionCheckboxItems() {
+	const [sections, setSections] = useChatPanelSections();
+	const [order] = useState(() => orderChatPanelSections(sections));
+
+	return order.map((section) => (
+		<DropdownMenuCheckboxItem
+			key={section}
+			checked={sections.includes(section)}
+			onCheckedChange={(isShown) => setSections(toggleChatPanelSection(order, sections, section, isShown))}
+			onSelect={(event) => event.preventDefault()}
+		>
+			{CHAT_PANEL_SECTION_LABELS[section]}
+		</DropdownMenuCheckboxItem>
+	));
 }
 
 function describeSections(sections: readonly ChatPanelSection[]): string {
 	if (sections.length === 0) {
 		return 'Hidden';
 	}
-	return sections.map((section) => SECTION_LABELS[section]).join(', ');
+	return sections.map((section) => CHAT_PANEL_SECTION_LABELS[section]).join(', ');
 }

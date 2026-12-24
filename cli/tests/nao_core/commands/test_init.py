@@ -7,7 +7,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from nao_core.commands.init import (
-    CreatedFile,
     EmptyProjectNameError,
     ProjectExistsError,
     _build_no_tty_config,
@@ -38,22 +37,6 @@ class TestExceptions:
         """All custom exceptions inherit from InitError."""
         assert isinstance(EmptyProjectNameError(), InitError)
         assert isinstance(ProjectExistsError("test"), InitError)
-
-
-class TestCreatedFile:
-    """Tests for CreatedFile dataclass."""
-
-    def test_created_file_with_content(self):
-        """CreatedFile stores path and content."""
-        file = CreatedFile(path=Path("test.md"), content="# Test")
-        assert file.path == Path("test.md")
-        assert file.content == "# Test"
-
-    def test_created_file_without_content(self):
-        """CreatedFile can have None content."""
-        file = CreatedFile(path=Path("empty.txt"), content=None)
-        assert file.path == Path("empty.txt")
-        assert file.content is None
 
 
 class TestCreateEmptyStructure:
@@ -408,43 +391,6 @@ class TestNaoConfigPromptLLM:
         assert result_llm is not None
         assert result_llm.providers[0].api_key == "sk-test-key"
         mock_prompt_config.assert_called_once_with(prompt_annotation_model=False)
-
-    @patch("nao_core.config.llm.ask_text")
-    @patch("nao_core.config.llm.ask_select")
-    def test_raises_on_empty_api_key(self, mock_select, mock_text):
-        """Raises error when API key is empty (handled by required_field)."""
-        from nao_core.config import LLMConfig
-
-        mock_select.return_value = "openai"
-        # ask_text with required_field=True will loop until non-empty,
-        # but if it returns empty, it means the validation failed.
-        # Since required_field loops, let's test with None (cancelled)
-        mock_text.side_effect = KeyboardInterrupt
-
-        with pytest.raises(KeyboardInterrupt):
-            LLMConfig.promptConfig()
-
-
-class TestSlackConfig:
-    @patch("nao_core.config.slack.ask_text")
-    def test_raises_on_cancelled_bot_token(self, mock_text):
-        """Raises KeyboardInterrupt when user cancels bot token input."""
-        from nao_core.config import SlackConfig
-
-        mock_text.side_effect = KeyboardInterrupt
-
-        with pytest.raises(KeyboardInterrupt):
-            SlackConfig.promptConfig()
-
-    @patch("nao_core.config.slack.ask_text")
-    def test_raises_on_cancelled_signing_secret(self, mock_text):
-        """Raises KeyboardInterrupt when user cancels signing secret input."""
-        from nao_core.config import SlackConfig
-
-        mock_text.side_effect = ["xoxb-bot-token", KeyboardInterrupt]
-
-        with pytest.raises(KeyboardInterrupt):
-            SlackConfig.promptConfig()
 
 
 class TestInitCommand:

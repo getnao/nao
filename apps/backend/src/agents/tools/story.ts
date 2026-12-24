@@ -1,17 +1,20 @@
+import { redactSecrets } from '@nao/shared/secret-redaction';
 import type { StoryQueryResult } from '@nao/shared/story-app';
 import { extractQueryIds, injectTableFormatting } from '@nao/shared/story-segments';
-import { story } from '@nao/shared/tools';
+import { pageRender, story } from '@nao/shared/tools';
 
 import { renderToModelOutput, StoryOutput } from '../../components/tool-outputs';
 import type { DBStory } from '../../db/abstractSchema';
-import { db } from '../../db/db';
-import { env } from '../../env';
+import { runStepsInTransaction } from '../../db/query-steps';
 import { getDisplayChartTableFormatsForChat } from '../../queries/chart-image';
 import * as storyQueries from '../../queries/story.queries';
 import type { StoryFileInput } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
 import * as storyFolderQueries from '../../queries/story-folder.queries';
-import { getStoredCustomStoryQueryDataByStoryId } from '../../services/custom-story';
+import {
+	getLatestCustomStoryVersionByStoryId,
+	getStoredCustomStoryQueryDataByStoryId,
+} from '../../services/custom-story';
 import {
 	applyCustomStoryDraftChanges,
 	createCustomStoryDraft,
@@ -19,13 +22,20 @@ import {
 } from '../../services/custom-story-authoring';
 import { reportStoryBoards } from '../../services/dbt-charts.service';
 import { ensureStoryChat, findEditableStory } from '../../services/editable-story';
+import { findPageCode } from '../../services/inline-page';
+import type { StoryDataSource } from '../../services/live-story';
 import { getQueryResult } from '../../services/query-result.service';
 import { describeSemanticLayerCached } from '../../services/semantic-layer.service';
 import { acquireStoryEditLock, StoryEditLockedError } from '../../services/story-edit-lock.service';
+import { checkClassicStoryData, checkCustomStoryRender, getStoryRefreshErrors } from '../../services/story-errors';
 import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { customStoryAuthoringError, isCustomStoriesEnabled } from '../../services/story-mount';
 import { copyQueriesToStoryChat } from '../../services/story-question';
-import { getStoryTemplateWarnings, sqlQueriesFromResults } from '../../services/story-template-validation';
+import {
+	getSavedStoryTemplateWarnings,
+	getStoryTemplateWarnings,
+	sqlQueriesFromResults,
+} from '../../services/story-template-validation';
 import type { QueryResult, ToolContext } from '../../types/tools';
 import { normalizeStoryFilePath } from '../../utils/story-file-path';
 import { injectDataTableFormats } from '../../utils/story-kit-jsx';
@@ -63,19 +73,20 @@ export function buildStoryToolDescription({
 		'Use "create" to initialize a new story, "update" to search-and-replace within it (producing a new version),',
 		'or "replace" to overwrite the entire content (producing a new version). Every action but "create" takes the story id, which "create" returns.',
 		'For classic stories, change part of an existing story with "update" on just that part rather than "replace".',
-		'Charts are embedded via <chart query_id="..." chart_type="..." x_axis_key="..." series=\'[...]\' title="..." />.',
+		'Charts are embedded via <chart query_id="..." chart_type="..." x_axis_key="..." series=\'[...]\' title="..." /> (add height="200..2000" in px only when the user explicitly asks for a custom height).',
 		'For kpi_card charts you may add comparison_mode="percentage|variation|absolute" to show a period-over-period change pill; this requires the query to return at least two time-ordered rows (one per period) for the metric, and kpi_card does not need x_axis_key.',
-		'SQL result tables are embedded via <table query_id="..." title="..." />. Story tables keep the conditional formatting of the display_chart table with the same query_id, so they can be colored like in the chat.',
+		'SQL result tables are embedded via <table query_id="..." title="..." />, never as Markdown tables, so readers can see the SQL behind them. Add columns="a, b" to show some result columns in that order and limit="10" to show the first rows. Story tables keep the conditional formatting of the display_chart table with the same query_id, so they can be colored like in the chat.',
 		...(mapsEnabled
 			? [
 					'Maps are embedded via <map query_id="..." map_type="..." title="..." /> with the same column attributes as display_map:',
 					'map_type="points" needs latitude_key and longitude_key, "scatter_bubble" also needs size_key,',
-					'and "choropleth" needs value_key plus region_key with region_boundaries or boundaries_url, or geometry_key.',
+					'"choropleth" needs value_key plus region_key with region_boundaries or boundaries_url, or geometry_key,',
+					'and "lines" needs origin_latitude_key, origin_longitude_key, destination_latitude_key and destination_longitude_key, or geometry_key (width_key, curved="true" and arrows="true|false" are optional).',
 					'E.g. <map query_id="..." map_type="scatter_bubble" latitude_key="lat" longitude_key="lng" size_key="revenue" title="..." />.',
-					'A point map without its coordinate columns renders a placeholder instead of the map.',
+					'A point or lines map without its coordinate columns renders a placeholder instead of the map.',
 				]
 			: []),
-		...(env.BETA_STORY_FILTERS_ENABLED ? [STORY_FILTER_DESCRIPTION] : []),
+		STORY_FILTER_DESCRIPTION,
 		`Use <grid>...</grid> to place 2–4 charts/tables${mapsEnabled ? '/maps' : ''} side by side; its direct <chart>/<table>${mapsEnabled ? '/<map>' : ''} blocks are the columns.`,
 		'For unequal columns add widths="w1,w2,..." to the <grid> — one positive integer per column giving its relative width (e.g. widths="2,1" makes the first column twice as wide as the second). The number of values must equal the number of columns; omit widths for equal columns. Choose widths that fit the content, e.g. a wide time-series next to a narrow KPI or pie.',
 		'Use consecutive <tab title="...">...</tab> blocks to organize a story into top-level tabs.',
@@ -97,6 +108,8 @@ function customStoryDescription(canReplace: boolean): string {
 
 type ExistingStory = { code: string; version: number; title: string };
 
+const MARKDOWN_TABLE_DIVIDER = /^(?=.*\|)(?=.*-{3})[\s|:-]+$/;
+
 export default createTool<story.Input, story.Output>({
 	description: buildStoryToolDescription(),
 	inputSchema: story.InputSchema,
@@ -114,6 +127,10 @@ export default createTool<story.Input, story.Output>({
 		if ('error' in found) {
 			return fail(input.id, found.error);
 		}
+		if (input.action === 'check') {
+			const output = await checkStory(found.story, context);
+			return withStoryLocation(output, found.story, context);
+		}
 		const output = await runStoryAction(input, found.story, context);
 		return withStoryLocation(output, found.story, context);
 	},
@@ -122,16 +139,32 @@ export default createTool<story.Input, story.Output>({
 });
 
 /** A new story is named after its title, so the agent only ever handles story ids. */
-function createStory(input: story.Input, context: ToolContext): Promise<story.Output> {
+async function createStory(input: story.Input, context: ToolContext): Promise<story.Output> {
 	const slug = input.title ? generateStorySlug(input.title) : '';
 	if (slug && slug === context.linkedStory?.slug) {
-		return Promise.resolve(
-			fail(slug, `Story "${input.title}" already exists: it is the story this question is about.`),
-		);
+		return fail(slug, `Story "${input.title}" already exists: it is the story this question is about.`);
+	}
+	if (input.page) {
+		return createStoryFromPage(input, input.page, slug, context);
 	}
 	return input.format === 'custom'
 		? createCustomStory(input, slug, context)
 		: createClassicStory(input, slug, context);
+}
+
+/** An inline page runs the app.jsx of a custom story, so its code is the story's first draft. */
+async function createStoryFromPage(
+	input: story.Input,
+	previewId: string,
+	slug: string,
+	context: ToolContext,
+): Promise<story.Output> {
+	const code = await findPageCode(context.chatId, previewId);
+	if (code === null) {
+		return fail(slug, `No page with preview_id "${previewId}" was shown in this chat.`);
+	}
+	const files = [{ path: pageRender.PAGE_ENTRY_PATH, content: code }];
+	return createCustomStory({ ...input, format: 'custom', files }, slug, context);
 }
 
 /** A failed edit leaves a standalone story without a chat. */
@@ -173,6 +206,45 @@ async function runStoryAction(input: story.Input, existingStory: DBStory, contex
 		: replaceClassicStory(input, existingStory, latest, context);
 }
 
+async function checkStory(existingStory: DBStory, context: ToolContext): Promise<story.Output> {
+	const latest = await storyQueries.getLatestVersionByStoryId(existingStory.id);
+	if (!latest) {
+		return fail(existingStory.slug, `Story "${existingStory.title}" has no published version to check.`);
+	}
+	const refreshErrors = await getStoryRefreshErrors(existingStory.id);
+	if (existingStory.format !== 'custom') {
+		const renderErrors = await checkClassicStoryData(existingStory, latest.code);
+		return {
+			_version: '1',
+			success: true,
+			id: existingStory.slug,
+			version: latest.version,
+			code: latest.code,
+			title: existingStory.title,
+			...(await savedStoryTemplateWarnings(context, existingStory, latest.code)),
+			...(renderErrors.length > 0 && { render_errors: renderErrors }),
+			...(refreshErrors.length > 0 && { refresh_errors: refreshErrors }),
+		};
+	}
+	try {
+		const version = await getLatestCustomStoryVersionByStoryId(existingStory.id);
+		const queryData = await getStoredCustomStoryQueryDataByStoryId(existingStory.id, version.queryIds);
+		const renderErrors = await checkCustomStoryRender(existingStory.id, queryData);
+		const files = await storyFileQueries.listDraftFiles(existingStory.id);
+		return {
+			...customResult(
+				existingStory.slug,
+				{ title: existingStory.title, version: latest.version },
+				files.map((file) => file.path),
+			),
+			...(renderErrors.length > 0 && { render_errors: renderErrors }),
+			...(refreshErrors.length > 0 && { refresh_errors: refreshErrors }),
+		};
+	} catch (error) {
+		return fail(existingStory.slug, `Could not check story "${existingStory.title}": ${(error as Error).message}`);
+	}
+}
+
 async function lockStoryForAgent(existingStory: DBStory, context: ToolContext): Promise<string | null> {
 	try {
 		await acquireStoryEditLock(existingStory.id, { userId: context.userId, chatId: context.chatId });
@@ -193,7 +265,7 @@ function fail(id: string, error: string, existing?: ExistingStory): story.Output
 		version: existing?.version ?? 0,
 		code: existing?.code ?? '',
 		title: existing?.title ?? '',
-		error,
+		error: redactSecrets(error),
 	};
 }
 
@@ -212,15 +284,21 @@ async function createClassicStory(input: story.Input, slug: string, context: Too
 	}
 
 	const code = await carryOverTableFormatting(input.code, chatId);
-	const version = await db.transaction(async (tx) => {
-		const created = await storyQueries.createStoryVersion(
-			{ chatId, slug, title, code, action: 'create', source: 'assistant', ...agentProvenance(context) },
-			tx,
-		);
-		await storyFolderQueries.saveStoryInPrivateRoot(userId, projectId, created.storyId, tx);
+	const version = await runStepsInTransaction(function* () {
+		const created = yield* storyQueries.createStoryVersionSteps({
+			chatId,
+			slug,
+			title,
+			code,
+			action: 'create',
+			source: 'assistant',
+			...agentProvenance(context),
+		});
+		yield* storyFolderQueries.saveStoryInPrivateRootSteps(userId, projectId, created.storyId);
 		return created;
 	});
-	return { ...(await classicResult(slug, version, context)), story_id: version.storyId };
+	const created = { id: version.storyId, chatId, slug, isLive: false, cacheSchedule: null };
+	return { ...(await classicResult(created, version, context)), story_id: version.storyId };
 }
 
 function alreadyExistsError(existingStory: DBStory): string {
@@ -287,7 +365,7 @@ async function saveClassicVersion(
 			basedOnVersion: latest.version,
 			...agentProvenance(context),
 		});
-		return classicResult(slug, version, context, chatId);
+		return classicResult({ ...existingStory, chatId }, version, context);
 	} catch (error) {
 		if (error instanceof storyQueries.StoryVersionConflictError) {
 			return fail(
@@ -301,12 +379,18 @@ async function saveClassicVersion(
 }
 
 async function classicResult(
-	id: string,
+	savedStory: StoryDataSource & { chatId: string },
 	version: { version: number; code: string; title: string },
 	context: ToolContext,
-	storyChatId = context.chatId,
 ): Promise<story.Output> {
-	await rememberEditedStory(context, storyChatId, id, version.title, extractQueryIds(version.code));
+	const { slug: id, chatId: storyChatId } = savedStory;
+	const queryIds = extractQueryIds(version.code);
+	await rememberEditedStory(context, storyChatId, id, version.title, queryIds);
+	const renderErrors = await checkClassicStoryData(
+		savedStory,
+		version.code,
+		sameTurnQueryData(context.queryResults, queryIds),
+	);
 	return {
 		_version: '1',
 		success: true,
@@ -316,7 +400,40 @@ async function classicResult(
 		title: version.title,
 		...(await storyTemplateWarnings(context, version.code, storyChatId)),
 		...(await storyBoardReports(context, version.code)),
+		...unlinkedTables(version.code),
+		...(renderErrors.length > 0 && { render_errors: renderErrors }),
 	};
+}
+
+function sameTurnQueryData(
+	queryResults: ReadonlyMap<string, QueryResult>,
+	queryIds: Set<string>,
+): Record<string, QueryResult> {
+	return Object.fromEntries(
+		[...queryIds].flatMap((queryId) => {
+			const result = queryResults.get(queryId);
+			return result ? [[queryId, result]] : [];
+		}),
+	);
+}
+
+function unlinkedTables(code: string): Pick<story.Output, 'unlinked_tables'> {
+	const count = countMarkdownTables(code);
+	return count > 0 ? { unlinked_tables: count } : {};
+}
+
+/** Markdown tables are counted by their divider row (`| --- | --- |`), outside code fences. */
+function countMarkdownTables(code: string): number {
+	let isInFence = false;
+	let count = 0;
+	for (const line of code.split('\n')) {
+		if (/^\s*(```|~~~)/.test(line)) {
+			isInFence = !isInFence;
+		} else if (!isInFence && MARKDOWN_TABLE_DIVIDER.test(line)) {
+			count += 1;
+		}
+	}
+	return count;
 }
 
 /**
@@ -468,10 +585,11 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 			);
 		}
 
+		const queryData = await draftQueryResults(existingStory.id, draft, context);
 		const blockedImages = await findBlockedStoryImageSources(
 			context.projectId,
 			draft.map((file) => file.content),
-			await draftQueryResults(existingStory.id, draft, context),
+			queryData,
 		);
 		if (blockedImages.length > 0) {
 			return fail(existingStory.slug, blockedImagesError(existingStory.slug, blockedImages), published);
@@ -491,7 +609,7 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 				),
 				format: 'custom',
 				files: result.files,
-				build_errors: result.buildErrors,
+				build_errors: result.buildErrors.map(redactSecrets),
 			};
 		}
 		await rememberEditedStory(
@@ -501,7 +619,14 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 			existingStory.title,
 			extractCustomStoryQueryIds(draft),
 		);
-		return customResult(existingStory.slug, { title: existingStory.title, version: result.version }, result.files);
+		const renderErrors = await checkCustomStoryRender(existingStory.id, queryData);
+		return {
+			...customResult(existingStory.slug, { title: existingStory.title, version: result.version }, result.files),
+			...(result.isUnchanged && {
+				message: `The draft has the same files as v${result.version}, so no new version was published.`,
+			}),
+			...(renderErrors.length > 0 && { render_errors: renderErrors }),
+		};
 	} catch (error) {
 		return fail(
 			existingStory.slug,
@@ -567,20 +692,36 @@ async function carryOverDataTableFormatting(storyId: string, draft: StoryFileInp
 	}
 }
 
-/** The story version is already committed at this point, so a warning failure must not fail the tool. */
-async function storyTemplateWarnings(
+function storyTemplateWarnings(
 	context: ToolContext,
 	code: string,
 	storyChatId: string,
 ): Promise<{ template_warnings?: string[] }> {
+	return templateWarningsOutput(() =>
+		getStoryTemplateWarnings(storyChatId, code, sqlQueriesFromResults(context.queryResults), () =>
+			describeSemanticLayerCached(context).catch(() => null),
+		),
+	);
+}
+
+/** A saved story may have been made outside any chat, through MCP, so its own queries and rows are what count. */
+function savedStoryTemplateWarnings(
+	context: ToolContext,
+	savedStory: DBStory,
+	code: string,
+): Promise<{ template_warnings?: string[] }> {
+	return templateWarningsOutput(() =>
+		getSavedStoryTemplateWarnings(savedStory, code, () => describeSemanticLayerCached(context).catch(() => null)),
+	);
+}
+
+/** The story version is already committed at this point, so a warning failure must not fail the tool. */
+async function templateWarningsOutput(
+	loadWarnings: () => Promise<string[]>,
+): Promise<{ template_warnings?: string[] }> {
 	try {
-		const warnings = await getStoryTemplateWarnings(
-			storyChatId,
-			code,
-			sqlQueriesFromResults(context.queryResults),
-			() => describeSemanticLayerCached(context).catch(() => null),
-		);
-		return warnings.length > 0 ? { template_warnings: warnings } : {};
+		const warnings = await loadWarnings();
+		return warnings.length > 0 ? { template_warnings: warnings.map(redactSecrets) } : {};
 	} catch (error) {
 		console.error('Failed to compute story template warnings', error);
 		return {};
@@ -594,7 +735,11 @@ async function storyBoardReports(context: ToolContext, code: string): Promise<{ 
 	} catch (error) {
 		console.error('Failed to render the dbt Charts boards of a story', error);
 		const reason = error instanceof Error ? error.message : String(error);
-		return { board_reports: [`The story is saved, but its dbt Charts boards could not be checked: ${reason}`] };
+		return {
+			board_reports: [
+				redactSecrets(`The story is saved, but its dbt Charts boards could not be checked: ${reason}`),
+			],
+		};
 	}
 }
 

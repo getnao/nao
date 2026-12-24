@@ -24,6 +24,7 @@ export function automationAgent(
 					naoInternalMcp: hasNaoInternalMcpTools(toolContext),
 					excludeFollowUps: true,
 					semanticLayerMode: toolContext.semanticLayerMode,
+					projectId: toolContext.projectId,
 				},
 			),
 		supportsCustomCharts: false,

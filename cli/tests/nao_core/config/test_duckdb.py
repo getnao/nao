@@ -5,8 +5,10 @@ from pathlib import Path
 from typing import Any, cast
 
 import duckdb
+import ibis
 import pytest
 
+from nao_core.config.databases.context import quote_identifier
 from nao_core.config.databases.duckdb import DuckDBConfig
 
 
@@ -95,7 +97,55 @@ def test_disconnect_releases_the_file_for_other_writers(duckdb_config: DuckDBCon
     writer.close()
 
 
+def test_prepare_sync_metadata_preloads_columns_and_comments_of_the_current_database() -> None:
+    conn = ibis.duckdb.connect()
+    conn.raw_sql(
+        """
+        CREATE TABLE orders (id INTEGER NOT NULL, total DOUBLE);
+        COMMENT ON TABLE orders IS 'Customer orders';
+        COMMENT ON COLUMN orders.total IS 'Order total in USD';
+        INSERT INTO orders VALUES (1, 10.5), (2, 20.0);
+        ATTACH ':memory:' AS other;
+        CREATE TABLE other.main.orders (shadow VARCHAR);
+        """
+    )
+    config = DuckDBConfig(name="duck", path=":memory:")
+    try:
+        config.prepare_sync_metadata(conn, {"main": ["orders"]})
+        conn.raw_sql("COMMENT ON TABLE orders IS 'Changed after preload'")
+        ctx = config.create_context(conn, "main", "orders")
+        assert ctx.description() == "Customer orders"
+        assert ctx.columns() == [
+            {"name": "id", "type": "int32 NOT NULL", "nullable": False, "description": None},
+            {"name": "total", "type": "float64", "nullable": True, "description": "Order total in USD"},
+        ]
+        assert ctx.row_count() == 2
+        assert ctx.preview(5)[0] == {"id": 1, "total": 10.5}
+    finally:
+        conn.disconnect()
+
+
 def _seed_database(path: Path, statement: str) -> None:
     seed = duckdb.connect(str(path))
     seed.execute(statement)
     seed.close()
+
+
+def test_preloaded_row_count_and_preview_treat_a_hostile_table_name_as_one_identifier() -> None:
+    table = 't"; create table pwned as select 42 as x; select * from s."t'
+    conn = ibis.duckdb.connect()
+    quoted_table = quote_identifier(table)
+    conn.raw_sql(
+        f"CREATE TABLE {quoted_table} AS SELECT 1 AS id; "
+        "CREATE TABLE t (id INTEGER); CREATE SCHEMA s; CREATE TABLE s.t AS SELECT 7 AS id, 'swapped' AS name"
+    )
+    config = DuckDBConfig(name="duck", path=":memory:")
+    try:
+        config.prepare_sync_metadata(conn, {"main": [table]})
+        ctx = config.create_context(conn, "main", table)
+
+        assert ctx.row_count() == 1
+        assert ctx.preview(5) == [{"id": 1}]
+        assert "pwned" not in conn.list_tables()
+    finally:
+        conn.disconnect()

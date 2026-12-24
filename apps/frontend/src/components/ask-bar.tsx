@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowUp, ChevronDown, ChevronUp, Loader2, Maximize2, MessageCircle, Square, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronUp, Loader2, Maximize2, MessageCircle, Paperclip, Square, X } from 'lucide-react';
+import { IMAGE_ATTACHMENT_ACCEPT } from '@nao/shared/attachments';
 import { MAX_CITATIONS_PER_MESSAGE } from '@nao/shared/types';
 import { randomUUID } from '@nao/shared/utils';
 import type { FormEvent, ReactNode, RefObject } from 'react';
@@ -8,12 +9,14 @@ import type { PromptHandle, SelectedMention } from 'prompt-mentions';
 import type { UIMessage } from '@nao/backend/chat';
 
 import type { CitationData } from '@nao/shared/types';
+import type { ImageUploadData } from '@nao/shared/attachments';
 import type { SelectionData } from '@/components/highlight-bubble';
 import type { AskQuestion, AskSelection } from '@/stores/ask-bar';
 import type { PendingCitation } from '@/stores/chat-pending-citation';
 import type { AgentRequestBodyGetter, SubmittedMessage } from '@/hooks/use-agent';
 import { ChatInputAnimatedBorder } from '@/components/chat-input-animated-border';
-import { ChatPrompt } from '@/components/chat-input-prompt';
+import { ChatInputAttachmentPreview } from '@/components/chat-input-attachment-preview';
+import { ChatPrompt, readPromptMessage } from '@/components/chat-input-prompt';
 import { ChatMessagesContent } from '@/components/chat-messages/chat-messages';
 import { CitationPillPreview } from '@/components/citation-pill-preview';
 import { HighlightBubble } from '@/components/highlight-bubble';
@@ -23,8 +26,10 @@ import { TextShimmer } from '@/components/ui/text-shimmer';
 import { AgentProvider, useAgentContext, useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { FollowUpFiller, SetChatInputCallbackProvider } from '@/contexts/set-chat-input-callback';
 import { SelectionProvider } from '@/contexts/text-selection';
+import { useAttachmentUpload } from '@/hooks/use-attachment-upload';
 import { ChatIdContext, useChatId } from '@/hooks/use-chat-id';
 import { useCitationPills } from '@/hooks/use-citation-pills';
+import { useFollowUpNavigation } from '@/hooks/use-follow-up-navigation';
 import { useIsPromptMultiline } from '@/hooks/use-is-prompt-multiline';
 import { useOpenCitation } from '@/hooks/use-open-citation';
 import { capCitationText, isSameCitation, replacePromptText, toContextMentions } from '@/lib/citation-mention';
@@ -44,10 +49,20 @@ export interface AskMessage {
 	text: string;
 	citations: CitationData[];
 	mentions: SelectedMention[];
+	images?: ImageUploadData[];
 }
+
+type AskTarget =
+	| {
+			/** Creates the chat of a new question and returns its id. */
+			onAsk: (citations: CitationData[]) => Promise<string>;
+			onSend?: never;
+	  }
+	| { onSend: (message: AskMessage) => void; onAsk?: never };
 
 const NO_SESSION: AskSession = { chatId: null, citations: [], isPanelOpen: false };
 const ASK_ERROR_MESSAGE = "Couldn't ask this question. Try again.";
+const DOCUMENTS_DISABLED_REASON = 'Quick questions only take images.';
 const ASK_BAR_INSET_PROPERTY = '--ask-bar-inset';
 
 /**
@@ -62,10 +77,13 @@ export function AskBar({
 	resumedQuestion,
 	getRequestBody,
 	onAsk,
+	onSend,
+	submitLabel,
+	canAttachImages,
 	onEnd,
 	onChatChange,
 	children,
-}: {
+}: AskTarget & {
 	placeholder: string;
 	isInputHidden?: boolean;
 	isAsking: boolean;
@@ -74,8 +92,8 @@ export function AskBar({
 	resumedQuestion?: AskQuestion;
 	/** What the page adds to each message, read as it is sent. */
 	getRequestBody?: AgentRequestBodyGetter;
-	/** Creates the chat of a new question and returns its id. */
-	onAsk: (citations: CitationData[]) => Promise<string>;
+	submitLabel?: string;
+	canAttachImages?: boolean;
 	onEnd?: () => void;
 	/** Told the chat of the open question, or null once there is none. */
 	onChatChange?: (chatId: string | null) => void;
@@ -91,13 +109,36 @@ export function AskBar({
 	const isFocusRequested = useRef(false);
 	const [highlightId, setHighlightId] = useState<number>();
 
+	const sendMessage = useEffectEvent((text: string) => {
+		const message: AskMessage = { text, citations: [], mentions: [] };
+		if (session.chatId) {
+			setSession((current) => ({ ...current, pendingMessage: message, isPanelOpen: true }));
+			return;
+		}
+		if (onSend) {
+			onSend(message);
+			return;
+		}
+		if (isAsking || !onAsk) {
+			return;
+		}
+		onAsk([]).then(
+			(chatId) => setSession((current) => ({ ...current, chatId, pendingMessage: message, isPanelOpen: true })),
+			() => undefined,
+		);
+	});
+
 	const cite = (selection: AskSelection) => setSession((current) => withCitation(current, toAskCitation(selection)));
 
 	useEffect(() => {
 		if (!request || request.id === requestIdAtMount.current) {
 			return;
 		}
-		const { chatId, selection } = request;
+		const { chatId, selection, message } = request;
+		if (message) {
+			sendMessage(message);
+			return;
+		}
 		if (chatId) {
 			setSession({ chatId, citations: [], isPanelOpen: true });
 		} else if (selection) {
@@ -123,6 +164,14 @@ export function AskBar({
 	}, [request, isInputHidden]);
 
 	const startSession = async (message: AskMessage) => {
+		if (onSend) {
+			onSend(message);
+			setSession((current) => ({ ...current, citations: [] }));
+			return;
+		}
+		if (!onAsk) {
+			return;
+		}
 		const submittedCitations = session.citations;
 		const chatId = await onAsk(message.citations);
 		setSession((current) => ({
@@ -160,6 +209,8 @@ export function AskBar({
 					isSending={isAsking}
 					highlightId={highlightId}
 					error={hasAskFailed ? ASK_ERROR_MESSAGE : undefined}
+					submitLabel={submitLabel}
+					canAttachImages={canAttachImages}
 					onRemoveCitation={removeCitation}
 					onSubmit={startSession}
 				/>
@@ -332,9 +383,9 @@ function SessionInput({
 /** A follow-up quotes the citations added since the last message, then the input starts without any. */
 function useSendWithCitations(onCitationsSent: () => void) {
 	const { queueOrSendMessage, setMentions } = useAgentContext();
-	return ({ text, citations, mentions }: AskMessage) => {
+	return ({ text, citations, mentions, images }: AskMessage) => {
 		setMentions(mentions);
-		void queueOrSendMessage({ text, citations: nonEmpty(citations) });
+		void queueOrSendMessage({ text, images, citations: nonEmpty(citations) });
 		onCitationsSent();
 	};
 }
@@ -469,6 +520,8 @@ export function AskInput({
 	highlightId,
 	fillsFromFollowUps = false,
 	error,
+	submitLabel,
+	canAttachImages = true,
 	onRemoveCitation,
 	onSubmit,
 	onStop,
@@ -482,6 +535,8 @@ export function AskInput({
 	/** Follow-up suggestions of the conversation fill the input, as they do in a chat. */
 	fillsFromFollowUps?: boolean;
 	error?: string;
+	submitLabel?: string;
+	canAttachImages?: boolean;
 	onRemoveCitation: (id: string) => void;
 	/** The input keeps the text when the submit fails, so the question can be sent again. */
 	onSubmit: (message: AskMessage) => void | Promise<void>;
@@ -497,22 +552,30 @@ export function AskInput({
 		citations,
 		onRemove: onRemoveCitation,
 	});
+	const attachmentUpload = useAttachmentUpload({
+		documentsEnabled: false,
+		documentsDisabledReason: DOCUMENTS_DISABLED_REASON,
+		maxDocumentSizeMb: 0,
+	});
 	const hasText = value.trim().length > 0;
+	const canSend =
+		(hasText || attachmentUpload.hasAttachments) && !attachmentUpload.isPreparing && !attachmentUpload.hasErrors;
 	const isMultiline = useIsPromptMultiline(formRef);
 	const openCitation = useOpenCitation();
 	const findCitation = useCallback((id: string) => citations.find((citation) => citation.id === id), [citations]);
 
 	const submit = (event?: FormEvent) => {
 		event?.preventDefault();
-		const text = value.trim();
-		if (!text || isSending) {
+		if (!canSend || isSending) {
 			return;
 		}
-		const mentions = toContextMentions(promptRef.current?.getMentions() ?? []);
-		Promise.resolve(onSubmit({ ...toMessageCitations(citations, text), mentions }))
+		const mentions = toContextMentions(promptRef.current ? readPromptMessage(promptRef.current).mentions : []);
+		const { images } = attachmentUpload.getPayload();
+		Promise.resolve(onSubmit({ ...toMessageCitations(citations, value.trim()), mentions, images }))
 			.then(() => {
 				promptRef.current?.clear();
 				setValue('');
+				attachmentUpload.clearAttachments();
 			})
 			.catch(() => undefined);
 	};
@@ -528,19 +591,39 @@ export function AskInput({
 		},
 		[promptRef, citationPills.options],
 	);
+	const chatId = useContext(ChatIdContext);
+	const selectFollowUp = useFollowUpNavigation({
+		chatId,
+		prompt: value,
+		enabled: fillsFromFollowUps,
+		onSelect: fill,
+	});
 
 	return (
 		<form
 			ref={formRef}
 			onSubmit={submit}
+			onKeyDown={selectFollowUp}
+			onPaste={canAttachImages ? (event) => attachmentUpload.handlePaste(event.nativeEvent) : undefined}
 			className={cn(
-				'relative flex w-full items-end gap-2 bg-background p-2 pl-3 shadow-lg',
-				citations.length > 0 || isMultiline ? 'rounded-2xl' : 'rounded-full',
+				'relative flex w-full flex-col bg-background p-2 pl-3 shadow-lg',
+				citations.length > 0 ||
+					isMultiline ||
+					attachmentUpload.attachments.length > 0 ||
+					!!attachmentUpload.rejection
+					? 'rounded-2xl'
+					: 'rounded-full',
 			)}
 		>
 			<ChatInputAnimatedBorder key={highlightId} isStatic isDrawnIn={highlightId !== highlightIdAtMount} />
 			{fillsFromFollowUps && <FollowUpFiller onFill={fill} />}
 			<CitationPillPreview containerRef={formRef} findCitation={findCitation} onOpen={openCitation} />
+			<ChatInputAttachmentPreview
+				attachments={attachmentUpload.attachments}
+				rejection={attachmentUpload.rejection}
+				compact
+				onRemove={attachmentUpload.removeAttachment}
+			/>
 			<div className='flex min-w-0 flex-1 items-end gap-2'>
 				<ChatPrompt
 					promptRef={promptRef}
@@ -552,6 +635,26 @@ export function AskInput({
 					onEnter={() => submit()}
 					onMentionDeleted={citationPills.handleMentionDeleted}
 				/>
+				<input
+					ref={attachmentUpload.fileInputRef}
+					type='file'
+					accept={IMAGE_ATTACHMENT_ACCEPT}
+					multiple
+					className='hidden'
+					onChange={attachmentUpload.handleFileInputChange}
+				/>
+				{canAttachImages && (
+					<Button
+						type='button'
+						variant='ghost'
+						size='icon-sm'
+						className='mb-0.75 shrink-0 rounded-full text-muted-foreground hover:text-foreground'
+						onClick={attachmentUpload.openFilePicker}
+						aria-label='Attach images'
+					>
+						<Paperclip />
+					</Button>
+				)}
 				{isSending && onStop ? (
 					<Button
 						type='button'
@@ -565,17 +668,18 @@ export function AskInput({
 				) : (
 					<Button
 						type='submit'
-						size='icon-sm'
-						className={cn('mb-0.75 shrink-0 rounded-full', !hasText && 'opacity-50')}
-						disabled={!hasText || isSending}
-						aria-label='Send'
+						size={submitLabel ? 'sm' : 'icon-sm'}
+						className={cn('mb-0.75 shrink-0 rounded-full', !canSend && 'opacity-50')}
+						disabled={!canSend || isSending}
+						aria-label={submitLabel ?? 'Send'}
 					>
 						{isSending ? <Loader2 className='animate-spin' /> : <ArrowUp />}
+						{submitLabel}
 					</Button>
 				)}
 			</div>
 			{error && (
-				<p role='alert' className='px-2 text-xs text-destructive'>
+				<p role='alert' className='px-2 pt-1 text-xs text-destructive'>
 					{error}
 				</p>
 			)}

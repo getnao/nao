@@ -9,8 +9,6 @@ from pathlib import Path
 from typing import Annotated, cast
 from urllib.parse import urlparse
 
-import numpy as np
-import pandas as pd
 from cyclopts import Parameter
 
 from nao_core import native
@@ -23,7 +21,7 @@ from .assertions import combine_check_messages, evaluate_assertions
 from .case import TESTS_FOLDER, InvalidTestFileError, TestCase, discover_tests
 from .client import BACKEND_URL, AgentClient, AgentClientError, TestVerdict, VerificationResult, get_client
 from .client import TestResult as AgentTestResult
-from .compare import normalize_dataframe_numbers
+from .compare import normalize_dataframe_numbers, round_float
 from .summary import (
     ModelSummary,
     group_by_test_and_model,
@@ -142,6 +140,9 @@ def check_dataframe(
     if verification.data is None:
         return False, verification.error or "no data returned", None
 
+    import numpy as np
+    import pandas as pd
+
     actual = pd.DataFrame(verification.data)
     expected = pd.DataFrame(verification.expectedData)
     cols = verification.expectedColumns
@@ -168,13 +169,13 @@ def check_dataframe(
     expected = normalize_dataframe_numbers(expected)
 
     def round_numeric(df: pd.DataFrame, decimals: int) -> pd.DataFrame:
-        """Round float-like columns to the given number of decimals for stable comparisons."""
+        """Round float-like columns for stable comparisons."""
         for col in df.columns:
             series = df[col]
             if pd.api.types.is_float_dtype(series) or (
                 pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_integer_dtype(series)
             ):
-                df[col] = series.round(decimals)
+                df[col] = series.map(lambda value: round_float(value, decimals))
         return df
 
     # Normalize: reset index, infer types, and sort columns consistently
@@ -545,6 +546,8 @@ def save_results(results: list[TestRunResult], output_dir: Path) -> Path:
 
 def print_run_table(results: list[TestRunResult]) -> None:
     """Print one row per (test, model), aggregating all attempts for that pair."""
+    import pandas as pd
+
     run_dicts = [asdict(r) for r in results]
     rows = []
     for (name, model), group in sorted(group_by_test_and_model(run_dicts).items()):
@@ -572,6 +575,8 @@ def print_run_table(results: list[TestRunResult]) -> None:
 
 def print_legacy_run_table(results: list[TestRunResult]) -> None:
     """Print the original one-row-per-run table used when k equals one."""
+    import pandas as pd
+
     df = pd.DataFrame(
         [
             {
@@ -592,6 +597,8 @@ def print_legacy_run_table(results: list[TestRunResult]) -> None:
 
 def print_model_table(summaries: list[ModelSummary]) -> None:
     """Print the original per-model summary table used when k equals one."""
+    import pandas as pd
+
     df = pd.DataFrame(
         [
             {
@@ -611,6 +618,8 @@ def print_model_table(summaries: list[ModelSummary]) -> None:
 
 def print_summary_table(results: list[TestRunResult]) -> None:
     """Print one totals row across all test/model pairs and attempts."""
+    import pandas as pd
+
     run_dicts = [asdict(r) for r in results]
     groups = group_by_test_and_model(run_dicts)
     total = len(run_dicts)
@@ -632,6 +641,8 @@ def print_summary_table(results: list[TestRunResult]) -> None:
 
 def print_model_matrix(results: list[TestRunResult]) -> None:
     """Print a test × model grid to show which model passes which test."""
+    import pandas as pd
+
     models = list(dict.fromkeys(r.model for r in results))
     statuses: dict[tuple[str, str], list[str]] = {}
     for key, group in group_by_test_and_model([asdict(result) for result in results]).items():

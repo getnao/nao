@@ -132,7 +132,7 @@ groups:
                 table: budgets
                 access: full
           columns:
-              - database_type: postgres # reveals columns hidden in Column security
+              - database_type: postgres # reveals columns hidden in protected_tables.columns
                 database: warehouse
                 schema: finance
                 table: employees
@@ -148,3 +148,29 @@ groups:
           databases:
               mode: all
               strict: true
+
+# Optional. Declares the tables that row and column policies protect. Once groups.yaml is applied, the Security
+# settings are read-only. Omit the section to keep the last applied tables; protected_tables: {} removes every protection.
+protected_tables:
+    rows: # tables whose rows policies.rows filter
+        - database_type: postgres
+          database: warehouse
+          schema: finance
+          table: invoices
+          filter_columns: [region, deleted_at] # the columns row conditions may use, which stay visible
+        - database_type: postgres
+          database: warehouse
+          schema: finance
+          table: payments
+          filter_columns: [amount]
+        - database_type: postgres
+          database: warehouse
+          schema: finance
+          table: budgets
+          filter_columns: [department]
+    columns: # tables whose columns are hidden unless policies.columns grants them
+        - database_type: postgres
+          database: warehouse
+          schema: finance
+          table: employees
+          hidden_columns: [salary, ssn]

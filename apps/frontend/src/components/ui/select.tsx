@@ -2,6 +2,7 @@ import * as React from 'react';
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 
+import { MENU_ITEM_CLASS, MENU_LABEL_CLASS, MENU_PANEL_CLASS, MENU_SEPARATOR_CLASS } from '@/components/ui/menu-styles';
 import { usePortalContainer } from '@/contexts/portal-container';
 import { cn } from '@/lib/utils';
 
@@ -89,12 +90,8 @@ function SelectContent({
 					'origin-(--radix-select-content-transform-origin)',
 					// Sizing
 					'max-h-(--radix-select-content-available-height) min-w-32',
-					// Overflow
-					'overflow-x-hidden overflow-y-auto',
-					// Colors
-					'bg-popover text-popover-foreground',
-					// Border & shadow
-					'rounded-lg border shadow-lg',
+					MENU_PANEL_CLASS,
+					'p-0',
 					// Open/close animations
 					'data-[state=open]:animate-in data-[state=closed]:animate-out',
 					'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
@@ -139,19 +136,7 @@ function SelectContent({
 }
 
 function SelectLabel({ className, ...props }: React.ComponentProps<typeof SelectPrimitive.Label>) {
-	return (
-		<SelectPrimitive.Label
-			data-slot='select-label'
-			className={cn(
-				// Spacing
-				'px-2 py-1.5',
-				// Typography
-				'text-sm text-muted-foreground',
-				className,
-			)}
-			{...props}
-		/>
-	);
+	return <SelectPrimitive.Label data-slot='select-label' className={cn(MENU_LABEL_CLASS, className)} {...props} />;
 }
 
 function SelectItem({ className, children, ...props }: React.ComponentProps<typeof SelectPrimitive.Item>) {
@@ -159,26 +144,8 @@ function SelectItem({ className, children, ...props }: React.ComponentProps<type
 		<SelectPrimitive.Item
 			data-slot='select-item'
 			className={cn(
-				// Layout
-				'relative flex w-full items-center gap-2',
-				// Sizing & spacing
-				'py-1 pr-8 pl-2 not-last:mb-[2px]',
-				// Typography
-				'text-sm',
-				// Border & shape
-				'rounded-sm',
-				// Interaction
-				'cursor-pointer select-none outline-hidden',
-				// Focus state
-				'focus:bg-accent focus:text-accent-foreground',
-				// Disabled state
-				'data-disabled:pointer-events-none data-disabled:opacity-50',
-				// Last span styling (for icons with text)
-				'*:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2',
-				// SVG styling
-				'[&_svg]:pointer-events-none [&_svg]:shrink-0',
-				"[&_svg:not([class*='size-'])]:size-4",
-				"[&_svg:not([class*='text-'])]:text-muted-foreground",
+				MENU_ITEM_CLASS,
+				'pr-8 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2',
 				className,
 			)}
 			{...props}
@@ -188,7 +155,7 @@ function SelectItem({ className, children, ...props }: React.ComponentProps<type
 				className='absolute right-2 flex size-3.5 items-center justify-center'
 			>
 				<SelectPrimitive.ItemIndicator>
-					<CheckIcon className='size-4' />
+					<CheckIcon className='size-3.5 text-foreground' />
 				</SelectPrimitive.ItemIndicator>
 			</span>
 			<SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
@@ -200,15 +167,7 @@ function SelectSeparator({ className, ...props }: React.ComponentProps<typeof Se
 	return (
 		<SelectPrimitive.Separator
 			data-slot='select-separator'
-			className={cn(
-				// Sizing
-				'h-px -mx-1 my-1',
-				// Colors
-				'bg-border',
-				// Interaction
-				'pointer-events-none',
-				className,
-			)}
+			className={cn(MENU_SEPARATOR_CLASS, 'pointer-events-none', className)}
 			{...props}
 		/>
 	);

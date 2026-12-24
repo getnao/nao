@@ -16,6 +16,7 @@ import type {
 	QueryGroupPart,
 	StoryStatusPart,
 	StoryQueryGroupPart,
+	StoryQueryGroupItem,
 	GroupedMessagePart,
 	MessageGroup,
 	WorkFoldPart,
@@ -64,6 +65,7 @@ const COMPACT_NON_COLLAPSIBLE_TOOLS: (StaticToolName | DynamicToolName)[] = [
 	'story',
 	'display_chart',
 	'display_map',
+	'page_render',
 	'suggest_follow_ups',
 	'clarification',
 	...ONBOARDING_CARD_TOOLS,
@@ -82,6 +84,7 @@ const NON_COLLAPSIBLE_TOOLS_BY_DENSITY: Record<ToolCallDensity, (StaticToolName 
 		'record_recommendation',
 		'display_chart',
 		'display_map',
+		'page_render',
 		'suggest_follow_ups',
 		'clarification',
 		'codemode',
@@ -104,8 +107,16 @@ export const isQueryToolPart = (part: GroupedMessagePart): part is UIToolPart =>
 	return isMessagePart(part) && isToolUIPart(part) && QUERY_TOOL_NAMES.includes(getToolName(part));
 };
 
-const isStoryToolPart = (part: GroupedMessagePart): part is UIToolPart<'story'> => {
+export const isStoryToolPart = (part: GroupedMessagePart): part is UIToolPart<'story'> => {
 	return part.type === 'tool-story';
+};
+
+/** Story tools report an ordinary failure in their output rather than as a tool error. */
+export const isFailedToolPart = (part: GroupablePart): boolean => {
+	if (isReasoningPart(part)) {
+		return false;
+	}
+	return part.state === 'output-error' || (isStoryToolPart(part) && !!part.output?.error);
 };
 
 /** Claude returns the note it writes before a tool call as a reasoning part; the backend tags it so it counts as readable content. */
@@ -244,7 +255,11 @@ export const groupToolCalls = (parts: UIMessagePart[], density: ToolCallDensity 
 		if (isSettledEmptyReasoning(rawPart) || isProgressUpdateShownAsText(rawPart, parts[index + 1])) {
 			continue;
 		}
-		const part = foldsWork(density) ? showCaptionAsText(rawPart, parts[index + 1]) : rawPart;
+		const next = parts[index + 1];
+		if (next && isCleanPagePreview(rawPart)) {
+			continue;
+		}
+		const part = hidePageNote(foldsWork(density) ? showCaptionAsText(rawPart, next) : rawPart, next);
 		if (isPartGroupable(part, density)) {
 			currentGroup.push(part);
 		} else if (
@@ -264,6 +279,23 @@ export const groupToolCalls = (parts: UIMessagePart[], density: ToolCallDensity 
 	return foldsWork(density) ? foldWork(grouped) : grouped;
 };
 
+/** The agent's own check of a page: once it passed, the page it leads to is all there is to see. */
+const isCleanPagePreview = (part: UIMessagePart): boolean => {
+	return (
+		part.type === 'tool-page_preview' &&
+		part.state === 'output-available' &&
+		part.output.errors.length === 0 &&
+		!part.output.preview_unavailable
+	);
+};
+
+/** What the agent writes just before it shows a page is about its check ("This renders correctly"), so it reads as work. */
+const hidePageNote = (part: UIMessagePart, next: UIMessagePart | undefined): UIMessagePart => {
+	return part.type === 'text' && next?.type === 'tool-page_render'
+		? { type: 'reasoning', text: part.text, state: 'done' }
+		: part;
+};
+
 const foldsWork = (density: ToolCallDensity): boolean => {
 	return density === 'focused' || density === 'hidden';
 };
@@ -277,7 +309,7 @@ const showCaptionAsText = (part: UIMessagePart, next: UIMessagePart | undefined)
 };
 
 /**
- * Folds each stretch of work (tools, reasoning, notes) into one part placed where the work started.
+ * Folds each stretch of work (tools, reasoning, notes, superseded story actions) into one part placed where the work started.
  * Answers, visuals and the sentence introducing each visual stay visible; a steer starts a new fold.
  */
 const foldWork = (parts: GroupedMessagePart[]): GroupedMessagePart[] => {
@@ -297,33 +329,70 @@ const splitAtSteers = (parts: GroupedMessagePart[]): GroupedMessagePart[][] => {
 };
 
 const foldSegment = (segment: GroupedMessagePart[], isLatestSegment: boolean): GroupedMessagePart[] => {
-	const workParts = segment.filter((part, index) => isWorkPart(part, segment.slice(index + 1)));
-	if (workParts.length === 0) {
+	const count = segment.length;
+	if (count === 0) {
 		return segment;
 	}
 
-	const foldIndex = segment.indexOf(workParts[0]);
-	const visibleParts = segment.filter((part) => !workParts.includes(part));
+	const isWork = new Uint8Array(count);
+	let hasFoldableAfter = false;
+	let firstWorkIndex = -1;
+	let lastWorkIndex = -1;
+
+	for (let index = count - 1; index >= 0; index--) {
+		const part = segment[index];
+		const foldable = isFoldablePart(part);
+		const work =
+			part.type === 'text'
+				? hasFoldableAfter && !(index + 1 < count && isCaptionedPart(segment[index + 1]))
+				: foldable;
+		if (work) {
+			isWork[index] = 1;
+			firstWorkIndex = index;
+			if (lastWorkIndex === -1) {
+				lastWorkIndex = index;
+			}
+		}
+		if (foldable) {
+			hasFoldableAfter = true;
+		}
+	}
+
+	if (firstWorkIndex === -1) {
+		return segment;
+	}
+
+	const foldedParts: GroupablePart[] = [];
+	const visibleBefore: GroupedMessagePart[] = [];
+	const visibleAfter: GroupedMessagePart[] = [];
+
+	for (let index = 0; index < count; index++) {
+		const part = segment[index];
+		if (isWork[index]) {
+			for (const folded of toFoldedParts(part)) {
+				foldedParts.push(folded);
+			}
+		} else if (index < firstWorkIndex) {
+			visibleBefore.push(part);
+		} else {
+			visibleAfter.push(part);
+		}
+	}
+
 	const fold: WorkFoldPart = {
 		type: 'work-fold',
-		parts: workParts.flatMap(toFoldedParts),
-		endsWithWork: isLatestSegment && workParts.at(-1) === segment.at(-1),
+		parts: foldedParts,
+		endsWithWork: isLatestSegment && lastWorkIndex === count - 1,
 	};
-	return [...visibleParts.slice(0, foldIndex), fold, ...visibleParts.slice(foldIndex)];
-};
-
-/** Text is a note when more work follows it, unless it introduces the visual right after it. */
-const isWorkPart = (part: GroupedMessagePart, following: GroupedMessagePart[]): boolean => {
-	if (part.type === 'text') {
-		return following.some(isFoldablePart) && !(following[0] && isCaptionedPart(following[0]));
-	}
-	return isFoldablePart(part);
+	return [...visibleBefore, fold, ...visibleAfter];
 };
 
 const isFoldablePart = (part: GroupedMessagePart): boolean => {
 	return (
 		isToolGroupPart(part) ||
 		isQueryGroupPart(part) ||
+		isStoryStatusPart(part) ||
+		isStoryQueryGroupPart(part) ||
 		isReasoningPart(part) ||
 		(isMessagePart(part) && isToolUIPart(part) && isPartGroupable(part, 'focused'))
 	);
@@ -333,15 +402,25 @@ const isCaptionedPart = (part: GroupedMessagePart): boolean => {
 	return isMessagePart(part) && isToolUIPart(part) && CAPTIONED_TOOL_NAMES.includes(getToolName(part));
 };
 
-/** Notes written between tool calls read as reasoning inside the fold. */
+/** Notes written between tool calls read as reasoning inside the fold, and superseded story actions as their story call. */
 const toFoldedParts = (part: GroupedMessagePart): GroupablePart[] => {
 	if (isToolGroupPart(part) || isQueryGroupPart(part)) {
 		return part.parts;
+	}
+	if (isStoryStatusPart(part)) {
+		return [part.part];
+	}
+	if (isStoryQueryGroupPart(part)) {
+		return part.parts.map(unwrapStoryStatus);
 	}
 	if (part.type === 'text') {
 		return [{ type: 'reasoning', text: part.text, state: 'done' }];
 	}
 	return isReasoningPart(part) || (isMessagePart(part) && isToolUIPart(part)) ? [part] : [];
+};
+
+const unwrapStoryStatus = (item: StoryQueryGroupItem): GroupablePart => {
+	return isStoryStatusPart(item) ? item.part : item;
 };
 
 /** Several queries in a row read as one step rather than a stack of cards. */
@@ -668,6 +747,18 @@ export const getMessageDocuments = (message: UIMessage): { path: string; mediaTy
 			mediaType: part.mediaType,
 			filename: part.filename ?? (part.url.split('/').pop() as string),
 		}));
+};
+
+/** Attachments are numbered rather than keyed by URL, since an image URL can hold a whole `data:` payload. */
+export const getAttachmentRevealTargetId = (messageId: string, kind: 'image' | 'document', index: number): string => {
+	return `${messageId}:${kind}-${index}`;
+};
+
+export const getAttachmentRevealTargetIds = (message: UIMessage): string[] => {
+	return [
+		...getMessageImages(message).map((_, index) => getAttachmentRevealTargetId(message.id, 'image', index)),
+		...getMessageDocuments(message).map((_, index) => getAttachmentRevealTargetId(message.id, 'document', index)),
+	];
 };
 
 export const extractDocumentPathsFromMessage = (message: UIMessage): string[] => {

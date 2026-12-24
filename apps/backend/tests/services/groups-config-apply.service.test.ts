@@ -50,12 +50,19 @@ import {
 } from '../../src/db/sqlite-schema';
 import { __reloadEnvForTesting } from '../../src/env';
 import { createProject } from '../../src/queries/project.queries';
-import { createUserGroup, listUserGroups, updateUserGroup } from '../../src/queries/user-group.queries';
+import {
+	createUserGroup,
+	getProjectColumnSecurity,
+	getProjectRowSecurity,
+	listUserGroups,
+	updateUserGroup,
+} from '../../src/queries/user-group.queries';
 import { parseGroupsConfig } from '../../src/services/groups-config.service';
 import {
 	applyAllProjectGroupsFiles,
 	applyProjectGroupsFile,
 	createProjectWithGroupsConfig,
+	getGroupsConfigStatus,
 	reconcileGroupsMembershipsForUser,
 	tryApplyProjectGroupsFile,
 	validateNewProjectGroupsFile,
@@ -69,6 +76,7 @@ const createTemporaryFolder = useTemporaryFolders();
 restoreProcessEnvAfterEach({ afterRestore: __reloadEnvForTesting });
 const PROJECT_ID = 'groups-config-project';
 const USER_ID = 'groups-config-user';
+const INVOICES_TABLE = 'database_type: postgres, database: warehouse, schema: finance, table: invoices';
 
 describe('groups config apply', () => {
 	let projectPath: string;
@@ -233,6 +241,22 @@ groups:
 		expect(failure.errorMessage).toContain('The "all_users" group is required.');
 	});
 
+	it.each([
+		['still has its file', true, true],
+		['no longer has its file', false, false],
+	])('reports a past failure of a UI project that %s: %s', async (_label, keepFile, expected) => {
+		writeGroups('groups: []\n');
+		await tryApplyProjectGroupsFile(PROJECT_ID, projectPath, USER_ID);
+		if (!keepFile) {
+			fs.rmSync(path.join(projectPath, 'groups.yaml'));
+		}
+
+		expect(await getGroupsConfigStatus(PROJECT_ID, projectPath)).toMatchObject({
+			mode: 'ui',
+			lastAttemptFailed: expected,
+		});
+	});
+
 	it('rejects a new project with SSO env mappings like an existing one', async () => {
 		process.env.OIDC_GROUP_NAO_GROUP_MAPPING = 'finance:*:Finance';
 		__reloadEnvForTesting();
@@ -266,6 +290,61 @@ groups:
 
 		const finance = (await listUserGroups(PROJECT_ID)).find((group) => group.id === 'existing-finance');
 		expect(finance?.semanticLayerMode).toBe('prioritized');
+	});
+
+	it('writes the declared protected tables and keeps the last ones when the section is removed', async () => {
+		writeInvoicesTable('- region (string)\n- amount (int)\n');
+		const groups = `
+groups:
+    - id: all_users
+      access:
+          databases: { mode: all }
+      policies:
+          rows:
+              - { ${INVOICES_TABLE}, access: predicate, mode: sql, predicate: WHERE region = 'EMEA' }
+          columns:
+              - { ${INVOICES_TABLE}, granted_columns: [amount] }
+`;
+		writeGroups(
+			`${groups}protected_tables:\n    rows:\n        - { ${INVOICES_TABLE}, filter_columns: [region] }\n    columns:\n        - { ${INVOICES_TABLE}, hidden_columns: [amount] }\n`,
+		);
+
+		await applyProjectGroupsFile(PROJECT_ID, projectPath, USER_ID);
+
+		const identity = { databaseType: 'postgres', database: 'warehouse', schema: 'finance', table: 'invoices' };
+		const declared = {
+			columnSecurity: { version: 1, tables: [{ ...identity, restrictedColumns: ['amount'] }] },
+			rowSecurity: { version: 1, tables: [{ ...identity, constraintColumns: ['region'] }] },
+		};
+		expect(await getProjectColumnSecurity(PROJECT_ID)).toEqual(declared.columnSecurity);
+		expect(await getProjectRowSecurity(PROJECT_ID)).toEqual(declared.rowSecurity);
+		expect(parseGroupsConfig(await exportGroupsConfig(PROJECT_ID)).protectedTables).toEqual(declared);
+
+		writeGroups(groups);
+		expect(await applyProjectGroupsFile(PROJECT_ID, projectPath, USER_ID)).toBe(true);
+
+		expect(await getProjectColumnSecurity(PROJECT_ID)).toEqual(declared.columnSecurity);
+		expect(await getProjectRowSecurity(PROJECT_ID)).toEqual(declared.rowSecurity);
+	});
+
+	it.each([
+		['accepts policies on a new project that declares their tables', true],
+		['rejects policies on a new project that does not', false],
+	])('%s', async (_label, declareTables) => {
+		writeInvoicesTable('- region (string)\n');
+		writeGroups(`
+groups:
+    - id: all_users
+      policies:
+          rows:
+              - { ${INVOICES_TABLE}, access: full }
+${declareTables ? `protected_tables:\n    rows:\n        - { ${INVOICES_TABLE}, filter_columns: [region] }\n` : ''}`);
+
+		const validation = validateNewProjectGroupsFile('groups-config-org', projectPath);
+
+		await (declareTables
+			? expect(validation).resolves.toMatchObject({ protectedTables: expect.anything() })
+			: expect(validation).rejects.toThrow('Add it to protected_tables.rows'));
 	});
 
 	it('archives unlisted groups and reactivates the same row when its id returns', async () => {
@@ -332,5 +411,14 @@ groups:
 
 	function writeGroups(source: string): void {
 		fs.writeFileSync(path.join(projectPath, 'groups.yaml'), source);
+	}
+
+	function writeInvoicesTable(columnsFile: string): void {
+		const tableFolder = path.join(
+			projectPath,
+			'databases/type=postgres/database=warehouse/schema=finance/table=invoices',
+		);
+		fs.mkdirSync(tableFolder, { recursive: true });
+		fs.writeFileSync(path.join(tableFolder, 'columns.md'), columnsFile);
 	}
 });

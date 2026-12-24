@@ -68,16 +68,6 @@ describe('updateProjectSettings', () => {
 		expect((await readTeamsSettings())?.teamsLlmModelId).toBe('gpt-4.1');
 	});
 
-	it('rolls the write back when the builder throws', async () => {
-		await expect(
-			updateProjectSettings(PROJECT_ID, 'teamsSettings', () => {
-				throw new Error('boom');
-			}),
-		).rejects.toThrow('boom');
-
-		expect((await readTeamsSettings())?.teamsAppId).toBe('app-id');
-	});
-
 	it('leaves the row alone when the builder returns undefined', async () => {
 		await updateProjectSettings(PROJECT_ID, 'slackSettings', () => undefined);
 

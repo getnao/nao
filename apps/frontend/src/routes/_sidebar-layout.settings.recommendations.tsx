@@ -53,7 +53,10 @@ import { Spinner } from '@/components/ui/spinner';
 import { TabBar, TabPanel } from '@/components/ui/tab-bar';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { validateRecommendationsSearch } from '@/components/settings/recommendations-route-search';
+import {
+	recommendationTabForStatus,
+	validateRecommendationsSearch,
+} from '@/components/settings/recommendations-route-search';
 import { SidePanelProvider } from '@/contexts/side-panel';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { useRecommendationsViewState } from '@/hooks/use-recommendations-view-state';
@@ -168,7 +171,7 @@ function RecommendationsPage() {
 	}, [search.tab]);
 	const handleTabChange = (tab: TopTab) => {
 		setActiveTab(tab);
-		navigate({ to: '/settings/recommendations', search: { ...search, tab }, replace: true });
+		navigate({ to: '/settings/recommendations', search: { tab, openChats: undefined }, replace: true });
 	};
 	const sidePanel = useSidePanel({
 		containerRef,
@@ -177,7 +180,7 @@ function RecommendationsPage() {
 		shouldCollapseSidebar: false,
 	});
 	const systemConfig = useQuery(trpc.system.getPublicConfig.queryOptions());
-	const isEnabled = systemConfig.data?.betaContextRecommendationsEnabled === true;
+	const isEnabled = systemConfig.data?.contextRecommendationsEnabled === true;
 	const recommendations = useQuery({ ...trpc.contextRecommendation.list.queryOptions({}), enabled: isEnabled });
 	const latestRun = useQuery({
 		...trpc.contextRecommendation.latestRun.queryOptions(),
@@ -340,6 +343,17 @@ function RecommendationsPage() {
 		lastSelectedIdRef.current = null;
 	}, [activeTab, setView]);
 
+	const linkedRecommendation = recommendations.data?.find((rec) => rec.id === search.openChats);
+	const revealedRecommendationId = useRef<string | null>(null);
+	useEffect(() => {
+		if (!linkedRecommendation || revealedRecommendationId.current === linkedRecommendation.id) {
+			return;
+		}
+		revealedRecommendationId.current = linkedRecommendation.id;
+		setActiveTab(recommendationTabForStatus(linkedRecommendation.status));
+		setView({ categoryFilter: ALL_FILTER, userFilter: ALL_FILTER, feedbackFilter: ALL_FILTER });
+	}, [linkedRecommendation, setView]);
+
 	const triggerChatIdChunks = useMemo(() => {
 		const ids = new Set<string>();
 		for (const rec of baseList) {
@@ -490,7 +504,7 @@ function RecommendationsPage() {
 							<Empty className='whitespace-normal'>
 								This feature is disabled on this instance. To enable it, set the environment variable{' '}
 								<code className='rounded bg-muted px-1 py-0.5 font-mono text-xs'>
-									BETA_CONTEXT_RECOMMENDATIONS_ENABLED=true
+									CONTEXT_RECOMMENDATIONS_ENABLED=true
 								</code>{' '}
 								on your nao instance and restart it.
 							</Empty>

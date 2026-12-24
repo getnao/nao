@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import threading
 import time
 from collections.abc import Callable, Collection
 from concurrent.futures import Executor, Future, ThreadPoolExecutor, wait
@@ -33,6 +34,7 @@ from nao_core.commands.sync.cleanup import (
 )
 from nao_core.commands.sync.markers import ensure_annotations_file, with_generated_marker
 from nao_core.commands.sync.providers.databases.query_history import TableUsageStats, compute_table_usage
+from nao_core.commands.sync.providers.databases.summary_guidance import load_project_rules, load_table_annotations
 from nao_core.config import AnyDatabaseConfig, NaoConfig
 from nao_core.config.databases.base import (
     DatabaseConfig,
@@ -47,6 +49,7 @@ from nao_core.config.databases.column_catalog import (
     merge_column_catalog,
     write_column_catalog,
 )
+from nao_core.config.databases.query_guard import SQLGLOT_DIALECTS
 from nao_core.config.llm import LLMConfig
 from nao_core.templates.context import NaoContext, create_nao_context
 from nao_core.templates.engine import TemplateEngine, get_template_engine
@@ -61,6 +64,59 @@ if TYPE_CHECKING:
 console = Console()
 
 TEMPLATE_PREFIX = "databases"
+
+# Backends whose client is either internally HTTP-pooled and thread-safe (BigQuery) or
+# intentionally serialized on a single handle (DuckDB). Other DB-API backends get one
+# dedicated connection per worker thread during parallel sync, unless signing in is interactive.
+_SHARED_CONNECTION_TYPES = frozenset({"bigquery", "duckdb"})
+# Backends whose single connection cannot run queries from several threads at once.
+_SERIAL_CONNECTION_TYPES = frozenset({"duckdb", "mssql", "fabric"})
+
+
+class _SyncConnectionPool:
+    """Provide one connection per worker thread for DB-API backends and close all on shutdown."""
+
+    def __init__(self, db_config: AnyDatabaseConfig, main_conn: BaseBackend) -> None:
+        self._db_config = db_config
+        self._main_conn = main_conn
+        self._main_thread_id = threading.get_ident()
+        self._share_single = _shares_one_connection(db_config)
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._opened: dict[int, BaseBackend] = {id(main_conn): main_conn}
+
+    def get(self) -> BaseBackend:
+        if self._share_single or threading.get_ident() == self._main_thread_id:
+            return self._main_conn
+        worker_conn: BaseBackend | None = getattr(self._local, "conn", None)
+        if worker_conn is None:
+            worker_conn = self._db_config.connect()
+            self._local.conn = worker_conn
+            with self._lock:
+                self._opened[id(worker_conn)] = worker_conn
+        return worker_conn
+
+    def close_all(self) -> None:
+        with self._lock:
+            connections = list(self._opened.values())
+            self._opened.clear()
+        for connection in connections:
+            try:
+                connection.disconnect()
+            except Exception:
+                pass
+
+
+def _list_schema_tables(
+    conn_pool: _SyncConnectionPool,
+    schema: str,
+) -> tuple[str, list[str] | None, float, Exception | None]:
+    t_list = time.monotonic()
+    try:
+        tables = conn_pool.get().list_tables(database=schema)
+        return schema, tables, time.monotonic() - t_list, None
+    except Exception as exc:
+        return schema, None, time.monotonic() - t_list, exc
 
 
 def _filter_templates_by_config(templates: list[str], db_config: AnyDatabaseConfig) -> list[str]:
@@ -95,9 +151,18 @@ def _database_folders_for(items: list[Any], configured_databases: list[Any]) -> 
     return [folders[configured_databases.index(db)] for db in items]
 
 
+def _shares_one_connection(db_config: AnyDatabaseConfig) -> bool:
+    """Reuse the main connection so an interactive sign-in prompts the user once per sync."""
+    return db_config.type in _SHARED_CONNECTION_TYPES or db_config.signs_in_interactively()
+
+
+def _syncs_tables_sequentially(db_config: AnyDatabaseConfig) -> bool:
+    return _shares_one_connection(db_config) and db_config.type in _SERIAL_CONNECTION_TYPES
+
+
 def _table_pool_for(db_config: AnyDatabaseConfig, pool: Executor) -> Executor | None:
-    """Keep DuckDB tables sequential because one Ibis backend exposes one mutable cursor."""
-    return None if db_config.type == "duckdb" else pool
+    """Keep tables sequential when their one shared connection cannot serve concurrent queries."""
+    return None if _syncs_tables_sequentially(db_config) else pool
 
 
 def _database_executor_for(
@@ -105,8 +170,8 @@ def _database_executor_for(
     pool: Executor,
     coordinator_pool: Executor,
 ) -> Executor:
-    """Count a sequential DuckDB database as one worker while other databases coordinate table tasks separately."""
-    return pool if db_config.type == "duckdb" else coordinator_pool
+    """Count a sequential database as one worker while other databases coordinate table tasks separately."""
+    return pool if _syncs_tables_sequentially(db_config) else coordinator_pool
 
 
 def _fmt_duration(seconds: float) -> str:
@@ -153,6 +218,12 @@ def _is_failed_render_placeholder(output_file: Path) -> bool:
         return _failed_render_notice(output_file.stem) in read_text(output_file)
     except (OSError, UnicodeError):
         return False
+
+
+def _query_history_dialect(database_type: str) -> str | None:
+    if database_type == "duckdb":
+        return None
+    return SQLGLOT_DIALECTS.get(database_type, database_type)
 
 
 def _fetch_query_history(db_config: DatabaseConfig, conn: BaseBackend) -> list[str]:
@@ -277,6 +348,7 @@ def sync_database(
     nao_ctx: NaoContext | None = None,
     select: list[str] | None = None,
     pool: Executor | None = None,
+    rules_file: str | None = None,
 ) -> DatabaseSyncState:
     """Sync a single database by rendering all database templates for each table.
 
@@ -290,9 +362,13 @@ def sync_database(
     templates = _filter_templates_by_config(engine.list_templates(TEMPLATE_PREFIX), db_config)
 
     has_query_history = DatabaseTemplate.QUERY_HISTORY in db_config.templates
+    context_project_path = project_path if project_path is not None else base_path.parent
+    project_rules = _load_project_rules_for_summary(db_config, context_project_path, rules_file)
 
     t_connect = time.monotonic()
     conn = db_config.connect()
+    conn_pool = _SyncConnectionPool(db_config, conn)
+    list_futures: list[Future[tuple[str, list[str] | None, float, Exception | None]]] = []
     table_futures: dict[str, list[Future[RenderedTable]]] = {}
     try:
         UI.print(
@@ -328,12 +404,17 @@ def sync_database(
         failed_schemas: set[str] = set()
         failed_tables: set[tuple[str, str]] = set()
 
-        for schema in schemas:
-            try:
-                t_list = time.monotonic()
-                all_tables = conn.list_tables(database=schema)
-            except Exception as e:
-                UI.print(f"  [yellow]⚠[/yellow] [dim]Skipping schema[/dim] {schema}: {_fmt_error(e)}")
+        if pool is not None and len(schemas) > 1:
+            list_futures = [pool.submit(_list_schema_tables, conn_pool, schema) for schema in schemas]
+            schema_listings = [future.result() for future in list_futures]
+        else:
+            schema_listings = [_list_schema_tables(conn_pool, schema) for schema in schemas]
+
+        for schema, all_tables, list_elapsed, list_error in schema_listings:
+            if list_error is not None or all_tables is None:
+                UI.print(
+                    f"  [yellow]⚠[/yellow] [dim]Skipping schema[/dim] {schema}: {_fmt_error(list_error or RuntimeError('list_tables failed'))}"
+                )
                 failed_schemas.add(schema)
                 progress.update(schema_task, advance=1)
                 continue
@@ -348,7 +429,7 @@ def sync_database(
             ]
 
             if tables:
-                list_dur = _fmt_duration(time.monotonic() - t_list)
+                list_dur = _fmt_duration(list_elapsed)
                 UI.print(
                     f"  [cyan]▸ {schema}[/cyan] [dim]— {len(tables)} tables "
                     f"(of {len(all_tables)} total, listed in {list_dur})[/dim]"
@@ -373,10 +454,22 @@ def sync_database(
 
         usage_stats: dict[str, TableUsageStats] = {}
         if has_query_history and raw_queries and selected_tables:
-            dialect = db_config.type if db_config.type != "duckdb" else None
-            usage_stats = compute_table_usage(raw_queries, selected_tables, dialect=dialect)
+            usage_stats = compute_table_usage(
+                raw_queries, selected_tables, dialect=_query_history_dialect(db_config.type)
+            )
 
-        render = partial(render_table, db_config, conn, engine, templates, nao_ctx, db_path, usage_stats)
+        render = partial(
+            render_table,
+            db_config,
+            conn,
+            engine,
+            templates,
+            nao_ctx,
+            db_path,
+            usage_stats,
+            project_rules,
+            conn_pool=conn_pool if pool is not None else None,
+        )
         if pool is not None:
             table_futures = {
                 schema: [pool.submit(render, schema, table) for table in tables]
@@ -460,24 +553,27 @@ def sync_database(
             state.render_errors = total_errors
             UI.print(f"  [yellow]⚠ {total_errors} total errors during sync[/yellow]")
 
-        catalog_project_path = project_path if project_path is not None else base_path.parent
         _save_column_catalog(
             state,
             db_config,
             db_folder,
-            catalog_project_path,
+            context_project_path,
             partial=bool(select),
             preserved_schemas=failed_schemas,
             preserved_tables=failed_tables,
         )
         return state
     finally:
-        pending = [future for futures in table_futures.values() for future in futures]
-        for future in pending:
+        pending_lists = list(list_futures)
+        pending_tables = [future for futures in table_futures.values() for future in futures]
+        for future in pending_lists:
             future.cancel()
-        wait(pending)
+        for future in pending_tables:
+            future.cancel()
+        wait(pending_lists)
+        wait(pending_tables)
         db_config.clear_sync_metadata()
-        conn.disconnect()
+        conn_pool.close_all()
 
 
 @dataclass
@@ -495,8 +591,11 @@ def render_table(
     nao_ctx: NaoContext | None,
     db_path: Path,
     usage_stats: dict[str, TableUsageStats],
+    project_rules: str | None,
     schema: str,
     table: str,
+    *,
+    conn_pool: _SyncConnectionPool | None = None,
 ) -> RenderedTable:
     """Render every configured template for one table and return what the caller must apply and print.
 
@@ -508,7 +607,8 @@ def render_table(
     messages: list[str] = []
     errors = 0
 
-    ctx = db_config.create_context(conn, schema, table)
+    active_conn = conn_pool.get() if conn_pool is not None else conn
+    ctx = db_config.create_context(active_conn, schema, table)
     ctx.set_exclude_columns(db_config.exclude_columns)
     ctx.set_preview_max_value_length(db_config.preview_max_value_length)
     table_usage = usage_stats.get(f"{schema}.{table}", TableUsageStats())
@@ -522,7 +622,7 @@ def render_table(
         table_path / "ai_summary.md",
         db_config.ai_summary,
     )
-    profiling_data = ctx.profiling() if profiling_due or summary_due else None
+    profiling_data = ctx.profiling() if (profiling_due or (has_profiling and summary_due)) else None
 
     for template_name in templates:
         output_filename = Path(template_name).stem
@@ -550,6 +650,8 @@ def render_table(
                 continue
             extra_ctx["profiling"] = profiling_data
             extra_ctx["computed_at"] = datetime.now(timezone.utc).isoformat()
+            extra_ctx["project_rules"] = project_rules
+            extra_ctx["table_annotations"] = _load_table_annotations_for_summary(table_path, messages)
 
         t_render = time.monotonic()
         try:
@@ -581,6 +683,29 @@ def render_table(
             output_file.write_text(with_generated_marker(content), encoding="utf-8")
 
     return RenderedTable(columns=ctx.all_columns(), errors=errors, messages=messages)
+
+
+def _load_project_rules_for_summary(
+    db_config: AnyDatabaseConfig, project_path: Path, rules_file: str | None
+) -> str | None:
+    if DatabaseTemplate.AI_SUMMARY not in db_config.templates:
+        return None
+    warnings: list[str] = []
+    project_rules = load_project_rules(project_path, rules_file, warnings.append)
+    for warning in warnings:
+        UI.print(_format_summary_guidance_warning(warning))
+    return project_rules
+
+
+def _load_table_annotations_for_summary(table_path: Path, messages: list[str]) -> str | None:
+    warnings: list[str] = []
+    table_annotations = load_table_annotations(table_path, warnings.append)
+    messages.extend(_format_summary_guidance_warning(warning) for warning in warnings)
+    return table_annotations
+
+
+def _format_summary_guidance_warning(warning: str) -> str:
+    return f"    [yellow]⚠[/yellow] [dim]{escape(warning)}[/dim]"
 
 
 class DatabaseSyncProvider(SyncProvider):
@@ -630,6 +755,7 @@ class DatabaseSyncProvider(SyncProvider):
 
         nao_ctx = create_nao_context(self._nao_config, project_path=project_path) if self._nao_config else None
         llm_config = self._nao_config.llm if self._nao_config else None
+        rules_file = self._nao_config.rules_file if self._nao_config else None
 
         UI.print(f"\n[bold cyan]{self.emoji}  Syncing {self.name}[/bold cyan]")
         UI.print(f"[dim]Location:[/dim] {output_path.absolute()}")
@@ -669,6 +795,7 @@ class DatabaseSyncProvider(SyncProvider):
                             db_folder=db_folder,
                             nao_ctx=nao_ctx,
                             select=select,
+                            rules_file=rules_file,
                         )
                         sync_states.append(state)
                         total_datasets += state.schemas_synced
@@ -694,6 +821,7 @@ class DatabaseSyncProvider(SyncProvider):
                             nao_ctx=nao_ctx,
                             select=select,
                             pool=_table_pool_for(db, pool),
+                            rules_file=rules_file,
                         )
                         for db, db_folder in zip(items, db_folders, strict=False)
                     ]

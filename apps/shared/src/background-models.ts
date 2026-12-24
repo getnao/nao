@@ -37,6 +37,8 @@ export interface DefaultModelSettings {
 	chat?: LlmSelectedModel;
 	single?: LlmSelectedModel;
 	categories?: Partial<Record<BackgroundModelCategory, LlmSelectedModel>>;
+	/** When an admin last moved every user back to the default chat model, dropping the models they had picked. */
+	pinsResetAt?: string;
 }
 
 export function selectBackgroundModel(

@@ -3,25 +3,31 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	assertOrganizationCloudBillingAccess: vi.fn(),
+	cancelAutomationRun: vi.fn(),
+	failStaleAutomationRuns: vi.fn(),
 	deleteProjectAutomation: vi.fn(),
 	deleteJob: vi.fn(),
 	getAutomation: vi.fn(),
 	getProjectAutomation: vi.fn(),
 	getAutomationById: vi.fn(),
+	getChat: vi.fn(),
+	getProjectAutomationRun: vi.fn(),
 	hasTableAccessOf: vi.fn(),
 	linkAutomationJob: vi.fn(),
 	listProjectAutomations: vi.fn(),
 	listShareableMembers: vi.fn(),
 	listUsersWithProjectAccess: vi.fn(),
 	setAutomationEventTriggers: vi.fn(),
+	setAutomationPaused: vi.fn(),
 	transferAutomationOwnership: vi.fn(),
 	transferProjectAutomationsOfUser: vi.fn(),
 	updateAutomation: vi.fn(),
 	upsertRecurringJob: vi.fn(),
+	withdrawRowSecurityReviews: vi.fn(),
 	roles: {} as Record<string, 'admin' | 'user' | 'viewer' | null>,
 }));
 
-vi.mock('../../src/env', () => ({ env: { BETA_AUTOMATIONS_ENABLED: true } }));
+vi.mock('../../src/env', () => ({ env: { AUTOMATIONS_ENABLED: true } }));
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
 vi.mock('../../src/db/db', () => ({ db: {} }));
 vi.mock('../../src/services/seat-notification.service', () => ({ notifyScheduledWorkPaused: vi.fn() }));
@@ -31,16 +37,24 @@ vi.mock('../../src/handlers/automation.handler', () => ({
 }));
 vi.mock('../../src/queries/automation.queries', () => ({
 	automationJobUniqueKey: (id: string) => `automation:${id}`,
+	cancelAutomationRun: mocks.cancelAutomationRun,
+	failStaleAutomationRuns: mocks.failStaleAutomationRuns,
 	deleteProjectAutomation: mocks.deleteProjectAutomation,
 	getAutomation: mocks.getAutomation,
 	getAutomationById: mocks.getAutomationById,
 	getProjectAutomation: mocks.getProjectAutomation,
+	getProjectAutomationRun: mocks.getProjectAutomationRun,
 	linkAutomationJob: mocks.linkAutomationJob,
 	listProjectAutomations: mocks.listProjectAutomations,
 	setAutomationEventTriggers: mocks.setAutomationEventTriggers,
+	setAutomationPaused: mocks.setAutomationPaused,
 	transferAutomationOwnership: mocks.transferAutomationOwnership,
 	transferProjectAutomationsOfUser: mocks.transferProjectAutomationsOfUser,
 	updateAutomation: mocks.updateAutomation,
+}));
+vi.mock('../../src/queries/chat.queries', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/queries/chat.queries')>()),
+	getChat: mocks.getChat,
 }));
 vi.mock('../../src/queries/scheduled-job.queries', () => ({
 	deleteJob: mocks.deleteJob,
@@ -52,6 +66,9 @@ vi.mock('../../src/queries/project.queries', () => ({
 	listUsersWithProjectAccess: mocks.listUsersWithProjectAccess,
 }));
 vi.mock('../../src/services/agent', () => ({ agentService: { get: vi.fn() } }));
+vi.mock('../../src/services/notification.service', () => ({
+	withdrawRowSecurityReviews: mocks.withdrawRowSecurityReviews,
+}));
 vi.mock('../../src/services/project-sharing.service', () => ({ listShareableMembers: mocks.listShareableMembers }));
 vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
@@ -79,21 +96,12 @@ const scheduledAutomation = {
 	webhookEnabled: false,
 };
 
-const webhookAutomation = {
-	id: 'webhook-id',
+const unscheduledAutomation = {
+	id: 'unscheduled-id',
 	userId: 'owner-id',
 	cron: '',
-	enabled: false,
+	enabled: true,
 	webhookEnabled: true,
-	eventTriggers: {},
-};
-
-const feedbackAutomation = {
-	id: 'feedback-id',
-	userId: 'owner-id',
-	cron: '',
-	enabled: false,
-	webhookEnabled: false,
 	eventTriggers: { feedback: { enabled: true, votes: ['down'], sources: ['story'] } },
 };
 
@@ -138,23 +146,35 @@ describe('automation admin routes', () => {
 
 		expect(mocks.getProjectAutomation).toHaveBeenCalledWith('project-id', 'scheduled-id');
 		expect(mocks.upsertRecurringJob).toHaveBeenCalledWith(expect.objectContaining({ status: 'paused' }));
+		expect(mocks.setAutomationPaused).toHaveBeenCalledWith('scheduled-id', true);
 		expect(mocks.setAutomationEventTriggers).not.toHaveBeenCalled();
 	});
 
-	it('turns off the webhook trigger of a webhook-only automation', async () => {
-		mocks.getProjectAutomation.mockResolvedValue(webhookAutomation);
-
-		const result = await createCaller('admin-id').automation.setEnabledAsAdmin({
-			id: 'webhook-id',
+	it('pauses and resumes an automation without a schedule, keeping its webhook and feedback triggers', async () => {
+		mocks.getProjectAutomation.mockResolvedValue(unscheduledAutomation);
+		const paused = await createCaller('admin-id').automation.setEnabledAsAdmin({
+			id: 'unscheduled-id',
 			enabled: false,
 		});
 
-		expect(mocks.setAutomationEventTriggers).toHaveBeenCalledWith('webhook-id', {
-			webhookEnabled: false,
-			eventTriggers: {},
+		expect(mocks.setAutomationPaused).toHaveBeenCalledWith('unscheduled-id', true);
+		expect(paused.enabled).toBe(false);
+
+		mocks.getProjectAutomation.mockResolvedValue(paused);
+		const resumed = await createCaller('admin-id').automation.setEnabledAsAdmin({
+			id: 'unscheduled-id',
+			enabled: true,
 		});
+
+		expect(mocks.assertOrganizationCloudBillingAccess).toHaveBeenCalledWith('org-id', 'admin-id');
+		expect(mocks.setAutomationPaused).toHaveBeenLastCalledWith('unscheduled-id', false);
+		expect(mocks.setAutomationEventTriggers).not.toHaveBeenCalled();
 		expect(mocks.upsertRecurringJob).not.toHaveBeenCalled();
-		expect(result.webhookEnabled).toBe(false);
+		expect(resumed).toMatchObject({
+			enabled: true,
+			webhookEnabled: true,
+			eventTriggers: unscheduledAutomation.eventTriggers,
+		});
 	});
 
 	it('resumes the schedule of a paused automation after checking billing access', async () => {
@@ -166,39 +186,58 @@ describe('automation admin routes', () => {
 		expect(mocks.upsertRecurringJob).toHaveBeenCalledWith(expect.objectContaining({ status: 'pending' }));
 	});
 
-	it('turns the webhook trigger back on for a disabled webhook-only automation', async () => {
-		mocks.getProjectAutomation.mockResolvedValue({ ...webhookAutomation, webhookEnabled: false });
-
-		const result = await createCaller('admin-id').automation.setEnabledAsAdmin({ id: 'webhook-id', enabled: true });
-
-		expect(mocks.assertOrganizationCloudBillingAccess).toHaveBeenCalledWith('org-id', 'admin-id');
-		expect(mocks.setAutomationEventTriggers).toHaveBeenCalledWith('webhook-id', {
-			webhookEnabled: true,
+	it.each([
+		{
+			name: 'its webhook',
 			eventTriggers: {},
-		});
-		expect(result.webhookEnabled).toBe(true);
-	});
-
-	it('pauses and resumes the feedback trigger of a feedback-only automation', async () => {
-		mocks.getProjectAutomation.mockResolvedValue(feedbackAutomation);
-		const paused = await createCaller('admin-id').automation.setEnabledAsAdmin({
-			id: 'feedback-id',
-			enabled: false,
-		});
-
-		expect(mocks.setAutomationEventTriggers).toHaveBeenCalledWith('feedback-id', {
+			restored: { webhookEnabled: true, eventTriggers: {} },
+		},
+		{
+			name: 'its feedback trigger',
+			eventTriggers: { feedback: { ...unscheduledAutomation.eventTriggers.feedback, enabled: false } },
+			restored: { webhookEnabled: false, eventTriggers: unscheduledAutomation.eventTriggers },
+		},
+	])('turns $name back on when resuming an automation paused by turning its triggers off', async (fixture) => {
+		mocks.getProjectAutomation.mockResolvedValue({
+			...unscheduledAutomation,
 			webhookEnabled: false,
-			eventTriggers: { feedback: { ...feedbackAutomation.eventTriggers.feedback, enabled: false } },
+			eventTriggers: fixture.eventTriggers,
 		});
 
-		mocks.getProjectAutomation.mockResolvedValue(paused);
-		const resumed = await createCaller('admin-id').automation.setEnabledAsAdmin({
-			id: 'feedback-id',
+		const result = await createCaller('admin-id').automation.setEnabledAsAdmin({
+			id: 'unscheduled-id',
 			enabled: true,
 		});
 
-		expect(resumed.webhookEnabled).toBe(false);
-		expect(resumed.eventTriggers).toEqual(feedbackAutomation.eventTriggers);
+		expect(mocks.setAutomationEventTriggers).toHaveBeenCalledWith('unscheduled-id', fixture.restored);
+		expect(result).toMatchObject({ enabled: true, ...fixture.restored });
+	});
+
+	it.each([
+		{
+			name: 'an editor resumes an admin',
+			ownerId: 'admin-id',
+			resume: () => createCaller('owner-id').automation.setEnabled({ id: 'unscheduled-id', enabled: true }),
+		},
+		{
+			name: 'an admin resumes a user',
+			ownerId: 'owner-id',
+			resume: () =>
+				createCaller('admin-id').automation.setEnabledAsAdmin({ id: 'unscheduled-id', enabled: true }),
+		},
+	])("refuses to turn chat feedback back on when $name's automation", async ({ ownerId, resume }) => {
+		const automation = {
+			...unscheduledAutomation,
+			userId: ownerId,
+			webhookEnabled: false,
+			eventTriggers: { feedback: { enabled: false, votes: ['down'], sources: ['chat'] } },
+		};
+		mocks.getAutomation.mockResolvedValue({ ...automation, accessRole: 'editor' });
+		mocks.getProjectAutomation.mockResolvedValue(automation);
+
+		await expect(resume()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		expect(mocks.setAutomationEventTriggers).not.toHaveBeenCalled();
+		expect(mocks.setAutomationPaused).not.toHaveBeenCalled();
 	});
 
 	it('refuses to enable an automation without billing access', async () => {
@@ -224,14 +263,16 @@ describe('automation admin routes', () => {
 		).rejects.toMatchObject({ code: 'NOT_FOUND' });
 	});
 
-	it('transfers ownership to a project member who can run automations', async () => {
+	it("transfers ownership to a project member who can run automations, withdrawing its stories' data rights requests", async () => {
 		mocks.getProjectAutomation.mockResolvedValue(scheduledAutomation);
+		mocks.transferAutomationOwnership.mockResolvedValue({ count: 1, resetStoryIds: ['run-story'] });
 
 		await expect(
 			createCaller('admin-id').automation.transferOwnership({ id: 'scheduled-id', newOwnerId: 'admin-id' }),
 		).resolves.toEqual({ success: true });
 
 		expect(mocks.transferAutomationOwnership).toHaveBeenCalledWith('scheduled-id', 'admin-id');
+		expect(mocks.withdrawRowSecurityReviews).toHaveBeenCalledWith('project-id', ['run-story']);
 	});
 
 	it('refuses to transfer ownership to viewers or users outside the project', async () => {
@@ -273,7 +314,7 @@ describe('automation admin routes', () => {
 	});
 
 	it("transfers all of a member's automations in the project to another member", async () => {
-		mocks.transferProjectAutomationsOfUser.mockResolvedValue(2);
+		mocks.transferProjectAutomationsOfUser.mockResolvedValue({ count: 2, resetStoryIds: [] });
 
 		await expect(
 			createCaller('admin-id').automation.transferAllFromUser({
@@ -311,6 +352,75 @@ describe('automation admin routes', () => {
 			code: 'FORBIDDEN',
 		});
 		expect(mocks.deleteProjectAutomation).not.toHaveBeenCalled();
+	});
+});
+
+describe('automation run threads', () => {
+	const run = { id: 'run-id', automationId: 'scheduled-id', chatId: 'run-chat-id', status: 'completed' };
+	const runInput = { automationId: 'scheduled-id', runId: 'run-id' };
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.roles = { 'owner-id': 'user', 'viewer-id': 'viewer', 'shared-user-id': 'user' };
+		mocks.getProjectAutomationRun.mockResolvedValue(run);
+		mocks.getChat.mockResolvedValue([{ id: 'run-chat-id', messages: [] }, 'owner-id']);
+	});
+
+	it('opens the thread of a run for someone the automation is shared with', async () => {
+		mocks.getAutomation.mockResolvedValue({ ...scheduledAutomation, title: 'Daily report', accessRole: 'viewer' });
+
+		const result = await createCaller('viewer-id').automation.getRunChat(runInput);
+
+		expect(mocks.failStaleAutomationRuns).toHaveBeenCalled();
+		expect(mocks.getProjectAutomationRun).toHaveBeenCalledWith('project-id', 'run-id');
+		expect(mocks.getAutomation).toHaveBeenCalledWith('project-id', 'viewer-id', 'scheduled-id', 'viewer');
+		expect(result).toMatchObject({
+			automation: { id: 'scheduled-id', title: 'Daily report' },
+			run: { id: 'run-id' },
+			chat: { id: 'run-chat-id' },
+		});
+	});
+
+	it.each([
+		{
+			case: 'the automation is not shared with them',
+			automation: null,
+			runPatch: {},
+			automationId: 'scheduled-id',
+		},
+		{
+			case: 'the run has no chat',
+			automation: scheduledAutomation,
+			runPatch: { chatId: null },
+			automationId: 'scheduled-id',
+		},
+		{
+			case: 'the run belongs to another automation',
+			automation: scheduledAutomation,
+			runPatch: {},
+			automationId: 'other-id',
+		},
+	])('hides the thread when $case', async ({ automation, runPatch, automationId }) => {
+		mocks.getAutomation.mockResolvedValue(automation);
+		mocks.getProjectAutomationRun.mockResolvedValue({ ...run, ...runPatch });
+
+		await expect(
+			createCaller('viewer-id').automation.getRunChat({ ...runInput, automationId }),
+		).rejects.toMatchObject({ code: 'NOT_FOUND' });
+		expect(mocks.getChat).not.toHaveBeenCalled();
+	});
+
+	it('lets only editors of the automation cancel its runs', async () => {
+		mocks.getProjectAutomationRun.mockResolvedValue({ ...run, status: 'running' });
+		mocks.getAutomation.mockImplementation(async (_projectId, _userId, _id, minimumRole: string) =>
+			minimumRole === 'viewer' ? { ...scheduledAutomation, accessRole: 'viewer' } : null,
+		);
+
+		await expect(createCaller('shared-user-id').automation.cancelRun({ runId: 'run-id' })).rejects.toMatchObject({
+			code: 'NOT_FOUND',
+		});
+		expect(mocks.getAutomation).toHaveBeenCalledWith('project-id', 'shared-user-id', 'scheduled-id', 'editor');
+		expect(mocks.cancelAutomationRun).not.toHaveBeenCalled();
 	});
 });
 

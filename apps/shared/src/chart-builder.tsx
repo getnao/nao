@@ -48,6 +48,7 @@ import { CHART_FONT_STACK } from './chart-fonts';
 import { type ChartStyle, DEFAULT_CHART_STYLE } from './chart-style';
 import {
 	type ChartType,
+	DEFAULT_COLORS,
 	isComboChart,
 	isPercentStackedChartType,
 	isPieChart,
@@ -67,20 +68,6 @@ import { type DateFormatSettings, formatDateValue, isIsoDateLike } from './date'
 import { partAttributes, type StoryBlockPart } from './story-parts';
 import type * as displayChart from './tools/display-chart';
 import { capitalizeWords } from './utils';
-
-export const DEFAULT_COLORS = [
-	'#104e64',
-	'#f54900',
-	'#009689',
-	'#ffb900',
-	'#fe9a00',
-	'#ff6467',
-	'#8851eb',
-	'#345fcf',
-	'#23a136',
-	'#d259bc',
-	'#00afcb',
-];
 
 const CHART_LABEL_FONT_SIZE = 12;
 const AXIS_TICK = { fontSize: CHART_LABEL_FONT_SIZE, fontFamily: CHART_FONT_STACK };
@@ -344,6 +331,7 @@ export interface BuildChartProps {
 	xAxisTickFontSize?: number;
 	xAxisMaxLabelChars?: number;
 	xAxisLabel?: string;
+	xAxisOrientation?: 'top' | 'bottom';
 	yAxisMin?: number;
 	yAxisMax?: number;
 	yAxisLabel?: string;
@@ -747,6 +735,7 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 				<XAxis
 					type='number'
 					{...visibleValueAxisDomainProps}
+					{...(props.xAxisOrientation ? { orientation: props.xAxisOrientation } : {})}
 					tick={SELECTABLE_AXIS_TICK}
 					tickLine={false}
 					axisLine={false}
@@ -1847,8 +1836,9 @@ const OTHER_CATEGORY = 'Other';
 /**
  * Buckets pie/donut rows so at most `maxSlices` categories are shown: keeps the
  * largest slices by value and sums the remainder into a single "Other" slice.
- * Returns the rows unchanged when they already fit. If a real "Other" category
- * is kept, the aggregate is merged into it so there is never a duplicate slice.
+ * If a real "Other" category is kept, the aggregate is merged into it so there
+ * is never a duplicate slice. Values are coerced to numbers because Recharts'
+ * Pie counts any non-number (e.g. a Postgres numeric returned as "67.4") as 0.
  */
 export function bucketPieData(
 	rows: Record<string, unknown>[],
@@ -1856,28 +1846,27 @@ export function bucketPieData(
 	valueKey: string,
 	maxSlices = MAX_PIE_SLICES,
 ): Record<string, unknown>[] {
-	if (rows.length <= maxSlices) {
-		return rows;
+	const numericRows = rows.map((row) => ({ ...row, [valueKey]: toNumericValue(row[valueKey]) }));
+	if (numericRows.length <= maxSlices) {
+		return numericRows;
 	}
 
-	const sorted = [...rows].sort((a, b) => toNumericValue(b[valueKey]) - toNumericValue(a[valueKey]));
+	const sorted = numericRows.sort((a, b) => toNumericValue(b[valueKey]) - toNumericValue(a[valueKey]));
 	const top = sorted.slice(0, maxSlices);
-	const rest = sorted.slice(maxSlices);
-	const otherValue = rest.reduce((sum, row) => sum + toNumericValue(row[valueKey]), 0);
+	const otherValue = sorted.slice(maxSlices).reduce((sum, row) => sum + toNumericValue(row[valueKey]), 0);
 
 	const existingOtherIndex = top.findIndex((row) => String(row[categoryKey]) === OTHER_CATEGORY);
 	if (existingOtherIndex !== -1) {
-		const merged = [...top];
-		const existing = merged[existingOtherIndex];
-		merged[existingOtherIndex] = { ...existing, [valueKey]: toNumericValue(existing[valueKey]) + otherValue };
-		return merged;
+		const existing = top[existingOtherIndex];
+		top[existingOtherIndex] = { ...existing, [valueKey]: toNumericValue(existing[valueKey]) + otherValue };
+		return top;
 	}
 
 	return [...top, { [categoryKey]: OTHER_CATEGORY, [valueKey]: otherValue }];
 }
 
 function toNumericValue(value: unknown): number {
-	return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+	return toFiniteNumber(value) ?? 0;
 }
 
 /** Sorts rows chronologically (ascending) by a date key so charts render left-to-right. */

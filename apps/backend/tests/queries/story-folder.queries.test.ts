@@ -1,11 +1,11 @@
 import '../../src/env';
 
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { getStoryShareAccess, listUserSharedStories } from '../../src/queries/shared-story.queries';
+import { getSharedStoryInfo, getStoryShareAccess, listUserSharedStories } from '../../src/queries/shared-story.queries';
 import { canUserAccessStory } from '../../src/queries/story.queries';
 import { getByStoryId } from '../../src/queries/story-delivery.queries';
 import type { FolderAudience, FolderViewer } from '../../src/queries/story-folder.queries';
@@ -17,6 +17,7 @@ import {
 	ensurePrivateRoot,
 	getStoryFolderItem,
 	listFolderTree,
+	listGroupFolderIds,
 	moveFolder,
 	moveStoryToFolder,
 	resolveFolderAudience,
@@ -25,6 +26,7 @@ import {
 	unarchiveFolders,
 	withProjectFolderLock,
 } from '../../src/queries/story-folder.queries';
+import { failInsertsInto } from '../helpers/in-memory-db';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
@@ -40,6 +42,7 @@ const ADMIN_ID = 'team-folder-admin';
 const GROUP_ID = 'team-folder-sales';
 
 const USER_IDS = [OWNER_ID, MEMBER_ID, OUTSIDER_ID, ADMIN_ID];
+const OWNER_PLACEMENT = { storyOwnerId: OWNER_ID, projectId: PROJECT_ID };
 
 describe('team folders', () => {
 	beforeAll(async () => {
@@ -117,6 +120,32 @@ describe('team folders', () => {
 		expect(await visibleFolderNames(viewerOf(OUTSIDER_ID))).toEqual([]);
 	});
 
+	it.each([
+		{ isAdmin: false, before: 'approved', pendingReviewStoryIds: [STORY_ID], afterWiderMove: 'pending' },
+		{ isAdmin: true, before: 'approved', pendingReviewStoryIds: [], afterWiderMove: 'approved' },
+		{ isAdmin: true, before: 'pending', pendingReviewStoryIds: [STORY_ID], afterWiderMove: 'pending' },
+	] as const)(
+		"asks an admin again for the owner's row-level data rights only when a move reaches new people (admin: $isAdmin, $before)",
+		async ({ isAdmin, before, pendingReviewStoryIds, afterWiderMove }) => {
+			const open = await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'Open' });
+			const sales = await createFolder({
+				ownerId: OWNER_ID,
+				projectId: PROJECT_ID,
+				name: 'Sales',
+				groupIds: [GROUP_ID],
+			});
+			const options = { storyOwnerId: OWNER_ID, projectId: PROJECT_ID, actor: { id: OWNER_ID, isAdmin } };
+			await moveStoryToFolder(STORY_ID, open.id, options);
+			await db.update(s.sharedStory).set({ rowSecurityBypass: before });
+
+			expect(await moveStoryToFolder(STORY_ID, sales.id, options)).toEqual([]);
+			expect(await rowSecurityBypass()).toBe(before);
+
+			expect(await moveStoryToFolder(STORY_ID, open.id, options)).toEqual(pendingReviewStoryIds);
+			expect(await rowSecurityBypass()).toBe(afterWiderMove);
+		},
+	);
+
 	it('keeps an archived team folder with its group when the group saves its folders', async () => {
 		const sales = await createFolder({
 			ownerId: OWNER_ID,
@@ -126,7 +155,7 @@ describe('team folders', () => {
 		});
 		await archiveFolders(PROJECT_ID, [sales.id]);
 
-		await setGroupTeamFolders(PROJECT_ID, GROUP_ID, [], ADMIN_ID);
+		await setGroupTeamFolders(PROJECT_ID, GROUP_ID, [], { id: ADMIN_ID, isAdmin: true });
 		await unarchiveFolders(OWNER_ID, PROJECT_ID, [sales.id]);
 
 		expect(await visibleFolderNames(viewerOf(OUTSIDER_ID))).toEqual([]);
@@ -290,7 +319,7 @@ describe('team folders', () => {
 			change: 'move',
 			run: async (parentId: string) => {
 				const emea = await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'EMEA' });
-				await moveFolder(OWNER_ID, PROJECT_ID, emea.id, parentId);
+				await moveFolder({ id: OWNER_ID, isAdmin: false }, PROJECT_ID, emea.id, parentId);
 			},
 		},
 	])('refuses to $change a folder into a team folder archived while waiting', async ({ run }) => {
@@ -324,9 +353,9 @@ describe('team folders', () => {
 			parentId: parent.id,
 		});
 
-		await expect(setGroupTeamFolders(PROJECT_ID, GROUP_ID, [parent.id, child.id], ADMIN_ID)).rejects.toThrow(
-			TeamFolderError,
-		);
+		await expect(
+			setGroupTeamFolders(PROJECT_ID, GROUP_ID, [parent.id, child.id], { id: ADMIN_ID, isAdmin: true }),
+		).rejects.toThrow(TeamFolderError);
 	});
 
 	it('refuses to move a folder holding a team folder out of the open folders, and the team folder keeps its groups', async () => {
@@ -340,10 +369,42 @@ describe('team folders', () => {
 		});
 		const privateRoot = await ensurePrivateRoot(MEMBER_ID, PROJECT_ID);
 
-		await expect(moveFolder(MEMBER_ID, PROJECT_ID, parent.id, privateRoot)).rejects.toThrow(
+		await expect(moveFolder({ id: MEMBER_ID, isAdmin: false }, PROJECT_ID, parent.id, privateRoot)).rejects.toThrow(
 			'contains a team folder',
 		);
 		expect(await visibleFolderNames(viewerOf(OUTSIDER_ID))).toEqual(['Parent']);
+	});
+
+	it.each([
+		{
+			action: 'filing a story in a team folder',
+			arrange: async () => {
+				const sales = await createFolder({
+					ownerId: OWNER_ID,
+					projectId: PROJECT_ID,
+					name: 'Sales',
+					groupIds: [GROUP_ID],
+				});
+				await moveStoryToFolder(STORY_ID, await ensurePrivateRoot(OWNER_ID, PROJECT_ID), OWNER_PLACEMENT);
+				return () => moveStoryToFolder(STORY_ID, sales.id, OWNER_PLACEMENT);
+			},
+		},
+		{
+			action: "making a story's folder a team folder",
+			arrange: async () => {
+				const pipeline = await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'Pipeline' });
+				await moveStoryToFolder(STORY_ID, pipeline.id, OWNER_PLACEMENT);
+				return () => setGroupTeamFolders(PROJECT_ID, GROUP_ID, [pipeline.id], ADMIN_ID);
+			},
+		},
+	])('leaves folders and shares as they were when $action fails partway', async ({ arrange }) => {
+		const act = await arrange();
+		const before = await folderAndShareState();
+		onTestFinished(failInsertsInto(db, 'shared_story_group_access'));
+
+		await expect(act()).rejects.toThrow('disk full');
+
+		expect(await folderAndShareState()).toEqual(before);
 	});
 });
 
@@ -351,6 +412,18 @@ async function visibleFolderNames(viewer: FolderViewer): Promise<string[]> {
 	return (await listFolderTree(viewer, PROJECT_ID))
 		.filter((folder) => !folder.systemType)
 		.map((folder) => folder.name);
+}
+
+async function folderAndShareState() {
+	return {
+		folderItem: await getStoryFolderItem(STORY_ID),
+		share: await getStoryShareAccess(STORY_ID, PROJECT_ID),
+		teamFolderIds: await listGroupFolderIds(GROUP_ID),
+	};
+}
+
+async function rowSecurityBypass() {
+	return (await getSharedStoryInfo(STORY_ID, PROJECT_ID))?.rowSecurityBypass;
 }
 
 async function archivedSharedStoryIds(userId: string): Promise<string[]> {

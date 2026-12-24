@@ -45,6 +45,7 @@ export const NOTIFICATION_CATEGORIES = [
 	'subscription',
 	'test_run',
 	'story_health',
+	'request',
 ] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
@@ -57,6 +58,7 @@ export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> 
 	subscription: 'Subscriptions',
 	test_run: 'Scheduled tests',
 	story_health: 'Story monitoring',
+	request: 'Requests',
 };
 
 export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<NotificationCategory, string> = {
@@ -68,7 +70,55 @@ export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<NotificationCategory, st
 	subscription: "When you're added to a story's scheduled delivery.",
 	test_run: 'When a scheduled run of the tests you scheduled fails.',
 	story_health: 'When a story you edit goes over its daily cost limit or fails to deliver.',
+	request: 'When someone asks you to approve sharing, or the decision on a request you sent.',
 };
+
+export const NOTIFICATION_SETTING_KINDS = [
+	{
+		id: 'requests',
+		label: 'Requests to review',
+		description: 'Approvals waiting for you, and the outcome of requests you sent.',
+		categories: ['request'],
+		inboxLocked: true,
+	},
+	{
+		id: 'problems',
+		label: 'Problems with my stories and automations',
+		description: 'Failed refreshes, deliveries, cost limits and other things you can fix.',
+		categories: ['story_health'],
+		inboxLocked: true,
+	},
+	{
+		id: 'shared',
+		label: 'Shared with me',
+		description: 'When someone shares a story or chat with you, or makes you the owner.',
+		categories: ['shared'],
+		inboxLocked: false,
+	},
+	{
+		id: 'refreshes',
+		label: 'Story refreshes and subscriptions',
+		description: 'Refresh results and being added to a scheduled delivery.',
+		categories: ['story_refresh', 'subscription'],
+		inboxLocked: false,
+	},
+	{
+		id: 'feedback',
+		label: 'Feedback',
+		description: 'When someone leaves feedback on a chat or a story.',
+		categories: ['feedback'],
+		inboxLocked: false,
+	},
+	{
+		id: 'budgets',
+		label: 'Budgets, seats and scheduled tests',
+		description: 'Budget limits, seat changes and failed scheduled tests.',
+		categories: ['budget', 'test_run', 'seats'],
+		inboxLocked: false,
+	},
+] as const;
+
+export type NotificationSettingKindId = (typeof NOTIFICATION_SETTING_KINDS)[number]['id'];
 
 export const FEEDBACK_VOTES = ['up', 'down'] as const;
 export type FeedbackVote = (typeof FEEDBACK_VOTES)[number];
@@ -104,6 +154,23 @@ export type AutomationEventTriggers = {
 	/** A context recommendations run ended. */
 	recommendation_run?: AutomationRunOutcomeTrigger;
 };
+
+/** `enabled` is false once paused. An automation without a schedule also needs a webhook or nao event to run. */
+export function isAutomationActive(automation: {
+	cron: string;
+	enabled: boolean;
+	webhookEnabled: boolean;
+	eventTriggers: AutomationEventTriggers;
+}): boolean {
+	if (!automation.enabled) {
+		return false;
+	}
+	return (
+		Boolean(automation.cron) ||
+		automation.webhookEnabled ||
+		NAO_EVENT_TYPES.some((eventType) => automation.eventTriggers[eventType]?.enabled)
+	);
+}
 
 export type SharedItemLabel = 'story' | 'chat';
 
@@ -163,6 +230,61 @@ export type StoryTransferNotificationPayload = {
 	previousOwnerName: string | null;
 };
 
+export const ROW_SECURITY_REVIEW_ROLES = ['approver', 'requester'] as const;
+export const ROW_SECURITY_REVIEW_NOTE_MAX_LENGTH = 2000;
+export type RowSecurityReviewRole = (typeof ROW_SECURITY_REVIEW_ROLES)[number];
+
+export type RowSecurityReviewNotificationPayload = {
+	kind: 'row_security_review';
+	storyId: string;
+	storyTitle: string;
+	requesterId: string;
+	requesterName: string;
+	ownerName: string;
+	audienceLabel: string | null;
+	status: 'pending' | 'approved' | 'declined';
+	role: RowSecurityReviewRole;
+	decidedByName?: string;
+	decidedById?: string;
+	note?: string | null;
+};
+
+/** Problems with the user's own work, which always stay in the Inbox whatever the user mutes. */
+export function isProblemNotification(notification: { category: NotificationCategory; payload?: unknown }): boolean {
+	if (notification.category === 'story_health') {
+		return true;
+	}
+	const { payload } = notification;
+	return (
+		notification.category === 'story_refresh' &&
+		typeof payload === 'object' &&
+		payload !== null &&
+		'status' in payload &&
+		payload.status === 'failed'
+	);
+}
+
+/** Waits for the user until handled: a request they must review, or a problem they haven't read. */
+export function isWaitingNotification(notification: {
+	category: NotificationCategory;
+	payload?: unknown;
+	readAt: Date | string | null;
+}): boolean {
+	return (
+		isPendingApproverReview(notification.payload) || (isProblemNotification(notification) && !notification.readAt)
+	);
+}
+
+export function isPendingApproverReview(payload: unknown): payload is RowSecurityReviewNotificationPayload {
+	return isRowSecurityReviewPayload(payload) && payload.role === 'approver' && payload.status === 'pending';
+}
+
+export function isRowSecurityReviewPayload(payload: unknown): payload is RowSecurityReviewNotificationPayload {
+	return (
+		typeof payload === 'object' && payload !== null && 'kind' in payload && payload.kind === 'row_security_review'
+	);
+}
+
 export const MAX_PRELOADED_SKILLS = 50;
 
 /** Sandbox secrets are exposed to code as environment variables, so their names must be valid POSIX identifiers. */
@@ -213,10 +335,10 @@ export const DEFAULT_SEMANTIC_LAYER_MODE: SemanticLayerMode = 'prioritized';
 export const SIDEBAR_MODES = ['classic', 'tasks'] as const;
 export type SidebarMode = (typeof SIDEBAR_MODES)[number];
 
-export const CHAT_PANEL_SECTIONS = ['stories', 'queries', 'files', 'contextWindow', 'budget'] as const;
+export const CHAT_PANEL_SECTIONS = ['queries', 'charts', 'files', 'stories', 'contextWindow', 'budget'] as const;
 export type ChatPanelSection = (typeof CHAT_PANEL_SECTIONS)[number];
 
-export const DEFAULT_CHAT_PANEL_SECTIONS: ChatPanelSection[] = ['stories', 'queries', 'contextWindow', 'budget'];
+export const DEFAULT_CHAT_PANEL_SECTIONS: ChatPanelSection[] = [...CHAT_PANEL_SECTIONS];
 
 export interface UserPreferences {
 	toolCallDensity?: ToolCallDensity;
@@ -361,19 +483,6 @@ export function findSelectedModel<T extends LlmSelectedModel>(
 		(model) => model.provider === selection.provider && model.modelId === selection.modelId,
 	);
 	return sameModel.length === 1 ? sameModel[0] : undefined;
-}
-
-/** The model a stored result names in its own columns, under the shape of a selected model. */
-export function resultModel(result: {
-	llmProvider: LlmProvider;
-	llmModelId: string;
-	llmConfigId?: string | null;
-}): LlmSelectedModel {
-	return {
-		provider: result.llmProvider,
-		modelId: result.llmModelId,
-		...(result.llmConfigId && { llmConfigId: result.llmConfigId }),
-	};
 }
 
 export type SummarySegment =
@@ -524,6 +633,10 @@ export type ContextFileDiff = ContextChangedFile & {
 export const WARNING_BUDGET_THRESHOLD = 0.8;
 export const MAX_BUDGET_LIMIT_USD = 200_000;
 
+/** Multiples of the conversation cost warning at which a chat warns its user again. */
+export const CONVERSATION_COST_TIER_FACTORS = [1, 2, 4] as const;
+export type ConversationCostTier = 0 | 1 | 2 | 3;
+
 export const BUDGET_PERIODS = ['day', 'week', 'month'] as const;
 export type BudgetPeriod = (typeof BUDGET_PERIODS)[number];
 
@@ -537,6 +650,10 @@ export type Visibility = (typeof SHARE_VISIBILITY)[number];
 
 export const SHARE_ROLES = ['viewer', 'editor'] as const;
 export type ShareRole = (typeof SHARE_ROLES)[number];
+
+/** A story shared with its owner's row-level data rights shows viewers the owner's rows only once an admin approves it. */
+export const ROW_SECURITY_BYPASS_STATUSES = ['pending', 'approved'] as const;
+export type RowSecurityBypassStatus = (typeof ROW_SECURITY_BYPASS_STATUSES)[number];
 
 export type StoryAccessRole = 'owner' | ShareRole;
 
@@ -577,6 +694,19 @@ export type StoryOrigin =
 	| { via: 'member_chat'; ownerName: string }
 	| { via: 'mcp' }
 	| { via: 'copy' };
+
+/** Where a story was first made, told without naming the chat it was made in. */
+export type StoryCreationSource =
+	| 'chat'
+	| 'mcp'
+	| 'slack'
+	| 'teams'
+	| 'whatsapp'
+	| 'telegram'
+	| 'mattermost'
+	| 'discord'
+	| 'automation'
+	| 'copy';
 
 export const STORY_FORMATS = ['classic', 'custom'] as const;
 export type StoryFormat = (typeof STORY_FORMATS)[number];
@@ -740,16 +870,11 @@ export const MCP_EMBED_KINDS = ['story', 'chart', 'map'] as const satisfies read
 
 export type McpEmbedKind = (typeof MCP_EMBED_KINDS)[number];
 
-export const MCP_EMBED_SANDBOX_HTML_FIELD = {
-	story: 'sandboxStoryHtml',
-	chart: 'sandboxChartHtml',
-	map: 'sandboxMapHtml',
-} as const satisfies Record<McpEmbedKind, string>;
-
 export type EmbedTokenPayload = {
 	type: McpEmbedKind;
 	resourceId: string;
 	projectId: string;
+	viewerId?: string;
 	exp: number;
 };
 

@@ -20,7 +20,7 @@ import { updateStoryLiveSettings } from '../services/story-refresh.service';
 import { MONITORING_RANGES } from '../types/monitoring';
 import { STORY_MONITORING_TABS, storyAdminActionSchema, storyLiveSettingsSchema } from '../types/story-monitoring';
 import { automationAdminProcedure } from './automation.routes';
-import { adminProtectedProcedure, protectedProcedure } from './trpc';
+import { adminProtectedProcedure, assertInMcpAppProject, storyViewMemberProcedure } from './trpc';
 
 const rangeInputSchema = z.object({ range: z.enum(MONITORING_RANGES) });
 const storyInputSchema = z.object({ storyId: z.string() });
@@ -55,10 +55,12 @@ export const monitoringRoutes = {
 	getStoryUnseen: storyMonitorProcedure.query(async ({ ctx, input }) => getUnseenTabs(input.storyId, ctx.user.id)),
 
 	markStorySeen: storyMonitorProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ tab: z.enum(STORY_MONITORING_TABS) }))
 		.mutation(async ({ ctx, input }) => markStoryMonitoringSeen(input.storyId, ctx.user.id, input.tab)),
 
 	setStoryCostLimit: storyMonitorProcedure
+		.meta({ savesInMcpApp: true })
 		.input(z.object({ limitUsd: z.number().positive().max(10_000).nullable() }))
 		.mutation(async ({ input }) => setStoryDailyCostLimit(input.storyId, input.limitUsd)),
 
@@ -79,11 +81,12 @@ export const monitoringRoutes = {
 };
 
 function storyProcedureFor(projectRoles: UserRole[]) {
-	return protectedProcedure.input(storyInputSchema).use(async ({ ctx, input, next }) => {
+	return storyViewMemberProcedure.input(storyInputSchema).use(async ({ ctx, input, next }) => {
 		const projectId = await storyQueries.getStoryProjectId(input.storyId);
 		if (!projectId) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 		}
+		assertInMcpAppProject(ctx, projectId, 'Story');
 		if (!(await canMonitorStory(input.storyId, projectId, ctx.user.id, projectRoles))) {
 			throw new TRPCError({ code: 'FORBIDDEN', message: 'Only the story editors can see its monitoring.' });
 		}

@@ -70,6 +70,10 @@ export class AgentStreamService {
 		return (await this._relay?.requestStop(chatId)) ?? false;
 	}
 
+	async isRunningElsewhere(chatId: string): Promise<boolean> {
+		return (await this._relay?.isLive(chatId)) ?? false;
+	}
+
 	async waitUntilEndedElsewhere(chatId: string, timeoutMs: number): Promise<void> {
 		await this._relay?.waitUntilEnded(chatId, timeoutMs);
 	}

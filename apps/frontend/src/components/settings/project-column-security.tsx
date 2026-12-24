@@ -12,6 +12,7 @@ import type {
 } from '@/components/settings/user-group-context-access';
 import { groupDatabaseContextObjects } from '@/components/settings/user-group-context-access';
 import { FileExplorerIcon } from '@/components/settings/file-explorer-icon';
+import { StatusRow } from '@/components/settings/project-row-security';
 import { UpgradeToEnterprise } from '@/components/settings/upgrade-to-enterprise';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -37,9 +38,11 @@ type ColumnSecurityDialog = { mode: 'add' } | { mode: 'edit'; definition: Sensit
 export function ProjectColumnSecurity({
 	objects,
 	catalogState = 'ready',
+	managedInCode = false,
 }: {
 	objects: DatabaseContextObject[];
 	catalogState?: 'loading' | 'error' | 'ready';
+	managedInCode?: boolean;
 }) {
 	const queryClient = useQueryClient();
 	const security = useQuery(trpc.userGroup.columnSecurity.queryOptions());
@@ -135,35 +138,45 @@ export function ProjectColumnSecurity({
 		<>
 			<SettingsCard
 				title='Sensitive fields (column-level security)'
-				description='Limit which columns each group can access. Selected fields are hidden by default, then can be made visible to specific groups in Data access.'
+				description={
+					managedInCode
+						? 'Fields hidden unless a group is granted them, defined in protected_tables.columns of groups.yaml.'
+						: 'Limit which columns each group can access. Selected fields are hidden by default, then can be made visible to specific groups in Data access.'
+				}
 				action={!isLicensed ? <UpgradeToEnterprise /> : undefined}
 				unstyled
 			>
 				{!isLicensed && registry.tables.length > 0 && (
 					<p className='text-xs text-muted-foreground'>
-						Queries on tables with sensitive fields are blocked until the license is restored. Remove tables
-						to unblock them.
+						Queries on tables with sensitive fields are blocked until the license is restored.{' '}
+						{managedInCode
+							? 'Remove them from protected_tables.columns to unblock them.'
+							: 'Remove tables to unblock them.'}
 					</p>
 				)}
-				<div className='flex items-center justify-between gap-3'>
-					<Badge variant='secondary' className='shrink-0'>
-						{registry.tables.length} {registry.tables.length === 1 ? 'table' : 'tables'} · {columnCount}{' '}
-						{columnCount === 1 ? 'field' : 'fields'}
-					</Badge>
-					<Button
-						type='button'
-						disabled={!isLicensed || security.isLoading || security.isError}
-						onClick={openAddDialog}
-					>
-						<Plus />
-						Mark sensitive fields
-					</Button>
-				</div>
+				{!managedInCode && (
+					<div className='flex items-center justify-between gap-3'>
+						<Badge variant='secondary' className='shrink-0'>
+							{registry.tables.length} {registry.tables.length === 1 ? 'table' : 'tables'} · {columnCount}{' '}
+							{columnCount === 1 ? 'field' : 'fields'}
+						</Badge>
+						<Button
+							type='button'
+							disabled={!isLicensed || security.isLoading || security.isError}
+							onClick={openAddDialog}
+						>
+							<Plus />
+							Mark sensitive fields
+						</Button>
+					</div>
+				)}
 				<div className='overflow-hidden rounded-lg border' role='region' aria-label='Sensitive fields'>
 					{security.isLoading ? (
 						<StatusRow status='Loading security settings...' />
 					) : security.isError ? (
 						<StatusRow status='Failed to load security settings' onRetry={() => void security.refetch()} />
+					) : registry.tables.length === 0 && managedInCode ? (
+						<StatusRow status='No tables in protected_tables.columns.' />
 					) : registry.tables.length === 0 ? (
 						<div className='flex flex-col items-center gap-2 px-4 py-8 text-center'>
 							<p className='text-sm font-medium'>No sensitive fields</p>
@@ -191,6 +204,7 @@ export function ProjectColumnSecurity({
 									unavailable={unavailableByTable.get(tableKey(definition))}
 									catalogState={catalogState}
 									editDisabled={!isLicensed}
+									readOnly={managedInCode}
 									onEdit={() => openEditDialog(definition)}
 									onRemove={() => openRemoveDialog(definition)}
 								/>
@@ -321,6 +335,7 @@ function RestrictedColumnSummary({
 	unavailable,
 	catalogState,
 	editDisabled,
+	readOnly,
 	onEdit,
 	onRemove,
 }: {
@@ -329,6 +344,7 @@ function RestrictedColumnSummary({
 	unavailable?: SensitiveColumnDefinition;
 	catalogState: 'loading' | 'error' | 'ready';
 	editDisabled: boolean;
+	readOnly: boolean;
 	onEdit: () => void;
 	onRemove: () => void;
 }) {
@@ -364,29 +380,31 @@ function RestrictedColumnSummary({
 					<p className='mt-1.5 text-xs text-destructive'>Some saved fields are unavailable after sync.</p>
 				)}
 			</div>
-			<div className='flex shrink-0 items-center gap-1'>
-				<Button
-					type='button'
-					size='icon-sm'
-					variant='ghost'
-					className='rounded-full'
-					aria-label={`Edit ${definition.table}`}
-					disabled={editDisabled}
-					onClick={onEdit}
-				>
-					<Pencil />
-				</Button>
-				<Button
-					type='button'
-					size='icon-sm'
-					variant='ghost'
-					className='rounded-full'
-					aria-label={`Remove ${definition.table}`}
-					onClick={onRemove}
-				>
-					<Trash2 />
-				</Button>
-			</div>
+			{!readOnly && (
+				<div className='flex shrink-0 items-center gap-1'>
+					<Button
+						type='button'
+						size='icon-sm'
+						variant='ghost'
+						className='rounded-full'
+						aria-label={`Edit ${definition.table}`}
+						disabled={editDisabled}
+						onClick={onEdit}
+					>
+						<Pencil />
+					</Button>
+					<Button
+						type='button'
+						size='icon-sm'
+						variant='ghost'
+						className='rounded-full'
+						aria-label={`Remove ${definition.table}`}
+						onClick={onRemove}
+					>
+						<Trash2 />
+					</Button>
+				</div>
+			)}
 		</div>
 	);
 }
@@ -790,19 +808,6 @@ function DialogActions({
 					Save
 				</Button>
 			</DialogFooter>
-		</div>
-	);
-}
-
-function StatusRow({ status, onRetry }: { status: string; onRetry?: () => void }) {
-	return (
-		<div className='flex min-h-16 items-center justify-between gap-2 px-4 py-3 text-sm text-muted-foreground'>
-			<span>{status}</span>
-			{onRetry && (
-				<Button type='button' size='sm' variant='ghost' className='rounded-full' onClick={onRetry}>
-					Retry
-				</Button>
-			)}
 		</div>
 	);
 }

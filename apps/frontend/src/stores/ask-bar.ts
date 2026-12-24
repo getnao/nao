@@ -19,10 +19,13 @@ export type AskRequest = {
 	id: number;
 	chatId: string | null;
 	selection?: AskSelection;
+	message?: string;
 	shouldHighlight?: boolean;
 };
 
 const askRequestStore = new ValueStore<AskRequest | null>(null);
+/** Ask bars that may edit their story: an error banner on their page can hand its fix to them. */
+const editableAskBarCountStore = new ValueStore(0);
 
 let nextRequestId = 0;
 
@@ -30,6 +33,18 @@ export function requestAsk(request: Omit<AskRequest, 'id'> = { chatId: null }): 
 	nextRequestId += 1;
 	askRequestStore.set({ ...request, id: nextRequestId });
 }
+
+export function requestAskMessage(text: string): void {
+	requestAsk({ chatId: null, message: text });
+}
+
+export function registerEditableAskBar(): () => void {
+	editableAskBarCountStore.set(editableAskBarCountStore.getSnapshot() + 1);
+	return () => editableAskBarCountStore.set(editableAskBarCountStore.getSnapshot() - 1);
+}
+
+export const useHasEditableAskBar = () =>
+	useSyncExternalStore(editableAskBarCountStore.subscribe, () => editableAskBarCountStore.getSnapshot() > 0);
 
 export function requestAskAboutSelection({ text, start, end }: Omit<AskSelection, 'block'>, storySlug?: string): void {
 	requestAsk({ chatId: null, selection: { text, start, end, storySlug } });

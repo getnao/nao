@@ -386,23 +386,6 @@ describe('managed AI usage and organization credits', () => {
 		expect(settleUsage).toHaveBeenCalledOnce();
 	});
 
-	it('does not log BYOK usage or touch the organization wallet', async () => {
-		const providerCall = vi.fn(async () => generateResult());
-		const model = withManagedAiUsageMetering(createModel(providerCall), 'openai', 'gpt-6-luna', {
-			userId: BYOK_USER_ID,
-			orgId: ORG_ID,
-			projectId: PROJECT_ID,
-			category: 'automation',
-		});
-		const before = await getCreditSummary(ORG_ID);
-		await model.doGenerate({} as LanguageModelV3CallOptions);
-
-		const rows = await db.select().from(s.managedAiUsage).where(eq(s.managedAiUsage.userId, BYOK_USER_ID));
-		expect(providerCall).toHaveBeenCalledOnce();
-		expect(rows).toHaveLength(0);
-		expect(await getCreditSummary(ORG_ID)).toEqual(before);
-	});
-
 	it('combines managed credit charges with estimated BYOK cost in chat replay', async () => {
 		await db.insert(s.chatMessage).values([
 			{

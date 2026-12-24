@@ -5,6 +5,7 @@ import { githubFineGrainedAccessTokenSchema } from '../types/onboarding/warehous
 import { type WarehouseProvider, warehouseProviderSchema } from '../types/warehouse';
 import { decryptSecret, encryptSecret } from '../utils/encryption';
 import { HandlerError } from '../utils/error';
+import { withKeyedLock } from '../utils/keyed-lock';
 import { authenticatedRepoUrl, validateRepositoryAccess } from './github';
 
 export const ONBOARDING_GITHUB_REPOSITORY_URL_ENV = 'NAO_ONBOARDING_GITHUB_REPOSITORY_URL';
@@ -47,6 +48,7 @@ type ProjectWarehouseCredentialReferences = {
 };
 
 export type ProjectWarehouseCredentialsSummary = {
+	connectionName: string;
 	provider: WarehouseProvider;
 	updatedAt: Date;
 	fields: { name: string; label: string }[];
@@ -56,8 +58,13 @@ export type ProjectWarehouseCredentialsSummary = {
 	} | null;
 };
 
+export function withProjectWarehouseCredentialsLock<T>(projectId: string, task: () => Promise<T>): Promise<T> {
+	return withKeyedLock(`warehouse-connection-credentials:${projectId}`, task);
+}
+
 export async function saveProjectWarehouseEnvVars(
 	projectId: string,
+	connectionName: string,
 	provider: WarehouseProvider,
 	envVars: Record<string, string>,
 	references: ProjectWarehouseCredentialReferences = {},
@@ -70,56 +77,87 @@ export async function saveProjectWarehouseEnvVars(
 	});
 	const encryptedPayload = encryptSecret(JSON.stringify(payload));
 
-	await credentialsQueries.upsertProjectWarehouseCredentials(projectId, validatedProvider, encryptedPayload);
+	await credentialsQueries.upsertProjectWarehouseCredentials(
+		projectId,
+		connectionName,
+		validatedProvider,
+		encryptedPayload,
+	);
 }
 
 export async function getProjectWarehouseEnvVars(projectId: string): Promise<Record<string, string>> {
-	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId);
-	return storedCredentials ? resolveStoredEnvVars(storedCredentials.encryptedCredentials) : {};
+	const storedConnections = await credentialsQueries.listProjectWarehouseCredentials(projectId);
+	return mergeStoredConnectionEnvVars(storedConnections);
+}
+
+export async function getStoredWarehouseConnectionNames(projectId: string): Promise<string[]> {
+	const storedConnections = await credentialsQueries.listProjectWarehouseCredentials(projectId);
+	return storedConnections.map(({ connectionName }) => connectionName);
+}
+
+export async function deleteProjectWarehouseCredentials(projectId: string, connectionName: string): Promise<void> {
+	await credentialsQueries.deleteProjectWarehouseCredentials(projectId, connectionName);
 }
 
 export async function getProjectWarehouseEnvVarsByIdentity(
 	projectId: string,
 	orgId: string | null,
 ): Promise<Record<string, string> | null> {
-	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentialsByIdentity(projectId, orgId);
-	return storedCredentials ? resolveStoredEnvVars(storedCredentials.encryptedCredentials) : null;
+	const storedConnections = await credentialsQueries.listProjectWarehouseCredentialsByIdentity(projectId, orgId);
+	return storedConnections.length > 0 ? mergeStoredConnectionEnvVars(storedConnections) : null;
 }
 
 /** Describes the stored warehouse credentials of a project without revealing their values. */
-export async function getProjectWarehouseCredentialsSummary(
+export async function getProjectWarehouseCredentialsSummaries(
 	projectId: string,
-): Promise<ProjectWarehouseCredentialsSummary | null> {
-	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId);
-	if (!storedCredentials) {
-		return null;
-	}
+): Promise<ProjectWarehouseCredentialsSummary[]> {
+	const storedConnections = await credentialsQueries.listProjectWarehouseCredentials(projectId);
 
-	const payload = decryptStoredWarehouseEnv(storedCredentials.encryptedCredentials);
-	const envVars = withoutStoredGithubToken(payload.envVars);
-	const githubConnection =
-		payload.version === 1 || !payload.githubConnection
-			? null
-			: {
-					repoFullName: payload.githubConnection.repoFullName,
-					connected: payload.version === 3 && Boolean(payload.githubConnection.accessToken),
-				};
-	return {
-		provider: storedCredentials.provider,
-		updatedAt: storedCredentials.updatedAt,
-		fields: Object.keys(envVars)
-			.sort()
-			.map((name) => ({ name, label: toFieldLabel(name, storedCredentials.provider) })),
-		githubConnection,
-	};
+	return storedConnections
+		.map((storedCredentials) => {
+			const payload = decryptStoredWarehouseEnv(storedCredentials.encryptedCredentials);
+			const envVars = withoutStoredGithubToken(payload.envVars);
+			const githubConnection =
+				payload.version === 1 || !payload.githubConnection
+					? null
+					: {
+							repoFullName: payload.githubConnection.repoFullName,
+							connected: payload.version === 3 && Boolean(payload.githubConnection.accessToken),
+						};
+
+			return {
+				connectionName: storedCredentials.connectionName,
+				provider: storedCredentials.provider,
+				updatedAt: storedCredentials.updatedAt,
+				fields: Object.keys(envVars)
+					.sort()
+					.map((name) => ({
+						name,
+						label: toFieldLabel(name, storedCredentials.provider, storedCredentials.connectionName),
+					})),
+				githubConnection,
+			};
+		})
+		.sort((left, right) => left.connectionName.localeCompare(right.connectionName));
 }
 
 /** Replaces some of the stored warehouse credentials, keeping the type each value was stored with. */
 export async function updateProjectWarehouseCredentials(
 	projectId: string,
+	connectionName: string,
 	values: Record<string, string>,
 ): Promise<void> {
-	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId);
+	return withProjectWarehouseCredentialsLock(projectId, () =>
+		updateProjectWarehouseCredentialsLocked(projectId, connectionName, values),
+	);
+}
+
+async function updateProjectWarehouseCredentialsLocked(
+	projectId: string,
+	connectionName: string,
+	values: Record<string, string>,
+): Promise<void> {
+	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId, connectionName);
 	if (!storedCredentials) {
 		throw new HandlerError('NOT_FOUND', 'This project has no stored warehouse credentials.');
 	}
@@ -134,7 +172,7 @@ export async function updateProjectWarehouseCredentials(
 		updatedEnvVars[name] = encodeLikeStoredValue(envVars[name], value, name);
 	}
 
-	await saveProjectWarehouseEnvVars(projectId, storedCredentials.provider, updatedEnvVars, {
+	await saveProjectWarehouseEnvVars(projectId, connectionName, storedCredentials.provider, updatedEnvVars, {
 		githubConnection:
 			payload.version === 3
 				? payload.githubConnection
@@ -144,8 +182,59 @@ export async function updateProjectWarehouseCredentials(
 	});
 }
 
-export async function updateProjectGithubContextToken(projectId: string, accessToken: string | null): Promise<void> {
-	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId);
+export async function mergeProjectWarehouseEnvVars(
+	projectId: string,
+	connectionName: string,
+	provider: WarehouseProvider,
+	envVars: Record<string, string>,
+	removedNames: Iterable<string> = [],
+): Promise<void> {
+	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId, connectionName);
+	if (storedCredentials && storedCredentials.provider !== provider) {
+		throw new HandlerError('CONFLICT', 'The stored warehouse provider does not match nao_config.yaml.');
+	}
+	const payload = storedCredentials
+		? decryptStoredWarehouseEnv(storedCredentials.encryptedCredentials)
+		: { version: 3 as const, envVars: {} };
+	const existingEnvVars = withoutStoredGithubToken(payload.envVars);
+	for (const name of removedNames) {
+		delete existingEnvVars[name];
+	}
+	await saveProjectWarehouseEnvVars(
+		projectId,
+		connectionName,
+		provider,
+		{
+			...existingEnvVars,
+			...envVars,
+		},
+		{
+			githubConnection:
+				payload.version === 3
+					? payload.githubConnection
+					: payload.version === 2 && payload.githubConnection
+						? { repoFullName: payload.githubConnection.repoFullName }
+						: undefined,
+		},
+	);
+}
+
+export async function updateProjectGithubContextToken(
+	projectId: string,
+	connectionName: string,
+	accessToken: string | null,
+): Promise<void> {
+	return withProjectWarehouseCredentialsLock(projectId, () =>
+		updateProjectGithubContextTokenLocked(projectId, connectionName, accessToken),
+	);
+}
+
+async function updateProjectGithubContextTokenLocked(
+	projectId: string,
+	connectionName: string,
+	accessToken: string | null,
+): Promise<void> {
+	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId, connectionName);
 	if (!storedCredentials) {
 		throw new HandlerError('NOT_FOUND', 'This project has no stored warehouse credentials.');
 	}
@@ -170,6 +259,7 @@ export async function updateProjectGithubContextToken(projectId: string, accessT
 
 	await saveProjectWarehouseEnvVars(
 		projectId,
+		connectionName,
 		storedCredentials.provider,
 		withoutStoredGithubToken(payload.envVars),
 		{
@@ -214,6 +304,21 @@ function decryptStoredWarehouseEnv(encryptedCredentials: string): StoredWarehous
 	}
 }
 
+function mergeStoredConnectionEnvVars(
+	storedConnections: readonly { encryptedCredentials: string }[],
+): Record<string, string> {
+	const envVars: Record<string, string> = {};
+	for (const connection of storedConnections) {
+		for (const [name, value] of Object.entries(resolveStoredEnvVars(connection.encryptedCredentials))) {
+			if (Object.hasOwn(envVars, name)) {
+				throw new Error(`Duplicate warehouse environment variable: ${name}`);
+			}
+			envVars[name] = value;
+		}
+	}
+	return envVars;
+}
+
 function withDisabledGithubRepository(envVars: Record<string, string>): Record<string, string> {
 	return {
 		...envVars,
@@ -252,8 +357,12 @@ function parseStoredValue(storedValue: string): unknown {
 	}
 }
 
-function toFieldLabel(name: string, provider: WarehouseProvider): string {
-	const prefix = `NAO_ONBOARDING_${provider.toUpperCase().replace(/-/g, '_')}_`;
-	const words = (name.startsWith(prefix) ? name.slice(prefix.length) : name).toLowerCase().replace(/_/g, ' ');
+function toFieldLabel(name: string, provider: WarehouseProvider, connectionName: string): string {
+	const connectionPrefix = `NAO_WAREHOUSE_${connectionName.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_`;
+	const onboardingPrefix = `NAO_ONBOARDING_${provider.toUpperCase().replace(/-/g, '_')}_`;
+	const prefix = [connectionPrefix, onboardingPrefix].find((candidate) => name.startsWith(candidate));
+	const fieldName = prefix ? name.slice(prefix.length) : name;
+	const displayName = prefix === connectionPrefix ? fieldName.replace(/_[A-F0-9]{16}$/, '') : fieldName;
+	const words = displayName.toLowerCase().replace(/_/g, ' ');
 	return words.charAt(0).toUpperCase() + words.slice(1);
 }

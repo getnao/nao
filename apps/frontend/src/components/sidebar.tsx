@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useMatchRoute, useNavigate, useRouterState } from '@tanstack/react-router';
 import { ChevronRight, PanelLeft, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { isAutomationActive } from '@nao/shared/types';
 import { ProjectSwitcher } from './project-selector';
 import { ChatFilterMenu } from './sidebar-chat-filter-menu';
 import { ChatListItem } from './sidebar-chat-list-item';
@@ -9,7 +10,7 @@ import { SidebarBackToApp } from './sidebar-back-to-app';
 import { SidebarCommunity } from './sidebar-community';
 import { SidebarMenuNav } from './sidebar-menu-nav';
 import { SidebarSettingsNav } from './sidebar-settings-nav';
-import { SidebarTasks } from './sidebar-tasks';
+import { SidebarTasks, SidebarTasksShortcut } from './sidebar-tasks';
 import { SidebarUserMenu } from './sidebar-user-menu';
 import { SidebarVersionNotice } from './sidebar-version-notice';
 import { Spinner } from './ui/spinner';
@@ -39,7 +40,7 @@ import { useSidebarMode } from '@/hooks/use-sidebar-mode';
 import { useSidebarSectionOpen } from '@/hooks/use-sidebar-section-open';
 import { useTimeAgo } from '@/hooks/use-time-ago';
 import { getActiveProjectId, setActiveProjectId } from '@/lib/active-project';
-import { getEnabledNaoEvents, isAutomationActive, NAO_EVENT_LABELS } from '@/lib/automation-triggers';
+import { getEnabledNaoEvents, NAO_EVENT_LABELS } from '@/lib/automation-triggers';
 import { getShortcutLabel } from '@/lib/keyboard-shortcuts';
 import { SIDE_PANEL_ANIMATION_DURATION, SIDE_PANEL_ANIMATION_EASING } from '@/lib/side-panel';
 import { capitalize, cn, hideIf } from '@/lib/utils';
@@ -78,8 +79,8 @@ export function Sidebar() {
 	const canUseSqlEditor = useCanUseSqlEditor();
 	const showContextHub = isAdmin || isContextAdmin || canManagePersonalSkills;
 	const isCloud = useIsCloud();
-	const betaAutomationsEnabled = config.data?.betaAutomationsEnabled === true;
-	const showAutomations = project.data != null && !isViewer && betaAutomationsEnabled;
+	const automationsEnabled = config.data?.automationsEnabled === true;
+	const showAutomations = project.data != null && !isViewer && automationsEnabled;
 	const unreadCount = useUnreadCount(project.data?.id).data ?? 0;
 	const unreadAutomationRunCount = useUnreadAutomationRunCount(showAutomations, project.data?.id).data ?? 0;
 	const hasInboxActivity = unreadCount > 0 || unreadAutomationRunCount > 0;
@@ -261,7 +262,7 @@ export function Sidebar() {
 					isCollapsed={effectiveIsCollapsed}
 					canSeeAdvancedSettings={canSeeAdvancedSettings}
 					isAdmin={isAdmin}
-					isAutomationsEnabled={betaAutomationsEnabled}
+					isAutomationsEnabled={automationsEnabled}
 					isContextAdmin={isContextAdmin}
 					isViewer={isViewer}
 					isCloud={isCloud}
@@ -321,6 +322,9 @@ export function Sidebar() {
 						/>
 						<div className='relative z-50 animate-in slide-in-from-left duration-200'>{sidebarContent}</div>
 					</div>
+				)}
+				{!isMobileOpen && !isInSettings && sidebarMode === 'tasks' && (
+					<SidebarTasksShortcut resumeOnboarding={(project.isSuccess && project.data === null) || limbo} />
 				)}
 			</>
 		);

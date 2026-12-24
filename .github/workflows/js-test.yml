@@ -2,6 +2,7 @@ name: JS Tests
 
 on:
     push:
+        branches: [main]
         paths:
             - 'apps/**'
             - 'package.json'
@@ -41,6 +42,8 @@ jobs:
 
             - name: Setup Bun
               uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version: '1.4.5'
 
             - name: Use the pinned npm
               run: ./scripts/use-pinned-npm.sh

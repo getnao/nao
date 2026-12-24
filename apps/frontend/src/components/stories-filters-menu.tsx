@@ -1,6 +1,7 @@
-import { Activity, Archive, ChevronDown, Globe, ListFilter, ShieldCheck, Star } from 'lucide-react';
+import { Activity, Archive, ChevronDown, Globe, ListFilter, BadgeCheck, Star } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { StoriesFilters, StoriesFormatFilter, StoriesOwnerFilter } from '@/lib/stories-page';
+import type { StoryCreationSource } from '@nao/shared/types';
+import type { StoriesFilters, StoriesFormatFilter, StoriesOwnerFilter, StoriesSourceFilter } from '@/lib/stories-page';
 import { BOARD_FILE_TYPE, countActiveFilters, DEFAULT_FILTERS } from '@/lib/stories-page';
 import { Button } from '@/components/ui/button';
 import {
@@ -22,7 +23,7 @@ export const TOOLBAR_BUTTON_CLASS = 'h-9 gap-1.5 rounded-full border px-3.5 font
 type ToggleFilterKey = 'certifiedOnly' | 'liveOnly' | 'favoritesOnly' | 'sharedOnly';
 
 const TOGGLE_FILTERS: { key: ToggleFilterKey; label: string; icon: LucideIcon }[] = [
-	{ key: 'certifiedOnly', label: 'Certified', icon: ShieldCheck },
+	{ key: 'certifiedOnly', label: 'Certified', icon: BadgeCheck },
 	{ key: 'liveOnly', label: 'Live', icon: Activity },
 	{ key: 'favoritesOnly', label: 'Favorites', icon: Star },
 	{ key: 'sharedOnly', label: 'Shared', icon: Globe },
@@ -41,6 +42,19 @@ const OWNER_OPTIONS: { value: StoriesOwnerFilter; label: string; chipLabel: stri
 	{ value: 'others', label: 'Others', chipLabel: 'Created by others' },
 ];
 
+const SOURCE_OPTIONS: { value: StoryCreationSource; label: string }[] = [
+	{ value: 'chat', label: 'nao chat' },
+	{ value: 'mcp', label: 'MCP client' },
+	{ value: 'slack', label: 'Slack' },
+	{ value: 'teams', label: 'Teams' },
+	{ value: 'whatsapp', label: 'WhatsApp' },
+	{ value: 'telegram', label: 'Telegram' },
+	{ value: 'mattermost', label: 'Mattermost' },
+	{ value: 'discord', label: 'Discord' },
+	{ value: 'automation', label: 'Automation' },
+	{ value: 'copy', label: 'Duplicate' },
+];
+
 type FiltersProps = {
 	filters: StoriesFilters;
 	onFiltersChange: (filters: StoriesFilters) => void;
@@ -48,6 +62,8 @@ type FiltersProps = {
 	onShowArchivedChange: (value: boolean) => void;
 	/** False when the project lists no board file, so their type is not offered. */
 	hasBoardFiles?: boolean;
+	/** Only the sources of the listed stories are offered, so the menu stays short. */
+	creationSources?: Set<StoryCreationSource>;
 };
 
 export function StoriesFiltersMenu({
@@ -56,9 +72,13 @@ export function StoriesFiltersMenu({
 	showArchived,
 	onShowArchivedChange,
 	hasBoardFiles = false,
+	creationSources = new Set(),
 }: FiltersProps) {
 	const activeCount = countActiveFilters(filters) + Number(showArchived);
 	const formatOptions = FORMAT_OPTIONS.filter((option) => option.value !== BOARD_FILE_TYPE || hasBoardFiles);
+	const sourceOptions = SOURCE_OPTIONS.filter(
+		(option) => creationSources.has(option.value) || option.value === filters.source,
+	);
 
 	function clearAll() {
 		onFiltersChange(DEFAULT_FILTERS);
@@ -134,6 +154,29 @@ export function StoriesFiltersMenu({
 						</DropdownMenuRadioItem>
 					))}
 				</DropdownMenuRadioGroup>
+				{sourceOptions.length > 0 && (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuLabel>Source</DropdownMenuLabel>
+						<DropdownMenuRadioGroup
+							value={filters.source}
+							onValueChange={(source) =>
+								onFiltersChange({ ...filters, source: source as StoriesSourceFilter })
+							}
+						>
+							{[{ value: 'any', label: 'Any source' }, ...sourceOptions].map((option) => (
+								<DropdownMenuRadioItem
+									key={option.value}
+									value={option.value}
+									indicator='check'
+									onSelect={(event) => event.preventDefault()}
+								>
+									{option.label}
+								</DropdownMenuRadioItem>
+							))}
+						</DropdownMenuRadioGroup>
+					</>
+				)}
 				{activeCount > 0 && (
 					<>
 						<DropdownMenuSeparator />
@@ -157,6 +200,7 @@ export function StoriesActiveFilters({ filters, onFiltersChange, showArchived, o
 	const formatChipLabel =
 		filters.format === 'any' ? null : FORMAT_OPTIONS.find((o) => o.value === filters.format)?.label;
 	const ownerChipLabel = OWNER_OPTIONS.find((option) => option.value === filters.owner)?.chipLabel;
+	const sourceLabel = SOURCE_OPTIONS.find((option) => option.value === filters.source)?.label;
 
 	function clearAll() {
 		onFiltersChange(DEFAULT_FILTERS);
@@ -174,6 +218,12 @@ export function StoriesActiveFilters({ filters, onFiltersChange, showArchived, o
 			)}
 			{ownerChipLabel && (
 				<FilterChip label={ownerChipLabel} onRemove={() => onFiltersChange({ ...filters, owner: 'anyone' })} />
+			)}
+			{sourceLabel && (
+				<FilterChip
+					label={`Source: ${sourceLabel}`}
+					onRemove={() => onFiltersChange({ ...filters, source: 'any' })}
+				/>
 			)}
 			{activeCount > 1 && (
 				<button

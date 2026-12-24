@@ -63,7 +63,7 @@ vi.mock('@/components/story-download', () => ({
 vi.mock('@/components/story-page-header', () => ({
 	LiveStoryTimestamp: () => null,
 	StoryRefreshButton: () => null,
-	StoryRefreshFailureBanner: () => null,
+	StoryRefreshStatusBanner: () => null,
 }));
 
 vi.mock('@/hooks/use-duplicate-story', () => ({
@@ -193,6 +193,18 @@ describe('StoryHeader actions', () => {
 		openDropdownMenu('More actions');
 
 		expect(screen.queryAllByRole('menuitem', { name: 'Move to folder' })).toHaveLength(expectedCount);
+	});
+
+	it.each([
+		['can edit the story', {}, 1],
+		['reads the story', { isReadonlyMode: true }, 0],
+		['waits for someone else to finish editing', { isEditLocked: true }, 0],
+	])('offers to rename the story only when the user %s', (_, overrides, expectedCount) => {
+		renderHeader({ storyId: 'story-1', ...overrides });
+
+		openDropdownMenu('More actions');
+
+		expect(screen.queryAllByRole('menuitem', { name: 'Rename' })).toHaveLength(expectedCount);
 	});
 
 	it('only shows the header star once the story is favorited', () => {

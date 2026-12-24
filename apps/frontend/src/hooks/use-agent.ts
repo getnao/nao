@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useChatId } from './use-chat-id';
 import { useLocalStorage } from './use-local-storage';
 import { usePrevRef } from './use-prev';
+import { reuseUnchangedMessages } from './use-visible-messages';
 import { useMemoObject } from './useMemoObject';
 import type { UseChatHelpers } from '@ai-sdk/react';
 import type { UIMessage } from '@nao/backend/chat';
@@ -36,6 +37,7 @@ import {
 } from '@/lib/ai';
 import { useSession } from '@/lib/auth-client';
 import { createLocalStorage } from '@/lib/local-storage';
+import { fetchHeldOnPageUnload } from '@/lib/page-unload';
 import { trpc } from '@/main';
 import { useChatQuery, useSetChat } from '@/queries/use-chat-query';
 import { agentService } from '@/services/agents';
@@ -74,7 +76,7 @@ export interface AgentHelpers {
 	selectedModel: LlmSelectedModel | null;
 	usesDefaultModel: boolean;
 	/** Pass `null` to follow the admin default. */
-	setSelectedModel: React.Dispatch<React.SetStateAction<LlmSelectedModel | null>>;
+	setSelectedModel: (model: LlmSelectedModel | null) => void;
 	setMentions: (mentions: MentionOption[]) => void;
 	adminMode: boolean;
 	setAdminMode: (enabled: boolean) => void;
@@ -100,7 +102,10 @@ export interface SubmittedMessage extends SendMessageArgs {
 	mentions: SelectedMention[];
 }
 
-export const selectedModelStorage = createLocalStorage<LlmSelectedModel>('nao-selected-model');
+/** A model the user picked by hand, with the admin reset that was in effect when they picked it. */
+type ModelPin = LlmSelectedModel & { pinsResetAt?: string | null };
+
+export const selectedModelStorage = createLocalStorage<ModelPin>('nao-selected-model');
 
 export const getOnboardingChatIdStorage = (userId: string) =>
 	createLocalStorage<string>(`nao-onboarding-chat-id:${userId}`);
@@ -139,9 +144,15 @@ export const useAgent = ({
 	const { data: session } = useSession();
 
 	// A null pick means "nao default": no model is sent and the server resolves the admin default.
-	const [pinnedModel, setSelectedModel] = useLocalStorage(selectedModelStorage);
+	const [storedPin, setStoredPin] = useLocalStorage(selectedModelStorage);
 	const currentProject = useQuery(trpc.project.getCurrent.queryOptions());
 	const hasProject = currentProject.data != null;
+	const pinsResetAt = currentProject.data?.pinsResetAt;
+	const pinnedModel = useMemo(() => getActivePin(storedPin, pinsResetAt), [storedPin, pinsResetAt]);
+	const setSelectedModel = useCallback(
+		(model: LlmSelectedModel | null) => setStoredPin(model && { ...model, pinsResetAt: pinsResetAt ?? null }),
+		[setStoredPin, pinsResetAt],
+	);
 	const defaultChatModel = useQuery({
 		...trpc.project.getDefaultChatModel.queryOptions(),
 		enabled: hasProject,
@@ -252,6 +263,7 @@ export const useAgent = ({
 		const newAgent = new Agent<UIMessage>({
 			transport: new DefaultChatTransport({
 				api: '/api/agent',
+				fetch: fetchHeldOnPageUnload as typeof fetch,
 				prepareReconnectToStreamRequest: () => ({
 					api: `/api/agent/${agentId}/stream`,
 					headers: getProjectRequestHeaders(),
@@ -700,23 +712,29 @@ export const useSyncMessages = ({ agent }: { agent: AgentState }) => {
 
 	useEffect(() => {
 		if (chat.data?.messages && !agent.isRunning && chat.data.messages !== agentMessagesRef.current) {
-			agent.setMessages(chat.data.messages);
+			const reconciled = reuseUnchangedMessages(agentMessagesRef.current, chat.data.messages);
+			if (reconciled !== agentMessagesRef.current) {
+				agent.setMessages(reconciled);
+			}
 		}
 	}, [chat.data?.messages]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	const chatDataRef = useRef(chat.data);
 	chatDataRef.current = chat.data;
 
-	const wasRunningRef = useRef(false);
+	const previousRunRef = useRef({ chatId, isRunning: false });
 	useEffect(() => {
-		if (wasRunningRef.current && !agent.isRunning) {
+		const previousRun = previousRunRef.current;
+		previousRunRef.current = { chatId, isRunning: agent.isRunning };
+
+		const runEnded = previousRun.isRunning && !agent.isRunning;
+		if (runEnded && previousRun.chatId === chatId) {
 			const base = chatDataRef.current;
 			setChat({ chatId }, (prev) => {
 				const src = prev ?? base;
 				return src ? { ...src, messages: agentMessagesRef.current } : prev;
 			});
 		}
-		wasRunningRef.current = agent.isRunning;
 	}, [agent.isRunning, setChat, chatId]);
 
 	const committedRunRef = useRef({ chatId, messages: agent.messages, isRunning: agent.isRunning });
@@ -842,6 +860,18 @@ async function followRunningAnswer(
 			return;
 		}
 	}
+}
+
+/** A pin made before the admin last reset everyone to the default no longer applies. */
+function getActivePin(pin: ModelPin | null, pinsResetAt: string | null | undefined): LlmSelectedModel | null {
+	if (!pin) {
+		return null;
+	}
+	const { pinsResetAt: pinnedUnderReset, ...model } = pin;
+	if (pinsResetAt && pinnedUnderReset !== pinsResetAt) {
+		return null;
+	}
+	return model;
 }
 
 function isAwaitingAnswer(messages: UIMessage[]): boolean {

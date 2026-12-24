@@ -52,10 +52,40 @@ export function McpProvider({ children }: { children: ReactNode }) {
 	return <McpContext.Provider value={value}>{children}</McpContext.Provider>;
 }
 
-export function useMcpContext() {
+export function useMcpContext(): McpContextValue {
 	const context = useContext(McpContext);
-	if (!context) {
-		throw new Error('useMcpContext must be used within McpProvider');
-	}
-	return context;
+	const project = useQuery({
+		...trpc.project.getCurrent.queryOptions(),
+		enabled: !context,
+	});
+	const projectId = context ? undefined : project.data?.id;
+	const queryEnabled = !context && Boolean(projectId);
+
+	const serversQuery = useQuery({
+		queryKey: ['mcp', 'getServers', projectId],
+		queryFn: () => trpcClient.mcp.getServers.query(),
+		enabled: queryEnabled,
+	});
+	const configErrorQuery = useQuery({
+		queryKey: ['mcp', 'getConfigError', projectId],
+		queryFn: () => trpcClient.mcp.getConfigError.query(),
+		enabled: queryEnabled,
+	});
+
+	const refetchServers = serversQuery.refetch;
+	const refetchConfigError = configErrorQuery.refetch;
+	const refreshQueries = useCallback(async () => {
+		if (!projectId) {
+			return;
+		}
+		await Promise.all([refetchServers(), refetchConfigError()]);
+	}, [projectId, refetchServers, refetchConfigError]);
+
+	const queryValue = useMemoObject({
+		servers: projectId ? serversQuery.data : undefined,
+		configError: projectId ? (configErrorQuery.data ?? null) : null,
+		refresh: refreshQueries,
+	});
+
+	return context ?? queryValue;
 }

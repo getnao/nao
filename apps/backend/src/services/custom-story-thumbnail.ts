@@ -6,13 +6,14 @@ import { Effect, Option } from 'effect';
 
 import type { DBStory, DBStoryAppState } from '../db/abstractSchema';
 import * as projectQueries from '../queries/project.queries';
+import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyAppStateQueries from '../queries/story-app-state.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
 import { fromPromise, runEffect } from '../utils/effect-runtime';
 import { logger } from '../utils/logger';
 import { themeFontStylesheets } from '../utils/story-headless-page';
-import { isBrokenRender, renderStoryScreenshot } from '../utils/story-screenshot';
+import { describeBrokenRender, isBrokenRender, renderStoryScreenshot } from '../utils/story-screenshot';
 import { storyThemeFingerprint } from '../utils/story-theme-fingerprint';
 import { listStoryChartPlugins } from './chart-plugin';
 import {
@@ -31,9 +32,13 @@ import {
 	type ViewerStoryRequest,
 	type ViewerStorySnapshot,
 } from './live-story';
+import { borrowsOwnerCopy, borrowsOwnerRows } from './shared-story.service';
 import { getReadableSources } from './source-reader';
-import { hasEffectiveWarehouseRestrictions } from './user-group-context-access.service';
+import type { StoryQueryOrigin } from './story-sql-queries';
+import { getWarehouseRestrictions, readsOwnerCopy } from './user-group-context-access.service';
 
+/** Bumped when the same story renders differently, so thumbnails given up on before are tried again. */
+const RENDERER_VERSION = 3;
 const THUMBNAIL_VIEWPORT = { width: 1280, height: 980 };
 const THUMBNAIL_WIDTH = 640;
 const THUMBNAIL_QUALITY = 80;
@@ -82,8 +87,9 @@ class BrokenRenderError extends Error {
 	constructor(
 		readonly modes: StoryThemeMode[],
 		readonly renderKey: string,
+		problems: string[],
 	) {
-		super(`Broken render in ${modes.join(', ')} mode.`);
+		super(`Broken render in ${modes.join(', ')} mode: ${problems.join(' | ')}`);
 	}
 }
 
@@ -95,12 +101,28 @@ export interface CustomStoryThumbnail {
 	image: Buffer;
 }
 
-export async function canShowStoredCustomStoryThumbnail(storyId: string, userId: string): Promise<boolean> {
-	if ((await storyQueries.getStoryOwnerId(storyId)) === userId) {
+export async function canShowStoredCustomStoryThumbnail(story: StoryQueryOrigin, userId: string): Promise<boolean> {
+	const ownerUserId = await storyQueries.getStoryOwnerId(story.id);
+	if (ownerUserId === userId) {
 		return true;
 	}
-	const projectId = await storyQueries.getStoryProjectId(storyId);
-	return projectId !== null && !(await hasEffectiveWarehouseRestrictions(projectId, userId));
+	const projectId = await storyQueries.getStoryProjectId(story.id);
+	if (projectId === null) {
+		return false;
+	}
+	const share = await sharedStoryQueries.getSharedStoryInfo(story.id, projectId);
+	const access = {
+		storyId: story.id,
+		chatId: story.chatId,
+		projectId,
+		rowSecurityBypass: share?.rowSecurityBypass,
+		ownerUserId,
+	};
+	const [restrictions, borrowsCopy] = await Promise.all([
+		getWarehouseRestrictions(projectId, userId),
+		borrowsOwnerCopy(access, userId),
+	]);
+	return readsOwnerCopy(restrictions, borrowsCopy);
 }
 
 /** Reads the latest version's WebP thumbnail without waiting on a render, queueing stale or missing images in the background. */
@@ -172,12 +194,13 @@ export async function getViewerCustomStoryThumbnail(
 		}
 		throw error;
 	}
+	const rowSecurityUserId = await borrowedRowSecurityUserId(story, viewerUserId);
 	const request = {
 		chatId: story.chatId,
 		slug: story.slug,
 		storyVersionId: version.version.id,
 		viewerUserId,
-		executionContext: await createStoryExecutionContext(story.chatId, viewerUserId),
+		executionContext: await createStoryExecutionContext(story.chatId, viewerUserId, rowSecurityUserId),
 	};
 	const key = `${version.version.id}:${viewerUserId}:${request.executionContext.permissionRevision}:${mode}`;
 	const failedAt = viewerThumbnails.get(key)?.failedAt;
@@ -189,6 +212,17 @@ export async function getViewerCustomStoryThumbnail(
 		refreshViewerThumbnail(key, request, story, version, mode).finally(() => pendingViewerThumbnails.delete(key));
 	pendingViewerThumbnails.set(key, rendering);
 	return rendering;
+}
+
+async function borrowedRowSecurityUserId(story: DBStory, viewerUserId: string): Promise<string | undefined> {
+	const projectId = story.projectId ?? (await storyQueries.getStoryProjectId(story.id));
+	if (!projectId) {
+		return undefined;
+	}
+	const share = await sharedStoryQueries.getSharedStoryInfo(story.id, projectId);
+	const ownerUserId = await storyQueries.getStoryOwnerId(story.id);
+	const access = { storyId: story.id, projectId, rowSecurityBypass: share?.rowSecurityBypass, ownerUserId };
+	return ownerUserId && (await borrowsOwnerRows(access, viewerUserId)) ? ownerUserId : undefined;
 }
 
 /** Keyed by the viewer's access, so a render started under narrower or wider access is never handed out after a change. */
@@ -239,6 +273,7 @@ async function renderViewerThumbnail(
 	const html = await buildCustomStoryDocumentByStoryId(story.id, version, snapshot.queryData, mode, {
 		narratives: snapshot.narratives,
 		state: await getCustomStoryStateByStoryId(story.id, viewerUserId),
+		isPreview: true,
 	});
 	return queueViewerThumbnailScreenshot(async () => {
 		const { image, ...render } = await renderStoryScreenshot(
@@ -312,19 +347,21 @@ async function renderThumbnails(storyId: string, versionId: string): Promise<voi
 
 	const images = await loadThumbnailsForKey(versionId, renderKey);
 	const brokenModes: StoryThemeMode[] = [];
+	const problems = new Set<string>();
 	for (const mode of STORY_THEME_MODES.filter((each) => images[each] === undefined)) {
-		const image = await renderModeThumbnail(storyId, version, queryData, mode);
-		if (image) {
-			images[mode] = image;
+		const render = await renderModeThumbnail(storyId, version, queryData, mode);
+		if ('image' in render) {
+			images[mode] = render.image;
 		} else {
 			brokenModes.push(mode);
+			render.problems.forEach((problem) => problems.add(problem));
 		}
 	}
 	if (Object.keys(images).length > 0) {
 		await saveThumbnails(versionId, images, renderKey);
 	}
 	if (brokenModes.length > 0) {
-		throw new BrokenRenderError(brokenModes, renderKey);
+		throw new BrokenRenderError(brokenModes, renderKey, [...problems]);
 	}
 }
 
@@ -333,17 +370,18 @@ async function renderModeThumbnail(
 	version: CustomStoryVersionView,
 	queryData: Record<string, StoryQueryResult>,
 	mode: StoryThemeMode,
-): Promise<string | null> {
-	const html = await buildCustomStoryDocumentByStoryId(storyId, version, queryData, mode);
+): Promise<{ image: string } | { problems: string[] }> {
+	const html = await buildCustomStoryDocumentByStoryId(storyId, version, queryData, mode, { isPreview: true });
 	const { image, ...render } = await renderStoryScreenshot(
 		html,
 		THUMBNAIL_VIEWPORT,
 		themeFontStylesheets(version.theme),
 	);
-	if (isBrokenRender(render)) {
-		return null;
+	const problems = describeBrokenRender(render);
+	if (problems.length > 0) {
+		return { problems };
 	}
-	return (await toThumbnailImage(image)).toString('base64');
+	return { image: (await toThumbnailImage(image)).toString('base64') };
 }
 
 /** Broken renders count per version and render key, so a theme edit or a data refresh gets a fresh retry budget. */
@@ -355,6 +393,7 @@ async function recordFailure(storyId: string, versionId: string, error: unknown)
 	if (error instanceof BrokenRenderError && brokenRenders >= MAX_BROKEN_RENDERS) {
 		failuresByStoryId.delete(storyId);
 		await giveUpOnModes(versionId, error);
+		logFailure(versionId, error);
 		return;
 	}
 	failuresByStoryId.set(storyId, {
@@ -409,6 +448,7 @@ async function thumbnailRenderKey(
 		projectId ? readableSourcesFingerprint(projectId) : undefined,
 	]);
 	return [
+		`v${RENDERER_VERSION}`,
 		`${THUMBNAIL_VIEWPORT.width}x${THUMBNAIL_VIEWPORT.height}`,
 		storyThemeFingerprint(theme),
 		dataCachedAt?.getTime(),

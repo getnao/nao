@@ -24,16 +24,26 @@ export function storyChatUrl(story: { chatId: string | null }): string | null {
 	return story.chatId ? chatUrl(story.chatId) : null;
 }
 
-export function storyEmbedUrl(storyId: string, projectId: string): string {
-	const token = generateEmbedToken('story', storyId, projectId);
+export function automationUrl(automationId: string): string {
+	return appUrl(`/automations/${automationId}`);
+}
+
+/** The code rides in the fragment, which browsers never send to the server or in a Referer header. */
+export function mcpAppStoryUrl(storyId: string, entryCode: string): string {
+	return appUrl(`/app-view${storyPath(storyId)}#code=${encodeURIComponent(entryCode)}`);
+}
+
+export function storyEmbedUrl(storyId: string, projectId: string, viewerId: string): string {
+	const token = generateEmbedToken('story', storyId, projectId, viewerId);
 	return storyEmbedUrlWithToken(storyId, token);
 }
 
 export function storyEmbedUrls(
 	storyId: string,
 	projectId: string,
+	viewerId: string,
 ): { embedUrl: string; pdfUrl: string; htmlUrl: string } {
-	const token = generateEmbedToken('story', storyId, projectId);
+	const token = generateEmbedToken('story', storyId, projectId, viewerId);
 	return {
 		embedUrl: storyEmbedUrlWithToken(storyId, token),
 		pdfUrl: storyEmbedDownloadUrlWithToken(storyId, token, 'pdf'),
@@ -41,8 +51,13 @@ export function storyEmbedUrls(
 	};
 }
 
-export function storyEmbedDownloadUrl(storyId: string, projectId: string, format: DownloadFormat): string {
-	const token = generateEmbedToken('story', storyId, projectId);
+export function storyEmbedDownloadUrl(
+	storyId: string,
+	projectId: string,
+	viewerId: string,
+	format: DownloadFormat,
+): string {
+	const token = generateEmbedToken('story', storyId, projectId, viewerId);
 	return storyEmbedDownloadUrlWithToken(storyId, token, format);
 }
 

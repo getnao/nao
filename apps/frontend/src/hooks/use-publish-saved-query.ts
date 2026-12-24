@@ -27,6 +27,7 @@ export function usePublishSavedQuery(): (applyUpdate: MessagesUpdate) => void {
 			}
 
 			queryClient.removeQueries(trpc.chat.getQueryRows.pathFilter());
+			queryClient.removeQueries(trpc.chat.getQueryData.pathFilter());
 			void queryClient.invalidateQueries(trpc.story.getQuerySql.pathFilter());
 			void queryClient.invalidateQueries(trpc.story.getFilteredQueryData.pathFilter());
 			void queryClient.invalidateQueries(trpc.storyShare.getQuerySql.pathFilter());

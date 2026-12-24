@@ -34,7 +34,7 @@ import {
 } from '@/components/settings/user-group-editor';
 import { UserGroupEffectiveContext } from '@/components/settings/user-group-effective-context';
 import { UserGroupUserDetail } from '@/components/settings/user-group-user-detail';
-import { resolveUserGroupsPageTab, UserGroupsTable } from '@/components/settings/user-groups-table';
+import { UserGroupsTable } from '@/components/settings/user-groups-table';
 
 const mocks = vi.hoisted(() => ({
 	useLicenseFeatures: vi.fn(),
@@ -912,13 +912,6 @@ describe('UserGroupsTable', () => {
 
 		fireEvent.click(screen.getByRole('tab', { name: 'Users' }));
 		expect(onTabChange).toHaveBeenCalledWith('users');
-	});
-
-	it('defaults invalid search tabs to users and preserves groups links', () => {
-		expect(resolveUserGroupsPageTab(undefined)).toBe('users');
-		expect(resolveUserGroupsPageTab('invalid')).toBe('users');
-		expect(resolveUserGroupsPageTab('groups')).toBe('groups');
-		expect(resolveUserGroupsPageTab('security')).toBe('security');
 	});
 });
 
@@ -2716,6 +2709,7 @@ function createMcpServer(name: string, toolNames: string[]): McpServerStatus {
 		connectionOk: true,
 		oauth: false,
 		oauthConnected: false,
+		oauthExpired: false,
 		toolCount: toolNames.length,
 		enabledToolCount: toolNames.length,
 		tools: toolNames.map((toolName) => ({ name: toolName, description: '', enabled: true })),

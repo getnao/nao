@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server';
 
+import { MCP_SERVER_URL } from '../env';
 import { getCustomBoundaries, getProjectById } from '../queries/project.queries';
 import { resolveSemanticLayerMode } from '../services/semantic-layer.service';
 import { isCustomStoriesEnabled } from '../services/story-mount';
@@ -9,6 +10,7 @@ import { extractConfiguredDatabases } from '../utils/nao-config';
 import { CHART_DATA_MODE_SERVER_INSTRUCTIONS } from './chart-data-mode';
 import { registerNaoMcpApps } from './embed/ui-resources';
 import { registerAssetTools } from './tools/asset-tools';
+import { registerAutomationTools } from './tools/automations';
 import { registerContextAdminTools } from './tools/context-admin-tools';
 import { registerContextLayerTools } from './tools/context-layer';
 import { registerMemberBudgetTools } from './tools/member-budget';
@@ -21,6 +23,8 @@ import { registerSubAgentTools } from './tools/sub-agent';
 export interface McpRequestOptions {
 	chartDataMode?: boolean;
 	clientSupportsSkills?: boolean;
+	/** The URL the client added as its connector, which Claude derives the app sandbox host from. */
+	connectorUrl?: string;
 }
 
 export async function createMcpServer(
@@ -28,7 +32,7 @@ export async function createMcpServer(
 	projectId: string,
 	role: McpUserRole,
 	settings: McpEndpointSettings,
-	{ chartDataMode = false, clientSupportsSkills = false }: McpRequestOptions = {},
+	{ chartDataMode = false, clientSupportsSkills = false, connectorUrl = MCP_SERVER_URL }: McpRequestOptions = {},
 ): Promise<McpServer> {
 	const server = new McpServer(
 		{ name: 'nao', version: '0.1.0' },
@@ -66,9 +70,10 @@ export async function createMcpServer(
 
 	registerContextAdminTools(server, ctx);
 	registerStoryMonitoringTools(server, ctx);
+	registerAutomationTools(server, ctx);
 	await registerMemberBudgetTools(server, ctx);
 	await registerPersonalSkillTools(server, ctx);
-	registerNaoMcpApps(server);
+	registerNaoMcpApps(server, connectorUrl);
 
 	return server;
 }

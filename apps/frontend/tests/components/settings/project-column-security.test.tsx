@@ -254,6 +254,26 @@ it('allows stale registered fields to be unchecked in the add dialog', () => {
 	);
 });
 
+it('lists sensitive fields without editing controls when groups.yaml manages them', () => {
+	mocks.securityData = {
+		version: 1,
+		tables: [
+			{
+				databaseType: 'postgres',
+				database: 'analytics',
+				schema: 'public',
+				table: 'users',
+				restrictedColumns: ['email'],
+			},
+		],
+	};
+
+	render(<ProjectColumnSecurity objects={[]} managedInCode />);
+
+	expect(screen.getByText('email')).toBeTruthy();
+	expect(screen.queryByRole('button')).toBeNull();
+});
+
 it('does not mark registered tables unavailable before the catalog is ready', () => {
 	mocks.securityData = {
 		version: 1,

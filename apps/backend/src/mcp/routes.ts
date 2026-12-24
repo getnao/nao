@@ -86,6 +86,7 @@ async function handleMcpRequest(request: FastifyRequest, reply: FastifyReply): P
 		createMcpServer(request.mcpUserId, request.mcpProjectId, request.mcpRole, settings, {
 			chartDataMode: isChartDataModeRequest(request),
 			clientSupportsSkills: clientDeclaresSkills(request.body),
+			connectorUrl: connectorUrl(request),
 		}),
 	);
 	const aborted = new AbortController();
@@ -148,6 +149,11 @@ function replyMethodNotAllowed(reply: FastifyReply) {
 			error: { code: -32000, message: 'Method not allowed in stateless mode.' },
 			id: null,
 		});
+}
+
+/** The endpoint URL as the client called it: a known MCP origin, never the raw Host header, plus the requested path. */
+function connectorUrl(request: FastifyRequest): string {
+	return `${resolveMcpFacingOrigin(request.host)}${request.url}`;
 }
 
 function mcpBaseUrl(request: FastifyRequest): string {

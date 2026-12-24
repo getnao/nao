@@ -16,6 +16,26 @@ export const BUILTIN_CHART_TYPES = [
 	'radar',
 ] as const;
 
+export const DEFAULT_COLORS = [
+	'#104e64',
+	'#f54900',
+	'#009689',
+	'#ffb900',
+	'#fe9a00',
+	'#ff6467',
+	'#8851eb',
+	'#345fcf',
+	'#23a136',
+	'#d259bc',
+	'#00afcb',
+];
+
+export const SERIES_COLORS = DEFAULT_COLORS.map((_, index) => `var(--chart-${index + 1})`);
+
+export function seriesColorAt(index: number): string {
+	return SERIES_COLORS[index % SERIES_COLORS.length];
+}
+
 export type ChartType = (typeof BUILTIN_CHART_TYPES)[number];
 
 const STACKED_CHART_TYPES = new Set<ChartType>([
@@ -27,6 +47,14 @@ const STACKED_CHART_TYPES = new Set<ChartType>([
 	'stacked_area_100',
 ]);
 const PERCENT_STACKED_CHART_TYPES = new Set<ChartType>(['stacked_bar_100', 'horizontal_bar_100', 'stacked_area_100']);
+const HORIZONTAL_BAR_CHART_TYPES = new Set<ChartType>(['horizontal_bar', 'horizontal_bar_100']);
+
+export const MIN_CHART_HEIGHT = 200;
+export const MAX_CHART_HEIGHT = 2000;
+export const DEFAULT_CHAT_CHART_HEIGHT = 400;
+export const HORIZONTAL_BAR_ROW_HEIGHT = 18;
+export const HORIZONTAL_BAR_CHROME_HEIGHT = 80;
+export const MAX_HORIZONTAL_BAR_VIEWPORT_HEIGHT = 800;
 const X_AXIS_REQUIRED_CHART_TYPES = new Set<ChartType>([
 	'bar',
 	'horizontal_bar',
@@ -60,6 +88,75 @@ export function isStackedChartType(type: string): boolean {
 
 export function isPercentStackedChartType(type: string): boolean {
 	return isBuiltinChartType(type) && PERCENT_STACKED_CHART_TYPES.has(type);
+}
+
+export function isHorizontalBarChart(type: string): type is ChartType {
+	return isBuiltinChartType(type) && HORIZONTAL_BAR_CHART_TYPES.has(type);
+}
+
+export function clampChartHeight(height: number): number {
+	if (!Number.isFinite(height)) {
+		return MIN_CHART_HEIGHT;
+	}
+	return Math.round(Math.min(MAX_CHART_HEIGHT, Math.max(MIN_CHART_HEIGHT, height)));
+}
+
+export interface HorizontalBarHeightLayout {
+	contentHeight: number;
+	viewportHeight: number;
+	scrolls: boolean;
+}
+
+export interface ResolveHorizontalBarHeightOptions {
+	chartType: string;
+	rowCount: number;
+	requestedHeight?: number;
+	/** Height the container already gives the chart when no explicit height is set. Only expand past this. */
+	defaultHeight?: number;
+	maxViewportHeight?: number | null;
+}
+
+/**
+ * Computes readable content and viewport heights for horizontal bar charts.
+ * Returns undefined when no override is needed so small charts keep their container's natural sizing.
+ */
+export function resolveHorizontalBarHeightLayout({
+	chartType,
+	rowCount,
+	requestedHeight,
+	defaultHeight,
+	maxViewportHeight = MAX_HORIZONTAL_BAR_VIEWPORT_HEIGHT,
+}: ResolveHorizontalBarHeightOptions): HorizontalBarHeightLayout | undefined {
+	if (!isHorizontalBarChart(chartType)) {
+		return undefined;
+	}
+	const readableHeight = Math.min(
+		MAX_CHART_HEIGHT,
+		Math.max(0, rowCount) * HORIZONTAL_BAR_ROW_HEIGHT + HORIZONTAL_BAR_CHROME_HEIGHT,
+	);
+	if (requestedHeight !== undefined) {
+		const viewportHeight = clampChartHeight(requestedHeight);
+		const contentHeight = Math.max(viewportHeight, readableHeight);
+		return { contentHeight, viewportHeight, scrolls: contentHeight > viewportHeight };
+	}
+	if (defaultHeight !== undefined && readableHeight <= defaultHeight) {
+		return undefined;
+	}
+	const contentHeight = Math.max(MIN_CHART_HEIGHT, readableHeight);
+	const viewportHeight = maxViewportHeight === null ? contentHeight : Math.min(contentHeight, maxViewportHeight);
+	return { contentHeight, viewportHeight, scrolls: contentHeight > viewportHeight };
+}
+
+export function usesDefaultChartAspect(options: {
+	chartType: string;
+	rowCount: number;
+	requestedHeight?: number;
+	defaultHeight: number;
+}): boolean {
+	if (options.chartType === 'kpi_card' || options.requestedHeight !== undefined) {
+		return false;
+	}
+	return resolveHorizontalBarHeightLayout(options) === undefined;
 }
 
 export function chartTypeRequiresXAxisKey(type: string): boolean {

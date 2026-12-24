@@ -1,4 +1,4 @@
-import type { UserPreferences } from '@nao/shared/types';
+import type { ChatPanelSection, UserPreferences } from '@nao/shared/types';
 import { z } from 'zod/v4';
 
 import { MESSAGE_SOURCES } from './chat';
@@ -91,6 +91,8 @@ export interface StoredUserPreferences extends UserPreferences {
 	webConversationsStarted?: number;
 	/** When the user last opened each monitoring tab, per story. */
 	storyMonitoringSeenAt?: Record<string, Partial<Record<StoryMonitoringTab, number>>>;
+	/** The chat panel sections that existed when the user last saved theirs, so later ones can be shown to them. */
+	knownChatPanelSections?: ChatPanelSection[];
 }
 
 export function resolveUsagePeriod(

@@ -20,20 +20,21 @@ import { isViewableStoryFile } from '../utils/story-file-path';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { storyHasLocalState, storyUsesState } from '../utils/story-state-usage';
 import { CustomStoryQueryNotAllowedError, listCustomStoryQueryIds } from './custom-story-query-access';
-import type { RefreshResult, ViewerStoryRequest } from './live-story';
+import type { RefreshResult, StoryViewerOptions, ViewerStoryRequest } from './live-story';
 import {
 	blankViewerNarratives,
-	executeLiveQuery,
+	createOwnerExecutionContext,
 	executeStoryLiveQuery,
 	isCacheExpired,
 	loadViewerStorySnapshot,
 	refreshStoryById,
 	refreshStoryData,
 	resolveRestrictedViewerId,
+	resolveStoryQueryScope,
 } from './live-story';
-import { assertStoryFiltersEnabled } from './story-filters';
+import { compileSemanticQuery, type SemanticQuery } from './semantic-layer.service';
 import { executeSavedStoryQueryWithInputs, executeStoryQueryWithInputs } from './story-query-inputs';
-import { loadStorySqlQueries } from './story-sql-queries';
+import { loadStorySqlQueries, type StoryQueryOrigin } from './story-sql-queries';
 
 export interface CustomStoryVersionView {
 	storyId: string;
@@ -56,18 +57,18 @@ export interface CustomStoryVersionView {
 	hasLocalState: boolean;
 }
 
-interface CustomStoryDataOptions {
+interface CustomStoryDataOptions extends StoryViewerOptions {
 	/** Serve the stored data of a story awaiting its background refresh, instead of refreshing inline. */
 	deferRefresh?: boolean;
 	rerun?: StoryQueryRerun;
 	storyVersionId?: string;
-	viewerUserId?: string;
 }
 
 /** Filters and parameters a viewer chose: the query re-runs with them, as that viewer, instead of reading stored rows. */
 export interface StoryQueryRerun {
 	inputs?: StoryQueryInputs;
 	viewerId: string;
+	rowSecurityUserId?: string;
 }
 
 export interface CustomStoryFileSummary {
@@ -149,8 +150,7 @@ export async function getStandaloneCustomStoryQueryData(
 	const version = await getStandaloneVersionRow(storyId, versionNumber);
 	await assertQueryReferencedByVersion(version.id, queryId);
 	if (options.rerun && hasStoryQueryInputs(options.rerun.inputs)) {
-		assertStoryFiltersEnabled();
-		return runSavedStoryQueryWithInputs(story, queryId, options.rerun.inputs, options.rerun.viewerId);
+		return runSavedStoryQueryWithInputs(story, queryId, options.rerun.inputs, options.rerun);
 	}
 	if (!story.isLive) {
 		return requireCachedQueryData(await storyQueries.getStoryDataCacheByStoryId(storyId), queryId);
@@ -225,25 +225,25 @@ export async function getCustomStoryQueryData(
 ): Promise<StoryQueryResult> {
 	const story = await getCustomStory(chatId, storySlug);
 	if (options.rerun && hasStoryQueryInputs(options.rerun.inputs)) {
-		assertStoryFiltersEnabled();
-		return runStoryQueryWithInputs(chatId, queryId, options.rerun.inputs, options.rerun.viewerId);
+		return runStoryQueryWithInputs({ id: story.id, chatId }, queryId, options.rerun.inputs, options.rerun);
 	}
-	const viewerUserId = await resolveRestrictedViewerId(chatId, options.viewerUserId);
+	const viewerUserId = await resolveRestrictedViewerId(chatId, options);
 	if (viewerUserId) {
 		return getViewerCustomStoryQueryData(story, queryId, {
 			chatId,
 			slug: storySlug,
 			storyVersionId: options.storyVersionId,
 			viewerUserId,
+			rowSecurityUserId: options.rowSecurityUserId,
 		});
 	}
 	if (!story.isLive) {
-		return (await getChatQueryData(chatId, queryId)) ?? runStoryQuery(chatId, queryId);
+		return (await getChatQueryData(chatId, queryId)) ?? runStoryQuery(story, queryId, options);
 	}
 	return getLiveCustomStoryQueryData(story, queryId, {
 		deferRefresh: options.deferRefresh,
 		readFallback: () => getChatQueryData(chatId, queryId),
-		runQuery: () => runStoryQuery(chatId, queryId),
+		runQuery: () => runStoryQuery(story, queryId, options),
 		refresh: () => refreshOnce(`${chatId}:${storySlug}`, () => refreshStoryData(chatId, storySlug)),
 	});
 }
@@ -290,7 +290,7 @@ async function getViewerCustomStoryQueryData(
 			? null
 			: await loadViewerStorySnapshot(request, (cache) => isCacheFresh(story, cache)).catch(() => null);
 	const result = snapshot?.queryData[queryId];
-	return result ? requireAccessibleStoryQuery(result) : runStoryQuery(request.chatId, queryId, request.viewerUserId);
+	return result ? requireAccessibleStoryQuery(result) : runStoryQuery(story, queryId, request);
 }
 
 function requireAccessibleStoryQuery(result: StoryQueryResult & { accessDenied?: true }): StoryQueryResult {
@@ -305,9 +305,14 @@ async function getChatQueryData(chatId: string, queryId: string): Promise<StoryQ
 	return stored[queryId];
 }
 
-async function runStoryQuery(chatId: string, queryId: string, viewerUserId?: string): Promise<StoryQueryResult> {
+/** A chat story reads its query from its chat, or else from the SQL saved with it, like its live refresh. */
+async function runStoryQuery(
+	story: DBStory,
+	queryId: string,
+	{ viewerUserId, rowSecurityUserId }: StoryViewerOptions = {},
+): Promise<StoryQueryResult> {
 	try {
-		return await executeLiveQuery(chatId, queryId, viewerUserId ? { viewerUserId } : {});
+		return await executeStoryLiveQuery(story, queryId, { viewerUserId, rowSecurityUserId });
 	} catch (error) {
 		throw toQueryExecutionError(error);
 	}
@@ -331,11 +336,11 @@ async function runSavedStoryQueryWithInputs(
 	story: DBStory,
 	queryId: string,
 	inputs: StoryQueryInputs,
-	viewerId: string,
+	{ viewerId, rowSecurityUserId }: StoryQueryRerun,
 ): Promise<StoryQueryResult> {
 	let result: Awaited<ReturnType<typeof executeSavedStoryQueryWithInputs>>;
 	try {
-		result = await executeSavedStoryQueryWithInputs(story, queryId, inputs, { viewerId });
+		result = await executeSavedStoryQueryWithInputs(story, queryId, inputs, { viewerId, rowSecurityUserId });
 	} catch (error) {
 		throw toQueryExecutionError(error);
 	}
@@ -355,13 +360,16 @@ function requireCachedQueryData(cache: DBStoryDataCache | null, queryId: string)
 
 /** Filtered rows are the viewer's own exploration: they are never written to the story's data cache. */
 async function runStoryQueryWithInputs(
-	chatId: string,
+	story: { id: string; chatId: string },
 	queryId: string,
 	inputs: StoryQueryInputs,
-	viewerId: string,
+	{ viewerId, rowSecurityUserId }: StoryQueryRerun,
 ): Promise<StoryQueryResult> {
 	try {
-		const { data, columns } = await executeStoryQueryWithInputs(chatId, queryId, inputs, { viewerId });
+		const { data, columns } = await executeStoryQueryWithInputs(story, queryId, inputs, {
+			viewerId,
+			rowSecurityUserId,
+		});
 		return { data, columns };
 	} catch (error) {
 		throw toQueryExecutionError(error);
@@ -378,13 +386,14 @@ export async function getCustomStoryNarratives(
 	options: CustomStoryDataOptions = {},
 ): Promise<StoryNarratives> {
 	const story = await getCustomStory(chatId, storySlug);
-	const viewerUserId = await resolveRestrictedViewerId(chatId, options.viewerUserId);
+	const viewerUserId = await resolveRestrictedViewerId(chatId, options);
 	if (viewerUserId) {
 		return getViewerCustomStoryNarratives(story, {
 			chatId,
 			slug: storySlug,
 			storyVersionId: options.storyVersionId,
 			viewerUserId,
+			rowSecurityUserId: options.rowSecurityUserId,
 		});
 	}
 	if (!story.isLive) {
@@ -482,31 +491,29 @@ export async function getSharedCustomStoryQueryData(
 	versionNumber: number | undefined,
 	viewerUserId: string,
 	inputs?: StoryQueryInputs,
+	rowSecurityUserId?: string,
 ): Promise<StoryQueryResult> {
 	const version = await getCustomStoryVersionRow(chatId, storySlug, versionNumber);
 	await assertQueryReferencedByVersion(version.id, queryId);
 	return getCustomStoryQueryData(chatId, storySlug, queryId, {
-		rerun: { inputs, viewerId: viewerUserId },
+		rerun: { inputs, viewerId: viewerUserId, rowSecurityUserId },
 		storyVersionId: version.id,
 		viewerUserId,
+		rowSecurityUserId,
 	});
 }
 
 export function getSharedCustomStoryNarratives(
 	chatId: string,
 	storySlug: string,
-	viewerUserId: string,
+	viewer: StoryViewerOptions,
 ): Promise<StoryNarratives> {
-	return getCustomStoryNarratives(chatId, storySlug, { viewerUserId });
+	return getCustomStoryNarratives(chatId, storySlug, viewer);
 }
 
 export async function getCustomStoryQuerySql(chatId: string, storySlug: string, queryId: string): Promise<string> {
-	await getCustomStory(chatId, storySlug);
-	const query = await storyQueries.getSqlQueryById(chatId, queryId);
-	if (!query) {
-		throw new CustomStoryQueryNotFoundError(queryId);
-	}
-	return query.sqlQuery;
+	const story = await getCustomStory(chatId, storySlug);
+	return readStoryQuerySql(story, queryId);
 }
 
 /** Like its data, a shared custom story only reveals the SQL of queries its own sources reference. */
@@ -529,11 +536,29 @@ export async function getStandaloneCustomStoryQuerySql(
 ): Promise<string> {
 	const version = await getStandaloneVersionRow(storyId, versionNumber);
 	await assertQueryReferencedByVersion(version.id, queryId);
-	const { [queryId]: query } = await loadStorySqlQueries({ id: storyId, chatId: null }, [queryId]);
+	return readStoryQuerySql({ id: storyId, chatId: null }, queryId);
+}
+
+/** The SQL a query of the story runs, from its chat or else saved with it. */
+async function readStoryQuerySql(story: StoryQueryOrigin, queryId: string): Promise<string> {
+	const { [queryId]: query } = await loadStorySqlQueries(story, [queryId]);
 	if (!query) {
 		throw new CustomStoryQueryNotFoundError(queryId);
 	}
-	return query.sqlQuery;
+	return query.sqlQuery || (await compileSavedSemanticQuery(story, query.semanticQuery));
+}
+
+/** MCP saves a semantic query without its compiled SQL, so the layer compiles it again to show it. */
+async function compileSavedSemanticQuery(
+	story: StoryQueryOrigin,
+	semanticQuery: SemanticQuery | undefined,
+): Promise<string> {
+	if (!semanticQuery) {
+		return '';
+	}
+	const { toolContext } = await createOwnerExecutionContext(await resolveStoryQueryScope(story));
+	const compiled = await compileSemanticQuery(semanticQuery, toolContext).catch(() => null);
+	return compiled?.sql ?? '';
 }
 
 /** An editor who does not own the chat only reads the queries the story itself references, never the rest of the chat. */
@@ -689,7 +714,7 @@ async function refreshStandaloneStoryOnce(story: DBStory, cache: DBStoryDataCach
 }
 
 export async function getActiveThemeForStory(storyId: string): Promise<StoryThemePair | null> {
-	if (!env.BETA_CUSTOM_STORIES_ENABLED) {
+	if (!env.CUSTOM_STORIES_ENABLED) {
 		return null;
 	}
 	const projectId = await storyQueries.getStoryProjectId(storyId);
@@ -697,5 +722,5 @@ export async function getActiveThemeForStory(storyId: string): Promise<StoryThem
 }
 
 export async function getActiveThemeForProject(projectId: string): Promise<StoryThemePair | null> {
-	return env.BETA_CUSTOM_STORIES_ENABLED ? storyThemeQueries.getActiveStoryTheme(projectId) : null;
+	return env.CUSTOM_STORIES_ENABLED ? storyThemeQueries.getActiveStoryTheme(projectId) : null;
 }

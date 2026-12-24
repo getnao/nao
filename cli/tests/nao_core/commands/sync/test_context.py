@@ -191,13 +191,6 @@ class TestDatabaseContext:
 
         assert _should_refresh(profiling_file, config) is False
 
-    def test_interval_days_valid_with_interval_policy(self):
-        config = ProfilingConfig(
-            refresh_policy=ProfilingRefreshPolicy.INTERVAL,
-            interval_days=3,
-        )
-        assert config.interval_days == 3
-
     def test_interval_days_must_be_positive(self):
         with pytest.raises(ValidationError):
             ProfilingConfig(

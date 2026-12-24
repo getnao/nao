@@ -4,10 +4,10 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite --port 3000",
-		"build": "vite build && tsc",
+		"build": "vite build && node ../../node_modules/typescript-native/bin/tsc",
 		"preview": "vite preview",
 		"test": "vitest run",
-		"lint": "tsc --noEmit && eslint",
+		"lint": "node ../../node_modules/typescript-native/bin/tsc --noEmit && eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
 		"lint:fix": "eslint --fix",
 		"format": "prettier --write ."
 	},
@@ -67,6 +67,7 @@
 		"lucide-react": "^1.66.0",
 		"maplibre-gl": "^6.14.0",
 		"marked": "^17.0.6",
+		"modern-screenshot": "^4.7.0",
 		"pdfjs-dist": "^5.7.284",
 		"posthog-js": "^1.336.4",
 		"prompt-mentions": "^0.0.37",

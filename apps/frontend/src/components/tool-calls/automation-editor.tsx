@@ -24,6 +24,15 @@ export const GetAutomationToolCall = () => {
 	return <ToolCallWrapper title={isSettled ? 'Read the automation' : 'Reading the automation...'} />;
 };
 
+export const SaveAutomationToolCall = ({ toolPart }: ToolCallComponentProps) => {
+	const { isSettled } = useToolCallContext();
+	if (!isSettled) {
+		return <ToolCallWrapper title='Saving the automation...' />;
+	}
+	const isSaved = toolPart.state === 'output-available';
+	return <ToolCallWrapper title={isSaved ? 'Saved the automation' : 'Could not save the automation'} />;
+};
+
 export const AutomationRunHistoryToolCall = ({ toolPart }: ToolCallComponentProps) => {
 	const { isSettled } = useToolCallContext();
 	const runCount = (toolPart.output as RunHistoryOutput | undefined)?.runs?.length;

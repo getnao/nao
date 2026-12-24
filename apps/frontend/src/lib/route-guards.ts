@@ -1,19 +1,23 @@
 import { redirect } from '@tanstack/react-router';
 
-import { canRoleManagePersonalSkills } from '@nao/shared';
-
 import { queryClient, trpc } from '@/main';
 
+/** Open to every user, whether or not their groups grant the advanced settings. */
+const PERSONAL_SETTINGS_PAGES = ['/settings/account', '/settings/connectors', '/settings/notifications'];
+
 export async function requireAdvancedSettingsAccess(pathname: string) {
-	if (pathname.startsWith('/settings/account')) {
+	if (PERSONAL_SETTINGS_PAGES.some((page) => pathname.startsWith(page))) {
 		return;
 	}
-	const project = await queryClient.ensureQueryData(trpc.project.getCurrent.queryOptions());
+	const [project, access] = await Promise.all([
+		queryClient.ensureQueryData(trpc.project.getCurrent.queryOptions()),
+		queryClient.ensureQueryData(trpc.userGroup.effectiveAccess.queryOptions()).catch(() => null),
+	]);
 	if (!project) {
 		return;
 	}
-	const access = await queryClient.ensureQueryData(trpc.userGroup.effectiveAccess.queryOptions());
-	if (!access.canSeeAdvancedSettings) {
+	const resolvedAccess = access ?? (await queryClient.ensureQueryData(trpc.userGroup.effectiveAccess.queryOptions()));
+	if (!resolvedAccess.canSeeAdvancedSettings) {
 		throw redirect({ to: '/settings/account' });
 	}
 }
@@ -33,11 +37,18 @@ export async function requireNonCloud() {
 }
 
 export async function requireOrganizationAdminCloudBilling() {
-	const config = await requireCloud();
-	if (!config.cloudBillingEnabled) {
+	const [config, organization] = await Promise.all([
+		queryClient.ensureQueryData(trpc.system.getPublicConfig.queryOptions()),
+		queryClient.ensureQueryData(trpc.organization.get.queryOptions()).catch(() => null),
+	]);
+	if (config.naoMode !== 'cloud' || !config.cloudBillingEnabled) {
 		throw redirect({ to: '/settings/account' });
 	}
-	await requireOrganizationAdmin();
+	const resolvedOrganization =
+		organization ?? (await queryClient.ensureQueryData(trpc.organization.get.queryOptions()));
+	if (resolvedOrganization.role !== 'admin') {
+		throw redirect({ to: '/settings/account' });
+	}
 }
 
 export async function requireCloud() {
@@ -49,13 +60,11 @@ export async function requireCloud() {
 }
 
 export async function requireAdminNonCloud() {
-	await requireAdmin();
-	await requireNonCloud();
+	await Promise.all([requireAdmin(), requireNonCloud()]);
 }
 
 export async function requireNonViewerNonCloud() {
-	await requireNonViewer();
-	await requireNonCloud();
+	await Promise.all([requireNonViewer(), requireNonCloud()]);
 }
 
 export async function requireContextAdminOrAdmin() {
@@ -67,8 +76,11 @@ export async function requireContextAdminOrAdmin() {
 
 /** The Context Hub opens to context editors, and to members whose groups grant personal skills, on those alone. */
 export async function requireContextHubOrPersonalSkillsAccess() {
-	const project = await queryClient.ensureQueryData(trpc.project.getCurrent.queryOptions());
-	const access = await queryClient.ensureQueryData(trpc.userGroup.effectiveAccess.queryOptions());
+	const [project, access, { canRoleManagePersonalSkills }] = await Promise.all([
+		queryClient.ensureQueryData(trpc.project.getCurrent.queryOptions()),
+		queryClient.ensureQueryData(trpc.userGroup.effectiveAccess.queryOptions()),
+		import('@nao/shared'),
+	]);
 	if (!project || !canRoleManagePersonalSkills(project.userRole, access.features.personalSkills)) {
 		throw redirect({ to: '/settings/account' });
 	}
@@ -76,20 +88,28 @@ export async function requireContextHubOrPersonalSkillsAccess() {
 
 /** The SQL editor opens to the non-viewers whose groups grant it. */
 export async function requireSqlEditorAccess() {
-	const project = await queryClient.ensureQueryData(trpc.project.getCurrent.queryOptions());
+	const [project, access] = await Promise.all([
+		queryClient.ensureQueryData(trpc.project.getCurrent.queryOptions()),
+		queryClient.ensureQueryData(trpc.userGroup.effectiveAccess.queryOptions()).catch(() => null),
+	]);
 	if (!project || project.userRole === 'viewer') {
 		throw redirect({ to: '/' });
 	}
-	const access = await queryClient.ensureQueryData(trpc.userGroup.effectiveAccess.queryOptions());
-	if (!access.features.sqlEditor) {
+	const resolvedAccess = access ?? (await queryClient.ensureQueryData(trpc.userGroup.effectiveAccess.queryOptions()));
+	if (!resolvedAccess.features.sqlEditor) {
 		throw redirect({ to: '/' });
 	}
 }
 
 /** Loads whether the file tree is granted before the Context Hub renders, so it opens in the right view. */
 export async function requireContextHubAccess() {
-	await requireContextAdminOrAdmin();
-	await queryClient.ensureQueryData(trpc.userGroup.effectiveAccess.queryOptions());
+	const [, access] = await Promise.all([
+		requireContextAdminOrAdmin(),
+		queryClient.ensureQueryData(trpc.userGroup.effectiveAccess.queryOptions()).catch(() => null),
+	]);
+	if (!access) {
+		await queryClient.ensureQueryData(trpc.userGroup.effectiveAccess.queryOptions());
+	}
 }
 
 export async function requireNonViewer() {
@@ -101,12 +121,12 @@ export async function requireNonViewer() {
 
 export async function requireAutomationsEnabled() {
 	const config = await queryClient.ensureQueryData(trpc.system.getPublicConfig.queryOptions());
-	if (!config.betaAutomationsEnabled) {
+	if (!config.automationsEnabled) {
 		throw redirect({ to: '/' });
 	}
 }
 
-async function requireOrganizationAdmin() {
+export async function requireOrganizationAdmin() {
 	const organization = await queryClient.ensureQueryData(trpc.organization.get.queryOptions());
 	if (organization.role !== 'admin') {
 		throw redirect({ to: '/settings/account' });

@@ -45,6 +45,14 @@ import { isProductionOnly } from './draft-context.service';
 import { ManagedGithubPublishUncertainError, publishManagedGithubRepositoryUpdate } from './managed-github-repository';
 import { getRepoProviderDisplayName } from './review-request-provider';
 
+let publishManagedRepositoryUpdate = publishManagedGithubRepositoryUpdate;
+
+export function __setManagedRepositoryPublisherForTesting(
+	publisher: typeof publishManagedGithubRepositoryUpdate | null,
+): void {
+	publishManagedRepositoryUpdate = publisher ?? publishManagedGithubRepositoryUpdate;
+}
+
 const SEARCH_TIMEOUT_MS = 5_000;
 export const MAX_SEARCH_FILES = 200;
 export const MAX_SEARCH_PREVIEW_LENGTH = 500;
@@ -531,7 +539,7 @@ async function createManagedFile(
 		}
 		const projectPath = normalizeProjectPath(filePath);
 		try {
-			await publishManagedGithubRepositoryUpdate({
+			await publishManagedRepositoryUpdate({
 				projectDir: access.projectFolder,
 				repoFullName: managedRepository.repoFullName,
 				paths: [projectPath],
@@ -580,7 +588,7 @@ async function writeManagedFile(
 		}
 		const projectPath = normalizeProjectPath(filePath);
 		try {
-			await publishManagedGithubRepositoryUpdate({
+			await publishManagedRepositoryUpdate({
 				projectDir: access.projectFolder,
 				repoFullName: managedRepository.repoFullName,
 				paths: [projectPath],

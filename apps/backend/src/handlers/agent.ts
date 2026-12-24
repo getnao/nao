@@ -1,8 +1,12 @@
 import { documentMediaType, type ImageUploadData } from '@nao/shared/attachments';
+import type { UserRole } from '@nao/shared/types';
+import { Effect } from 'effect';
 
 import type { AgentProfile } from '../agents/profiles/types';
+import type { DBProject } from '../db/abstractSchema';
 import * as chatQueries from '../queries/chat.queries';
 import * as imageQueries from '../queries/image.queries';
+import * as projectQueries from '../queries/project.queries';
 import { type AgentManager, agentService } from '../services/agent';
 import { recordWebConversationStarted } from '../services/github-star-prompt.service';
 import { mcpService } from '../services/mcp';
@@ -11,6 +15,7 @@ import type { StorageScope } from '../services/storage';
 import { statUserFile } from '../services/storage/user-files';
 import { AgentRequest, AgentRequestUserMessage, MessageSource, UIMessagePart } from '../types/chat';
 import { createChatTitle } from '../utils/ai';
+import { fromPromise, runInBackground } from '../utils/effect-runtime';
 import { HandlerError } from '../utils/error';
 import { buildImageUrl } from '../utils/image';
 import { logger } from '../utils/logger';
@@ -20,6 +25,9 @@ interface HandleAgentMessageInput extends Omit<AgentRequest, 'mode' | 'adminMode
 	profile: AgentProfile;
 	userId: string;
 	projectId: string;
+	project?: DBProject | null;
+	userRole?: UserRole | null;
+	seatVerified?: boolean;
 	billingAccessVerifiedProjectId?: string;
 	domainHost: string | undefined;
 	unbilledManagedAiUsage?: boolean;
@@ -54,9 +62,17 @@ export const handleAgentRoute = async (opts: HandleAgentMessageInput): Promise<H
 		profile,
 		billingAccessVerifiedProjectId,
 		unbilledManagedAiUsage,
+		userRole,
+		seatVerified,
 	} = opts;
 
-	const resolvedModel = await agentService.assertRunAvailable(projectId, model, userId, unbilledManagedAiUsage);
+	const project =
+		opts.project?.id === projectId
+			? opts.project
+			: await projectQueries.getProjectById(projectId).catch(() => null);
+	const resolvedModel = await agentService.assertRunAvailable(projectId, model, userId, unbilledManagedAiUsage, {
+		project,
+	});
 
 	const { chat, chatId, isNewChat, newMessageId } = await persistUserMessage({
 		userId,
@@ -69,16 +85,26 @@ export const handleAgentRoute = async (opts: HandleAgentMessageInput): Promise<H
 	opts.onUserMessageSaved?.(chatId);
 
 	if (isNewChat && profile.source === 'web') {
-		await recordWebConversationStarted(userId).catch((error) => logRecordingFailure(error, projectId));
+		runInBackground(
+			fromPromise(() => recordWebConversationStarted(userId)).pipe(
+				Effect.catch((error) => Effect.sync(() => logRecordingFailure(error, projectId))),
+			),
+		);
 	}
 
-	await mcpService.initializeMcpState(projectId);
-	await skillService.initializeSkills(projectId);
+	await Promise.all([
+		mcpService.initializeMcpState(projectId, project?.path),
+		skillService.initializeSkills(projectId, project?.path),
+	]);
 
 	const agent = await agentService.create({ ...chat, userId, projectId }, resolvedModel, profile, {
 		billingAccessVerifiedProjectId,
 		isBudgetChecked: true,
 		unbilledManagedAiUsage,
+		project,
+		resolvedModel,
+		seatVerified,
+		userRole,
 	});
 
 	const isForkedFirstMessage =
@@ -142,7 +168,7 @@ async function persistUserMessage({
 		});
 		newMessageId = result.messageId;
 	}
-	const [chat] = await chatQueries.getChat(chatId);
+	const [chat] = await chatQueries.getChat(chatId, { queryResultPreviews: true });
 	if (!chat) {
 		throw new HandlerError('NOT_FOUND', `Chat with id ${chatId} not found.`);
 	}
@@ -240,20 +266,18 @@ const insertOrSupersedeMessage = async (opts: {
 
 	const attachmentParts = await buildAttachmentParts(message, scope);
 
-	let versionGroupId: string | undefined;
-	if (messageToEditId) {
-		versionGroupId = await chatQueries.resolveVersionGroupIdForEdit(chatId, messageToEditId);
-		await chatQueries.supersedeMessagesFrom(chatId, messageToEditId);
-	}
-	return chatQueries.upsertMessage({
-		role: 'user',
-		parts: [{ type: 'text', text: message.text }, ...attachmentParts],
+	const userMessage = {
+		role: 'user' as const,
+		parts: [{ type: 'text' as const, text: message.text }, ...attachmentParts],
 		chatId,
 		senderUserId: userId,
 		source,
 		citations: message.citations,
-		versionGroupId,
-	});
+	};
+	if (messageToEditId) {
+		return chatQueries.saveEditedMessage(messageToEditId, userMessage);
+	}
+	return chatQueries.upsertMessage(userMessage);
 };
 
 function logRecordingFailure(error: unknown, projectId: string) {

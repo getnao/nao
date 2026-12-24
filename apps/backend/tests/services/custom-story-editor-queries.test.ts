@@ -5,10 +5,13 @@ const mocks = vi.hoisted(() => ({
 	getStoryByChatAndSlug: vi.fn(),
 	getLatestVersionByChatAndSlug: vi.fn(),
 	getVersionByNumber: vi.fn(),
-	getSqlQueryById: vi.fn(),
+	getSqlQueriesByIds: vi.fn(),
 	listVersionFiles: vi.fn(),
 	listDraftFiles: vi.fn(),
+	listStoryVersions: vi.fn(),
 	getChatOwnerId: vi.fn(),
+	loadStorySqlQueries: vi.fn(),
+	compileSemanticQuery: vi.fn(),
 }));
 
 vi.mock('../../src/db/db', () => ({ db: {} }));
@@ -16,13 +19,19 @@ vi.mock('../../src/queries/activity.queries', () => ({}));
 vi.mock('../../src/queries/chat.queries', () => ({ getChatOwnerId: mocks.getChatOwnerId }));
 vi.mock('../../src/queries/execute-sql.queries', () => ({}));
 vi.mock('../../src/queries/story-theme.queries', () => ({}));
-vi.mock('../../src/services/live-story', () => ({}));
+vi.mock('../../src/services/live-story', () => ({
+	createOwnerExecutionContext: async () => ({ toolContext: { projectId: 'project-1' } }),
+	resolveStoryQueryScope: async () => ({}),
+}));
+vi.mock('../../src/services/semantic-layer.service', () => ({ compileSemanticQuery: mocks.compileSemanticQuery }));
+vi.mock('../../src/services/story-sql-queries', () => ({ loadStorySqlQueries: mocks.loadStorySqlQueries }));
 vi.mock('../../src/queries/story.queries', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/queries/story.queries')>()),
 	getStoryByChatAndSlug: mocks.getStoryByChatAndSlug,
 	getLatestVersionByChatAndSlug: mocks.getLatestVersionByChatAndSlug,
 	getVersionByNumber: mocks.getVersionByNumber,
-	getSqlQueryById: mocks.getSqlQueryById,
+	getSqlQueriesByIds: mocks.getSqlQueriesByIds,
+	listStoryVersions: mocks.listStoryVersions,
 }));
 vi.mock('../../src/queries/story-file.queries', () => ({
 	listVersionFiles: mocks.listVersionFiles,
@@ -33,6 +42,7 @@ import { isStoryVersionUniqueViolation } from '../../src/queries/story.queries';
 import { getEditorCustomStoryQuerySql } from '../../src/services/custom-story';
 import {
 	assertWriterAddsNoChatQueries,
+	assertWriterAddsNoMarkdownChatQueries,
 	CustomStoryQueryNotAllowedError,
 } from '../../src/services/custom-story-query-access';
 
@@ -43,7 +53,9 @@ describe('custom story queries read by an editor', () => {
 		mocks.getLatestVersionByChatAndSlug.mockResolvedValue({ id: 'version-1' });
 		mocks.listVersionFiles.mockResolvedValue([{ content: 'useQuery("query_published")' }]);
 		mocks.listDraftFiles.mockResolvedValue([{ content: 'useQuery("query_draft")' }]);
-		mocks.getSqlQueryById.mockResolvedValue({ sqlQuery: 'select 1' });
+		mocks.loadStorySqlQueries.mockImplementation(async (_story: unknown, [queryId]: string[]) => ({
+			[queryId]: { sqlQuery: 'select 1' },
+		}));
 	});
 
 	it('serves the SQL of the queries the published story or its draft references', async () => {
@@ -55,7 +67,27 @@ describe('custom story queries read by an editor', () => {
 		await expect(getEditorCustomStoryQuerySql('chat-1', 'story', 'query_private')).rejects.toBeInstanceOf(
 			CustomStoryQueryNotAllowedError,
 		);
-		expect(mocks.getSqlQueryById).not.toHaveBeenCalled();
+		expect(mocks.loadStorySqlQueries).not.toHaveBeenCalled();
+	});
+
+	it('reads the query from the chat of the story or else from the SQL saved with it', async () => {
+		await getEditorCustomStoryQuerySql('chat-1', 'story', 'query_published');
+
+		expect(mocks.loadStorySqlQueries).toHaveBeenCalledWith(expect.objectContaining({ id: 'story-1' }), [
+			'query_published',
+		]);
+	});
+
+	it.each([
+		['the compiled SQL', { sql: 'select sum(amount) from orders' }, 'select sum(amount) from orders'],
+		['nothing when it does not compile', null, ''],
+	])('shows %s of a semantic query saved without it', async (_case, compiled, expected) => {
+		const semanticQuery = { metrics: ['revenue'] };
+		mocks.loadStorySqlQueries.mockResolvedValue({ query_published: { sqlQuery: '', semanticQuery } });
+		mocks.compileSemanticQuery.mockImplementation(async () => compiled ?? Promise.reject(new Error('invalid')));
+
+		await expect(getEditorCustomStoryQuerySql('chat-1', 'story', 'query_published')).resolves.toBe(expected);
+		expect(mocks.compileSemanticQuery).toHaveBeenCalledWith(semanticQuery, { projectId: 'project-1' });
 	});
 
 	it('serves only the queries of the older version being viewed', async () => {
@@ -83,8 +115,9 @@ describe('sources written by someone other than the chat owner', () => {
 		mocks.getLatestVersionByChatAndSlug.mockResolvedValue({ id: 'version-1' });
 		mocks.listVersionFiles.mockResolvedValue([{ content: 'useQuery("query_published")' }]);
 		mocks.listDraftFiles.mockResolvedValue([]);
-		mocks.getSqlQueryById.mockImplementation(async (_chatId: string, queryId: string) =>
-			queryId === 'query_private' ? { sqlQuery: 'select secret' } : null,
+		mocks.listStoryVersions.mockResolvedValue([{ code: '<table query_id="query_published" />' }]);
+		mocks.getSqlQueriesByIds.mockImplementation(async (_chatId: string, queryIds: Set<string>) =>
+			queryIds.has('query_private') ? { query_private: { sqlQuery: 'select secret' } } : {},
 		);
 	});
 
@@ -106,7 +139,32 @@ describe('sources written by someone other than the chat owner', () => {
 		await expect(
 			assertWriterAddsNoChatQueries(STORY, 'owner', [{ content: 'useQuery("query_private")' }]),
 		).resolves.toBeUndefined();
-		expect(mocks.getSqlQueryById).not.toHaveBeenCalled();
+		expect(mocks.getSqlQueriesByIds).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{
+			format: 'custom',
+			write: () =>
+				assertWriterAddsNoChatQueries(STORY, 'owner', [{ content: 'useQuery("query_private")' }], {
+					fromMcpApp: true,
+				}),
+		},
+		{
+			format: 'markdown',
+			write: () =>
+				assertWriterAddsNoMarkdownChatQueries(
+					STORY.chatId,
+					STORY.slug,
+					'owner',
+					'<table query_id="query_private" />',
+					{
+						fromMcpApp: true,
+					},
+				),
+		},
+	])('refuses the chat owner citing a new query of their chat from the MCP app view ($format)', async ({ write }) => {
+		await expect(write()).rejects.toBeInstanceOf(CustomStoryQueryNotAllowedError);
 	});
 });
 

@@ -1,4 +1,10 @@
-import type { SsoGroupProvider } from '@nao/shared';
+import {
+	type ProjectColumnSecurity,
+	type ProjectRowSecurity,
+	serializeProjectColumnSecurity,
+	serializeProjectRowSecurity,
+	type SsoGroupProvider,
+} from '@nao/shared';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 
 import type { DBProject, DBUserGroup, NewProject, NewUserGroup } from '../db/abstractSchema';
@@ -29,6 +35,8 @@ export interface GroupsConfigWritePlan {
 	allUsersValues: Partial<NewUserGroup>;
 	groups: DesiredStoredGroup[];
 	archivedGroups: Array<{ group: DBUserGroup; configId: string }>;
+	protectedTables: { columnSecurity: ProjectColumnSecurity; rowSecurity: ProjectRowSecurity } | null;
+	protectedTablesChanged: boolean;
 }
 
 export async function listStoredUserGroups(projectId: string): Promise<DBUserGroup[]> {
@@ -242,7 +250,14 @@ function buildWriteOperations(plan: GroupsConfigWritePlan, now: Date): DatabaseO
 		writeOperation((transaction) =>
 			transaction
 				.update(s.project)
-				.set({ userGroupsConfigAppliedAt: now, updatedAt: now })
+				.set({
+					userGroupsConfigAppliedAt: now,
+					updatedAt: now,
+					...(plan.protectedTables && {
+						columnSecurity: serializeProjectColumnSecurity(plan.protectedTables.columnSecurity),
+						rowSecurity: serializeProjectRowSecurity(plan.protectedTables.rowSecurity),
+					}),
+				})
 				.where(eq(s.project.id, plan.projectId)),
 		),
 		writeOperation((transaction) =>

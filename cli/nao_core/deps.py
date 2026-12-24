@@ -27,6 +27,7 @@ _EXTRAS: dict[str, list[str]] = {
     "clickhouse": ["ibis.backends.clickhouse"],
     "databricks": ["ibis.backends.databricks"],
     "mysql": ["ibis.backends.mysql"],
+    "oracle": ["ibis.backends.oracle"],
     "mssql": ["ibis.backends.mssql"],
     "athena": ["ibis.backends.athena"],
     "trino": ["ibis.backends.trino"],
@@ -63,6 +64,8 @@ _PROVIDER_ALIASES: dict[str, str] = {
     "motherduck": "duckdb",
     # DuckLake runs on the DuckDB engine and uses the duckdb extra/backend.
     "ducklake": "duckdb",
+    # Starburst is a Trino distribution and uses the trino extra/backend.
+    "starburst": "trino",
 }
 
 # LLM providers named like a database backend, whose extra differs from that backend's.

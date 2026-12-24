@@ -40,16 +40,11 @@ export function renderToMarkdown(node: ReactNode, separator = ''): string {
 	}
 
 	separator = (el.props?.['data-separator'] ?? separator) as string;
-	const prefix = el.props?.['data-prefix'] as string | undefined;
 	const indent = el.props?.['data-indent'] as string | undefined;
 
 	let renderedChildren = renderToMarkdown(el.props?.children, separator);
 	if (!renderedChildren) {
 		return renderedChildren;
-	}
-
-	if (prefix) {
-		renderedChildren = prefix + renderedChildren;
 	}
 
 	if (indent) {

@@ -1,6 +1,6 @@
 import { TESTS_FOLDER, toExplorerTestPath } from '@nao/shared/test-paths';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Folder, Hammer, Inbox, Plus, User, Waypoints } from 'lucide-react';
+import { ChevronRight, Folder, Hammer, Inbox, Plus, Settings, User, Waypoints } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -42,6 +42,7 @@ interface ContextHubNavigatorProps {
 	onNewSkill: () => void;
 	skillPage: SkillPage | null;
 	onOpenSkillPage: (page: SkillPage) => void;
+	onOpenWarehouseCredentials?: () => void;
 	isGraphOpen: boolean;
 	/** Absent when the context graph beta is off, which hides its row. */
 	onOpenGraph?: () => void;
@@ -79,6 +80,7 @@ export function ContextHubNavigator({
 	onNewSkill,
 	skillPage,
 	onOpenSkillPage,
+	onOpenWarehouseCredentials,
 	isGraphOpen,
 	onOpenGraph,
 }: ContextHubNavigatorProps) {
@@ -105,6 +107,18 @@ export function ContextHubNavigator({
 					hasSelectedItem={tableFolders.some((folder) => hasSelectedTable(folder.tables, selectedPath))}
 					isSearching={isSearching}
 					emptyMessage='Tables appear once your databases are synced.'
+					action={
+						onOpenWarehouseCredentials && (
+							<Button
+								variant='ghost'
+								size='icon-xs'
+								aria-label='Manage warehouse credentials'
+								onClick={onOpenWarehouseCredentials}
+							>
+								<Settings />
+							</Button>
+						)
+					}
 				>
 					{tableFolders.map((folder) =>
 						folder.label === null ? (

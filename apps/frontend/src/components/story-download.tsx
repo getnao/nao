@@ -1,5 +1,4 @@
 import { Copy, Download, FileCode, FileDown, FileText, Loader2 } from 'lucide-react';
-import { marked, Renderer } from 'marked';
 import { useState } from 'react';
 
 import type { DownloadFormat, ShareSource, StoryDownloadFormat } from '@nao/shared/types';
@@ -9,6 +8,7 @@ import {
 	DropdownMenuSubContent,
 	DropdownMenuSubTrigger,
 } from '@/components/ui/dropdown-menu';
+import { triggerDownload } from '@/lib/download';
 import { trpcClient } from '@/main';
 
 export interface StoryDownloadFile {
@@ -136,12 +136,7 @@ async function fetchStoryFile(
 }
 
 function saveFile(file: StoryDownloadFile) {
-	const url = URL.createObjectURL(new Blob([decodeBase64(file.data)], { type: file.mimeType }));
-	const link = document.createElement('a');
-	link.href = url;
-	link.download = file.filename;
-	link.click();
-	URL.revokeObjectURL(url);
+	triggerDownload(file.filename, new Blob([decodeBase64(file.data)], { type: file.mimeType }));
 }
 
 /** The clipboard item is created before the export resolves, so browsers still see the copy as part of the click. */
@@ -149,16 +144,16 @@ async function copyMarkdown(markdown: Promise<string>) {
 	await navigator.clipboard.write([
 		new ClipboardItem({
 			'text/plain': markdown.then((text) => new Blob([text], { type: 'text/plain' })),
-			'text/html': markdown.then((text) => new Blob([markdownToHtml(text)], { type: 'text/html' })),
+			'text/html': markdown.then(async (text) => new Blob([await markdownToHtml(text)], { type: 'text/html' })),
 		}),
 	]);
 }
 
-const htmlFreeRenderer = new Renderer();
-htmlFreeRenderer.html = () => '';
-
 /** Rich editors like Notion and Google Docs paste the HTML flavour, plain-text editors the Markdown one. */
-function markdownToHtml(markdown: string): string {
+async function markdownToHtml(markdown: string): Promise<string> {
+	const { marked, Renderer } = await import('marked');
+	const htmlFreeRenderer = new Renderer();
+	htmlFreeRenderer.html = () => '';
 	return marked.parse(markdown, { async: false, renderer: htmlFreeRenderer });
 }
 

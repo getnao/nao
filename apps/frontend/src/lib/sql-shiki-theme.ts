@@ -1,4 +1,3 @@
-import { shikiToMonaco } from '@shikijs/monaco';
 import sql from '@shikijs/langs/sql';
 import githubDark from '@shikijs/themes/github-dark';
 import githubLight from '@shikijs/themes/github-light';
@@ -15,7 +14,9 @@ let highlighterPromise: Promise<HighlighterCore> | null = null;
 let setupPromise: Promise<void> | null = null;
 
 export function setupSqlHighlighting(monaco: Monaco): Promise<void> {
-	setupPromise ??= loadSqlHighlighter().then((highlighter) => shikiToMonaco(highlighter, monaco));
+	setupPromise ??= Promise.all([loadSqlHighlighter(), import('@shikijs/monaco')]).then(
+		([highlighter, { shikiToMonaco }]) => shikiToMonaco(highlighter, monaco),
+	);
 	return setupPromise;
 }
 

@@ -204,7 +204,9 @@ describe('MCP execute_sql database selection', () => {
 		});
 
 		expect(result.isError).toBe(true);
-		expect(resultText(result)).toBe(testState.error.message);
+		expect(resultText(result)).toBe(
+			'Tool `execute_sql` failed. Reason: Query would process 12 GiB, which exceeds the configured limit of 10 GiB. Action: Check the SQL syntax, database ID, and database access, then try again.',
+		);
 	});
 });
 

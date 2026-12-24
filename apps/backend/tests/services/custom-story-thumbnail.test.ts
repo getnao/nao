@@ -20,11 +20,13 @@ import {
 } from '../../src/services/custom-story-thumbnail';
 import type { ViewerStoryRequest, ViewerStorySnapshot } from '../../src/services/live-story';
 import type { StoryScreenshot } from '../../src/utils/story-screenshot';
+import { logger } from '../helpers/logger-mock';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
 	return { db: createInMemoryDbWithInlineTransactions() };
 });
+vi.mock('../../src/utils/logger', () => import('../helpers/logger-mock'));
 
 const screenshots = vi.hoisted(() => ({
 	render: null as unknown as StoryScreenshot,
@@ -179,6 +181,7 @@ describe('custom story thumbnails', () => {
 		viewer.gate = null;
 		viewer.gateSlug = null;
 		viewer.requests = [];
+		logger.warn.mockClear();
 		versionIds.current = await publishVersion();
 	});
 
@@ -198,6 +201,7 @@ describe('custom story thumbnails', () => {
 		expect(thumbnail.versionId).toBe(versionIds.current);
 		expect((await sharp(thumbnail.image).metadata()).format).toBe('webp');
 		expect(documents.modes).toEqual(['light', 'dark']);
+		expect(documents.options).toEqual([{ isPreview: true }, { isPreview: true }]);
 	});
 
 	it('waits for a missing thumbnail to finish rendering', async () => {
@@ -252,7 +256,9 @@ describe('custom story thumbnails', () => {
 			},
 		]);
 		expect(documents.queryData).toEqual([viewer.snapshot.queryData]);
-		expect(documents.options).toEqual([expect.objectContaining({ narratives: viewer.snapshot.narratives })]);
+		expect(documents.options).toEqual([
+			expect.objectContaining({ narratives: viewer.snapshot.narratives, isPreview: true }),
+		]);
 	});
 
 	it('renders only one viewer thumbnail at a time', async () => {
@@ -406,7 +412,8 @@ describe('custom story thumbnails', () => {
 	});
 
 	it('hides stored thumbnails from restricted non-owners', async () => {
-		await expect(canShowStoredCustomStoryThumbnail(STORY_ID, 'user-2')).resolves.toBe(false);
+		const story = { id: STORY_ID, chatId: 'chat-1' };
+		await expect(canShowStoredCustomStoryThumbnail(story, 'user-2')).resolves.toBe(false);
 		await db
 			.update(s.project)
 			.set({
@@ -425,8 +432,8 @@ describe('custom story thumbnails', () => {
 			})
 			.where(eq(s.project.id, 'project-1'));
 
-		await expect(canShowStoredCustomStoryThumbnail(STORY_ID, 'user-1')).resolves.toBe(true);
-		await expect(canShowStoredCustomStoryThumbnail(STORY_ID, 'user-2')).resolves.toBe(false);
+		await expect(canShowStoredCustomStoryThumbnail(story, 'user-1')).resolves.toBe(true);
+		await expect(canShowStoredCustomStoryThumbnail(story, 'user-2')).resolves.toBe(false);
 	});
 
 	it('renders a queued version before anyone asks for it', async () => {
@@ -467,6 +474,14 @@ describe('custom story thumbnails', () => {
 		expect(screenshots.calls).toBe(6);
 		expect(await getCustomStoryThumbnail(story!)).toBeNull();
 		expect(await getCustomStoryThumbnail(story!, 'dark')).toBeNull();
+		expect(logger.warn).toHaveBeenCalledTimes(3);
+		expect(logger.warn).toHaveBeenLastCalledWith('Custom story thumbnail failed', {
+			source: 'system',
+			context: {
+				versionId: versionIds.current,
+				error: 'Broken render in light, dark mode: Something went wrong.',
+			},
+		});
 	});
 
 	it('keeps the light thumbnail of a story that renders broken only in dark mode', async () => {

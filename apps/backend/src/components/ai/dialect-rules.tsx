@@ -28,6 +28,16 @@ export type DialectGuidance = {
 
 export const DIALECT_GUIDANCE: DialectGuidance[] = [
 	{
+		matches: ['oracle'],
+		label: 'Oracle dialect',
+		sqlRules: [
+			<>
+				Use <Code>FETCH FIRST N ROWS ONLY</Code> instead of <Code>LIMIT N</Code>; quote case-sensitive
+				identifiers with double quotes.
+			</>,
+		],
+	},
+	{
 		matches: ['clickhouse'],
 		label: 'ClickHouse dialect',
 		toolRules: [

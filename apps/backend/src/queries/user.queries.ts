@@ -4,6 +4,7 @@ import { and, count, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from 
 
 import s, { NewAccount, NewUser, User } from '../db/abstractSchema';
 import { db } from '../db/db';
+import { rows, runStepsInTransaction, write } from '../db/query-steps';
 import { takeFirstOrThrow } from '../utils/queries';
 
 export const userMemberStatus = sql<MemberStatus>`case when ${s.user.requiresPasswordReset} then 'invited' else 'active' end`;
@@ -217,10 +218,10 @@ export const updateGitlabToken = async (userId: string, token: string | null): P
 };
 
 export const createUser = async (user: NewUser, account: NewAccount): Promise<User> => {
-	return await db.transaction(async (tx) => {
-		user.messagingProviderCode = createMessagingProviderCode();
-		const [created] = await tx.insert(s.user).values(user).returning().execute();
-		await tx.insert(s.account).values(account).execute();
+	user.messagingProviderCode = createMessagingProviderCode();
+	return runStepsInTransaction(function* () {
+		const [created] = yield* rows((executor) => executor.insert(s.user).values(user).returning());
+		yield* write((executor) => executor.insert(s.account).values(account));
 		return created;
 	});
 };

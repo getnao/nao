@@ -1,7 +1,7 @@
 import type { Session, User } from 'better-auth';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
-import { getSession } from '../auth';
+import { getMcpAppSession, getSession } from '../auth';
 import { DBProject } from '../db/abstractSchema';
 import { isCloud } from '../env';
 import * as projectQueries from '../queries/project.queries';
@@ -14,6 +14,8 @@ declare module 'fastify' {
 		user: User;
 		session: Session;
 		project: DBProject | null;
+		/** Set when the MCP app session signed the request in: the only project it may reach. */
+		mcpAppProjectId?: string;
 	}
 }
 
@@ -31,6 +33,26 @@ export async function authMiddleware(request: FastifyRequest, reply: FastifyRepl
 	request.session = session.session;
 	request.actorUserId = session.user.id;
 	request.project = await projectQueries.getProjectByUserId(session.user.id, headers.get('x-nao-project-id'));
+}
+
+/**
+ * Also accepts the MCP app session (`Authorization: Bearer naoapp_…`). A route behind it must answer not found
+ * for a project other than `request.mcpAppProjectId`.
+ */
+export async function sessionOrMcpAppAuthMiddleware(request: FastifyRequest, reply: FastifyReply) {
+	const headers = convertHeaders(request.headers);
+	const appSession = await getMcpAppSession(headers);
+	if (!appSession || (await getSession(headers))) {
+		return authMiddleware(request, reply);
+	}
+	if (appSession.twoFactorSetupRequired) {
+		return reply.status(403).send({ error: 'Set up two-factor authentication to continue.' });
+	}
+
+	request.user = appSession.user;
+	request.actorUserId = appSession.user.id;
+	request.mcpAppProjectId = appSession.projectId;
+	request.project = await projectQueries.getProjectById(appSession.projectId);
 }
 
 /**

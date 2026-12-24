@@ -172,19 +172,23 @@ export const isIgnoredByNaoignore = (
 	projectFolder: string,
 	options: NaoignoreOptions = {},
 ): boolean => {
-	// Normalize the path (remove leading slash if present)
 	const normalizedPath = relativePath.startsWith('/') ? relativePath.slice(1) : relativePath;
 	if (isInNaoignoreExemptFolder(normalizedPath, options)) {
 		return false;
 	}
 
 	const patterns = loadNaoignorePatterns(projectFolder);
+	return matchesNaoignorePatterns(normalizedPath, patterns);
+};
+
+export const matchesNaoignorePatterns = (normalizedPath: string, patterns: readonly string[]): boolean => {
+	if (patterns.length === 0) {
+		return false;
+	}
 
 	for (const pattern of patterns) {
-		// Handle directory patterns (ending with /)
 		if (pattern.endsWith('/')) {
 			const dirPattern = pattern.slice(0, -1);
-			// Check if path starts with or is exactly the directory
 			if (
 				normalizedPath === dirPattern ||
 				normalizedPath.startsWith(dirPattern + '/') ||
@@ -193,12 +197,9 @@ export const isIgnoredByNaoignore = (
 				return true;
 			}
 		} else {
-			// Use minimatch for glob pattern matching
-			// Match against the full path
 			if (minimatch(normalizedPath, pattern, { matchBase: true, dot: true })) {
 				return true;
 			}
-			// Also check if the pattern matches any directory in the path
 			if (minimatch(normalizedPath, `**/${pattern}`, { dot: true })) {
 				return true;
 			}
@@ -256,7 +257,37 @@ const isExcludedDirectoryName = (name: string): boolean => {
 };
 
 const isEnvironmentFileName = (name: string): boolean => {
-	return ENVIRONMENT_FILE_PATTERNS.some((pattern) => minimatch(name, pattern, { dot: true, nocase: true }));
+	if (name.charCodeAt(0) !== 46) {
+		return false;
+	}
+	const lower = name.toLowerCase();
+	return lower === '.env' || lower.startsWith('.env.');
+};
+
+export const shouldExcludeEntryWithPatterns = (
+	entryName: string,
+	parentPath: string,
+	patterns: readonly string[],
+	options: NaoignoreOptions = {},
+): boolean => {
+	if (isExcludedEntry(entryName)) {
+		return true;
+	}
+
+	if (parentPath === '' && isMountPath(entryName)) {
+		return true;
+	}
+
+	if (patterns.length === 0) {
+		return false;
+	}
+
+	const relativePath = parentPath ? `${parentPath}/${entryName}` : entryName;
+	const normalizedPath = relativePath.startsWith('/') ? relativePath.slice(1) : relativePath;
+	if (isInNaoignoreExemptFolder(normalizedPath, options)) {
+		return false;
+	}
+	return matchesNaoignorePatterns(normalizedPath, patterns);
 };
 
 /**
@@ -273,19 +304,43 @@ export const shouldExcludeEntry = (
 	projectFolder: string,
 	options: NaoignoreOptions = {},
 ): boolean => {
-	// First check built-in exclusions
 	if (isExcludedEntry(entryName)) {
 		return true;
 	}
 
-	// The virtual mounts own these names at the root of the tree
 	if (parentPath === '' && isMountPath(entryName)) {
 		return true;
 	}
 
-	// Then check naoignore patterns
 	const relativePath = parentPath ? `${parentPath}/${entryName}` : entryName;
 	return isIgnoredByNaoignore(relativePath, projectFolder, options);
+};
+
+export const isWithinProjectFolderWithPatterns = (
+	filePath: string,
+	projectFolder: string,
+	patterns: readonly string[],
+	options: NaoignoreOptions = {},
+): boolean => {
+	const resolved = path.resolve(filePath);
+	const normalizedFolder = path.resolve(projectFolder);
+	const withinFolder = resolved === normalizedFolder || resolved.startsWith(normalizedFolder + path.sep);
+	if (!withinFolder) {
+		return false;
+	}
+	if (isInExcludedDir(resolved)) {
+		return false;
+	}
+	const relativePath = path.relative(normalizedFolder, resolved).replaceAll(path.sep, '/');
+	if (isMountPath(relativePath)) {
+		return false;
+	}
+	if (patterns.length > 0 && !isInNaoignoreExemptFolder(relativePath, options)) {
+		if (matchesNaoignorePatterns(relativePath, patterns)) {
+			return false;
+		}
+	}
+	return true;
 };
 
 /**

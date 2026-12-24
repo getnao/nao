@@ -42,6 +42,7 @@ import {
 	MEMBER_BUDGET_PERIODS,
 	NOTIFICATION_CATEGORIES,
 	RECIPIENT_MODES,
+	ROW_SECURITY_BYPASS_STATUSES,
 	SHARE_ROLES,
 	SHARE_VISIBILITY,
 	STORY_ACTIONS,
@@ -149,6 +150,7 @@ import {
 import type { StoredUserPreferences } from '../types/usage';
 import { USER_SKILL_SHARE_STATUSES } from '../types/user-skill';
 import type { WarehouseProvider } from '../types/warehouse';
+import type { WrappedDeck, WrappedSummary } from '../wrapped/types';
 import { pgEncryptedText } from './encrypted-text';
 
 export const user = pgTable('user', {
@@ -274,6 +276,8 @@ export const organization = pgTable('organization', {
 	license: text('license'),
 	twoFactorRequired: boolean('two_factor_required').default(false).notNull(),
 	twoFactorEmailCodes: boolean('two_factor_email_codes').default(true).notNull(),
+	/** Admins of an Enterprise-licensed instance can turn the yearly Wrapped off; without a license it stays on. */
+	wrappedEnabled: boolean('wrapped_enabled').default(true).notNull(),
 	/** Set from the cloud backoffice: the organization is hidden and every background run stops. */
 	deactivatedAt: timestamp('deactivated_at'),
 
@@ -473,19 +477,23 @@ export const projectDiscordLink = pgTable(
 	],
 );
 
-export const projectWarehouseCredentials = pgTable('project_warehouse_credentials', {
-	projectId: text('project_id')
-		.notNull()
-		.primaryKey()
-		.references(() => project.id, { onDelete: 'cascade' }),
-	provider: text('provider').$type<WarehouseProvider>().notNull(),
-	encryptedCredentials: text('encrypted_credentials').notNull(),
-	createdAt: timestamp('created_at').defaultNow().notNull(),
-	updatedAt: timestamp('updated_at')
-		.defaultNow()
-		.$onUpdate(() => new Date())
-		.notNull(),
-});
+export const projectWarehouseCredentials = pgTable(
+	'project_warehouse_credentials',
+	{
+		projectId: text('project_id')
+			.notNull()
+			.references(() => project.id, { onDelete: 'cascade' }),
+		connectionName: text('connection_name').notNull(),
+		provider: text('provider').$type<WarehouseProvider>().notNull(),
+		encryptedCredentials: text('encrypted_credentials').notNull(),
+		createdAt: timestamp('created_at').defaultNow().notNull(),
+		updatedAt: timestamp('updated_at')
+			.defaultNow()
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.projectId, t.connectionName] })],
+);
 
 export const warehouseProvisioningJob = pgTable(
 	'warehouse_provisioning_job',
@@ -1131,6 +1139,7 @@ export const sharedStory = pgTable(
 			.references(() => user.id, { onDelete: 'cascade' }),
 		visibility: text('visibility', { enum: SHARE_VISIBILITY }).default('project').notNull(),
 		projectRole: text('project_role', { enum: SHARE_ROLES }).default('viewer').notNull(),
+		rowSecurityBypass: text('row_security_bypass', { enum: ROW_SECURITY_BYPASS_STATUSES }),
 		isPinned: boolean('is_pinned').default(false).notNull(),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 	},
@@ -1217,6 +1226,7 @@ export const automation = pgTable(
 		integrations: jsonb('integrations').$type<AutomationIntegrationConfig>().notNull().default({}),
 		webhookEnabled: boolean('webhook_enabled').default(false).notNull(),
 		eventTriggers: jsonb('event_triggers').$type<AutomationEventTriggers>().notNull().default({}),
+		paused: boolean('paused').default(false).notNull(),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 		updatedAt: timestamp('updated_at')
 			.defaultNow()
@@ -1540,6 +1550,9 @@ export const story = pgTable(
 		cacheScheduleDescription: text('cache_schedule_description'),
 		/** Null keeps the default limit; going over it sends the owner a story_health alert once a day. */
 		dailyCostLimitUsd: doublePrecision('daily_cost_limit_usd'),
+		autoFixRefreshFailures: boolean('auto_fix_refresh_failures').default(false).notNull(),
+		/** One automatic fix per failure streak: none until a refresh succeeds after this. */
+		autoFixAttemptedAt: timestamp('auto_fix_attempted_at'),
 		scheduledJobId: text('scheduled_job_id').references(() => scheduledJob.id, { onDelete: 'set null' }),
 		archivedAt: timestamp('archived_at'),
 		certifiedAt: timestamp('certified_at'),
@@ -1899,6 +1912,7 @@ export const notification = pgTable(
 	(t) => [
 		index('notification_user_read_idx').on(t.userId, t.readAt),
 		index('notification_user_project_read_idx').on(t.userId, t.projectId, t.readAt),
+		index('notification_project_category_idx').on(t.projectId, t.category),
 		index('notification_createdAt_idx').on(t.createdAt),
 	],
 );
@@ -2243,6 +2257,27 @@ export const apiKey = pgTable(
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 	},
 	(t) => [index('api_key_orgId_idx').on(t.orgId)],
+);
+
+/** A short sign-in to the nao app inside an MCP client: a one-time code first, then a bearer token scoped to one project. */
+export const mcpAppSession = pgTable(
+	'mcp_app_session',
+	{
+		id: text('id')
+			.$defaultFn(() => crypto.randomUUID())
+			.primaryKey(),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		projectId: text('project_id')
+			.notNull()
+			.references(() => project.id, { onDelete: 'cascade' }),
+		codeHash: text('code_hash').unique(),
+		tokenHash: text('token_hash').unique(),
+		expiresAt: timestamp('expires_at').notNull(),
+		createdAt: timestamp('created_at').defaultNow().notNull(),
+	},
+	(t) => [index('mcp_app_session_userId_idx').on(t.userId)],
 );
 
 export const log = pgTable(
@@ -2737,4 +2772,25 @@ export const agentStreamChunk = pgTable(
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 	},
 	(t) => [primaryKey({ columns: [t.streamId, t.seq] }), index('agent_stream_chunk_createdAt_idx').on(t.createdAt)],
+);
+
+/** Each member's Wrapped, frozen the first time they open it so their numbers never move afterwards. */
+export const wrappedDeck = pgTable(
+	'wrapped_deck',
+	{
+		orgId: text('org_id')
+			.notNull()
+			.references(() => organization.id, { onDelete: 'cascade' }),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		year: integer('year').notNull(),
+		/** The deck counts activity up to this date, excluded: the end of the last full month when it was opened. */
+		windowEnd: timestamp('window_end').notNull(),
+		deck: jsonb('deck').$type<WrappedDeck>().notNull(),
+		/** Written once, when the member first opens their own Wrapped. */
+		summary: jsonb('summary').$type<WrappedSummary>(),
+		createdAt: timestamp('created_at').defaultNow().notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.orgId, t.userId, t.year] })],
 );

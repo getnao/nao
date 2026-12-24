@@ -45,8 +45,13 @@ vi.mock('../../src/services/live-story', () => ({
 	resolveChatQueryScope: mocks.resolveChatQueryScope,
 	resolveStoryQueryScope: mocks.resolveStoryQueryScope,
 	executeRawSql: mocks.executeRawSql,
-	resolveRestrictedViewerId: async (chatId: string, viewerUserId?: string) =>
-		viewerUserId && (await mocks.hasRowSecurity(chatId, viewerUserId)) ? viewerUserId : undefined,
+	resolveRestrictedViewerId: async (
+		chatId: string,
+		{ viewerUserId, rowSecurityUserId }: { viewerUserId?: string; rowSecurityUserId?: string },
+	) =>
+		viewerUserId && rowSecurityUserId !== 'owner-1' && (await mocks.hasRowSecurity(chatId, viewerUserId))
+			? viewerUserId
+			: undefined,
 	runBy: (scope: object, userId: string) => ({ ...scope, ownerId: userId }),
 	resolveRawSqlDatabaseType: mocks.resolveRawSqlDatabaseType,
 	isCacheExpired: () => false,
@@ -180,12 +185,23 @@ describe('getStoryFilterOptions', () => {
 		expect(mocks.executeRawSql.mock.calls[0][0]).toContain("LIKE '%kid_s _toys%'");
 	});
 
-	it('does not resolve the database type when listing options without a search', async () => {
+	it('resolves the database type when listing options without a search', async () => {
 		mocks.getFilterOptionsCache.mockResolvedValue(null);
 
 		await getStoryFilterOptions('chat-1', 'story', 'category');
 
-		expect(mocks.resolveRawSqlDatabaseType).not.toHaveBeenCalled();
+		expect(mocks.resolveRawSqlDatabaseType).toHaveBeenCalled();
+	});
+
+	it.each([undefined, 'sport'])('uses Oracle syntax for option lists (search: %s)', async (search) => {
+		mocks.resolveRawSqlDatabaseType.mockResolvedValue('oracle');
+		mocks.getFilterOptionsCache.mockResolvedValue(null);
+		await getStoryFilterOptions('chat-1', 'story', 'category', { search });
+		const sql = mocks.executeRawSql.mock.calls[0][0];
+		expect(sql).toContain('FETCH FIRST 101 ROWS ONLY');
+		if (search) {
+			expect(sql).toContain('CAST(category AS VARCHAR2(4000))');
+		}
 	});
 
 	it('marks the list incomplete when the warehouse returns more than the limit', async () => {
@@ -228,7 +244,7 @@ describe('getStoryFilterOptions', () => {
 		);
 
 		expect(result).toEqual({ options: ['Alice', 'Charlie'], isComplete: true });
-		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1');
+		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1', undefined);
 		expect(mocks.executeStoryQueries).toHaveBeenCalledWith(
 			expect.objectContaining({ chatId: 'chat-1' }),
 			{
@@ -266,7 +282,7 @@ describe('getStoryFilterOptions', () => {
 			isComplete: true,
 		});
 
-		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1');
+		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1', undefined);
 		expect(mocks.getFilterOptionsCache).not.toHaveBeenCalled();
 	});
 
@@ -329,6 +345,39 @@ describe('getStoryFilterOptions', () => {
 				'LIMIT 101 OFFSET 101',
 			);
 		}
+	});
+
+	it('uses Oracle syntax on every page of a query-backed search', async () => {
+		const code = '<filter id="customer" type="select" options_query_id="query_customer_options" />';
+		mocks.getLatestVersionByChatAndSlug.mockResolvedValue({ code });
+		mocks.getSqlQueriesFromCode.mockResolvedValue({
+			query_customer_options: {
+				sqlQuery: 'SELECT customer AS value FROM customers',
+				dialect: 'oracle',
+				adminMode: false,
+			},
+		});
+		mocks.executeStoryQueries
+			.mockResolvedValueOnce({
+				query_customer_options: {
+					columns: ['VALUE'],
+					data: Array.from({ length: 101 }, (_, index) => ({ VALUE: `broad-match-${index}` })),
+				},
+			})
+			.mockResolvedValueOnce({ query_customer_options: { columns: ['VALUE'], data: [{ VALUE: 'Alice' }] } });
+
+		await expect(getStoryFilterOptions('chat-1', 'story', 'customer', { search: 'ali' })).resolves.toEqual({
+			options: ['Alice'],
+			isComplete: true,
+		});
+
+		const from =
+			"FROM (SELECT customer AS value FROM customers) nao_filter_options WHERE value IS NOT NULL AND LOWER(CAST(value AS VARCHAR2(4000))) LIKE '%ali%' ORDER BY value";
+		const sqlQueries = mocks.executeStoryQueries.mock.calls.map((call) => call[1].query_customer_options.sqlQuery);
+		expect(sqlQueries).toEqual([
+			`SELECT DISTINCT value ${from} FETCH NEXT 101 ROWS ONLY`,
+			`SELECT DISTINCT value ${from} OFFSET 101 ROWS FETCH NEXT 101 ROWS ONLY`,
+		]);
 	});
 
 	it('stops paging a query-backed search whose pattern keeps matching rows the text does not', async () => {
@@ -424,21 +473,37 @@ describe('getStoryFilterOptions', () => {
 		const result = await getStoryFilterOptions('chat-1', 'story', 'customer', {}, { viewerUserId: 'viewer-1' });
 
 		expect(result).toEqual({ options: ['Bob'], isComplete: true });
-		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1');
+		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1', undefined);
 		expect(mocks.getFilterOptionsCache).not.toHaveBeenCalled();
 	});
 
-	it('hides hardcoded-only options from an RLS viewer', async () => {
-		mocks.getLatestVersionByChatAndSlug.mockResolvedValue({
-			code: `<filter id="customer" type="select" options='["Alice","Bob"]' />`,
-		});
-		mocks.hasRowSecurity.mockResolvedValue(true);
+	it.each([
+		{ viewer: 'an RLS viewer', rowSecurityUserId: undefined, options: [] },
+		{
+			viewer: "a viewer approved to see the owner's rows",
+			rowSecurityUserId: 'owner-1',
+			options: ['Alice', 'Bob'],
+		},
+	])(
+		'shows hardcoded-only options to $viewer only when they read the owner rows',
+		async ({ rowSecurityUserId, options }) => {
+			mocks.getLatestVersionByChatAndSlug.mockResolvedValue({
+				code: `<filter id="customer" type="select" options='["Alice","Bob"]' />`,
+			});
+			mocks.hasRowSecurity.mockResolvedValue(true);
 
-		const result = await getStoryFilterOptions('chat-1', 'story', 'customer', {}, { viewerUserId: 'viewer-1' });
+			const result = await getStoryFilterOptions(
+				'chat-1',
+				'story',
+				'customer',
+				{},
+				{ viewerUserId: 'viewer-1', rowSecurityUserId },
+			);
 
-		expect(result).toEqual({ options: [], isComplete: true });
-		expect(mocks.executeRawSql).not.toHaveBeenCalled();
-	});
+			expect(result).toEqual({ options, isComplete: true });
+			expect(mocks.executeRawSql).not.toHaveBeenCalled();
+		},
+	);
 });
 
 describe('warmStoryFilterOptionsByStoryId', () => {

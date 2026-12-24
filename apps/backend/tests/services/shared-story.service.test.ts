@@ -11,9 +11,14 @@ vi.mock('../../src/queries/shared-story.queries', () => ({}));
 vi.mock('../../src/queries/story.queries', () => ({}));
 vi.mock('../../src/queries/story-folder.queries', () => ({}));
 vi.mock('../../src/services/story-delivery.service', () => ({ teardownStoryDelivery: vi.fn() }));
-vi.mock('../../src/services/user-group-context-access.service', () => ({
-	hasEffectiveWarehouseRestrictions: mocks.hasEffectiveWarehouseRestrictions,
+vi.mock('../../src/services/story-version-history', () => ({
+	withCreationSources: async <T>(stories: T[]) => stories,
 }));
+vi.mock('../../src/services/user-group-context-access.service', async () =>
+	(await import('../helpers/warehouse-restrictions')).warehouseRestrictionsMock(
+		mocks.hasEffectiveWarehouseRestrictions,
+	),
+);
 vi.mock('../../src/utils/story-query-data', () => ({ withKpiPreviewData: mocks.withKpiPreviewData }));
 
 import { listSharedStoriesForViewer } from '../../src/services/shared-story.service';

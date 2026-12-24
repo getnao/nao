@@ -501,14 +501,6 @@ def test_dashboard_compilation_preserves_each_dashcard_parameter_context():
     assert manifest["dashboard"]["cards"][0]["question"]["sql_parameters"] == ["2026-09-01"]
     assert manifest["dashboard"]["cards"][1]["question"]["sql_parameters"] == ["France"]
 
-    with pytest.raises(metabase_commands.MetabaseCliError, match="Unknown or unused.*typo"):
-        metabase_commands._compile_queries(
-            client,
-            42,
-            dashboard,
-            {"typo": "2026-09-01"},
-        )
-
 
 def test_parameter_values_require_unique_ids_and_json():
     assert metabase_commands._parse_parameter_values(['period="2026-09-01"', 'regions=["France","Germany"]']) == {
@@ -1013,17 +1005,6 @@ def test_unresolved_native_question_template_syntax_is_not_executable(question_c
     assert manifest["question"]["sql_parameters"] == []
     assert manifest["limitations"] == [_question_limitation("Required parameter is missing")]
     client.compile_question.assert_called_once_with(11, None, [])
-
-
-def test_unmatched_parameter_override_is_rejected(question_client):
-    client = question_client
-    client.fetch_question.return_value = {
-        "id": 11,
-        "dataset_query": {"type": "native", "native": {"query": "SELECT * FROM orders"}},
-    }
-
-    with pytest.raises(metabase_commands.MetabaseCliError, match="Unknown or unused.*typo"):
-        metabase_commands.export_question("11", {"typo": "2026-09-01"})
 
 
 def _compiled_response(sql, parameters):

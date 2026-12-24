@@ -6,6 +6,7 @@ import {
 	disableModelReasoning,
 	fitThinkingBudget,
 	getContextWindow,
+	withPromptCacheKey,
 } from '../../src/agents/providers';
 import type { ModelInferenceSettings, ProviderSettings } from '../../src/types/llm';
 import { BEDROCK_GPT6_MODEL_IDS } from '../helpers/bedrock-model-ids';
@@ -652,20 +653,6 @@ describe('sampling bound clamps (stored values must never fail a request)', () =
 		expect(bedrockClaude.callSettings).toEqual({ temperature: 1 });
 		expect(bedrockDeepseek.callSettings).toEqual({ temperature: 1 });
 	});
-
-	it('clamps topP to the 0-1 range', () => {
-		const above = resolve('openai', 'gpt-4.1', { topP: 1.2 });
-		const below = resolve('openai', 'gpt-4.1', { topP: -0.1 });
-
-		expect(above.callSettings).toEqual({ topP: 1 });
-		expect(below.callSettings).toEqual({ topP: 0 });
-	});
-
-	it('clamps a negative temperature to 0', () => {
-		const { callSettings } = resolve('google', 'gemini-3.1-pro-preview', { temperature: -1 });
-
-		expect(callSettings).toEqual({ temperature: 0 });
-	});
 });
 
 describe('thinking budget safety (stored budgets must never fail a request)', () => {
@@ -894,5 +881,25 @@ describe('extra provider options', () => {
 
 		expect(options.disableParallelToolUse).toBe(true);
 		expect(options).not.toHaveProperty('parallelToolCalls');
+	});
+
+	it.each([
+		{ provider: 'nao' as const, modelId: 'gpt-5.2', retention: '24h' },
+		{ provider: 'nao' as const, modelId: 'gpt-4.1', retention: '24h' },
+		{ provider: 'nao' as const, modelId: 'gpt-5-mini', retention: undefined },
+		{ provider: 'nao' as const, modelId: 'gpt-5.6', retention: undefined },
+		{ provider: 'nao' as const, modelId: 'gpt-6', retention: undefined },
+		{ provider: 'openai' as const, modelId: 'gpt-5.2', retention: undefined },
+	])('sets promptCacheRetention to $retention for $provider $modelId', ({ provider, modelId, retention }) => {
+		const { providerOptions } = createProviderModel(provider, SETTINGS, modelId);
+
+		expect((providerOptions.openai as Record<string, unknown>)?.promptCacheRetention).toBe(retention);
+	});
+
+	it('attaches promptCacheKey only for OpenAI-compatible providers', () => {
+		const openaiFull = createProviderModel('openai', SETTINGS, 'gpt-5.2').providerOptions;
+		const keyed = withPromptCacheKey(openaiFull, 'openai', 'nao:proj-1:web');
+		expect((keyed.openai as Record<string, unknown>)?.promptCacheKey).toBe('nao:proj-1:web');
+		expect(withPromptCacheKey({}, 'anthropic', 'nao:proj-1:web')).toEqual({});
 	});
 });

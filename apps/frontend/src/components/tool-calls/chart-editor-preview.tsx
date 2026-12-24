@@ -1,4 +1,6 @@
 import { resolveDataKey } from '@nao/shared';
+import { countPlottedRows } from '@nao/shared/chart-series';
+import { DEFAULT_CHAT_CHART_HEIGHT, usesDefaultChartAspect } from '@nao/shared/chart-types';
 import { ChartNoAxesColumn, Rows2, TableIcon, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
@@ -34,13 +36,25 @@ interface ChartEditorPreviewProps {
 	columns: string[];
 	summary: ChartSelectionSummary;
 	palette?: string[];
+	/** Draws a KPI as a story-kit block: under its title, naming its value only when it has a label. */
+	isKitBlock?: boolean;
+	initialMode?: PreviewMode;
 	className?: string;
 }
 
-export function ChartEditorPreview({ draft, data, columns, summary, palette, className }: ChartEditorPreviewProps) {
-	const [mode, setMode] = useState<PreviewMode>('chart');
+export function ChartEditorPreview({
+	draft,
+	data,
+	columns,
+	summary,
+	palette,
+	isKitBlock = false,
+	initialMode = 'chart',
+	className,
+}: ChartEditorPreviewProps) {
+	const [mode, setMode] = useState<PreviewMode>(initialMode);
 	const paletteStyle = useMemo(() => toChartPaletteStyle(palette), [palette]);
-	const chart = <LiveChart draft={draft} data={data} hasSeries={summary.series.length > 0} />;
+	const chart = <LiveChart draft={draft} data={data} hasSeries={summary.series.length > 0} isKitBlock={isKitBlock} />;
 	const table = <SourceTable data={data} columns={columns} summary={summary} />;
 
 	return (
@@ -54,7 +68,7 @@ export function ChartEditorPreview({ draft, data, columns, summary, palette, cla
 					className='ml-auto shrink-0'
 				/>
 			</div>
-			{mode === 'chart' && chart}
+			{mode === 'chart' && <div className='min-h-0 flex-1 overflow-auto'>{chart}</div>}
 			{mode === 'table' && table}
 			{mode === 'split' && (
 				<ResizablePanelGroup orientation='vertical' className='min-h-0 flex-1'>
@@ -62,9 +76,9 @@ export function ChartEditorPreview({ draft, data, columns, summary, palette, cla
 						id='chart'
 						defaultSize='55%'
 						minSize={SPLIT_PANE_MIN_HEIGHT}
-						className='flex flex-col'
+						className='flex min-h-0 flex-col'
 					>
-						{chart}
+						<div className='min-h-0 flex-1 overflow-auto'>{chart}</div>
 					</ResizablePanel>
 					<ResizableSeparator withHandle />
 					<ResizablePanel id='table' minSize={SPLIT_PANE_MIN_HEIGHT} className='flex flex-col'>
@@ -106,15 +120,17 @@ interface LiveChartProps {
 	draft: EditableChartInput;
 	data: Record<string, unknown>[];
 	hasSeries: boolean;
+	isKitBlock: boolean;
 }
 
-function LiveChart({ draft, data, hasSeries }: LiveChartProps) {
+function LiveChart({ draft, data, hasSeries, isKitBlock }: LiveChartProps) {
+	const isKitKpi = isKitBlock && draft.chart_type === 'kpi_card';
 	const chartData = useMemo(
 		() =>
-			draft.x_axis_type === 'date' && draft.x_axis_key
+			(isKitKpi || draft.x_axis_type === 'date') && draft.x_axis_key
 				? sortByDateKey(data, resolveDataKey(data, draft.x_axis_key))
 				: data,
-		[data, draft.x_axis_type, draft.x_axis_key],
+		[data, isKitKpi, draft.x_axis_type, draft.x_axis_key],
 	);
 
 	if (data.length === 0 || !hasSeries) {
@@ -125,16 +141,23 @@ function LiveChart({ draft, data, hasSeries }: LiveChartProps) {
 		);
 	}
 
-	const isKpi = draft.chart_type === 'kpi_card';
+	const rowCount = countPlottedRows(chartData, draft.x_axis_key, draft.breakdown_key);
+	const usesDefaultSize = usesDefaultChartAspect({
+		chartType: draft.chart_type,
+		rowCount,
+		requestedHeight: draft.height,
+		defaultHeight: DEFAULT_CHAT_CHART_HEIGHT,
+	});
 	return (
-		<div className={cn('min-h-0 px-4 pb-4', isKpi ? 'shrink-0' : 'h-full flex-1')}>
+		<div className={cn('min-h-0 px-4 pb-4', usesDefaultSize ? 'h-full flex-1' : 'shrink-0')}>
+			{isKitKpi && draft.title && <div className='mb-1 text-sm font-medium'>{draft.title}</div>}
 			<ChartDisplay
 				data={chartData}
 				chartType={draft.chart_type}
 				xAxisKey={draft.x_axis_key ?? ''}
 				xAxisType={draft.x_axis_type === 'number' ? 'number' : 'category'}
 				xAxisLabel={draft.x_axis_label}
-				series={draft.series}
+				series={isKitKpi ? toKitKpiSeries(draft.series) : draft.series}
 				title={draft.title}
 				yAxisMin={draft.y_axis_min}
 				yAxisMax={draft.y_axis_max}
@@ -148,10 +171,17 @@ function LiveChart({ draft, data, hasSeries }: LiveChartProps) {
 				hideTotal={draft.hide_total}
 				breakdownKey={draft.breakdown_key}
 				breakdownLimit={draft.breakdown_limit}
+				height={draft.height}
+				defaultHeight={DEFAULT_CHAT_CHART_HEIGHT}
+				maxAutoViewportHeight={null}
 				normalSize
 			/>
 		</div>
 	);
+}
+
+function toKitKpiSeries(series: EditableChartInput['series']): EditableChartInput['series'] {
+	return series.slice(0, 1).map((value) => ({ ...value, label: value.label ?? '' }));
 }
 
 interface SourceTableProps {

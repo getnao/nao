@@ -112,6 +112,10 @@ export function getContextFileBody(content: string): string {
 	return splitFrontmatter(content).body;
 }
 
+export function getContextFileFrontMatter(content: string): string | null {
+	return splitFrontmatter(content).yaml;
+}
+
 /** Whether the content opens a header that it does not close, either unfinished or cut before its end. */
 export function hasUnclosedContextFileHeader(content: string): boolean {
 	return FRONTMATTER_OPENING_PATTERN.test(content) && !FRONTMATTER_PATTERN.test(content);

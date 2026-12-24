@@ -9,14 +9,14 @@ import type { UIMessage } from '@nao/backend/chat';
 import type { CitationData } from '@nao/shared/types';
 import type { MessageMentionConfig, MentionOption, PromptTheme } from 'prompt-mentions';
 import { cn } from '@/lib/utils';
-import { useAgentContext } from '@/contexts/agent.provider';
+import { useAgentActions, useAgentRunning } from '@/contexts/agent.provider';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { useIsEditingMessage } from '@/hooks/use-is-editing-message-store';
 import { useClickOutside } from '@/hooks/use-click-outside';
 import { ChatInputInline } from '@/components/chat-input';
 import { FileChip } from '@/components/file-chip';
 import { ImageLightbox } from '@/components/image-lightbox';
-import { getMessageText, getMessageImages, getMessageDocuments } from '@/lib/ai';
+import { getAttachmentRevealTargetId, getMessageText, getMessageImages, getMessageDocuments } from '@/lib/ai';
 import { parseChatMessageCitation } from '@/lib/chat-messages-citation-parser';
 import { CITATION_MENTION_TRIGGER, placeCitationsInline, toSentCitationOptions } from '@/lib/citation-mention';
 import { useOpenCitation } from '@/hooks/use-open-citation';
@@ -27,6 +27,7 @@ import { useTimeAgo } from '@/hooks/use-time-ago';
 import { editedMessageIdStore } from '@/stores/chat-edited-message';
 import { trpc } from '@/main';
 import { customStoryMentionOption, storyMentionOption } from '@/components/chat-input-prompt';
+import { useConnectorMentionOptions } from '@/hooks/use-connector-mention-options';
 import { useMentionedStoryOptions, useReferenceMentionMenu } from '@/hooks/use-reference-mention-menu';
 import DiscordIcon from '@/components/icons/discord.svg';
 import MattermostIcon from '@/components/icons/mattermost.svg';
@@ -72,32 +73,42 @@ function MessageSourceBadge({ source }: { source: UIMessage['source'] }) {
 	);
 }
 
+const EMPTY_MENTION_CONFIGS: MessageMentionConfig[] = [];
+const STORY_MENTION_OPTIONS: MentionOption[] = [storyMentionOption, customStoryMentionOption];
+
 function useMentionConfigs(text: string): MessageMentionConfig[] {
-	const project = useQuery(trpc.project.getCurrent.queryOptions());
-	const hasProject = project.data != null;
+	const hasAtMention = text.includes('@');
+	const hasSlashMention = text.includes('/');
+	const hasHashMention = text.includes('#');
+	const hasAnyMention = hasAtMention || hasSlashMention || hasHashMention;
+
+	const project = useQuery({ ...trpc.project.getCurrent.queryOptions(), enabled: hasSlashMention });
+	const hasProject = hasSlashMention && project.data != null;
 	const skillsQuery = useQuery({ ...trpc.skill.list.queryOptions(), enabled: hasProject });
 	const skills = hasProject ? skillsQuery.data : undefined;
-	const { searchOptions } = useReferenceMentionMenu();
-	const mentionedStoryOptions = useMentionedStoryOptions(text, searchOptions);
+	const { searchOptions } = useReferenceMentionMenu({ enabled: hasAtMention });
+	const mentionedStoryOptions = useMentionedStoryOptions(text, searchOptions, hasAtMention);
+	const { connectors } = useConnectorMentionOptions(hasAtMention);
 	const referenceOptions = useMemo(
-		() => [...searchOptions, ...mentionedStoryOptions],
-		[searchOptions, mentionedStoryOptions],
+		() => (hasAtMention ? [...searchOptions, ...mentionedStoryOptions, ...connectors] : []),
+		[hasAtMention, searchOptions, mentionedStoryOptions, connectors],
 	);
 
 	return useMemo(() => {
+		if (!hasAnyMention) {
+			return EMPTY_MENTION_CONFIGS;
+		}
 		const skillOptions: MentionOption[] = (skills ?? []).map((skill) => ({
 			id: skill.name,
 			label: skill.name,
 		}));
 
-		const storyOptions: MentionOption[] = [storyMentionOption, customStoryMentionOption];
-
 		return [
 			{ trigger: '@', options: referenceOptions },
 			{ trigger: '/', options: skillOptions, showTrigger: true },
-			{ trigger: '#', options: storyOptions },
+			{ trigger: '#', options: STORY_MENTION_OPTIONS },
 		];
-	}, [referenceOptions, skills]);
+	}, [hasAnyMention, referenceOptions, skills]);
 }
 
 function useOpenMentionedStory() {
@@ -136,13 +147,18 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 		[message.citations, legacyCitation],
 	);
 	const displayText = placeCitationsInline(legacyCitation ? legacyCitation.question : rawText, citations.length);
-	const messageMentionConfigs = useMemo(
-		() => [
+	const messageMentionConfigs = useMemo(() => {
+		if (citations.length === 0 && mentionConfigs.length === 0) {
+			return EMPTY_MENTION_CONFIGS;
+		}
+		if (citations.length === 0) {
+			return mentionConfigs;
+		}
+		return [
 			...mentionConfigs,
 			{ trigger: CITATION_MENTION_TRIGGER, options: toSentCitationOptions(citations, displayText) },
-		],
-		[mentionConfigs, citations, displayText],
-	);
+		];
+	}, [mentionConfigs, citations, displayText]);
 	const handleMentionClick = useMentionClick(citations);
 	const messageRef = useRef<HTMLDivElement>(null);
 	const findSentCitation = useCallback((id: string) => citations[Number(id) - 1], [citations]);
@@ -158,6 +174,7 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 							type='button'
 							onClick={() => setLightboxSrc(img.url)}
 							className='cursor-pointer'
+							data-replay-target-id={getAttachmentRevealTargetId(message.id, 'image', idx)}
 						>
 							<img src={img.url} alt='' className='max-w-48 max-h-48 rounded-lg object-cover' />
 						</button>
@@ -166,8 +183,14 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 			)}
 			{documents.length > 0 && (
 				<div className='flex gap-1.5 flex-wrap mb-2 justify-end'>
-					{documents.map((document) => (
-						<FileChip key={document.path} path={document.path} label={document.filename} />
+					{documents.map((document, index) => (
+						<span
+							key={document.path}
+							className='flex'
+							data-replay-target-id={getAttachmentRevealTargetId(message.id, 'document', index)}
+						>
+							<FileChip path={document.path} label={document.filename} />
+						</span>
 					))}
 				</div>
 			)}
@@ -190,7 +213,8 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 });
 
 export const UserMessage = memo(({ message }: { message: UIMessage }) => {
-	const { isRunning, editMessage, resendMessage, switchMessageVersion } = useAgentContext();
+	const { editMessage, resendMessage, switchMessageVersion } = useAgentActions();
+	const isRunning = useAgentRunning();
 	const { isCopied, copy } = useCopyToClipboard();
 	const isEditing = useIsEditingMessage(message.id);
 	const editContainerRef = useRef<HTMLDivElement>(null);

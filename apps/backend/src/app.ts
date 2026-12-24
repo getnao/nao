@@ -44,6 +44,7 @@ import {
 } from './handlers/managed-credit-lifecycle.handler';
 import { MCP_QUERY_DATA_CLEANUP_JOB_NAME, mcpQueryDataCleanupHandler } from './handlers/mcp-query-data-cleanup.handler';
 import { SIGNUP_REVIEW_SYNC_JOB_NAME, signupReviewSyncHandler } from './handlers/signup-review.handler';
+import { storyAutoFixHandler } from './handlers/story-auto-fix.handler';
 import { STORY_BLOB_CLEANUP_JOB_NAME, storyBlobCleanupHandler } from './handlers/story-blob-cleanup.handler';
 import { STORY_COST_CHECK_JOB_NAME, storyCostCheckHandler } from './handlers/story-cost-check.handler';
 import {
@@ -51,14 +52,11 @@ import {
 	STORY_DELIVERY_JOB_NAME,
 	storyDeliveryHandler,
 } from './handlers/story-delivery.handler';
-import {
-	resolveStoryRefreshScope,
-	STORY_REFRESH_JOB_NAME,
-	storyRefreshHandler,
-} from './handlers/story-refresh.handler';
+import { resolveStoryRefreshScope, storyRefreshHandler } from './handlers/story-refresh.handler';
 import { STRIPE_WEBHOOK_PROCESS_JOB_NAME, stripeWebhookProcessHandler } from './handlers/stripe-webhook.handler';
 import { flushTelemetry, requestTracingEnabled } from './instrumentation';
 import { mcpServerRoutes } from './mcp/routes';
+import { recordTrpcRequestError, registerRequestLogging, requestLoggingOptions } from './middleware/request-logging';
 import { registerRequestTracing } from './middleware/request-tracing';
 import { failInterruptedProjectSyncActivities } from './queries/activity.queries';
 import { ensureCloudBillingPolicy } from './queries/billing.queries';
@@ -110,6 +108,7 @@ import { posthog, PostHogEvent } from './services/posthog';
 import { ensureRecurring, registerJob, startScheduler, stopScheduler } from './services/scheduler.service';
 import { slackService } from './services/slack';
 import { seedSlackConfigFromEnv } from './services/slack-env-seed';
+import { STORY_AUTO_FIX_JOB_NAME, STORY_REFRESH_JOB_NAME } from './services/story-refresh.service';
 import { validateCloudBillingConfiguration } from './services/stripe.service';
 import { startTestRunQueue } from './services/test-runner.service';
 import {
@@ -133,17 +132,18 @@ import { describeError, logger } from './utils/logger';
 import { RateLimitExceededError } from './utils/rate-limiter';
 import { drainInFlightRequests, isDraining, trackInFlightRequests } from './utils/request-drain';
 import { reportSecuritySignalOfError } from './utils/security-signal';
+import { isBuiltAssetPath, setSpaHeaders } from './utils/spa-headers';
 import { FRONTEND_DEV_ORIGIN, staticRoot } from './utils/static-root';
 
 const isDev = env.MODE !== 'prod';
 const HEALTH_PATH = '/api/health';
 const HEALTH_DATABASE_TIMEOUT_MS = 2_000;
-const BACKOFFICE_LOGS_PATH = '/api/backoffice/logs';
 // pino-pretty transport uses worker threads and can't be resolved inside a Bun-compiled binary.
 // Unix path: /$bunfs/root/..., Windows path: B:/~BUN/root/...
 const isCompiled = typeof Bun !== 'undefined' && /(\$bunfs|~BUN)/.test(Bun.main);
 
 const app = fastify({
+	...requestLoggingOptions,
 	logger:
 		isDev && !isCompiled
 			? {
@@ -171,15 +171,6 @@ trackInFlightRequests(app);
 
 // Map HandlerError to HTTP status code
 app.setErrorHandler((error, request, reply) => {
-	const statusCode =
-		typeof (error as Record<string, unknown>).statusCode === 'number'
-			? (error as Record<string, unknown>).statusCode
-			: undefined;
-	logger.error(describeError(error), {
-		source: 'http',
-		userId: request.actorUserId,
-		context: { method: request.method, url: request.url, statusCode },
-	});
 	reportSecuritySignalOfError(error, { userId: request.actorUserId });
 	if (error instanceof BudgetExceededError) {
 		return reply.status(error.code).send({ error: error.message, code: 'BUDGET_EXCEEDED' });
@@ -210,27 +201,7 @@ if (requestTracingEnabled) {
 	registerRequestTracing(app, [HEALTH_PATH]);
 }
 
-// Log HTTP requests to the database (skip log-polling to avoid self-referential noise)
-app.addHook('onResponse', (request, reply, done) => {
-	if (
-		request.url.includes('log.listLogs') ||
-		request.url.startsWith(BACKOFFICE_LOGS_PATH) ||
-		request.url === HEALTH_PATH
-	) {
-		done();
-		return;
-	}
-	if (reply.statusCode >= 400) {
-		done();
-		return;
-	}
-	logger.info(`${request.method} ${request.url} ${reply.statusCode}`, {
-		source: 'http',
-		userId: request.actorUserId,
-		context: { method: request.method, url: request.url, statusCode: reply.statusCode, elapsed: reply.elapsedTime },
-	});
-	done();
-});
+registerRequestLogging(app, [HEALTH_PATH, '/api/backoffice/logs']);
 
 // Register raw body plugin for Slack signature verification
 app.register(fastifyRawBody, {
@@ -251,7 +222,13 @@ app.register(fastifyTRPCPlugin, {
 	trpcOptions: {
 		router: trpcRouter,
 		createContext,
+		responseMeta() {
+			return {
+				headers: new Headers([['cache-control', 'private, no-store']]),
+			};
+		},
 		onError({ path, error, req }) {
+			recordTrpcRequestError(req, error);
 			logger.error(`tRPC error on ${path}: ${describeError(error)}`, {
 				source: 'http',
 				userId: req.actorUserId,
@@ -474,6 +451,17 @@ app.get('/api/auth/.well-known/openid-configuration', relayOpenIdConfigMetadata)
 app.get('/.well-known/oauth-authorization-server', relayAuthServerMetadata);
 app.get('/.well-known/openid-configuration', relayOpenIdConfigMetadata);
 
+app.get('/.well-known/openai-apps-challenge', async (_request, reply) => {
+	if (!env.OPENAI_APPS_CHALLENGE_TOKEN) {
+		return reply.status(404).send();
+	}
+
+	return reply
+		.header('Content-Type', 'text/plain; charset=utf-8')
+		.header('Cache-Control', 'no-store')
+		.send(env.OPENAI_APPS_CHALLENGE_TOKEN);
+});
+
 /**
  * Tests the API connection
  */
@@ -508,11 +496,6 @@ const isReservedBackendPath = (url: string) => {
 	);
 };
 
-/** Hashed build chunks must 404 when missing (e.g. after a deploy) rather than fall back to index.html. */
-const isBuiltAssetPath = (url: string) => url.startsWith('/assets/');
-/** Vite names every built asset after its content hash, so a cached copy never goes stale. */
-const BUILT_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
-
 console.log('Static root:', staticRoot || 'Not found (API-only mode)');
 
 /** Only the sandboxed custom-story frame (opaque origin) gets CORS access, and only to the story runtime modules. */
@@ -534,11 +517,7 @@ if (staticRoot) {
 		root: staticRoot,
 		prefix: '/',
 		wildcard: false,
-		setHeaders: (reply) => {
-			if (isBuiltAssetPath(reply.request.url)) {
-				reply.header('cache-control', BUILT_ASSET_CACHE_CONTROL);
-			}
-		},
+		setHeaders: setSpaHeaders,
 	});
 }
 
@@ -606,6 +585,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 
 	registerJob(AUTOMATION_JOB_NAME, automationHandler, { resolveScope: resolveAutomationScope });
 	registerJob(STORY_REFRESH_JOB_NAME, storyRefreshHandler, { resolveScope: resolveStoryRefreshScope });
+	registerJob(STORY_AUTO_FIX_JOB_NAME, storyAutoFixHandler, { resolveScope: resolveStoryRefreshScope });
 	registerJob(STORY_DELIVERY_JOB_NAME, storyDeliveryHandler, { resolveScope: resolveStoryDeliveryScope });
 	registerJob(TEST_SCHEDULE_JOB_NAME, runScheduledTests, { resolveScope: resolveTestScheduleScope });
 	registerJob(TEST_SCHEDULE_SYNC_JOB_NAME, syncAllConfiguredTestSchedules);
@@ -671,7 +651,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 		uniqueKey: CONTEXT_BRANCH_CLEANUP_JOB_NAME,
 	});
 
-	if (env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED) {
+	if (env.CONTEXT_RECOMMENDATIONS_ENABLED) {
 		registerJob(CONTEXT_RECOMMENDATIONS_JOB_NAME, contextRecommendationsHandler, {
 			resolveScope: resolveContextRecommendationsScope,
 		});

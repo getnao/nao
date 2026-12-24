@@ -90,7 +90,7 @@ function RecommendationRunTriggerEventDetails({ event }: { event: Recommendation
 					{event.newRecommendations
 						.map(
 							(recommendation) =>
-								`- ${toInlineText(recommendation.title)} (impact ${recommendation.impactScore}): ${toInlineText(recommendation.summary)}`,
+								`- ${toInlineText(recommendation.title)} (impact ${recommendation.impactScore}): ${toInlineText(recommendation.summary)}\n  Link: ${recommendation.url}`,
 						)
 						.join('\n')}
 				</XML>

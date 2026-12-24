@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 
+import type { McpUiHostCapabilities } from '@modelcontextprotocol/ext-apps';
 import { registerAppResource, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 import type { McpServer } from '@modelcontextprotocol/server';
+import type { McpEmbedKind } from '@nao/shared/types';
 
 import { env } from '../../env';
 import { mcpAppsScriptUrl } from './mcp-apps-bundle';
@@ -10,7 +12,15 @@ export const STORY_APP_URI = 'ui://nao/app/story.html';
 export const CHART_APP_URI = 'ui://nao/app/chart.html';
 export const MAP_APP_URI = 'ui://nao/app/map.html';
 
-export function registerNaoMcpApps(server: McpServer): void {
+/** The app-only tool the shell calls for the self-contained preview when the host will not frame the nao page. */
+export const APP_PREVIEW_TOOL_NAME = 'get_app_preview';
+
+/** The app-only tool the shell calls for a short signed-in link to the real nao story page. */
+export const OPEN_APP_TOOL_NAME = 'open_nao_app';
+
+const PREVIEW_ID_FIELD: Record<McpEmbedKind, string> = { story: 'id', chart: 'chartEmbedId', map: 'mapEmbedId' };
+
+export function registerNaoMcpApps(server: McpServer, connectorUrl: string): void {
 	registerAppResource(
 		server,
 		'Nao Story App',
@@ -21,8 +31,8 @@ export function registerNaoMcpApps(server: McpServer): void {
 				{
 					uri: STORY_APP_URI,
 					mimeType: RESOURCE_MIME_TYPE,
-					text: buildAppShellHtml('Nao Story'),
-					_meta: { ui: buildContentUiMeta(server) },
+					text: buildAppShellHtml('Nao Story', 'story'),
+					_meta: { ui: buildContentUiMeta(server, connectorUrl) },
 				},
 			],
 		}),
@@ -38,8 +48,8 @@ export function registerNaoMcpApps(server: McpServer): void {
 				{
 					uri: CHART_APP_URI,
 					mimeType: RESOURCE_MIME_TYPE,
-					text: buildAppShellHtml('Nao Chart'),
-					_meta: { ui: buildContentUiMeta(server) },
+					text: buildAppShellHtml('Nao Chart', 'chart'),
+					_meta: { ui: buildContentUiMeta(server, connectorUrl) },
 				},
 			],
 		}),
@@ -55,8 +65,8 @@ export function registerNaoMcpApps(server: McpServer): void {
 				{
 					uri: MAP_APP_URI,
 					mimeType: RESOURCE_MIME_TYPE,
-					text: buildAppShellHtml('Nao Map'),
-					_meta: { ui: buildContentUiMeta(server) },
+					text: buildAppShellHtml('Nao Map', 'map'),
+					_meta: { ui: buildContentUiMeta(server, connectorUrl) },
 				},
 			],
 		}),
@@ -77,13 +87,13 @@ function buildListingUiMeta(): Record<string, unknown> {
 	};
 }
 
-function buildContentUiMeta(server: McpServer): Record<string, unknown> {
+function buildContentUiMeta(server: McpServer, connectorUrl: string): Record<string, unknown> {
 	const naoOrigin = new URL(env.BETTER_AUTH_URL).origin;
 	const meta: Record<string, unknown> = {
 		csp: buildCsp(naoOrigin),
 		permissions: { clipboardWrite: {} },
 	};
-	const domain = resolveSandboxDomain(server, naoOrigin);
+	const domain = resolveSandboxDomain(server, naoOrigin, connectorUrl);
 	if (domain) {
 		meta.domain = domain;
 	}
@@ -98,13 +108,13 @@ function buildCsp(origin: string) {
 	};
 }
 
-function resolveSandboxDomain(server: McpServer, naoOrigin: string): string | null {
+function resolveSandboxDomain(server: McpServer, naoOrigin: string, connectorUrl: string): string | null {
 	const clientName = readClientName(server);
 	if (!clientName) {
 		return null;
 	}
 	if (clientName.includes('claude')) {
-		return computeClaudeSandboxDomain(`${naoOrigin}/mcp`);
+		return computeClaudeSandboxDomain(connectorUrl);
 	}
 	if (clientName.includes('chatgpt') || clientName.includes('openai')) {
 		return naoOrigin;
@@ -126,7 +136,7 @@ function computeClaudeSandboxDomain(mcpServerUrl: string): string {
 	return `${hash}.claudemcpcontent.com`;
 }
 
-function buildAppShellHtml(documentTitle: string): string {
+function buildAppShellHtml(documentTitle: string, kind: McpEmbedKind): string {
 	const mcpAppsUrl = mcpAppsScriptUrl(env.BETTER_AUTH_URL);
 	return `<!doctype html>
 <html lang="en">
@@ -142,6 +152,8 @@ body.is-loading{min-height:160px}
 #nao-status[hidden]{display:none}
 #nao-frame{display:block;width:100%;height:640px;border:0;background:transparent}
 #nao-frame[hidden]{display:none}
+body.is-fullscreen{height:100vh;overflow-y:auto}
+body.is-fullscreen #nao-frame{flex:1 0 auto}
 </style>
 </head>
 <body>
@@ -155,33 +167,21 @@ body.is-loading{min-height:160px}
 	var body = document.body;
 	body.classList.add('is-loading');
 	var embedResizeListener = null;
-	var embedLoadWatchTimer = null;
 	var lastBlobUrl = null;
-	var pendingBlobFallbackTimer = null;
-	var pendingBlobFallbackHtml = null;
-	var sawEmbedResizeFromCurrentNavigation = false;
-	var currentEmbedFallbackHtml = null;
-	var currentEmbedUrlForLink = null;
-	// Hosts that block the embed URL (strict CSP) only ever render the inline blob delivered with the
-	// tool result. That result is not replayed when the host re-mounts an earlier app iframe, so we
-	// cache it per tool call and restore it instead of falling back to a stuck "Waiting for result…".
+	var hostCapabilities = null;
+	var canFrameEmbed = ${canFrameEmbed.toString()};
+	var APP_KIND = ${JSON.stringify(kind)};
+	var APP_PREVIEW_TOOL = ${JSON.stringify(APP_PREVIEW_TOOL_NAME)};
+	var OPEN_APP_TOOL = ${JSON.stringify(OPEN_APP_TOOL_NAME)};
+	var NAO_APP_ORIGIN = ${JSON.stringify(new URL(env.BETTER_AUTH_URL).origin)};
+	var PREVIEW_ID_FIELD = ${JSON.stringify(PREVIEW_ID_FIELD[kind])};
+	var hostRequestCount = 0;
+	var lastRenderedKey = null;
+	var previewGeneration = 0;
+	// The tool result is not replayed when the host re-mounts an earlier app iframe, so we cache what it
+	// pointed at per tool call and restore it instead of falling back to a stuck "Waiting for result…".
 	var resultStorageKey = null;
 	var lastResolvedPayload = null;
-
-	function clearEmbedLoadWatch() {
-		if (embedLoadWatchTimer) {
-			clearTimeout(embedLoadWatchTimer);
-			embedLoadWatchTimer = null;
-		}
-	}
-
-	function clearPendingBlobFallback() {
-		if (pendingBlobFallbackTimer) {
-			clearTimeout(pendingBlobFallbackTimer);
-			pendingBlobFallbackTimer = null;
-		}
-		pendingBlobFallbackHtml = null;
-	}
 
 	function detachEmbedResizeListener() {
 		if (embedResizeListener) {
@@ -195,9 +195,6 @@ body.is-loading{min-height:160px}
 		embedResizeListener = function (event) {
 			if (event.source !== frame.contentWindow) return;
 			if (!event.data || event.data.type !== 'nao-embed-size') return;
-			sawEmbedResizeFromCurrentNavigation = true;
-			clearPendingBlobFallback();
-			clearEmbedLoadWatch();
 			hideStatus();
 			var h = event.data.height;
 			if (typeof h !== 'number' || !isFinite(h) || h < 40 || h > 8000) return;
@@ -216,56 +213,30 @@ body.is-loading{min-height:160px}
 		statusEl.hidden = false;
 		try { console.log('[nao-mcp-app]', isError ? 'ERROR' : 'INFO', text); } catch (e) {}
 	}
+	function applyHostContext(ctx) {
+		if (!ctx || typeof ctx.displayMode !== 'string') return;
+		body.classList.toggle('is-fullscreen', ctx.displayMode === 'fullscreen');
+	}
+
 	function hideStatus() {
 		if (statusEl.className === 'error') return;
 		statusEl.hidden = true;
 		statusEl.textContent = '';
 	}
 
-	function setSrc(url, options) {
-		options = options || {};
+	function setSrc(url) {
 		if (!url || frame.src === url) return;
+		if (url.indexOf('blob:') !== 0) {
+			frame.removeAttribute('sandbox');
+		}
 		detachEmbedResizeListener();
-		clearPendingBlobFallback();
-		clearEmbedLoadWatch();
 		var prevBlob = lastBlobUrl;
 		lastBlobUrl = null;
-		sawEmbedResizeFromCurrentNavigation = false;
-		var fallbackHtml = options.fallbackBlobHtml;
-		currentEmbedFallbackHtml =
-			typeof fallbackHtml === 'string' && fallbackHtml.length > 0 ? fallbackHtml : null;
-		currentEmbedUrlForLink = url.indexOf('blob:') !== 0 && /^https?:\\/\\//.test(url) ? url : null;
 		setStatus(url.indexOf('blob:') === 0 ? 'Loading preview…' : 'Loading…');
 		attachEmbedResizeListener();
-		var useBlobFallback = currentEmbedFallbackHtml && url.indexOf('blob:') !== 0 && /^https?:\\/\\//.test(url);
-		if (useBlobFallback) {
-			pendingBlobFallbackHtml = currentEmbedFallbackHtml;
-			pendingBlobFallbackTimer = setTimeout(function () {
-				if (sawEmbedResizeFromCurrentNavigation || !pendingBlobFallbackHtml) return;
-				var html = pendingBlobFallbackHtml;
-				clearPendingBlobFallback();
-				setBlobHtml(html);
-			}, 1600);
-		}
-		if (currentEmbedUrlForLink) {
-			embedLoadWatchTimer = setTimeout(function () {
-				embedLoadWatchTimer = null;
-				if (sawEmbedResizeFromCurrentNavigation) return;
-				if (currentEmbedFallbackHtml) {
-					setBlobHtml(currentEmbedFallbackHtml);
-					return;
-				}
-				setStatus(
-					'Embed did not load (iframe blocked or BETTER_AUTH_URL mismatch). Open the link from the tool reply.',
-					true,
-				);
-			}, 4000);
-		}
 		frame.addEventListener('load', function () {
 			body.classList.remove('is-loading');
-			if (!sawEmbedResizeFromCurrentNavigation) {
-				hideStatus();
-			}
+			hideStatus();
 			if (prevBlob && prevBlob !== url) {
 				try {
 					URL.revokeObjectURL(prevBlob);
@@ -279,11 +250,8 @@ body.is-loading{min-height:160px}
 		frame.hidden = false;
 	}
 
-	// Custom stories only render inside nao: the tool reply already carries their link, so the app stays empty.
 	function collapse() {
 		detachEmbedResizeListener();
-		clearPendingBlobFallback();
-		clearEmbedLoadWatch();
 		frame.hidden = true;
 		if (lastBlobUrl) {
 			try {
@@ -305,6 +273,8 @@ body.is-loading{min-height:160px}
 			setStatus('Preview could not be loaded.', true);
 			return;
 		}
+		// A preview can run code its story's author wrote, so it gets an opaque origin, away from this shell and its tools.
+		frame.setAttribute('sandbox', 'allow-scripts');
 		setSrc(u);
 	}
 
@@ -330,13 +300,12 @@ body.is-loading{min-height:160px}
 		}
 		var embedUrl =
 			typeof p.embedUrl === 'string' ? p.embedUrl : typeof p.embed_url === 'string' ? p.embed_url : '';
-		var chartBlob = typeof p.sandboxChartHtml === 'string' ? p.sandboxChartHtml : '';
-		var storyBlob = typeof p.sandboxStoryHtml === 'string' ? p.sandboxStoryHtml : '';
-		var mapBlob = typeof p.sandboxMapHtml === 'string' ? p.sandboxMapHtml : '';
-		var sandboxBlob = chartBlob || storyBlob || mapBlob;
-		var linkOnly = p.format === 'custom';
-		if (!embedUrl && !sandboxBlob && !linkOnly) return null;
-		return { embedUrl: embedUrl, sandboxChartHtml: sandboxBlob, linkOnly: linkOnly };
+		var linkOnly = p.format === 'custom' && !isPublishedCustomStory(p);
+		var previewId = typeof p[PREVIEW_ID_FIELD] === 'string' ? p[PREVIEW_ID_FIELD] : '';
+		var chatId = typeof p.chatId === 'string' ? p.chatId : typeof p.chat_id === 'string' ? p.chat_id : '';
+		var previewHtml = typeof p.previewHtml === 'string' ? p.previewHtml : '';
+		if (!embedUrl && !linkOnly && !previewId && !previewHtml) return null;
+		return { embedUrl: embedUrl, linkOnly: linkOnly, previewId: previewId, chatId: chatId, previewHtml: previewHtml };
 	}
 
 	function payloadFromContentBlocks(content) {
@@ -357,18 +326,12 @@ body.is-loading{min-height:160px}
 		if (!primary && !secondary) return null;
 		if (!primary) return secondary;
 		if (!secondary) return primary;
-		var sandboxBlob =
-			primary.sandboxChartHtml ||
-			secondary.sandboxChartHtml ||
-			primary.sandboxStoryHtml ||
-			secondary.sandboxStoryHtml ||
-			primary.sandboxMapHtml ||
-			secondary.sandboxMapHtml ||
-			'';
 		return {
 			embedUrl: primary.embedUrl || secondary.embedUrl || '',
-			sandboxChartHtml: sandboxBlob,
 			linkOnly: Boolean(primary.linkOnly || secondary.linkOnly),
+			previewId: primary.previewId || secondary.previewId || '',
+			chatId: primary.chatId || secondary.chatId || '',
+			previewHtml: primary.previewHtml || secondary.previewHtml || '',
 		};
 	}
 
@@ -423,8 +386,10 @@ body.is-loading{min-height:160px}
 				resultStorageKey,
 				JSON.stringify({
 					embedUrl: p.embedUrl || '',
-					sandboxChartHtml: p.sandboxChartHtml || '',
 					linkOnly: Boolean(p.linkOnly),
+					previewId: p.previewId || '',
+					chatId: p.chatId || '',
+					previewHtml: p.previewHtml || '',
 				}),
 			);
 		} catch (e) {}
@@ -439,8 +404,10 @@ body.is-loading{min-height:160px}
 			if (!p || typeof p !== 'object') return null;
 			return {
 				embedUrl: typeof p.embedUrl === 'string' ? p.embedUrl : '',
-				sandboxChartHtml: typeof p.sandboxChartHtml === 'string' ? p.sandboxChartHtml : '',
 				linkOnly: p.linkOnly === true,
+				previewId: typeof p.previewId === 'string' ? p.previewId : '',
+				chatId: typeof p.chatId === 'string' ? p.chatId : '',
+				previewHtml: typeof p.previewHtml === 'string' ? p.previewHtml : '',
 			};
 		} catch (e) {
 			return null;
@@ -450,51 +417,205 @@ body.is-loading{min-height:160px}
 	function restoreRenderedPayload() {
 		if (hasRenderedPreview) return true;
 		var p = readStoredPayload();
-		if (!p) return false;
-		// The embed URL already failed to load in this host (that is why nothing rendered on this
-		// mount), so restore straight from the self-contained blob when we have one.
-		if (p.sandboxChartHtml.length > 0) {
-			setBlobHtml(p.sandboxChartHtml);
-			hasRenderedPreview = true;
-			return true;
-		}
-		if (p.embedUrl.length > 0) {
-			setSrc(p.embedUrl);
-			hasRenderedPreview = true;
-			return true;
-		}
-		if (p.linkOnly) {
-			collapse();
-			hasRenderedPreview = true;
-			return true;
-		}
-		return false;
+		if (!p || (!p.embedUrl && !p.linkOnly && !p.previewId && !p.previewHtml)) return false;
+		renderPayload(p);
+		return true;
 	}
 
 	function applyToolPayload(raw) {
 		var p = resolveToolPayload(raw);
 		if (!p) return false;
+		if (
+			lastResolvedPayload &&
+			lastResolvedPayload.previewId &&
+			lastResolvedPayload.previewId === p.previewId &&
+			lastResolvedPayload.chatId === p.chatId &&
+			lastResolvedPayload.previewHtml
+		) {
+			p.previewHtml = p.previewHtml || lastResolvedPayload.previewHtml;
+		}
 		lastResolvedPayload = p;
 		writeStoredPayload(p);
-		var chartBlob = p.sandboxChartHtml;
-		var embedUrl = p.embedUrl;
-		var sandboxFallback = chartBlob;
-		if (embedUrl.length > 0) {
-			setSrc(embedUrl, sandboxFallback.length > 0 ? { fallbackBlobHtml: sandboxFallback } : {});
-			hasRenderedPreview = true;
-			return true;
+		renderPayload(p);
+		return true;
+	}
+
+	function isPublishedCustomStory(p) {
+		return typeof p.version === 'number' && p.version > 0 && !(Array.isArray(p.buildErrors) && p.buildErrors.length > 0);
+	}
+
+	function renderPayload(p) {
+		hasRenderedPreview = true;
+		var renderKey = JSON.stringify([p.embedUrl, p.previewId, p.linkOnly, p.chatId]);
+		if (renderKey === lastRenderedKey) return;
+		lastRenderedKey = renderKey;
+		previewGeneration++;
+		if (canOpenNaoApp(p)) {
+			openNaoApp(p);
+			return;
 		}
-		if (chartBlob.length > 0) {
-			setBlobHtml(chartBlob);
-			hasRenderedPreview = true;
-			return true;
-		}
+		renderWithoutSignIn(p);
+	}
+
+	function canOpenNaoApp(p) {
+		return APP_KIND === 'story' && Boolean(p.previewId) && canFrameEmbed(NAO_APP_ORIGIN + '/', hostCapabilities);
+	}
+
+	function openNaoApp(p) {
+		var generation = previewGeneration;
+		setStatus('Opening nao…');
+		callServerTool(OPEN_APP_TOOL, { storyId: p.previewId }).then(function (result) {
+			if (generation !== previewGeneration) return;
+			var url = result && !result.isError && result.structuredContent && result.structuredContent.url;
+			if (typeof url === 'string' && canFrameEmbed(url, hostCapabilities)) {
+				setSrc(url + hostFeatureFlags());
+			} else {
+				renderWithoutSignIn(p);
+			}
+		}, function () {
+			if (generation !== previewGeneration) return;
+			renderWithoutSignIn(p);
+		});
+	}
+
+	function renderWithoutSignIn(p) {
 		if (p.linkOnly) {
 			collapse();
-			hasRenderedPreview = true;
-			return true;
+			return;
 		}
-		return false;
+		if (p.embedUrl && canFrameEmbed(p.embedUrl, hostCapabilities)) {
+			setSrc(p.embedUrl);
+		} else if (p.previewHtml) {
+			setBlobHtml(p.previewHtml);
+		} else {
+			loadPreview(p.previewId, p.chatId);
+		}
+	}
+
+	function loadPreview(previewId, chatId) {
+		if (!previewId) {
+			showPreviewUnavailable();
+			return;
+		}
+		var generation = previewGeneration;
+		setStatus('Loading preview…');
+		var args = { kind: APP_KIND, id: previewId };
+		if (chatId) args.chatId = chatId;
+		callServerTool(APP_PREVIEW_TOOL, args).then(function (result) {
+			if (generation !== previewGeneration) return;
+			var html = result && !result.isError && result.structuredContent && result.structuredContent.html;
+			if (typeof html === 'string' && html.length > 0) {
+				if (
+					lastResolvedPayload &&
+					lastResolvedPayload.previewId === previewId &&
+					lastResolvedPayload.chatId === (chatId || '')
+				) {
+					lastResolvedPayload.previewHtml = html;
+					writeStoredPayload(lastResolvedPayload);
+				}
+				setBlobHtml(html);
+			} else {
+				showPreviewUnavailable();
+			}
+		}, function () {
+			if (generation !== previewGeneration) return;
+			showPreviewUnavailable();
+		});
+	}
+
+	function applyHostCapabilities(caps) {
+		var hadCapabilities = hostCapabilities != null;
+		hostCapabilities = caps || null;
+		if (!hadCapabilities && hostCapabilities && lastResolvedPayload) {
+			lastRenderedKey = null;
+			renderPayload(lastResolvedPayload);
+		}
+	}
+
+	function showPreviewUnavailable() {
+		setStatus('The nao preview could not be loaded. Open the link from the tool reply.', true);
+	}
+
+	function callServerTool(name, args) {
+		if (mcpApp) {
+			return mcpApp.callServerTool({ name: name, arguments: args });
+		}
+		return requestHost('tools/call', { name: name, arguments: args });
+	}
+
+	function hostFeatureFlags() {
+		return (hostCapabilities.message ? '&ask=1' : '') + (hostCapabilities.downloadFile ? '&download=1' : '');
+	}
+
+	function downloadInHost(filename, mimeType, data) {
+		var params = {
+			contents: [
+				{
+					type: 'resource',
+					resource: { uri: 'file:///' + filename.replace(/[\\\\/]/g, '_'), mimeType: mimeType, blob: data },
+				},
+			],
+		};
+		var request = mcpApp
+			? mcpApp.downloadFile(params, { timeout: DOWNLOAD_TIMEOUT_MS })
+			: requestHost('ui/download-file', params);
+		request.then(
+			function (result) {
+				if (result && result.isError) {
+					setStatus('The file was not saved: the download was refused or cancelled.', true);
+				}
+			},
+			function (err) {
+				setStatus('Could not download the file: ' + (err && err.message || err), true);
+			},
+		);
+	}
+
+	function askHost(text) {
+		var params = { role: 'user', content: [{ type: 'text', text: text }] };
+		var request = mcpApp ? mcpApp.sendMessage(params) : requestHost('ui/message', params);
+		request.then(
+			function (result) {
+				if (result && result.isError) {
+					setStatus('The conversation did not take the request. Wait a moment and send it again.', true);
+				}
+			},
+			function (err) {
+				setStatus('Could not send the request to the conversation: ' + (err && err.message || err), true);
+			},
+		);
+	}
+
+	// The host keeps only the last context update, so each one repeats the changes saved since the view opened.
+	function tellHostStoryChanged(text) {
+		if (!hostCapabilities || !hostCapabilities.updateModelContext) return;
+		storyChanges = storyChanges
+			.filter(function (change) {
+				return change !== text;
+			})
+			.concat(text)
+			.slice(-MAX_STORY_CHANGES);
+		var params = { content: [{ type: 'text', text: storyChanges.join('\\n') }] };
+		var request = mcpApp ? mcpApp.updateModelContext(params) : requestHost('ui/update-model-context', params);
+		request.catch(function () {});
+	}
+
+	function requestHost(method, params) {
+		return new Promise(function (resolve, reject) {
+			var requestId = 'nao-shell-' + ++hostRequestCount;
+			function onReply(event) {
+				var msg = event.data;
+				if (event.source !== window.parent || !msg || msg.jsonrpc !== '2.0' || msg.id !== requestId) return;
+				window.removeEventListener('message', onReply);
+				if (msg.error) {
+					reject(msg.error);
+				} else {
+					resolve(msg.result);
+				}
+			}
+			window.addEventListener('message', onReply);
+			window.parent.postMessage({ jsonrpc: '2.0', id: requestId, method: method, params: params }, '*');
+		});
 	}
 
 	function ingestToolResult(raw) {
@@ -543,26 +664,21 @@ body.is-loading{min-height:160px}
 	}
 
 	function handleHostToolResult(params) {
-		if (ingestToolResult(params)) {
-			if (!hasErrorRendered()) {
-				hideStatus();
-			}
-		}
-	}
-
-	function hasErrorRendered() {
-		return statusEl && statusEl.className === 'error' && !statusEl.hidden;
+		ingestToolResult(params);
 	}
 
 	function wireHostToolBridge() {
 		window.addEventListener(
 			'message',
 			function (event) {
+				if (event.source !== window.parent) return;
 				var msg = event.data;
 				if (!msg || typeof msg !== 'object') return;
 				if (msg.jsonrpc === '2.0' && typeof msg.method === 'string') {
 					if (msg.method === 'ui/notifications/tool-result') {
 						handleHostToolResult(msg.params);
+					} else if (msg.method === 'ui/notifications/host-context-changed') {
+						applyHostContext(msg.params);
 					} else if (msg.method === 'ui/notifications/tool-cancelled') {
 						setStatus('Tool execution cancelled.', true);
 					}
@@ -593,11 +709,13 @@ body.is-loading{min-height:160px}
 			markHostReady();
 		}
 		function onInitReply(event) {
+			if (event.source !== window.parent) return;
 			var msg = event.data;
 			if (!msg || msg.jsonrpc !== '2.0') return;
 			if (msg.id === initId && msg.result) {
-				setResultStorageKeyFromContext(msg.result.hostContext);
+				onHostConnected(msg.result.hostCapabilities || null, msg.result.hostContext);
 				finish();
+				requestFullscreen(msg.result.hostContext);
 			}
 		}
 		window.addEventListener('message', onInitReply);
@@ -611,7 +729,7 @@ body.is-loading{min-height:160px}
 					params: {
 						protocolVersion: '2026-01-26',
 						appInfo: { name: 'nao-mcp-app', version: '0.1.0' },
-						appCapabilities: { availableDisplayModes: ['inline'] },
+						appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
 					},
 				},
 				'*',
@@ -621,12 +739,39 @@ body.is-loading{min-height:160px}
 		}
 	}
 
+	function onHostConnected(capabilities, context) {
+		applyHostCapabilities(capabilities);
+		applyHostContext(context);
+		setResultStorageKeyFromContext(context);
+	}
+
+	function requestFullscreen(context) {
+		if (!context || context.displayMode === 'fullscreen') return;
+		var modes = context.availableDisplayModes;
+		if (!Array.isArray(modes) || modes.indexOf('fullscreen') === -1) return;
+		if (mcpApp && typeof mcpApp.requestDisplayMode === 'function') {
+			mcpApp
+				.requestDisplayMode({ mode: 'fullscreen' })
+				.then(function (result) {
+					applyHostContext({ displayMode: result && result.mode });
+				})
+				.catch(function () {});
+			return;
+		}
+		try {
+			window.parent.postMessage(
+				{ jsonrpc: '2.0', id: 2, method: 'ui/request-display-mode', params: { mode: 'fullscreen' } },
+				'*',
+			);
+		} catch (e) {}
+	}
+
 	function connectToHost() {
 		setStatus('Connecting…');
 		if (typeof globalThis.App === 'function' && typeof globalThis.PostMessageTransport === 'function') {
 			mcpApp = new globalThis.App(
 				{ name: 'nao-mcp-app', version: '0.1.0' },
-				{ availableDisplayModes: ['inline'], autoResize: false },
+				{ availableDisplayModes: ['inline', 'fullscreen'] },
 			);
 			mcpApp.addEventListener('toolresult', handleHostToolResult);
 			mcpApp.ontoolcancelled = function () {
@@ -636,9 +781,10 @@ body.is-loading{min-height:160px}
 				.connect(new globalThis.PostMessageTransport(window.parent, window.parent))
 				.then(function () {
 					try {
-						setResultStorageKeyFromContext(mcpApp.getHostContext && mcpApp.getHostContext());
+						onHostConnected(mcpApp.getHostCapabilities() || null, mcpApp.getHostContext());
 					} catch (e) {}
 					markHostReady();
+					requestFullscreen(mcpApp.getHostContext());
 				})
 				.catch(function (err) {
 					try {
@@ -673,6 +819,25 @@ body.is-loading{min-height:160px}
 		} catch (e) {}
 	}
 
+	var MAX_ASK_LENGTH = 8000;
+	var MAX_STORY_CHANGE_LENGTH = 500;
+	var MAX_STORY_CHANGES = 10;
+	var storyChanges = [];
+	var MAX_DOWNLOAD_BASE64_LENGTH = 40 * 1024 * 1024;
+	var DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
+
+	function isDownloadRequest(msg) {
+		return (
+			msg.type === 'nao-download-file' &&
+			typeof msg.filename === 'string' &&
+			msg.filename.length > 0 &&
+			msg.filename.length <= 255 &&
+			typeof msg.data === 'string' &&
+			msg.data.length <= MAX_DOWNLOAD_BASE64_LENGTH &&
+			(msg.mimeType === undefined || typeof msg.mimeType === 'string')
+		);
+	}
+
 	var openLinkViaHost = function (url) {
 		if (!mcpApp || typeof mcpApp.openLink !== 'function') {
 			fallbackOpenInNewTab(url);
@@ -691,6 +856,7 @@ body.is-loading{min-height:160px}
 	};
 
 	window.addEventListener('message', function (event) {
+		if (event.source !== frame.contentWindow) return;
 		var msg = event.data;
 		if (!msg || typeof msg !== 'object') return;
 		if (msg.type === 'nao-open-link' && typeof msg.url === 'string') {
@@ -698,11 +864,48 @@ body.is-loading{min-height:160px}
 			if (!safeUrl) return;
 			openLinkViaHost(safeUrl);
 		}
+		// A preview runs its story author's code in an opaque origin, so only the signed-in nao page may speak as the user.
+		if (event.origin !== NAO_APP_ORIGIN) return;
+		if (msg.type === 'nao-ask-host' && typeof msg.text === 'string' && msg.text.length <= MAX_ASK_LENGTH) {
+			askHost(msg.text);
+		}
+		if (
+			msg.type === 'nao-story-changed' &&
+			typeof msg.text === 'string' &&
+			msg.text.length <= MAX_STORY_CHANGE_LENGTH
+		) {
+			tellHostStoryChanged(msg.text);
+		}
+		if (isDownloadRequest(msg)) {
+			downloadInHost(msg.filename, msg.mimeType || 'application/octet-stream', msg.data);
+		}
 	});
 })();
 </script>
 </body>
 </html>`;
+}
+
+/**
+ * Whether the host lists the nao origin among the frame domains it allows, so the shell can show the real nao
+ * page instead of the self-contained preview. Serialized into the app shell, so it must not reference anything
+ * outside its own body.
+ */
+export function canFrameEmbed(embedUrl: string, hostCapabilities: McpUiHostCapabilities | null | undefined): boolean {
+	const frameDomains = hostCapabilities?.sandbox?.csp?.frameDomains;
+	if (!frameDomains) {
+		return false;
+	}
+	const { protocol, host } = new URL(embedUrl);
+	const isAllowed = frameDomains.some((domain) => {
+		const normalized = domain.replace(/\/+$/, '');
+		const wildcard = /^(https?:)\/\/\*\.(.+)$/.exec(normalized);
+		if (wildcard) {
+			return wildcard[1] === protocol && host.endsWith(`.${wildcard[2]}`);
+		}
+		return normalized === `${protocol}//${host}`;
+	});
+	return isAllowed;
 }
 
 function escapeHtmlText(value: string): string {

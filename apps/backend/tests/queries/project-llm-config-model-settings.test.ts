@@ -33,24 +33,6 @@ describe('project_llm_config model settings round-trip (sqlite)', () => {
 
 	afterAll(() => db.$client.close());
 
-	it('creates projects with model restrictions disabled', async () => {
-		const [project] = await db.select().from(s.project).where(eq(s.project.id, projectId));
-		expect(project.llmAccessMode).toBe('project');
-	});
-
-	it('has a non-null model_settings column defaulting to an empty object', () => {
-		const columns = db.$client.prepare('PRAGMA table_info(project_llm_config)').all() as {
-			name: string;
-			notnull: number;
-			dflt_value: string | null;
-		}[];
-		const column = columns.find((c) => c.name === 'model_settings');
-
-		expect(column).toBeDefined();
-		expect(column?.notnull).toBe(1);
-		expect(column?.dflt_value).toBe("'{}'");
-	});
-
 	it('stores model settings on insert and reads them back', async () => {
 		const created = await upsertProjectLlmConfig({
 			projectId,

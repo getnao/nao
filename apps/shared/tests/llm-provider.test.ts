@@ -6,7 +6,6 @@ import {
 	providerKind,
 	providerLabel,
 	providerName,
-	resultModel,
 	toNamedProvider,
 	toProviderName,
 } from '../src/types';
@@ -46,12 +45,5 @@ describe('selected models', () => {
 		const model = { provider: 'anthropic' as const, modelId: 'claude-sonnet-4-5' };
 		expect(isSameModel(model, { ...model })).toBe(true);
 		expect(isSameModel(model, { provider: 'openai', modelId: 'claude-sonnet-4-5' })).toBe(false);
-	});
-
-	it('reads the model of a stored result', () => {
-		expect(resultModel({ llmProvider: 'openai', llmModelId: 'gpt-4.1' })).toEqual({
-			provider: 'openai',
-			modelId: 'gpt-4.1',
-		});
 	});
 });

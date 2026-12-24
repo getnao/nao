@@ -5,6 +5,8 @@ interface SidePanelState {
 	isVisible: boolean;
 	currentStorySlug: string | null;
 	currentStoryTabIndex: number;
+	chatId: string | null;
+	isReplay: boolean;
 }
 
 interface SidePanelActions {
@@ -26,7 +28,13 @@ interface SidePanelContext extends SidePanelState, SidePanelActions {
 const SidePanelContext = createContext<SidePanelContext | null>(null);
 const SidePanelActionsContext = createContext<SidePanelActions | null>(null);
 
-const closedSidePanelState: SidePanelState = { isVisible: false, currentStorySlug: null, currentStoryTabIndex: 0 };
+const closedSidePanelState: SidePanelState = {
+	isVisible: false,
+	currentStorySlug: null,
+	currentStoryTabIndex: 0,
+	chatId: null,
+	isReplay: false,
+};
 
 const noopSidePanel: SidePanelContext = {
 	...closedSidePanelState,
@@ -78,9 +86,9 @@ export const SidePanelProvider = ({
 	open: (content: React.ReactNode, storySlug?: string) => void;
 	close: () => void;
 }) => {
-	const latestRef = useRef({ isVisible, currentStorySlug, currentStoryTabIndex, open, close });
+	const latestRef = useRef({ isVisible, currentStorySlug, currentStoryTabIndex, chatId, isReplay, open, close });
 	useLayoutEffect(() => {
-		latestRef.current = { isVisible, currentStorySlug, currentStoryTabIndex, open, close };
+		latestRef.current = { isVisible, currentStorySlug, currentStoryTabIndex, chatId, isReplay, open, close };
 	});
 	const beforeChangeRef = useRef<((continueChange: () => void) => void) | null>(null);
 	const registerBeforeChange = useCallback((guard: (continueChange: () => void) => void) => {

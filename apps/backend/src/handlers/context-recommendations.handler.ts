@@ -63,7 +63,7 @@ export async function ensureContextRecommendationsSchedule(
  * analyzed. Best-effort: a scheduling failure must not fail project creation.
  */
 export async function ensureContextRecommendationsScheduleForNewProject(projectId: string): Promise<void> {
-	if (!env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED) {
+	if (!env.CONTEXT_RECOMMENDATIONS_ENABLED) {
 		return;
 	}
 	try {

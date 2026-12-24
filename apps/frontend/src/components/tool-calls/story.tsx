@@ -11,7 +11,7 @@ import type { UIMessage, UIToolPart } from '@nao/backend/chat';
 import type { QueryDataMap } from '@/components/story-embeds';
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
-import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 import { StoryMoveToFolderButton } from '@/components/story-move-to-folder';
 import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -32,6 +32,7 @@ const STORY_ACTION_LABELS = {
 	publish: { pending: 'Publishing...', done: 'Published' },
 	delete_files: { pending: 'Deleting files...', done: 'Deleted draft files' },
 	revert: { pending: 'Reverting draft...', done: 'Reverted draft' },
+	check: { pending: 'Checking...', done: 'Checked' },
 } as const;
 
 export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => {
@@ -89,7 +90,7 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 		}
 
 		openSidePanel(
-			<StoryViewer
+			<LazyStoryViewer
 				chatId={chatId}
 				storySlug={finalStorySlug}
 				isReadonlyMode={isInInteractiveContext ? false : undefined}
@@ -117,7 +118,11 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 	if (!input) {
 		const partialAction = (toolPart as { input?: { action?: string } }).input?.action;
 		const loadingLabel =
-			partialAction === 'update' || partialAction === 'replace' ? 'Updating story' : 'Creating story';
+			partialAction === 'check'
+				? 'Checking story'
+				: partialAction === 'update' || partialAction === 'replace'
+					? 'Updating story'
+					: 'Creating story';
 
 		return (
 			<div className='my-2 -mx-3 flex items-center gap-3 rounded-xl border p-4'>
@@ -144,7 +149,7 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 			return;
 		}
 		openSidePanel(
-			<StoryViewer
+			<LazyStoryViewer
 				chatId={chatId}
 				storySlug={finalStorySlug}
 				isReadonlyMode={isInInteractiveContext ? false : undefined}

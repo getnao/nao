@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from nao_core.commands.sync.providers.databases.provider import sync_database
 from nao_core.config.databases.column_catalog import (
     column_catalog_path,
@@ -180,6 +182,16 @@ def test_load_column_catalog_returns_empty_for_invalid_utf8(tmp_path: Path):
     catalog_path.write_bytes(b"\xff\xfe")
 
     assert load_column_catalog(catalog_path) == {}
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "utf-8-sig"])
+def test_load_column_catalog_reads_legacy_and_bom_encodings(tmp_path: Path, encoding: str):
+    catalog_path = tmp_path / "columns.json"
+    schemas = {"main": {"café": [{"name": "prix", "type": "DOUBLE"}]}}
+    catalog_path.write_bytes(json.dumps({"version": 1, "schemas": schemas}, ensure_ascii=False).encode(encoding))
+
+    with patch("nao_core.text_files.locale.getpreferredencoding", return_value="cp1252"):
+        assert load_column_catalog(catalog_path) == schemas
 
 
 def _database_config() -> MagicMock:

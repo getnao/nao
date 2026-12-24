@@ -6,7 +6,7 @@ import type { SourceQuery } from '@/lib/execute-sql-messages';
 
 import { StoryChartQueryView } from '@/components/side-panel/story-chart-query';
 import { SemanticQueryEditor } from '@/components/side-panel/semantic-query-editor';
-import { SqlQueryEditor } from '@/components/side-panel/sql-editor';
+import { LazySqlQueryEditor } from '@/components/side-panel/lazy-sql-editor';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useStoryQuerySql } from '@/contexts/story-query-sql';
@@ -55,7 +55,7 @@ export function ChartEditorQueryPane({ sourceQuery, onOutputChange, onClose, cla
 				{isSemantic ? (
 					<SemanticQueryEditor sourceQuery={sourceQuery} editable onOutputChange={onOutputChange} />
 				) : (
-					<SqlQueryEditor
+					<LazySqlQueryEditor
 						input={sourceQuery.input}
 						output={sourceQuery.output}
 						toolCallId={sourceQuery.toolCallId}

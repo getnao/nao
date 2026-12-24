@@ -1,10 +1,14 @@
+import { pageRender } from '@nao/shared/tools';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getQueryToolOutputInChat } from '../../src/queries/execute-sql.queries';
+import { getLatestSqlQueryDataByIds, getQueryToolOutputInChat } from '../../src/queries/execute-sql.queries';
 import { agentService } from '../../src/services/agent';
-import { getQueryRowsPage } from '../../src/services/query-rows.service';
+import { getChatQueryResult, getQueryRowsPage } from '../../src/services/query-rows.service';
 
-vi.mock('../../src/queries/execute-sql.queries', () => ({ getQueryToolOutputInChat: vi.fn() }));
+vi.mock('../../src/queries/execute-sql.queries', () => ({
+	getLatestSqlQueryDataByIds: vi.fn(),
+	getQueryToolOutputInChat: vi.fn(),
+}));
 vi.mock('../../src/services/agent', () => ({ agentService: { get: vi.fn() } }));
 
 const ROWS = [{ amount: 30 }, { amount: 10 }, { amount: 50 }, { amount: 20 }, { amount: 40 }];
@@ -64,6 +68,40 @@ describe('getQueryRowsPage', () => {
 		vi.mocked(agentService.get).mockReturnValue(undefined);
 
 		expect(await getQueryRowsPage(REQUEST)).toBeNull();
+	});
+});
+
+describe('getChatQueryResult', () => {
+	const SAVED = { columns: ['amount'], data: ROWS };
+
+	beforeEach(() => {
+		vi.mocked(getLatestSqlQueryDataByIds).mockReset().mockResolvedValue({ query_abc: SAVED });
+		vi.mocked(agentService.get).mockReset();
+	});
+
+	it('reads the result the running turn holds, without its SQL', async () => {
+		const running = { columns: ['amount'], data: [{ amount: 1 }], sqlQuery: 'select 1 as amount' };
+		vi.mocked(agentService.get).mockReturnValue({ getQueryResult: () => running } as never);
+
+		expect(await getChatQueryResult('chat-1', 'query_abc')).toEqual({ columns: ['amount'], data: [{ amount: 1 }] });
+	});
+
+	it('falls back to the result saved in the chat', async () => {
+		expect(await getChatQueryResult('chat-1', 'query_abc')).toEqual(SAVED);
+		expect(getLatestSqlQueryDataByIds).toHaveBeenCalledWith('chat-1', new Set(['query_abc']));
+	});
+
+	it('caps the rows an inline page reads', async () => {
+		const data = Array.from({ length: pageRender.MAX_INLINE_PAGE_ROWS + 1 }, (_, amount) => ({ amount }));
+		vi.mocked(getLatestSqlQueryDataByIds).mockResolvedValue({ query_abc: { columns: ['amount'], data } });
+
+		const result = await getChatQueryResult('chat-1', 'query_abc');
+
+		expect(result?.data).toHaveLength(pageRender.MAX_INLINE_PAGE_ROWS);
+	});
+
+	it('returns null for a query the chat never ran', async () => {
+		expect(await getChatQueryResult('chat-1', 'query_other')).toBeNull();
 	});
 });
 

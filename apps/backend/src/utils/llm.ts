@@ -18,6 +18,7 @@ import {
 	LLM_PROVIDERS,
 	type ProviderModelResult,
 } from '../agents/providers';
+import type { DBProject } from '../db/abstractSchema';
 import { env, isCloud } from '../env';
 import * as projectQueries from '../queries/project.queries';
 import * as projectLlmConfigQueries from '../queries/project-llm-config.queries';
@@ -52,6 +53,25 @@ export function projectEndpointSettings(
 		return {};
 	}
 	return { baseURL: baseUrl, ...(isCloud && { fetch: fetchPublicUrl as typeof fetch }) };
+}
+
+/** Whether the key is the server's own one for this provider, e.g. OPENAI_API_KEY. */
+export function isServerApiKey(provider: LlmProvider, apiKey: string | null | undefined): boolean {
+	const envApiKey = getEnvApiKey(provider);
+	return Boolean(envApiKey) && apiKey === envApiKey;
+}
+
+/** The server's own key only goes to the server's endpoint; any other key goes where the project points it. */
+function endpointSettings(
+	provider: LlmProvider,
+	apiKey: string,
+	projectBaseUrl: string | null | undefined,
+): Pick<ProviderSettings, 'baseURL' | 'fetch'> {
+	if (!isServerApiKey(provider, apiKey)) {
+		return projectEndpointSettings(projectBaseUrl);
+	}
+	const envBaseURL = getEnvBaseUrl(provider);
+	return envBaseURL ? { baseURL: envBaseURL } : {};
 }
 
 /** Get the base URL from environment for a provider (e.g. OPENAI_BASE_URL) */
@@ -230,8 +250,11 @@ export async function resolveModelInferenceSettings(
 }
 
 /** Read the `llm` block of the project's nao_config.yaml, if the project has one on disk. */
-export async function getProjectConfigLlm(projectId: string): Promise<ConfigLlm | null> {
-	const project = await projectQueries.getProjectById(projectId).catch(() => null);
+export async function getProjectConfigLlm(
+	projectId: string,
+	knownProject?: DBProject | null,
+): Promise<ConfigLlm | null> {
+	const project = knownProject ?? (await projectQueries.getProjectById(projectId).catch(() => null));
 	if (!project?.path) {
 		return null;
 	}
@@ -241,12 +264,13 @@ export async function getProjectConfigLlm(projectId: string): Promise<ConfigLlm 
 /** Credentials from nao_config.yaml, topped up from the environment for whatever it leaves out. */
 function toProviderSettings(configured: ConfigLlmProvider): ProviderSettings {
 	const apiKey = configured.apiKey ?? getEnvApiKey(configured.provider) ?? '';
+
 	const envBaseURL = getEnvBaseUrl(configured.provider);
 
 	return {
 		apiKey,
 		...(envBaseURL && { baseURL: envBaseURL }),
-		...projectEndpointSettings(configured.baseUrl),
+		...endpointSettings(configured.provider, apiKey, configured.baseUrl),
 		...(configured.credentials && { credentials: configured.credentials }),
 	};
 }
@@ -269,8 +293,7 @@ export async function resolveAnnotationModelId(
 	const config = modelSelection.llmConfigId
 		? await projectLlmConfigQueries.getProjectLlmConfigById(projectId, modelSelection.llmConfigId)
 		: await projectLlmConfigQueries.getProjectLlmConfigByProvider(projectId, provider);
-	const configBaseUrl =
-		config?.credentialSource === 'env' ? (config.baseUrl ?? getEnvBaseUrl(provider)) : config?.baseUrl;
+	const configBaseUrl = config?.credentialSource === 'env' ? getEnvBaseUrl(provider) : config?.baseUrl;
 	if (configBaseUrl) {
 		return modelId;
 	}
@@ -383,6 +406,7 @@ export function resolveAvailableModelSelection(
 
 export const getProjectAvailableModels = async (
 	projectId: string,
+	knownProject?: DBProject | null,
 ): Promise<
 	Array<
 		LlmSelectedModel & {
@@ -392,7 +416,7 @@ export const getProjectAvailableModels = async (
 		}
 	>
 > => {
-	return toAvailableModels(await getProjectModelSources(projectId));
+	return toAvailableModels(await getProjectModelSources(projectId, knownProject));
 };
 
 export const getProjectAvailableModelsForConfigs = async (
@@ -412,7 +436,7 @@ export const getProjectAvailableModelsForConfigs = async (
 				llmConfigName: config.name,
 				enabledModels: config.enabledModels ?? [],
 				customModels: config.customModels ?? [],
-				baseUrl: config.baseUrl ?? getEnvBaseUrl(config.provider as LlmProvider) ?? null,
+				baseUrl: listedBaseUrl(config),
 			})),
 		),
 		configIds,
@@ -620,20 +644,27 @@ export const getProjectModelNameResolver = async (
  * The model list of every provider available to a project, taking each provider from the first
  * source that declares it.
  */
-async function getProjectModelSources(projectId: string): Promise<ProviderModelSource[]> {
+async function getProjectModelSources(
+	projectId: string,
+	knownProject?: DBProject | null,
+): Promise<ProviderModelSource[]> {
 	const [ownProviders, managedProviders] = await Promise.all([
-		collectProviders(projectId, { managed: false }),
-		collectProviders(projectId, { managed: true }),
+		collectProviders(projectId, { managed: false }, knownProject),
+		collectProviders(projectId, { managed: true }, knownProject),
 	]);
 	return [...ownProviders, ...managedProviders];
 }
 
-async function collectProviders(projectId: string, { managed }: { managed: boolean }): Promise<ProviderModelSource[]> {
+async function collectProviders(
+	projectId: string,
+	{ managed }: { managed: boolean },
+	knownProject?: DBProject | null,
+): Promise<ProviderModelSource[]> {
 	const collected: ProviderModelSource[] = [];
 	const declaredProviders = new Set<LlmProvider>();
 	for (const source of getModelSources().filter((candidate) => Boolean(candidate.managed) === managed)) {
 		const sourceProviders = new Set<LlmProvider>();
-		for (const entry of await source.listProviders(projectId)) {
+		for (const entry of await source.listProviders(projectId, knownProject)) {
 			sourceProviders.add(entry.provider);
 			if (
 				!declaredProviders.has(entry.provider) &&
@@ -665,7 +696,7 @@ const getModelName = (provider: LlmProvider, modelId: string): string =>
 type ProviderAccess = { settings: ProviderSettings; modelSettings?: ModelSettingsMap | null };
 
 type CredentialSource = {
-	listProviders(projectId: string): Promise<ProviderModelSource[]>;
+	listProviders(projectId: string, knownProject?: DBProject | null): Promise<ProviderModelSource[]>;
 	findAccess(projectId: string, provider: LlmProvider, llmConfigId?: string): Promise<ProviderAccess | null>;
 };
 
@@ -703,7 +734,7 @@ const projectConfigSource = credentialSource({
 			llmConfigName: config.name,
 			enabledModels: config.enabledModels ?? [],
 			customModels: config.customModels ?? [],
-			baseUrl: config.baseUrl ?? getEnvBaseUrl(config.provider as LlmProvider) ?? null,
+			baseUrl: listedBaseUrl(config),
 		}));
 	},
 	async findAccess(projectId, provider, llmConfigId) {
@@ -722,7 +753,6 @@ const projectConfigSource = credentialSource({
 				settings: {
 					apiKey: getEnvApiKey(provider) ?? '',
 					...(envBaseURL && { baseURL: envBaseURL }),
-					...projectEndpointSettings(config.baseUrl),
 					...(config.credentials && { credentials: config.credentials }),
 				},
 				modelSettings: config.modelSettings,
@@ -730,12 +760,22 @@ const projectConfigSource = credentialSource({
 		}
 		const settings = {
 			apiKey: config.apiKey,
-			...projectEndpointSettings(config.baseUrl),
+			...endpointSettings(provider, config.apiKey, config.baseUrl),
 			...(config.credentials && { credentials: config.credentials }),
 		};
 		return { settings, modelSettings: config.modelSettings };
 	},
 });
+
+/** A credential that reads its key from the environment always uses the environment's endpoint. */
+function listedBaseUrl(config: {
+	provider: string;
+	credentialSource?: 'database' | 'env';
+	baseUrl: string | null;
+}): string | null {
+	const envBaseUrl = getEnvBaseUrl(config.provider as LlmProvider) ?? null;
+	return config.credentialSource === 'env' ? envBaseUrl : (config.baseUrl ?? envBaseUrl);
+}
 
 function isProjectLlmConfigAvailable(config: { provider: string; credentialSource?: 'database' | 'env' }): boolean {
 	const provider = config.provider as LlmProvider;
@@ -743,8 +783,8 @@ function isProjectLlmConfigAvailable(config: { provider: string; credentialSourc
 }
 
 const naoConfigFileSource = credentialSource({
-	async listProviders(projectId) {
-		const configLlm = await getProjectConfigLlm(projectId);
+	async listProviders(projectId, knownProject) {
+		const configLlm = await getProjectConfigLlm(projectId, knownProject);
 		return (configLlm?.providers ?? []).map((configured) => ({
 			provider: configured.provider,
 			enabledModels: configured.enabledModels,

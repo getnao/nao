@@ -5,13 +5,18 @@ import {
 	type WarehouseColumnSecurity,
 } from '@nao/shared';
 
-import type { DatabaseContextCatalog, DatabaseObject } from '../agents/user-rules';
+import type { DatabaseObject } from '../agents/user-rules';
 
 export interface WarehouseTableIdentity {
 	databaseType: string;
 	database: string;
 	schema: string;
 	table: string;
+}
+
+export interface DatabaseTableCatalog {
+	syncState: 'missing' | 'ready';
+	objects: WarehouseTableIdentity[];
 }
 
 export type WarehouseTableAccess =
@@ -22,12 +27,26 @@ export type WarehouseTableAccess =
 			tables: WarehouseTableIdentity[];
 	  };
 
+interface TableAccessIndex {
+	length: number;
+	hasAny: boolean;
+	types: Set<string>;
+	typeDbs: Set<string>;
+	typeDbSchemas: Set<string>;
+	tables: Set<string>;
+}
+
+const tableAccessIndexCache = new WeakMap<WarehouseTableIdentity[], TableAccessIndex>();
+
 export function expandDatabaseAccess(
 	access: DatabaseContextAccess,
-	catalog: DatabaseContextCatalog,
+	catalog: DatabaseTableCatalog,
 ): WarehouseTableAccess {
 	if (catalog.syncState === 'missing') {
 		return { enforced: true, strict: access.strict, tables: [] };
+	}
+	if (access.mode === 'all' && !access.strict) {
+		return { enforced: false };
 	}
 
 	const tables = catalog.objects.filter((object) => isDatabaseContextTableGranted(access, object));
@@ -47,14 +66,8 @@ export function isWarehouseTableAllowed(access: WarehouseTableAccess, table: War
 	if (!access.enforced) {
 		return true;
 	}
-	const databaseType = table.databaseType.toLowerCase();
-	return access.tables.some(
-		(allowed) =>
-			allowed.databaseType === databaseType &&
-			allowed.database === table.database &&
-			allowed.schema === table.schema &&
-			allowed.table === table.table,
-	);
+	const index = getTableAccessIndex(access.tables);
+	return index.tables.has(`${table.databaseType.toLowerCase()}\0${table.database}\0${table.schema}\0${table.table}`);
 }
 
 export function isContextPathAllowed(access: WarehouseTableAccess, contextPath: string): boolean {
@@ -70,13 +83,20 @@ export function isContextPathAllowed(access: WarehouseTableAccess, contextPath: 
 		return false;
 	}
 
-	return access.tables.some(
-		(table) =>
-			(identity.databaseType === undefined || table.databaseType === identity.databaseType) &&
-			(identity.database === undefined || table.database === identity.database) &&
-			(identity.schema === undefined || table.schema === identity.schema) &&
-			(identity.table === undefined || table.table === identity.table),
-	);
+	const index = getTableAccessIndex(access.tables);
+	if (identity.databaseType === undefined) {
+		return index.hasAny;
+	}
+	if (identity.database === undefined) {
+		return index.types.has(identity.databaseType);
+	}
+	if (identity.schema === undefined) {
+		return index.typeDbs.has(`${identity.databaseType}\0${identity.database}`);
+	}
+	if (identity.table === undefined) {
+		return index.typeDbSchemas.has(`${identity.databaseType}\0${identity.database}\0${identity.schema}`);
+	}
+	return index.tables.has(`${identity.databaseType}\0${identity.database}\0${identity.schema}\0${identity.table}`);
 }
 
 export function assertContextPathAllowed(access: WarehouseTableAccess | undefined, contextPath: string): void {
@@ -115,6 +135,36 @@ export function getColumnSecurityContextAccess(
 		schema: identity.schema,
 		table: identity.table,
 	})?.access;
+}
+
+function getTableAccessIndex(tables: WarehouseTableIdentity[]): TableAccessIndex {
+	const cached = tableAccessIndexCache.get(tables);
+	if (cached && cached.length === tables.length) {
+		return cached;
+	}
+	const types = new Set<string>();
+	const typeDbs = new Set<string>();
+	const typeDbSchemas = new Set<string>();
+	const exactTables = new Set<string>();
+	for (const table of tables) {
+		const type = table.databaseType;
+		const typeDb = `${type}\0${table.database}`;
+		const typeDbSchema = `${typeDb}\0${table.schema}`;
+		types.add(type);
+		typeDbs.add(typeDb);
+		typeDbSchemas.add(typeDbSchema);
+		exactTables.add(`${typeDbSchema}\0${table.table}`);
+	}
+	const index: TableAccessIndex = {
+		length: tables.length,
+		hasAny: tables.length > 0,
+		types,
+		typeDbs,
+		typeDbSchemas,
+		tables: exactTables,
+	};
+	tableAccessIndexCache.set(tables, index);
+	return index;
 }
 
 function deduplicateAndSortTables(tables: WarehouseTableIdentity[]): WarehouseTableIdentity[] {

@@ -167,6 +167,18 @@ function resolveDeprecatedEnvAliases(value: unknown): unknown {
 			resolved.OIDC_GROUP_ROLE_MAPPING as string | undefined,
 		),
 	);
+	for (const flag of ['AUTOMATIONS_ENABLED', 'CONTEXT_RECOMMENDATIONS_ENABLED', 'CUSTOM_STORIES_ENABLED']) {
+		setResolvedEnvValue(
+			resolved,
+			flag,
+			resolveDeprecatedEnvAlias(
+				resolved[flag] as string | undefined,
+				resolved[`BETA_${flag}`] as string | undefined,
+				flag,
+				`BETA_${flag}`,
+			),
+		);
+	}
 	return resolved;
 }
 
@@ -182,6 +194,8 @@ const baseRawEnvSchema = z.object({
 	MODE: z.enum(['dev', 'prod', 'test']).default('dev'),
 
 	DB_URI: z.string().default('sqlite:./db.sqlite'),
+	/** Dev preview: serve the Wrapped deck from this JSON file instead of computing it from the database. */
+	WRAPPED_SNAPSHOT_PATH: z.string().optional(),
 	DB_SSL: z
 		.enum(['true', 'false'])
 		.optional()
@@ -389,6 +403,7 @@ const baseRawEnvSchema = z.object({
 		.transform((val) => val?.trim() || undefined)
 		.pipe(z.string().min(32).optional()),
 	NAO_MANAGED_OPENAI_API_KEY: optionalNonEmptyString,
+	OPENAI_APPS_CHALLENGE_TOKEN: optionalNonEmptyString,
 	/** Base URL of the optional private service that allows, blocks or holds nao cloud signups; needs the token, unreachable means allowed. */
 	SIGNUP_SCREENING_URL: optionalNonEmptyString.pipe(z.url().optional()),
 	SIGNUP_SCREENING_TOKEN: optionalNonEmptyString,
@@ -579,28 +594,22 @@ const baseRawEnvSchema = z.object({
 		.pipe(z.url({ message: 'OTEL_EXPORTER_OTLP_ENDPOINT must be a valid URL' }).optional()),
 	OTEL_SERVICE_NAME: z.string().default('nao'),
 
-	BETA_AUTOMATIONS_ENABLED: z
+	AUTOMATIONS_ENABLED: z
 		.enum(['true', 'false'])
 		.optional()
 		.default('true')
 		.transform((val) => val === 'true'),
 
-	BETA_CONTEXT_RECOMMENDATIONS_ENABLED: z
+	CONTEXT_RECOMMENDATIONS_ENABLED: z
 		.enum(['true', 'false'])
 		.optional()
 		.default('true')
 		.transform((val) => val === 'true'),
 
-	BETA_STORY_FILTERS_ENABLED: z
+	CUSTOM_STORIES_ENABLED: z
 		.enum(['true', 'false'])
 		.optional()
 		.default('true')
-		.transform((val) => val === 'true'),
-
-	BETA_CUSTOM_STORIES_ENABLED: z
-		.enum(['true', 'false'])
-		.optional()
-		.default('false')
 		.transform((val) => val === 'true'),
 
 	BETA_SUBAGENTS_ENABLED: z
@@ -620,6 +629,13 @@ const baseRawEnvSchema = z.object({
 		.optional()
 		.default('false')
 		.transform((val) => val === 'true'),
+
+	/** Internal Cmd+I issue reporter. Defaults to on in dev builds; it also needs the GitHub OAuth app. */
+	NAO_APP_ISSUES_ENABLED: z
+		.enum(['true', 'false'])
+		.optional()
+		.transform((val) => (val === undefined ? undefined : val === 'true')),
+	NAO_APP_ISSUES_REPO: z.string().trim().min(1).default('getnao/nao'),
 });
 
 const rawEnvSchema = z.preprocess(resolveDeprecatedEnvAliases, baseRawEnvSchema);
@@ -694,6 +710,10 @@ const envSchema = rawEnvSchema
 		message:
 			'MCP_REFRESH_TOKEN_TTL must be greater than MCP_ACCESS_TOKEN_TTL so refresh tokens outlive access tokens',
 		path: ['MCP_REFRESH_TOKEN_TTL'],
+	})
+	.refine((e) => !e.WRAPPED_SNAPSHOT_PATH || e.MODE === 'dev', {
+		message: 'WRAPPED_SNAPSHOT_PATH serves one deck to every member, so it only works with MODE=dev',
+		path: ['WRAPPED_SNAPSHOT_PATH'],
 	});
 
 const result = envSchema.safeParse(process.env);

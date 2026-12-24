@@ -43,11 +43,13 @@ export const TOOL_MODE_MAP: Record<string, (keyof McpEndpointSettings)[]> = {
 	get_nao_skill: ['contextLayerModeEnabled'],
 	create_story: ['contextLayerModeEnabled'],
 	update_story: ['contextLayerModeEnabled'],
+	validate_story: ['contextLayerModeEnabled'],
 	display_chart: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	display_map: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	list_stories: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	get_story: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	archive_story: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
+	unarchive_story: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	delete_story: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	list_story_folders: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	move_story: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
@@ -58,7 +60,14 @@ export function withLogging<T>(toolName: string, ctx: McpContext, handler: Logge
 		const modeKeys = TOOL_MODE_MAP[toolName];
 		if (modeKeys && !modeKeys.some((key) => ctx.settings[key])) {
 			return {
-				content: [{ type: 'text' as const, text: 'This MCP mode is disabled by your admin.' }],
+				content: [
+					{
+						type: 'text' as const,
+						text:
+							`Tool \`${toolName}\` is unavailable. Reason: its MCP mode is disabled by your administrator. ` +
+							'Action: ask an administrator to enable the required mode or use a tool from an enabled mode.',
+					},
+				],
 				isError: true,
 			};
 		}

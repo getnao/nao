@@ -37,3 +37,6 @@ example/tests/outputs/
 apps/frontend/.playwright*
 sandbox/
 .venv/
+
+# Screenshots of failed e2e browser tests
+.e2e-artifacts/

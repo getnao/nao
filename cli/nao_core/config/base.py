@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import re
 import sys
 from pathlib import Path
@@ -34,6 +33,8 @@ from .skills import SkillsConfig
 from .slack import SlackConfig
 from .tableau import TableauConfig
 from .test import TestConfig
+
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 class NaoConfigError(Exception):
@@ -286,7 +287,7 @@ class NaoConfig(BaseModel):
         processed_content, missing = process_secrets(content, extra_env=extra_env, process_env=process_env)
         cls._missing_secrets = {k: None for k, v in missing.items() if v is None}
         data, file_references = resolve_file_references(
-            yaml.safe_load(processed_content), path, allow_missing=allow_missing_file_references
+            yaml.load(processed_content, Loader=_YAML_LOADER), path, allow_missing=allow_missing_file_references
         )
         cls._warn_on_legacy_llm(data)
         if drop_invalid_optional_sections:
@@ -294,6 +295,9 @@ class NaoConfig(BaseModel):
         else:
             config = cls.model_validate(data)
         config._file_references = file_references
+        project_root = path.resolve()
+        for db in config.databases:
+            db._project_path = project_root
         return config
 
     @classmethod
@@ -389,7 +393,6 @@ class NaoConfig(BaseModel):
             return None
 
         try:
-            os.chdir(path)
             return cls.load(
                 path,
                 extra_env=extra_env,

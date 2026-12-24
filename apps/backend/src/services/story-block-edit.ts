@@ -6,7 +6,7 @@ import {
 } from '@nao/shared/story-app';
 
 import type { DBStoryVersion } from '../db/abstractSchema';
-import { db, type DBTransaction } from '../db/db';
+import { runStepsInTransaction, type Steps } from '../db/query-steps';
 import * as storyQueries from '../queries/story.queries';
 import type { StoryFileInput } from '../queries/story-file.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
@@ -21,14 +21,16 @@ import { queueCustomStoryThumbnail } from './custom-story-thumbnail';
 import { buildStoryApp, resolveStoryEntry } from './story-app-build';
 import { describeBlockedStoryImagesToEditor, findBlockedStoryImageSources } from './story-image';
 
-interface StoryBlockEditInput {
-	chatId: string;
+/** A custom story found in its chat by its slug, or outside any chat by its id. */
+type CustomStoryLocator = { chatId: string; storySlug: string } | { storyId: string };
+
+type StoryBlockEditInput = CustomStoryLocator & {
 	authorId: string;
-	storySlug: string;
+	fromMcpApp?: boolean;
 	versionNumber: number;
 	block: StoryKitBlockRef;
 	change: StoryKitBlockChange;
-}
+};
 
 interface StoryBlockAppendInput {
 	chatId: string;
@@ -66,8 +68,6 @@ export type StoryFilesPreviewResult =
 	  }
 	| { success: false; buildErrors: string[] };
 
-type LatestVersionInput = Pick<StoryBlockEditInput, 'chatId' | 'storySlug' | 'versionNumber'>;
-
 type EditorInput = Pick<StoryBlockEditInput, 'authorId' | 'versionNumber'>;
 
 export class StoryBlockEditError extends Error {}
@@ -78,30 +78,36 @@ const AGENT_CHANGES_MESSAGE = 'The agent has unpublished changes to this story. 
 const ARCHIVED_MESSAGE = 'This story is archived. Unarchive it to edit it.';
 
 export async function editCustomStoryBlock(input: StoryBlockEditInput): Promise<{ version: number }> {
-	const story = await getEditableCustomStory(input.chatId, input.storySlug);
-	const draft = await loadDraftMatchingLatestVersion(story.id, input);
+	const story = await getEditableCustomStory(input);
+	const draft = await loadDraftMatchingLatestVersion(story.id, input.versionNumber);
 
-	const target = locateBlock(draft, input.block);
-	const content = await formatStoryFile(
-		target.file.path,
-		applyKitBlockChange(target.file.content, target.kitSource, target.element, input.change),
-	);
-	const files = draft.map((file) => (file.path === target.file.path ? { path: file.path, content } : file));
-	await assertWriterAddsNoChatQueries(story, input.authorId, files);
+	const edit = await changeBlock(draft, input.block, input.change);
+	const files = draft.map((file) => (file.path === edit.path ? edit : file));
+	await assertWriterAddsNoChatQueries(story, input.authorId, files, { fromMcpApp: input.fromMcpApp });
 
 	const build = await buildStoryApp(files);
 	if (!build.ok) {
 		throw new StoryBlockEditError(`This edit would break the story: ${build.errors[0]}`);
 	}
 
-	const edit = { path: target.file.path, content };
 	const version = await publishFileEdits(story.id, input, draft, [edit], build.app);
 	return { version: version.version };
 }
 
+/** The file that writes a block, with the change applied to it. */
+export async function changeBlock(
+	files: StoryFileInput[],
+	block: StoryKitBlockRef,
+	change: StoryKitBlockChange,
+): Promise<StoryFileInput> {
+	const { file, kitSource, element } = locateBlock(files, block);
+	const content = applyKitBlockChange(file.content, kitSource, element, change);
+	return { path: file.path, content: await formatStoryFile(file.path, content) };
+}
+
 export async function appendCustomStoryBlock(input: StoryBlockAppendInput): Promise<{ version: number }> {
-	const story = await getEditableCustomStory(input.chatId, input.storySlug);
-	const draft = await loadDraftMatchingLatestVersion(story.id, input);
+	const story = await getEditableCustomStory(input);
+	const draft = await loadDraftMatchingLatestVersion(story.id, input.versionNumber);
 	const entry = findEntryFile(draft);
 	const content = await formatStoryFile(entry.path, appendKitBlock(entry.path, entry.content, input.block));
 	const files = draft.map((file) => (file.path === entry.path ? { path: file.path, content } : file));
@@ -152,8 +158,8 @@ export async function previewCustomStoryFiles(input: StoryFilesSaveInput): Promi
 }
 
 async function prepareEditedCustomStoryFiles(input: StoryFilesSaveInput) {
-	const story = await getEditableCustomStory(input.chatId, input.storySlug);
-	const draft = await loadDraftMatchingLatestVersion(story.id, input);
+	const story = await getEditableCustomStory(input);
+	const draft = await loadDraftMatchingLatestVersion(story.id, input.versionNumber);
 	const edits = await normalizeFileEdits(draft, input.files);
 	if (edits.size === 0) {
 		throw new StoryBlockEditError('Nothing changed.');
@@ -179,8 +185,8 @@ async function prepareEditedCustomStoryFiles(input: StoryFilesSaveInput) {
 
 /** Restoring re-publishes an older version's files and bundle as the new latest version. */
 export async function restoreCustomStoryVersion(input: StoryVersionRestoreInput): Promise<{ version: number }> {
-	const story = await getEditableCustomStory(input.chatId, input.storySlug);
-	const draft = await loadDraftMatchingLatestVersion(story.id, input);
+	const story = await getEditableCustomStory(input);
+	const draft = await loadDraftMatchingLatestVersion(story.id, input.versionNumber);
 	const restored = await storyQueries.getVersionByNumber(input.chatId, input.storySlug, input.restoreVersionNumber);
 	if (!restored) {
 		throw new CustomStoryNotFoundError();
@@ -194,35 +200,34 @@ export async function restoreCustomStoryVersion(input: StoryVersionRestoreInput)
 		throw new StoryBlockEditError('This version did not build, so it cannot be restored.');
 	}
 
-	const version = await commitEdit(story.id, async (tx) => {
-		if (!storyFileQueries.hasSameFiles(await storyFileQueries.listDraftFiles(story.id, tx), draft)) {
+	const version = await commitEdit(story.id, function* () {
+		if (!storyFileQueries.hasSameFiles(yield* storyFileQueries.listDraftFilesSteps(story.id), draft)) {
 			throw new StoryBlockEditError(AGENT_CHANGES_MESSAGE);
 		}
-		await storyFileQueries.replaceDraftFiles(
+		yield* storyFileQueries.replaceDraftFilesSteps(
 			story.id,
 			files.map((file) => ({ path: file.path, content: file.content })),
-			tx,
 		);
-		const cut = await storyFileQueries.cutVersionFromDraft(
-			{
-				storyId: story.id,
-				action: 'update',
-				source: 'user',
-				origin: 'editor',
-				authorId: input.authorId,
-				sourceChatId: null,
-				versionNumber: input.versionNumber + 1,
-			},
-			tx,
-		);
-		await storyFileQueries.setVersionBundle(cut.version.id, restoredApp, tx);
+		const cut = yield* storyFileQueries.cutVersionFromDraftSteps({
+			storyId: story.id,
+			action: 'update',
+			source: 'user',
+			origin: 'editor',
+			authorId: input.authorId,
+			sourceChatId: null,
+			versionNumber: input.versionNumber + 1,
+		});
+		yield* storyFileQueries.setVersionBundleSteps(cut.version.id, restoredApp);
 		return cut.version;
 	});
 	return { version: version.version };
 }
 
-async function getEditableCustomStory(chatId: string, storySlug: string) {
-	const story = await storyQueries.getStoryByChatAndSlug(chatId, storySlug);
+async function getEditableCustomStory(locator: CustomStoryLocator) {
+	const story =
+		'storyId' in locator
+			? await storyQueries.getStoryById(locator.storyId)
+			: await storyQueries.getStoryByChatAndSlug(locator.chatId, locator.storySlug);
 	if (!story || story.format !== 'custom') {
 		throw new CustomStoryNotFoundError();
 	}
@@ -240,37 +245,31 @@ function publishFileEdits(
 	changedFiles: StoryFileInput[],
 	app: StoryApp,
 ): Promise<DBStoryVersion> {
-	return commitEdit(storyId, async (tx) => {
-		if (!storyFileQueries.hasSameFiles(await storyFileQueries.listDraftFiles(storyId, tx), draft)) {
+	return commitEdit(storyId, function* () {
+		if (!storyFileQueries.hasSameFiles(yield* storyFileQueries.listDraftFilesSteps(storyId), draft)) {
 			throw new StoryBlockEditError(AGENT_CHANGES_MESSAGE);
 		}
 		for (const file of changedFiles) {
-			await storyFileQueries.writeDraftFile(storyId, file, tx);
+			yield* storyFileQueries.writeDraftFileSteps(storyId, file);
 		}
-		const cut = await storyFileQueries.cutVersionFromDraft(
-			{
-				storyId,
-				action: 'update',
-				source: 'user',
-				origin: 'editor',
-				authorId: editor.authorId,
-				sourceChatId: null,
-				versionNumber: editor.versionNumber + 1,
-			},
-			tx,
-		);
-		await storyFileQueries.setVersionBundle(cut.version.id, app, tx);
+		const cut = yield* storyFileQueries.cutVersionFromDraftSteps({
+			storyId,
+			action: 'update',
+			source: 'user',
+			origin: 'editor',
+			authorId: editor.authorId,
+			sourceChatId: null,
+			versionNumber: editor.versionNumber + 1,
+		});
+		yield* storyFileQueries.setVersionBundleSteps(cut.version.id, app);
 		return cut.version;
 	});
 }
 
 /** Each edit creates the version right after the one it started from, so a concurrent edit loses on the unique constraint. */
-async function commitEdit(
-	storyId: string,
-	run: (tx: DBTransaction) => Promise<DBStoryVersion>,
-): Promise<DBStoryVersion> {
+async function commitEdit(storyId: string, run: () => Steps<DBStoryVersion>): Promise<DBStoryVersion> {
 	try {
-		const version = await db.transaction(run);
+		const version = await runStepsInTransaction(run);
 		queueCustomStoryThumbnail(storyId, version.id);
 		return version;
 	} catch (error) {
@@ -297,9 +296,9 @@ async function assertStoryImagesAllowed(storyId: string, files: StoryFileInput[]
 	}
 }
 
-async function loadDraftMatchingLatestVersion(storyId: string, input: LatestVersionInput): Promise<StoryFileInput[]> {
-	const latest = await storyQueries.getLatestVersionByChatAndSlug(input.chatId, input.storySlug);
-	if (!latest || latest.version !== input.versionNumber) {
+async function loadDraftMatchingLatestVersion(storyId: string, versionNumber: number): Promise<StoryFileInput[]> {
+	const latest = await storyQueries.getLatestVersionByStoryId(storyId);
+	if (!latest || latest.version !== versionNumber) {
 		throw new StoryBlockEditError(NEWER_VERSION_MESSAGE);
 	}
 	const [draft, published] = await Promise.all([

@@ -119,3 +119,26 @@ describe('resolveFaviconCandidates', () => {
 		expect(candidates).toHaveLength(3);
 	});
 });
+
+describe('findFavicon', () => {
+	it('stops asking a service once every guess failed', async () => {
+		const requested: string[] = [];
+		vi.stubGlobal(
+			'Image',
+			class {
+				onerror?: () => void;
+				set src(src: string) {
+					requested.push(src);
+					queueMicrotask(() => this.onerror?.());
+				}
+			},
+		);
+		const { findFavicon } = await import('@/lib/favicon');
+
+		await expect(findFavicon('https://acme.com/mcp')).resolves.toBeNull();
+		await expect(findFavicon('https://acme.com/mcp')).resolves.toBeNull();
+		vi.unstubAllGlobals();
+
+		expect(requested).toHaveLength(3);
+	});
+});

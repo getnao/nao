@@ -1,6 +1,7 @@
 import { createFileRoute, Outlet, useNavigate } from '@tanstack/react-router';
 import { useCallback, useState } from 'react';
 
+import { AppIssueReporter } from '@/components/app-issue-reporter';
 import { ChartSeriesPalette } from '@/components/chart-series-palette';
 import { CloudBillingAccessBanner } from '@/components/cloud-billing-access-banner';
 import { CommandMenu } from '@/components/command-menu';
@@ -11,12 +12,15 @@ import { lucideIconQueryOptions } from '@/components/lucide-icon-by-name';
 import { PageLoader } from '@/components/page-loader';
 import { Sidebar } from '@/components/sidebar';
 import { TrialStartedDialogController } from '@/components/trial-started-dialog';
+import { WrappedNudgeDialogController } from '@/wrapped/nudge-dialog';
 import { CommandMenuCallbackProvider, useCommandMenuCallback } from '@/contexts/command-menu-callback';
 import { SidebarProvider, useSidebar } from '@/contexts/sidebar';
 import { useTheme } from '@/contexts/theme.provider';
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
 import { usePermissions } from '@/hooks/use-permissions';
 import { queryClient, trpc } from '@/main';
+import { requestChatInputFocus } from '@/stores/chat-input-focus';
+import { useOpenChatSettle } from '@/stores/open-chat-settle';
 
 export const Route = createFileRoute('/_sidebar-layout')({
 	loader: preloadProjectCustomizations,
@@ -26,20 +30,20 @@ export const Route = createFileRoute('/_sidebar-layout')({
 	component: RouteComponent,
 });
 
-/** Preloads the project's menu, icons and story theme so they don't pop in after the defaults. */
+/** Preloads the project's menu while kicking off non-critical theme and dynamic icon loads in the background. */
 async function preloadProjectCustomizations() {
+	void queryClient.prefetchQuery(trpc.storyTheme.getActive.queryOptions());
 	const [project, menu] = await Promise.all([
 		queryClient.ensureQueryData(trpc.project.getCurrent.queryOptions()).catch(() => null),
 		queryClient.ensureQueryData(trpc.sidebarMenu.get.queryOptions()).catch(() => null),
-		queryClient.ensureQueryData(trpc.storyTheme.getActive.queryOptions()).catch(() => null),
 	]);
 	if (!project) {
 		return;
 	}
 	const iconNames = menu?.entries.flatMap((entry) => (entry.icon ? [entry.icon] : [])) ?? [];
-	await Promise.all(
-		iconNames.map((name) => queryClient.ensureQueryData(lucideIconQueryOptions(name)).catch(() => null)),
-	);
+	for (const name of iconNames) {
+		void queryClient.prefetchQuery(lucideIconQueryOptions(name));
+	}
 }
 
 function RouteComponent() {
@@ -63,7 +67,9 @@ function SidebarLayoutContent() {
 			<CommandMenu onOpenKeyboardShortcuts={() => setKeyboardShortcutsOpen(true)} />
 			<KeyboardShortcutsDialog open={keyboardShortcutsOpen} onOpenChange={setKeyboardShortcutsOpen} />
 			<TrialStartedDialogController />
+			<WrappedNudgeDialogController />
 			<GithubStarPrompt />
+			<AppIssueReporter />
 			<div className='flex min-h-0 min-w-0 flex-1 flex-col'>
 				<GroupImpersonationBanner />
 				<CloudBillingAccessBanner />
@@ -81,8 +87,12 @@ function GlobalShortcuts({ onOpenKeyboardShortcuts }: { onOpenKeyboardShortcuts:
 	const { theme, setTheme } = useTheme();
 	const { fire: openCommandMenu } = useCommandMenuCallback();
 	const { canStartNewChat } = usePermissions();
+	const settleOpenChat = useOpenChatSettle();
 
-	const navigateHome = useCallback(() => navigate({ to: '/' }), [navigate]);
+	const startNewChat = useCallback(() => {
+		navigate({ to: '/' });
+		requestChatInputFocus();
+	}, [navigate]);
 	const navigateStories = useCallback(
 		() => navigate({ to: '/stories', search: { folderId: null, view: undefined } }),
 		[navigate],
@@ -95,7 +105,8 @@ function GlobalShortcuts({ onOpenKeyboardShortcuts }: { onOpenKeyboardShortcuts:
 		'toggle-sidebar': toggle,
 		'command-menu': openCommandMenu,
 		'toggle-theme': toggleTheme,
-		'new-chat': canStartNewChat ? navigateHome : undefined,
+		'new-chat': canStartNewChat ? startNewChat : undefined,
+		'settle-chat': settleOpenChat ?? undefined,
 		'go-to-stories': navigateStories,
 		'keyboard-help': onOpenKeyboardShortcuts,
 	});

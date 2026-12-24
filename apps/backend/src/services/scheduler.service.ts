@@ -1,10 +1,13 @@
+import { APICallError, RetryError } from 'ai';
 import { CronExpressionParser } from 'cron-parser';
 import { Effect } from 'effect';
 
 import type { DBScheduledJob } from '../db/abstractSchema';
 import * as scheduledJobQueries from '../queries/scheduled-job.queries';
 import { fromPromise, repeatInBackground, withHeartbeat } from '../utils/effect-runtime';
+import { BudgetExceededError, ManagedCreditsExhaustedError } from '../utils/error';
 import { logger, serializeError } from '../utils/logger';
+import { UnsafeUrlError } from '../utils/security-errors';
 import { hasProjectCloudBillingAccess, isProjectUserReadOnly } from './cloud-billing-access.service';
 import { notifyScheduledWorkPaused } from './seat-notification.service';
 
@@ -20,6 +23,13 @@ interface JobRegistration<T = unknown> {
 
 interface RegisterJobOptions<T> {
 	resolveScope?: JobScopeResolver<T>;
+}
+
+/** Thrown by a handler to run its job again at `runAt` without spending an attempt, instead of holding the poll. */
+export class DeferJobError extends Error {
+	constructor(readonly runAt: Date) {
+		super(`Job deferred until ${runAt.toISOString()}`);
+	}
 }
 
 const POLL_INTERVAL_MS = 30_000;
@@ -198,6 +208,10 @@ async function executeJob(job: DBScheduledJob): Promise<void> {
 		await registration.handler(payload, job);
 		await onJobSuccess(job);
 	} catch (err) {
+		if (err instanceof DeferJobError) {
+			await scheduledJobQueries.rescheduleJob(job.id, instanceId, err.runAt);
+			return;
+		}
 		await onJobFailure(job, err);
 	}
 }
@@ -239,7 +253,7 @@ async function onJobFailure(job: DBScheduledJob, err: unknown): Promise<void> {
 		context: { jobId: job.id, name: job.name, attempts: job.attempts, error: serializeError(err) },
 	});
 
-	if (job.attempts >= job.maxAttempts) {
+	if (job.attempts >= job.maxAttempts || isPermanentFailure(err)) {
 		const cron = (await scheduledJobQueries.getJobById(job.id))?.cron ?? job.cron;
 		if (cron) {
 			const next = nextCronTick(cron, new Date());
@@ -264,4 +278,20 @@ export function nextCronTick(cron: string, after: Date): Date | null {
 	} catch {
 		return null;
 	}
+}
+
+/** A rejected key, model or region, exhausted credits or a blocked URL fails the same way on every retry. */
+function isPermanentFailure(err: unknown): boolean {
+	if (err instanceof Error && err.cause !== undefined && isPermanentFailure(err.cause)) {
+		return true;
+	}
+	const providerError = RetryError.isInstance(err) ? err.lastError : err;
+	if (APICallError.isInstance(providerError)) {
+		return !providerError.isRetryable;
+	}
+	return (
+		providerError instanceof ManagedCreditsExhaustedError ||
+		providerError instanceof BudgetExceededError ||
+		providerError instanceof UnsafeUrlError
+	);
 }

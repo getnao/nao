@@ -11,7 +11,8 @@ import s, {
 	type NewAutomation,
 	type NewAutomationRun,
 } from '../db/abstractSchema';
-import { db, type DBTransaction } from '../db/db';
+import { db, type DBExecutor } from '../db/db';
+import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import type { AutomationIntegrationResult } from '../types/automation';
 import { type AutomationRole, hasAutomationRole, resolveAutomationRoles } from './automation-share.queries';
 
@@ -48,6 +49,27 @@ export const listProjectAutomationModelSelections = async (
 		.from(s.automation)
 		.where(eq(s.automation.projectId, projectId))
 		.execute();
+};
+
+/** How many of the user's automations were set up to use each MCP server by name. */
+export const countAutomationsByMcpServer = async (projectId: string, userId: string): Promise<Map<string, number>> => {
+	const automations = await db
+		.select({ mcpServers: s.automation.mcpServers })
+		.from(s.automation)
+		.where(
+			and(
+				eq(s.automation.projectId, projectId),
+				eq(s.automation.userId, userId),
+				eq(s.automation.mcpEnabled, true),
+				isNotNull(s.automation.mcpServers),
+			),
+		)
+		.execute();
+	const counts = new Map<string, number>();
+	for (const server of automations.flatMap((automation) => [...new Set(automation.mcpServers)])) {
+		counts.set(server, (counts.get(server) ?? 0) + 1);
+	}
+	return counts;
 };
 
 /** The automations the user owns or that are shared with them. */
@@ -105,8 +127,8 @@ export const listProjectAutomations = async (projectId: string): Promise<Project
 			scheduleDescription: s.automation.scheduleDescription,
 			webhookEnabled: s.automation.webhookEnabled,
 			eventTriggers: s.automation.eventTriggers,
+			paused: s.automation.paused,
 			cron: s.scheduledJob.cron,
-			scheduledJobStatus: s.scheduledJob.status,
 			owner: { id: s.user.id, name: s.user.name, email: s.user.email },
 		})
 		.from(s.automation)
@@ -117,10 +139,10 @@ export const listProjectAutomations = async (projectId: string): Promise<Project
 		.execute();
 
 	const latestRuns = await getLatestRunSummaries(rows.map((row) => row.id));
-	return rows.map(({ cron, scheduledJobStatus, ...row }) => ({
+	return rows.map(({ cron, paused, ...row }) => ({
 		...row,
 		cron: cron ?? '',
-		enabled: scheduledJobStatus !== null && scheduledJobStatus !== 'paused',
+		enabled: !paused,
 		...(latestRuns.get(row.id) ?? { lastRunStatus: null, lastRunStartedAt: null }),
 	}));
 };
@@ -261,6 +283,7 @@ export const updateAutomation = async (
 			| 'integrations'
 			| 'webhookEnabled'
 			| 'eventTriggers'
+			| 'paused'
 		>
 	>,
 ): Promise<DBAutomation | null> => {
@@ -280,18 +303,24 @@ export const setAutomationEventTriggers = async (
 	await db.update(s.automation).set(triggers).where(eq(s.automation.id, id)).execute();
 };
 
+export const setAutomationPaused = async (id: string, paused: boolean): Promise<void> => {
+	await db.update(s.automation).set({ paused }).where(eq(s.automation.id, id)).execute();
+};
+
+export type AutomationHandover = { count: number; resetStoryIds: string[] };
+
 /** Also hands over the chats of past runs so the new owner can open the run history. */
-export const transferAutomationOwnership = async (id: string, newOwnerId: string): Promise<void> => {
-	await db.transaction((tx) => moveAutomationsToOwner(tx, eq(s.automation.id, id), newOwnerId));
+export const transferAutomationOwnership = async (id: string, newOwnerId: string): Promise<AutomationHandover> => {
+	return runStepsInTransaction(() => moveAutomationsToOwner(eq(s.automation.id, id), newOwnerId));
 };
 
 export const transferProjectAutomationsOfUser = async (
 	projectId: string,
 	fromUserId: string,
 	newOwnerId: string,
-): Promise<number> => {
+): Promise<AutomationHandover> => {
 	const ownedByUser = and(eq(s.automation.projectId, projectId), eq(s.automation.userId, fromUserId));
-	return db.transaction((tx) => moveAutomationsToOwner(tx, ownedByUser, newOwnerId));
+	return runStepsInTransaction(() => moveAutomationsToOwner(ownedByUser, newOwnerId));
 };
 
 export const countProjectAutomationsOfUser = async (projectId: string, userId: string): Promise<number> => {
@@ -332,15 +361,20 @@ async function deleteAutomationMatching(condition: SQL | undefined): Promise<voi
 	});
 }
 
-export const listAutomationRuns = async (projectId: string, automationId: string): Promise<DBAutomationRun[]> => {
+export const listAutomationRuns = async (
+	projectId: string,
+	automationId: string,
+	limit?: number,
+): Promise<DBAutomationRun[]> => {
 	await failStaleAutomationRuns();
-	const rows = await db
+	const query = db
 		.select({ run: s.automationRun })
 		.from(s.automationRun)
 		.innerJoin(s.automation, eq(s.automation.id, s.automationRun.automationId))
 		.where(and(eq(s.automation.id, automationId), eq(s.automation.projectId, projectId)))
 		.orderBy(desc(s.automationRun.startedAt))
-		.execute();
+		.$dynamic();
+	const rows = await (limit ? query.limit(limit) : query).execute();
 	return rows.map((row) => row.run);
 };
 
@@ -403,6 +437,17 @@ export const getAutomationRunByChatId = async (
 		.limit(1)
 		.execute();
 	return run ?? null;
+};
+
+/** Read-only, unlike `getAutomationRunByChatId`, so access checks never write. */
+export const getAutomationIdOfRunChat = async (chatId: string): Promise<string | null> => {
+	const [run] = await db
+		.select({ automationId: s.automationRun.automationId })
+		.from(s.automationRun)
+		.where(eq(s.automationRun.chatId, chatId))
+		.limit(1)
+		.execute();
+	return run?.automationId ?? null;
 };
 
 export const createAutomationRun = async (data: NewAutomationRun): Promise<DBAutomationRun> => {
@@ -563,7 +608,7 @@ function mapAutomationWithSchedule(
 	return {
 		...automation,
 		cron: scheduledJob?.cron ?? '',
-		enabled: scheduledJob ? scheduledJob.status !== 'paused' : false,
+		enabled: !automation.paused,
 		scheduledJob,
 	};
 }
@@ -803,30 +848,44 @@ function parseChartPart(
 	};
 }
 
-/** The new owner also gets the chats of past runs, so they can read them. */
-async function moveAutomationsToOwner(tx: DBTransaction, where: SQL | undefined, newOwnerId: string): Promise<number> {
-	const moved = await tx
-		.update(s.automation)
-		.set({ userId: newOwnerId })
-		.where(where)
-		.returning({ id: s.automation.id })
-		.execute();
+/**
+ * The new owner also gets the chats of past runs, so they can read them. Their stories stop sharing with the owner's
+ * row-level data rights: an admin approved the previous owner's rows, not the new owner's.
+ */
+function* moveAutomationsToOwner(where: SQL | undefined, newOwnerId: string): Steps<AutomationHandover> {
+	const moved = yield* rows((executor) =>
+		executor.update(s.automation).set({ userId: newOwnerId }).where(where).returning({ id: s.automation.id }),
+	);
 	if (moved.length === 0) {
-		return 0;
+		return { count: 0, resetStoryIds: [] };
 	}
 
-	const runChatIds = tx
-		.select({ chatId: s.automationRun.chatId })
-		.from(s.automationRun)
-		.where(
-			and(
+	const movedIds = moved.map((automation) => automation.id);
+	const runChatIds = (executor: DBExecutor) =>
+		executor
+			.select({ chatId: s.automationRun.chatId })
+			.from(s.automationRun)
+			.where(and(inArray(s.automationRun.automationId, movedIds), isNotNull(s.automationRun.chatId)));
+	yield* write((executor) =>
+		executor
+			.update(s.chat)
+			.set({ userId: newOwnerId })
+			.where(inArray(s.chat.id, runChatIds(executor))),
+	);
+	const resetShares = yield* rows((executor) =>
+		executor
+			.update(s.sharedStory)
+			.set({ rowSecurityBypass: null })
+			.where(
 				inArray(
-					s.automationRun.automationId,
-					moved.map((automation) => automation.id),
+					s.sharedStory.storyId,
+					executor
+						.select({ id: s.story.id })
+						.from(s.story)
+						.where(inArray(s.story.chatId, runChatIds(executor))),
 				),
-				isNotNull(s.automationRun.chatId),
-			),
-		);
-	await tx.update(s.chat).set({ userId: newOwnerId }).where(inArray(s.chat.id, runChatIds)).execute();
-	return moved.length;
+			)
+			.returning({ storyId: s.sharedStory.storyId }),
+	);
+	return { count: moved.length, resetStoryIds: resetShares.map((share) => share.storyId) };
 }

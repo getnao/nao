@@ -17,7 +17,8 @@ import { SqlCodeEditor } from '@/components/sql-editor/sql-code-editor';
 import { TableDisplay } from '@/components/tool-calls/display-table';
 import { Button } from '@/components/ui/button';
 import { applyExecuteSqlResultToMessages } from '@/lib/execute-sql-messages';
-import { formatSQL } from '@/lib/sql-formatter';
+import { getMutationErrorMessage } from '@/lib/mutation-error';
+import { formatSQLAsync } from '@/lib/sql-formatter-async';
 import { trpc } from '@/main';
 
 const RESULTS_MIN_HEIGHT = 240;
@@ -78,6 +79,22 @@ export function SqlQueryEditor({ input, output, toolCallId, editable = false, on
 	}, [queryId]); // eslint-disable-line react-hooks/exhaustive-deps -- reset only when switching queries
 
 	const canEdit = Boolean(editable && queryId && !agent?.isReadonly);
+	const [formattedReadonlySql, setFormattedReadonlySql] = useState(input.sql_query);
+	useEffect(() => {
+		if (canEdit) {
+			return;
+		}
+		let active = true;
+		setFormattedReadonlySql(input.sql_query);
+		void formatSQLAsync(input.sql_query, output.dialect).then((formatted) => {
+			if (active) {
+				setFormattedReadonlySql(formatted);
+			}
+		});
+		return () => {
+			active = false;
+		};
+	}, [canEdit, input.sql_query, output.dialect]);
 	const isDirty = sqlQuery !== savedSql;
 	const assist = useSqlAssist(input.database_id ?? undefined, canEdit);
 	const validationIssues = useMemo(() => (canEdit ? validateSqlFilterTemplate(sqlQuery) : []), [canEdit, sqlQuery]);
@@ -266,7 +283,7 @@ export function SqlQueryEditor({ input, output, toolCallId, editable = false, on
 				>
 					<div className='w-full h-full overflow-auto [&_span]:font-mono pl-2'>
 						<SqlCodeEditor
-							value={canEdit ? sqlQuery : formatSQL(input.sql_query, output.dialect)}
+							value={canEdit ? sqlQuery : formattedReadonlySql}
 							onChange={canEdit ? setSqlQuery : undefined}
 							onMount={handleEditorMount}
 							readOnly={!canEdit}
@@ -329,15 +346,4 @@ function SqlValidationBanner({ queryId, issues }: { queryId: string | undefined;
 	);
 }
 
-export function getMutationErrorMessage(err: unknown): string {
-	if (err instanceof Error && err.message) {
-		return err.message;
-	}
-	if (err && typeof err === 'object' && 'shape' in err) {
-		const shape = (err as { shape?: { message?: string } }).shape;
-		if (shape?.message) {
-			return shape.message;
-		}
-	}
-	return 'Failed to run query';
-}
+export { getMutationErrorMessage };

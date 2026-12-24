@@ -39,7 +39,6 @@ import { z } from 'zod';
 import { getDatabaseContextCatalog } from '../agents/user-rules';
 import type { ActivityType } from '../db/abstractSchema';
 import { env, isCloud } from '../env';
-import * as groupsConfigQueries from '../queries/groups-config.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as llmConfigQueries from '../queries/project-llm-config.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
@@ -56,6 +55,7 @@ import {
 import { exportGroupsConfig } from '../services/groups-config-export.service';
 import { hasFeature, LICENSE_FEATURES } from '../services/license.service';
 import { setGroupBudget, setGroupSharedBudget } from '../services/member-budget.service';
+import { askAdminsToReviewRowSecurity } from '../services/notification.service';
 import {
 	getShareAudience,
 	previewProjectWideShareRevocation,
@@ -66,6 +66,7 @@ import {
 	listEffectiveEntraUserGroupMappings,
 	listEffectiveOidcUserGroupMappings,
 } from '../services/sso-user-group-mapping.service';
+import { type FolderContext, getShareChangeActor } from '../services/story-folder-move.service';
 import {
 	assertUserGroupManageable,
 	getActiveGroupImpersonation,
@@ -99,14 +100,14 @@ import {
 import { logger, serializeError } from '../utils/logger';
 import { assertMemberBudgetLicensed } from '../utils/member-budget';
 import { parseEntraGroupNaoGroupMapping, parseOidcGroupNaoGroupMapping } from '../utils/sso-group-mapping';
-import { adminProtectedProcedure, projectProtectedProcedure } from './trpc';
+import { adminProtectedProcedure, projectProtectedProcedure, storyViewProjectProcedure } from './trpc';
 
 const MAX_BULK_MEMBERSHIP_USERS = 1_000;
 const groupsLockedAdminProcedure = adminProtectedProcedure.use(({ ctx, next }) =>
 	withGroupsConfigLock(ctx.project.id, next),
 );
 const uiManagedGroupsAdminProcedure = groupsLockedAdminProcedure.use(async ({ ctx, next }) => {
-	await assertGroupsUiManaged(ctx.project.id);
+	await handleQuery(() => assertGroupsUiManaged(ctx.project.id));
 	return next();
 });
 const semanticLayerModeSchema = z.enum(SEMANTIC_LAYER_MODES).nullable();
@@ -152,11 +153,11 @@ async function validateLlmAccess(
 }
 
 export const userGroupRoutes = {
-	effectiveAccess: projectProtectedProcedure.query(async ({ ctx }) => {
+	effectiveAccess: storyViewProjectProcedure.query(async ({ ctx }) => {
 		return getEffectiveUserGroupAccess(ctx.project.id, ctx.user.id, ctx.userRole);
 	}),
 
-	projectSharingAccess: projectProtectedProcedure.query(async ({ ctx }) => {
+	projectSharingAccess: storyViewProjectProcedure.query(async ({ ctx }) => {
 		const audience = await getShareAudience(ctx.project.id, ctx.user.id);
 		return { canShareToProject: audience.canShareToProject };
 	}),
@@ -219,7 +220,7 @@ export const userGroupRoutes = {
 	}),
 
 	configStatus: adminProtectedProcedure.query(async ({ ctx }) => {
-		return getGroupsConfigStatus(ctx.project.id);
+		return getGroupsConfigStatus(ctx.project.id, ctx.project.path);
 	}),
 
 	exportConfig: adminProtectedProcedure.query(async ({ ctx }) => {
@@ -265,11 +266,10 @@ export const userGroupRoutes = {
 		return handleQuery(() => userGroupQueries.getProjectColumnSecurity(ctx.project.id));
 	}),
 
-	updateColumnSecurity: groupsLockedAdminProcedure
+	updateColumnSecurity: uiManagedGroupsAdminProcedure
 		.input(updateProjectColumnSecuritySchema)
 		.mutation(async ({ ctx, input }) => {
 			const columnSecurity = normalizeProjectColumnSecurity({ version: input.version, tables: input.tables });
-			await assertCodeManagedColumnPoliciesRemainValid(ctx.project.id, columnSecurity);
 			const expectedCurrent =
 				input.expectedCurrent === undefined ? undefined : normalizeProjectColumnSecurity(input.expectedCurrent);
 			await assertColumnSecurityChangeAllowed(ctx.project.id, columnSecurity);
@@ -291,15 +291,18 @@ export const userGroupRoutes = {
 		return handleQuery(() => userGroupQueries.getProjectRowSecurity(ctx.project.id));
 	}),
 
-	updateRowSecurity: groupsLockedAdminProcedure.input(projectRowSecuritySchema).mutation(async ({ ctx, input }) => {
-		const rowSecurity = normalizeProjectRowSecurity(input);
-		await assertCodeManagedRowPoliciesRemainValid(ctx.project.id, rowSecurity);
-		await assertRowSecurityChangeAllowed(ctx.project.id, rowSecurity);
-		await validateProjectRowSecurityCatalog(requireProjectPath(ctx.project.path), rowSecurity);
-		const updated = await handleQuery(() => userGroupQueries.updateProjectRowSecurity(ctx.project.id, rowSecurity));
-		await storyViewerDataCacheQueries.invalidateProjectViewerCaches(ctx.project.id);
-		return updated;
-	}),
+	updateRowSecurity: uiManagedGroupsAdminProcedure
+		.input(projectRowSecuritySchema)
+		.mutation(async ({ ctx, input }) => {
+			const rowSecurity = normalizeProjectRowSecurity(input);
+			await assertRowSecurityChangeAllowed(ctx.project.id, rowSecurity);
+			await validateProjectRowSecurityCatalog(requireProjectPath(ctx.project.path), rowSecurity);
+			const updated = await handleQuery(() =>
+				userGroupQueries.updateProjectRowSecurity(ctx.project.id, rowSecurity),
+			);
+			await storyViewerDataCacheQueries.invalidateProjectViewerCaches(ctx.project.id);
+			return updated;
+		}),
 
 	docsContextCatalog: adminProtectedProcedure.query(async ({ ctx }) => {
 		return getDocsContextCatalog(requireProjectPath(ctx.project.path));
@@ -623,7 +626,7 @@ export const userGroupRoutes = {
 };
 
 async function saveGroupTeamFolders(
-	ctx: { project: { id: string }; user: { id: string } },
+	ctx: FolderContext,
 	groupId: string,
 	storyFolderIds: string[] | undefined,
 ): Promise<void> {
@@ -631,7 +634,17 @@ async function saveGroupTeamFolders(
 		return;
 	}
 	try {
-		await storyFolderQueries.setGroupTeamFolders(ctx.project.id, groupId, storyFolderIds, ctx.user.id);
+		const pendingReviewStoryIds = await storyFolderQueries.setGroupTeamFolders(
+			ctx.project.id,
+			groupId,
+			storyFolderIds,
+			getShareChangeActor(ctx),
+		);
+		askAdminsToReviewRowSecurity({
+			projectId: ctx.project.id,
+			requesterId: ctx.user.id,
+			storyIds: pendingReviewStoryIds,
+		});
 	} catch (error) {
 		if (error instanceof storyFolderQueries.TeamFolderError) {
 			throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
@@ -642,7 +655,7 @@ async function saveGroupTeamFolders(
 
 /** A new group whose folders cannot be saved is removed again, so creating it again does not hit its own name. */
 async function saveNewGroupTeamFolders(
-	ctx: { project: { id: string }; user: { id: string } },
+	ctx: FolderContext,
 	groupId: string,
 	storyFolderIds: string[] | undefined,
 ): Promise<void> {
@@ -839,36 +852,6 @@ async function assertRowSecurityChangeAllowed(projectId: string, rowSecurity: Pr
 	}
 }
 
-async function assertCodeManagedRowPoliciesRemainValid(
-	projectId: string,
-	rowSecurity: ProjectRowSecurity,
-): Promise<void> {
-	if (!(await groupsConfigQueries.isGroupsConfigManaged(projectId))) {
-		return;
-	}
-	const current = await userGroupQueries.getProjectRowSecurity(projectId);
-	const currentTables = new Map(current.tables.map((table) => [rowSecurityTableKey(table), table.constraintColumns]));
-	const tables = new Map(rowSecurity.tables.map((table) => [rowSecurityTableKey(table), table.constraintColumns]));
-	for (const group of await userGroupQueries.listUserGroups(projectId)) {
-		for (const policy of group.rowPolicies.policies) {
-			const key = rowSecurityTableKey(policy);
-			const columns = tables.get(key);
-			const isValid =
-				columns !== undefined &&
-				(policy.access === 'full' ||
-					(policy.mode === 'sql'
-						? (currentTables.get(key) ?? []).every((column) => columns.includes(column))
-						: policy.conditions.every(({ column }) => columns.includes(column))));
-			if (!isValid) {
-				throw new TRPCError({
-					code: 'BAD_REQUEST',
-					message: 'This change would invalidate a row policy managed by groups.yaml.',
-				});
-			}
-		}
-	}
-}
-
 async function assertColumnSecurityChangeAllowed(
 	projectId: string,
 	columnSecurity: ProjectColumnSecurity,
@@ -890,29 +873,6 @@ async function assertColumnSecurityChangeAllowed(
 	});
 	if (!onlyRemovesTables) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'Column-level security requires an Enterprise license.' });
-	}
-}
-
-async function assertCodeManagedColumnPoliciesRemainValid(
-	projectId: string,
-	columnSecurity: ProjectColumnSecurity,
-): Promise<void> {
-	if (!(await groupsConfigQueries.isGroupsConfigManaged(projectId))) {
-		return;
-	}
-	const tables = new Map(
-		columnSecurity.tables.map((table) => [columnSecurityTableKey(table), new Set(table.restrictedColumns)]),
-	);
-	for (const group of await userGroupQueries.listUserGroups(projectId)) {
-		for (const policy of group.columnPolicies.policies) {
-			const columns = tables.get(columnSecurityTableKey(policy));
-			if (!columns || policy.grantedColumns.some((column) => !columns.has(column))) {
-				throw new TRPCError({
-					code: 'BAD_REQUEST',
-					message: 'This change would invalidate a column policy managed by groups.yaml.',
-				});
-			}
-		}
 	}
 }
 

@@ -3,25 +3,52 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDropdownMenu } from '../helpers/dropdown-menu';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { setMcpAppSession } from '@/lib/mcp-app-session';
 
-const { favoritesQuery, resolvedStoryQuery, movableStory, submitStoryFeedback, archiveStory } = vi.hoisted(() => ({
+const {
+	favoritesQuery,
+	resolvedStoryQuery,
+	autoFixStatusQuery,
+	movableStory,
+	submitStoryFeedback,
+	archiveStory,
+	queryClient,
+	historyState,
+} = vi.hoisted(() => ({
 	favoritesQuery: { data: undefined as { storyIds: string[] } | undefined },
 	resolvedStoryQuery: {
 		data: undefined as { isOwner: boolean; isArchived: boolean; projectId: string } | undefined,
 	},
+	autoFixStatusQuery: { data: null as 'waiting' | 'fixing' | null, refetch: vi.fn() },
 	movableStory: { value: undefined as { storyId: string; isOwner: boolean } | undefined },
 	submitStoryFeedback: vi.fn(),
 	archiveStory: vi.fn(),
+	queryClient: { invalidateQueries: vi.fn() },
+	historyState: { fromInbox: false },
+}));
+
+vi.mock('@tanstack/react-router', () => ({
+	Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) => (
+		<a href={to} className={className}>
+			{children}
+		</a>
+	),
+	useRouterState: ({ select }: { select: (state: { location: { state: typeof historyState } }) => unknown }) =>
+		select({ location: { state: historyState } }),
 }));
 
 vi.mock('@tanstack/react-query', () => ({
+	skipToken: Symbol('skipToken'),
 	useQuery: ({ queryKey }: { queryKey?: string }) => {
 		if (queryKey === 'story.resolve') {
 			return resolvedStoryQuery;
+		}
+		if (queryKey === 'story.getAutoFixStatus') {
+			return autoFixStatusQuery;
 		}
 		if (queryKey === 'project.getCurrent') {
 			return { data: { id: 'project-1' } };
@@ -32,7 +59,7 @@ vi.mock('@tanstack/react-query', () => ({
 		mutate: procedure ? (input: unknown) => archiveStory(procedure, input) : submitStoryFeedback,
 		isPending: false,
 	}),
-	useQueryClient: () => ({}),
+	useQueryClient: () => queryClient,
 }));
 
 vi.mock('@/components/editable-story-title', () => ({
@@ -83,6 +110,10 @@ vi.mock('@/main', () => ({
 			resolve: {
 				queryOptions: () => ({ queryKey: 'story.resolve' }),
 			},
+			getAutoFixStatus: {
+				queryOptions: (input: unknown) =>
+					typeof input === 'symbol' ? { queryKey: 'skipped' } : { queryKey: 'story.getAutoFixStatus' },
+			},
 			archiveShared: {
 				mutationOptions: () => ({ procedure: 'archiveShared' }),
 			},
@@ -96,6 +127,11 @@ vi.mock('@/main', () => ({
 			},
 			submitStoryFeedback: {
 				mutationOptions: () => ({}),
+			},
+		},
+		monitoring: {
+			getStoryUnseen: {
+				queryOptions: () => ({}),
 			},
 		},
 	},
@@ -121,19 +157,69 @@ describe('StoryPageHeader shared-story refresh control', () => {
 });
 
 describe('StoryPageHeader refresh failure banner', () => {
-	it('shows the refresh failure', () => {
+	it('shows the refresh failure without its full error', () => {
 		renderFailedStory(false);
 
-		expect(screen.getByRole('alert').textContent).toContain('Story refresh failed. No output generated.');
+		const alert = screen.getByRole('alert').textContent;
+		expect(alert).toContain('Story refresh failed.');
+		expect(alert).not.toContain('No output generated.');
 	});
 
 	it('announces the retry while a refresh is running', () => {
 		renderFailedStory(true);
 
 		expect(screen.queryByRole('alert')).toBeNull();
-		expect(screen.getByRole('status').textContent).toContain(
-			'Retrying story refresh… Last attempt failed: No output generated.',
+		expect(screen.getByRole('status').textContent).toContain('Retrying story refresh…');
+	});
+
+	it('waits for unsaved files to be saved or discarded before reloading the fixed story', () => {
+		queryClient.invalidateQueries.mockClear();
+		const renderFixedStory = (autoFix: 'fixing' | null, unsavedCount: number) => {
+			autoFixStatusQuery.data = autoFix;
+			return (
+				<TooltipProvider>
+					<StoryPageHeader
+						title='Revenue'
+						storyId='story-1'
+						live={{ isLive: true, lastRefreshFailure: null }}
+						viewModeControls={{
+							viewMode: 'app',
+							onViewModeChange: vi.fn(),
+							unsavedFiles: { count: unsavedCount, onSave: vi.fn(), onDiscard: vi.fn() },
+						}}
+					/>
+				</TooltipProvider>
+			);
+		};
+		const { rerender } = render(renderFixedStory('fixing', 0));
+		expect(screen.getByRole('status').textContent).toContain('nao is fixing it');
+
+		rerender(renderFixedStory('fixing', 1));
+		rerender(renderFixedStory(null, 1));
+		expect(queryClient.invalidateQueries).not.toHaveBeenCalled();
+
+		rerender(renderFixedStory(null, 0));
+		expect(queryClient.invalidateQueries).toHaveBeenCalledOnce();
+		autoFixStatusQuery.data = null;
+	});
+
+	it('checks for an automatic fix again when a new refresh failure arrives', () => {
+		autoFixStatusQuery.refetch.mockClear();
+		const renderFailure = (failedAt: string) => (
+			<TooltipProvider>
+				<StoryPageHeader
+					title='Revenue'
+					storyId='story-1'
+					live={{ isLive: true, lastRefreshFailure: { errorMessage: 'No output generated.', failedAt } }}
+				/>
+			</TooltipProvider>
 		);
+		const { rerender } = render(renderFailure('2026-12-14T10:00:00Z'));
+		rerender(renderFailure('2026-12-14T10:00:00Z'));
+		expect(autoFixStatusQuery.refetch).not.toHaveBeenCalled();
+
+		rerender(renderFailure('2026-12-14T10:05:00Z'));
+		expect(autoFixStatusQuery.refetch).toHaveBeenCalledOnce();
 	});
 });
 
@@ -192,6 +278,17 @@ describe('StoryPageHeader actions', () => {
 		expect(screen.queryAllByRole('menuitem', { name: 'Move to folder' })).toHaveLength(expectedCount);
 	});
 
+	it.each([
+		['can rename the story', true, 1],
+		['cannot rename the story', false, 0],
+	])('offers to rename the story only when the user %s', (_, canRename, expectedCount) => {
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1', canRename });
+
+		openDropdownMenu('More actions');
+
+		expect(screen.queryAllByRole('menuitem', { name: 'Rename' })).toHaveLength(expectedCount);
+	});
+
 	it('renders a share button that calls onShare', () => {
 		const onShare = vi.fn();
 		renderPageHeader({ title: 'Revenue', onShare });
@@ -243,6 +340,46 @@ describe('StoryPageHeader actions', () => {
 	});
 });
 
+describe('StoryPageHeader in a conversation', () => {
+	const viewer = { id: 'user-1', name: 'User', email: 'user@example.com' };
+	const storyChat = { storyId: 'story-1', isOwner: true, canChat: true };
+
+	afterEach(() => {
+		cleanup();
+		setMcpAppSession(null);
+		vi.restoreAllMocks();
+	});
+
+	it('keeps the actions that save the story directly, without sharing it', () => {
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer,
+			projectId: 'project-1',
+			host: { canAsk: false, canDownload: false },
+		});
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1', onShare: vi.fn() });
+
+		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Good story' })).toBeTruthy();
+	});
+
+	it('opens the monitoring of the story in the view instead of asking the conversation', () => {
+		setMcpAppSession({
+			token: 'naoapp_token',
+			viewer,
+			projectId: 'project-1',
+			host: { canAsk: true, canDownload: false },
+		});
+		const onOpenAnalytics = vi.fn();
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1', storyChat, onOpenAnalytics });
+
+		openDropdownMenu('More actions');
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Monitoring' }));
+
+		expect(onOpenAnalytics).toHaveBeenCalledOnce();
+	});
+});
+
 describe('StoryPageHeader story origin', () => {
 	it.each([
 		['shows', true],
@@ -257,6 +394,16 @@ describe('StoryPageHeader story origin', () => {
 		});
 
 		expect(Boolean(screen.queryByText('origin of story-1'))).toBe(hasVersions);
+	});
+
+	it.each([true, false])('links back to the inbox only when opened from it (fromInbox: %s)', (fromInbox) => {
+		historyState.fromInbox = fromInbox;
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
+		historyState.fromInbox = false;
+
+		expect(screen.queryByRole('link', { name: 'Inbox' })?.getAttribute('href') ?? null).toBe(
+			fromInbox ? '/inbox' : null,
+		);
 	});
 });
 

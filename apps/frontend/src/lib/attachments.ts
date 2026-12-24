@@ -39,6 +39,7 @@ export async function fetchAttachment(path: string): Promise<Blob> {
 	const projectId = getActiveProjectId();
 	const response = await fetch(`/api/attachments/file?path=${encodeURIComponent(path)}`, {
 		headers: projectId ? { 'x-nao-project-id': projectId } : undefined,
+		cache: 'no-cache',
 	});
 
 	if (!response.ok) {
@@ -54,6 +55,7 @@ export async function fetchAttachmentSize(path: string): Promise<number> {
 	const response = await fetch(`/api/attachments/file?path=${encodeURIComponent(path)}`, {
 		method: 'HEAD',
 		headers: projectId ? { 'x-nao-project-id': projectId } : undefined,
+		cache: 'no-cache',
 	});
 
 	if (!response.ok) {
@@ -66,6 +68,16 @@ export async function fetchAttachmentSize(path: string): Promise<number> {
 		throw new Error(`Could not determine the size of ${fileNameOf(path)}`);
 	}
 	return size;
+}
+
+/** Works for a `data:` URL and for a sent image served by the backend, which both carry their media type. */
+export async function fetchFileFromUrl(url: string, name: string): Promise<File> {
+	const response = await fetch(url);
+	if (!response.ok) {
+		throw new Error(`Could not load ${name}`);
+	}
+	const blob = await response.blob();
+	return new File([blob], name, { type: blob.type });
 }
 
 export async function downloadAttachment(path: string): Promise<void> {
