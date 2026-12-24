@@ -42,6 +42,7 @@ const PUBLIC_TOKEN = 'a'.repeat(43);
 function caller(cookies: Record<string, string> = {}) {
 	const ctx: Context = {
 		session: null,
+		mcpAppSession: null,
 		selectedProjectId: null,
 		selectedOrganizationId: null,
 		requestSpan: undefined,
