@@ -230,7 +230,12 @@ export function registerStoryMonitoringTools(server: McpServer, ctx: McpContext)
 				'Check the story IDs, action-specific settings, and project permissions, then try again.',
 			),
 		handler: async (input: BulkUpdateInput) => {
-			const result = await applyStoryAdminAction(ctx.projectId, input.story_ids, toAdminAction(input));
+			const result = await applyStoryAdminAction(ctx.projectId, input.story_ids, toAdminAction(input), {
+				id: ctx.userId,
+				role: ctx.role,
+				projectId: ctx.projectId,
+				canEnablePublicLinks: false,
+			});
 			return jsonToolResult({ ...result });
 		},
 	});

@@ -5,6 +5,7 @@ import { TRPCError } from '@trpc/server';
 
 import type { DBStory } from '../db/abstractSchema';
 import * as storyPublicLinkQueries from '../queries/story-public-link.queries';
+import { logActivity } from './activity';
 import { assertProjectAllowsStoryGuests, projectAllowsStoryGuests } from './story-guest.service';
 
 const PUBLIC_LINK_TOKEN_BYTES = 32;
@@ -39,7 +40,10 @@ export async function setStoryPublicLink(
 	enabled: boolean,
 ): Promise<string | null> {
 	if (!enabled) {
-		await storyPublicLinkQueries.deleteStoryPublicLinks([story.id]);
+		await storyPublicLinkQueries.turnOffStoryPublicLinks([story.id], {
+			userId: actor.id,
+			projectId: actor.projectId,
+		});
 		return null;
 	}
 	if (actor.role !== 'admin') {
@@ -52,14 +56,22 @@ export async function setStoryPublicLink(
 		});
 	}
 	await assertProjectAllowsStoryGuests(actor.projectId);
-	const token = await storyPublicLinkQueries.createStoryPublicLink({
+	const link = await storyPublicLinkQueries.createStoryPublicLink({
 		storyId: story.id,
 		projectId: actor.projectId,
 		token: randomBytes(PUBLIC_LINK_TOKEN_BYTES).toString('base64url'),
 		createdByUserId: actor.id,
 	});
-	if (!token) {
+	if (!link) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 	}
-	return token;
+	if (link.isNew) {
+		await logActivity({
+			projectId: actor.projectId,
+			userId: actor.id,
+			type: 'story.public_link_enabled',
+			storyId: story.id,
+		});
+	}
+	return link.token;
 }

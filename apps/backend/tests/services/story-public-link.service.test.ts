@@ -6,20 +6,22 @@ import type { DBStory } from '../../src/db/abstractSchema';
 const mocks = vi.hoisted(() => ({
 	getStoryPublicLinkToken: vi.fn(),
 	createStoryPublicLink: vi.fn(),
-	deleteStoryPublicLinks: vi.fn(),
+	turnOffStoryPublicLinks: vi.fn(),
 	projectAllowsStoryGuests: vi.fn(),
 	assertProjectAllowsStoryGuests: vi.fn(),
+	logActivity: vi.fn(),
 }));
 
 vi.mock('../../src/queries/story-public-link.queries', () => ({
 	getStoryPublicLinkToken: mocks.getStoryPublicLinkToken,
 	createStoryPublicLink: mocks.createStoryPublicLink,
-	deleteStoryPublicLinks: mocks.deleteStoryPublicLinks,
+	turnOffStoryPublicLinks: mocks.turnOffStoryPublicLinks,
 }));
 vi.mock('../../src/services/story-guest.service', () => ({
 	projectAllowsStoryGuests: mocks.projectAllowsStoryGuests,
 	assertProjectAllowsStoryGuests: mocks.assertProjectAllowsStoryGuests,
 }));
+vi.mock('../../src/services/activity', () => ({ logActivity: mocks.logActivity }));
 
 import { getStoryPublicLinkSettings, setStoryPublicLink } from '../../src/services/story-public-link.service';
 
@@ -30,11 +32,14 @@ const OWNER = { id: 'owner-1', role: 'user' as const, projectId: 'project-1' };
 beforeEach(() => {
 	vi.resetAllMocks();
 	mocks.projectAllowsStoryGuests.mockResolvedValue(true);
-	mocks.createStoryPublicLink.mockImplementation(async (link: { token: string }) => link.token);
+	mocks.createStoryPublicLink.mockImplementation(async (link: { token: string }) => ({
+		token: link.token,
+		isNew: true,
+	}));
 });
 
 describe('setStoryPublicLink', () => {
-	it('lets an admin turn on a link whose token cannot be guessed', async () => {
+	it('lets an admin turn on a link whose token cannot be guessed, and logs who did', async () => {
 		const token = await setStoryPublicLink(STORY, ADMIN, true);
 
 		expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -44,6 +49,19 @@ describe('setStoryPublicLink', () => {
 			token,
 			createdByUserId: 'admin-1',
 		});
+		expect(mocks.logActivity).toHaveBeenCalledWith({
+			projectId: 'project-1',
+			userId: 'admin-1',
+			type: 'story.public_link_enabled',
+			storyId: 'story-1',
+		});
+	});
+
+	it('keeps the token of a link already on, without logging it again', async () => {
+		mocks.createStoryPublicLink.mockResolvedValue({ token: 'existing-token', isNew: false });
+
+		await expect(setStoryPublicLink(STORY, ADMIN, true)).resolves.toBe('existing-token');
+		expect(mocks.logActivity).not.toHaveBeenCalled();
 	});
 
 	it.each([
@@ -54,16 +72,19 @@ describe('setStoryPublicLink', () => {
 		expect(mocks.createStoryPublicLink).not.toHaveBeenCalled();
 	});
 
-	it('refuses to turn on a link when the project restricts warehouse rows', async () => {
+	it('refuses to turn on a link when the project restricts warehouse rows or columns', async () => {
 		mocks.assertProjectAllowsStoryGuests.mockRejectedValue(new TRPCError({ code: 'PRECONDITION_FAILED' }));
 
 		await expect(setStoryPublicLink(STORY, ADMIN, true)).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
 		expect(mocks.createStoryPublicLink).not.toHaveBeenCalled();
 	});
 
-	it('lets an owner who is not an admin turn a link off', async () => {
+	it('lets an owner who is not an admin turn a link off in their name', async () => {
 		await expect(setStoryPublicLink(STORY, OWNER, false)).resolves.toBeNull();
-		expect(mocks.deleteStoryPublicLinks).toHaveBeenCalledWith(['story-1']);
+		expect(mocks.turnOffStoryPublicLinks).toHaveBeenCalledWith(['story-1'], {
+			userId: 'owner-1',
+			projectId: 'project-1',
+		});
 	});
 });
 

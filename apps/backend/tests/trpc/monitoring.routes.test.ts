@@ -83,7 +83,12 @@ describe('monitoring story live settings', () => {
 		});
 
 		expect(mocks.applyStoryAdminAction.mock.calls).toEqual([
-			['project-id', input.storyIds, input.action, { id: 'admin-id', role: 'admin', projectId: 'project-id' }],
+			[
+				'project-id',
+				input.storyIds,
+				input.action,
+				{ id: 'admin-id', role: 'admin', projectId: 'project-id', canEnablePublicLinks: true },
+			],
 		]);
 	});
 

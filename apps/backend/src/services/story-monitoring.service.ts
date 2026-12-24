@@ -133,15 +133,15 @@ export async function setStoryDailyCostLimit(storyId: string, limitUsd: number |
 	await monitoringQueries.updateStoryDailyCostLimit(storyId, limitUsd);
 }
 
-/**
- * One admin change on several stories of the project; a story that refuses it does not stop the others. Only a caller
- * passing the acting admin can turn public links on, which keeps MCP clients from making stories public.
- */
+/** MCP clients may turn public links off but never on, so they can't make stories public. */
+export type StoryAdminActor = PublicLinkActor & { canEnablePublicLinks: boolean };
+
+/** One admin change on several stories of the project; a story that refuses it does not stop the others. */
 export async function applyStoryAdminAction(
 	projectId: string,
 	storyIds: string[],
 	action: StoryAdminAction,
-	actor?: PublicLinkActor,
+	actor: StoryAdminActor,
 ): Promise<StoryAdminActionResult> {
 	const stories = new Map((await monitoringQueries.listProjectStories(projectId)).map((story) => [story.id, story]));
 	const result: StoryAdminActionResult = { updated: [], failed: [] };
@@ -276,7 +276,7 @@ async function applyActionToStory(
 	projectId: string,
 	story: monitoringQueries.MonitoredStoryRow,
 	action: StoryAdminAction,
-	actor: PublicLinkActor | undefined,
+	actor: StoryAdminActor,
 ): Promise<void> {
 	switch (action.type) {
 		case 'archive':
@@ -293,12 +293,12 @@ async function applyActionToStory(
 		case 'enable_public_link':
 			return enablePublicLink(story, actor);
 		case 'disable_public_link':
-			return storyPublicLinkQueries.deleteStoryPublicLinks([story.id]);
+			return storyPublicLinkQueries.turnOffStoryPublicLinks([story.id], { userId: actor.id, projectId });
 	}
 }
 
-async function enablePublicLink(story: monitoringQueries.MonitoredStoryRow, actor: PublicLinkActor | undefined) {
-	if (!actor) {
+async function enablePublicLink(story: monitoringQueries.MonitoredStoryRow, actor: StoryAdminActor) {
+	if (!actor.canEnablePublicLinks) {
 		throw new Error('Public links can only be turned on from nao.');
 	}
 	await setStoryPublicLink(story, actor, true);

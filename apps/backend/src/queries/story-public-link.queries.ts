@@ -2,8 +2,11 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
+import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 
 export type StoryPublicLinkTarget = { storyId: string; projectId: string };
+
+export type PublicLinkChangeActor = { userId: string | null; projectId: string };
 
 export async function getStoryPublicLinkToken(storyId: string): Promise<string | null> {
 	const [row] = await db
@@ -21,13 +24,18 @@ export async function createStoryPublicLink(link: {
 	projectId: string;
 	token: string;
 	createdByUserId: string;
-}): Promise<string | null> {
-	await db
+}): Promise<{ token: string; isNew: boolean } | null> {
+	const [created] = await db
 		.insert(s.storyPublicLink)
 		.values(link)
 		.onConflictDoNothing({ target: s.storyPublicLink.storyId })
+		.returning({ token: s.storyPublicLink.token })
 		.execute();
-	return getStoryPublicLinkToken(link.storyId);
+	if (created) {
+		return { token: created.token, isNew: true };
+	}
+	const token = await getStoryPublicLinkToken(link.storyId);
+	return token ? { token, isNew: false } : null;
 }
 
 /** An archived story's link stops opening until the story is restored. */
@@ -51,9 +59,36 @@ export async function listProjectPublicLinkStoryIds(projectId: string): Promise<
 	return rows.map((row) => row.storyId);
 }
 
-export async function deleteStoryPublicLinks(storyIds: string[]): Promise<void> {
+export async function turnOffStoryPublicLinks(storyIds: string[], actor: PublicLinkChangeActor): Promise<void> {
+	await runStepsInTransaction(() => turnOffStoryPublicLinksSteps(storyIds, actor));
+}
+
+/**
+ * Turning a link off deletes it, so the activity log is what keeps who turned it off and when. A story that stops
+ * being shared loses its link in the same transaction, with no user when a permission change unshared it.
+ */
+export function* turnOffStoryPublicLinksSteps(storyIds: string[], actor: PublicLinkChangeActor): Steps<void> {
 	if (storyIds.length === 0) {
 		return;
 	}
-	await db.delete(s.storyPublicLink).where(inArray(s.storyPublicLink.storyId, storyIds)).execute();
+	const turnedOff = yield* rows((executor) =>
+		executor
+			.delete(s.storyPublicLink)
+			.where(inArray(s.storyPublicLink.storyId, storyIds))
+			.returning({ storyId: s.storyPublicLink.storyId }),
+	);
+	if (turnedOff.length === 0) {
+		return;
+	}
+	yield* write((executor) =>
+		executor.insert(s.activity).values(
+			turnedOff.map(({ storyId }) => ({
+				projectId: actor.projectId,
+				userId: actor.userId,
+				type: 'story.public_link_disabled' as const,
+				trigger: actor.userId ? ('manual' as const) : ('system' as const),
+				storyId,
+			})),
+		),
+	);
 }

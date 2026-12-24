@@ -1896,6 +1896,8 @@ export const ACTIVITY_TYPES = [
 	'story.delivered',
 	'story.shared',
 	'story.pinned',
+	'story.public_link_enabled',
+	'story.public_link_disabled',
 	'chat.shared',
 	'chat.pinned',
 	'user_group.config_applied',

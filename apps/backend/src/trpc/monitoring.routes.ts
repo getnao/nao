@@ -82,6 +82,7 @@ export const monitoringRoutes = {
 				id: ctx.user.id,
 				role: ctx.userRole,
 				projectId: ctx.project.id,
+				canEnablePublicLinks: true,
 			}),
 		),
 };
