@@ -91,15 +91,21 @@ export async function assertCanInviteStoryGuests(inviter: StoryGuestInviter): Pr
 	assertEmailSetUp();
 }
 
+/** Outsiders read rows saved with the owner's access, so no warehouse row or column may be restricted. */
 export async function projectAllowsStoryGuests(projectId: string): Promise<boolean> {
-	return (await userGroupQueries.getProjectRowSecurity(projectId)).tables.length === 0;
+	const [rowSecurity, columnSecurity] = await Promise.all([
+		userGroupQueries.getProjectRowSecurity(projectId),
+		userGroupQueries.getProjectColumnSecurity(projectId),
+	]);
+	return rowSecurity.tables.length === 0 && columnSecurity.tables.length === 0;
 }
 
 export async function assertProjectAllowsStoryGuests(projectId: string): Promise<void> {
 	if (!(await projectAllowsStoryGuests(projectId))) {
 		throw new TRPCError({
 			code: 'PRECONDITION_FAILED',
-			message: 'This project restricts warehouse rows, so stories cannot be shared with people outside nao.',
+			message:
+				'This project restricts warehouse rows or columns, so stories cannot be shared with people outside nao.',
 		});
 	}
 }
@@ -229,7 +235,7 @@ export async function requireVerifiedStoryGuest(
 	return guest;
 }
 
-/** A public link works while its story is unarchived, its project active and no warehouse row is restricted. */
+/** A public link works while its story is unarchived, its project active and no warehouse row or column restricted. */
 export async function requirePublicStoryViewer(publicToken: string): Promise<StoryGuestViewer> {
 	const target = await storyPublicLinkQueries.findStoryPublicLinkTarget(publicToken);
 	if (
@@ -357,7 +363,7 @@ function assertEmailSetUp(): void {
 	}
 }
 
-/** A guest link works while its invite stands, the project is active and no warehouse row is restricted. */
+/** A guest link works while its invite stands, the project is active and no warehouse row or column is restricted. */
 async function getAvailableGuest(guestId: string) {
 	const guest = await sharedStoryQueries.getSharedStoryGuest(guestId);
 	if (

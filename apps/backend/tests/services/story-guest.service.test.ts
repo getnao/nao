@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 	readClassicStoryMapBoundaries: vi.fn(),
 	listVersionFiles: vi.fn(),
 	getProjectRowSecurity: vi.fn(),
+	getProjectColumnSecurity: vi.fn(),
 	isProjectDeactivated: vi.fn(async () => false),
 	hasUserGroupFeature: vi.fn(async () => true),
 	hasFeature: vi.fn(async () => true),
@@ -42,6 +43,7 @@ vi.mock('../../src/queries/project.queries', () => ({
 }));
 vi.mock('../../src/queries/user-group.queries', () => ({
 	getProjectRowSecurity: mocks.getProjectRowSecurity,
+	getProjectColumnSecurity: mocks.getProjectColumnSecurity,
 }));
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryById: mocks.getStoryById,
@@ -138,6 +140,7 @@ describe('story guests', () => {
 		mocks.deleteSharedStoryGuestChallenge.mockResolvedValue(true);
 		mocks.sendEmail.mockResolvedValue(undefined);
 		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [] });
+		mocks.getProjectColumnSecurity.mockResolvedValue({ version: 1, tables: [] });
 		mocks.isProjectDeactivated.mockResolvedValue(false);
 		mocks.hasFeature.mockResolvedValue(true);
 		mocks.findStoryPublicLinkTarget.mockResolvedValue({ storyId: 'story-1', projectId: 'project-1' });
@@ -283,19 +286,22 @@ describe('story guests', () => {
 		).resolves.toEqual([{ id: 'g2', email: 'bob@example.com' }]);
 	});
 
-	it('refuses guest invites when the project restricts warehouse rows', async () => {
-		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] });
+	it.each([
+		['rows', () => restrictRows()],
+		['columns', () => restrictColumns()],
+	])('refuses guest invites when the project restricts warehouse %s', async (_label, arrange) => {
+		arrange();
 
 		await expect(assertProjectAllowsStoryGuests('project-1')).rejects.toMatchObject({
 			code: 'PRECONDITION_FAILED',
+			message:
+				'This project restricts warehouse rows or columns, so stories cannot be shared with people outside nao.',
 		});
 	});
 
 	it.each([
-		[
-			'the project restricts warehouse rows',
-			() => mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] }),
-		],
+		['the project restricts warehouse rows', () => restrictRows()],
+		['the project restricts warehouse columns', () => restrictColumns()],
 		['the project is deactivated', () => mocks.isProjectDeactivated.mockResolvedValue(true)],
 		['the project lost its Enterprise license', () => mocks.hasFeature.mockResolvedValue(false)],
 	])('hides a guest link when %s', async (_label, arrange) => {
@@ -352,10 +358,8 @@ describe('story guests', () => {
 			'the link was turned off or its story archived',
 			() => mocks.findStoryPublicLinkTarget.mockResolvedValue(null),
 		],
-		[
-			'the project restricts warehouse rows',
-			() => mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] }),
-		],
+		['the project restricts warehouse rows', () => restrictRows()],
+		['the project restricts warehouse columns', () => restrictColumns()],
 		['the project is deactivated', () => mocks.isProjectDeactivated.mockResolvedValue(true)],
 	])('hides a public link when %s', async (_label, arrange) => {
 		arrange();
@@ -449,3 +453,14 @@ describe('story guests', () => {
 		expect(mocks.listVersionFiles).toHaveBeenCalledWith('version-1');
 	});
 });
+
+function restrictRows() {
+	mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] });
+}
+
+function restrictColumns() {
+	mocks.getProjectColumnSecurity.mockResolvedValue({
+		version: 1,
+		tables: [{ table: 'customers', restrictedColumns: ['last_name'] }],
+	});
+}
