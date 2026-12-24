@@ -894,6 +894,7 @@ export class AgentManager {
 						chatId: this.chat.id,
 						senderUserId: this.chat.userId,
 						source: this._profile.source,
+						adminMode: this._profile.queriesAppDatabase === true,
 						stopReason,
 						error,
 						tokenUsage,

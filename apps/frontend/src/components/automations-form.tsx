@@ -3,8 +3,8 @@ import { formatSlackChannels, getSlackChannelsSaveError, parseSlackChannels } fr
 import { isSameModel } from '@nao/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { Calendar, Check, Copy, Mail, Plus, Trash2, Webhook, X } from 'lucide-react';
-import { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { Calendar, Check, ChevronDown, Copy, Mail, Plus, Trash2, Webhook, X } from 'lucide-react';
+import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import type { AutomationDraft, AutomationDraftUpdate } from '@nao/shared/automation-draft';
 import type { McpServerStatus } from '@nao/shared';
 import type { AutomationEventTriggers, LlmProvider, NaoEventType } from '@nao/shared/types';
@@ -116,6 +116,7 @@ export type AutomationFormValue = {
 	prompt: string;
 	cron: string;
 	scheduleDescription?: string;
+	adminMode: boolean;
 	modelProvider?: LlmProvider;
 	modelId?: string;
 	llmConfigId?: string;
@@ -147,6 +148,7 @@ type AutomationFormProps = {
 	saveShortcut?: boolean;
 	/** Shows the automation without letting the user change it; the sidebar stays interactive. */
 	readOnly?: boolean;
+	onAdminModeChange?: (adminMode: boolean) => void;
 	onDirtyChange?: (isDirty: boolean) => void;
 	onSubmit: (value: AutomationFormValue) => Promise<void>;
 };
@@ -185,12 +187,17 @@ const MODE_MENTION_TRIGGER = '#';
 const DEFAULT_SCHEDULE_CRON = '0 9 * * 1';
 const DEFAULT_SCHEDULE_DESCRIPTION = 'Every Monday at 9am';
 const CUSTOM_SCHEDULE_DESCRIPTION = 'Custom schedule';
+const AUTOMATION_DATA_SOURCES = [
+	{ value: 'project', label: 'Project data' },
+	{ value: 'nao', label: 'Admin data' },
+] as const;
 
 const defaultValue: AutomationFormValue = {
 	title: '',
 	prompt: '',
 	cron: '',
 	scheduleDescription: undefined,
+	adminMode: false,
 	modelProvider: undefined,
 	modelId: undefined,
 	enabled: true,
@@ -222,6 +229,7 @@ export function AutomationForm({
 	autoSaveControls = false,
 	saveShortcut = false,
 	readOnly = false,
+	onAdminModeChange,
 	onDirtyChange,
 	onSubmit,
 }: AutomationFormProps) {
@@ -232,6 +240,7 @@ export function AutomationForm({
 		isPending,
 		autoSaveControls,
 		saveShortcut,
+		onAdminModeChange,
 		onDirtyChange,
 		onSubmit,
 	});
@@ -276,6 +285,14 @@ export function AutomationForm({
 						hasError={form.triggerError}
 						disabled={form.controlsDisabled}
 					/>
+
+					{form.canUseAdminMode && !readOnly && (
+						<AutomationDataSourceSection
+							adminMode={form.value.adminMode}
+							disabled={form.controlsDisabled}
+							onChange={form.handleAdminModeChange}
+						/>
+					)}
 
 					<AgentInstructionsSection
 						promptRef={form.promptRef}
@@ -350,11 +367,19 @@ function useAutomationFormController({
 	isPending,
 	autoSaveControls,
 	saveShortcut,
+	onAdminModeChange,
 	onDirtyChange,
 	onSubmit,
 }: Pick<
 	AutomationFormProps,
-	'handleRef' | 'initialValue' | 'isPending' | 'autoSaveControls' | 'saveShortcut' | 'onDirtyChange' | 'onSubmit'
+	| 'handleRef'
+	| 'initialValue'
+	| 'isPending'
+	| 'autoSaveControls'
+	| 'saveShortcut'
+	| 'onAdminModeChange'
+	| 'onDirtyChange'
+	| 'onSubmit'
 >) {
 	const initialValueSnapshot = serializeAutomationValue(mergeValue(initialValue));
 	const [savedValue, setSavedValue] = useState<AutomationFormValue>(() =>
@@ -374,7 +399,7 @@ function useAutomationFormController({
 	const promptRef = useRef<PromptHandle>(null);
 	const autoSaveInFlightRef = useRef(false);
 	const { data: session } = useSession();
-	const { canViewChatReplay: canUseChatFeedback } = usePermissions();
+	const { canViewChatReplay: canUseChatFeedback, canChatWithNaoData: canUseAdminMode } = usePermissions();
 	const availableModels = useQuery(trpc.project.listAvailableTranscribeModels.queryOptions());
 	const mcpServersQuery = useQuery(trpc.mcp.getUsableServers.queryOptions());
 	const isDirty = !areAutomationValuesEqual(value, savedValue);
@@ -651,8 +676,14 @@ function useAutomationFormController({
 		}
 	}
 
+	function handleAdminModeChange(adminMode: boolean) {
+		handleControlValueChange({ ...value, adminMode });
+		onAdminModeChange?.(adminMode);
+	}
+
 	return {
 		availableModels: availableModels.data,
+		canUseAdminMode,
 		canUseChatFeedback,
 		clearEmailRecipientsError,
 		clearSlackChannelsError,
@@ -662,6 +693,7 @@ function useAutomationFormController({
 		handleAddEventTrigger,
 		handleAddSchedule,
 		handleAddWebhook,
+		handleAdminModeChange,
 		handleControlValueChange,
 		handleEventTriggersChange,
 		handleInsertPromptTrigger,
@@ -1010,6 +1042,62 @@ function AddTriggerMenu({
 				/>
 			</DropdownMenuContent>
 		</DropdownMenu>
+	);
+}
+
+function AutomationDataSourceSection({
+	adminMode,
+	disabled,
+	onChange,
+}: {
+	adminMode: boolean;
+	disabled: boolean;
+	onChange: (adminMode: boolean) => void;
+}) {
+	const labelId = useId();
+	const valueId = useId();
+	const selectedSource = adminMode ? AUTOMATION_DATA_SOURCES[1] : AUTOMATION_DATA_SOURCES[0];
+
+	return (
+		<section className='grid gap-1.5'>
+			<label id={labelId} className='text-sm font-medium'>
+				Data source
+			</label>
+			<div className='rounded-xl border bg-background/60 p-1'>
+				<DropdownMenu>
+					<DropdownMenuTrigger asChild>
+						<button
+							type='button'
+							aria-labelledby={`${labelId} ${valueId}`}
+							disabled={disabled}
+							className='inline-flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm font-medium transition-colors hover:bg-muted/40 disabled:opacity-50'
+						>
+							<span id={valueId}>{selectedSource.label}</span>
+							<ChevronDown className='size-4 text-muted-foreground' />
+						</button>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent align='start' className='w-auto min-w-44'>
+						{AUTOMATION_DATA_SOURCES.map((source) => {
+							const isSelected = source.value === selectedSource.value;
+							return (
+								<DropdownMenuItem
+									key={source.value}
+									onSelect={() => {
+										onChange(source.value === 'nao');
+									}}
+									disabled={isSelected}
+								>
+									<span>{source.label}</span>
+									{isSelected && (
+										<span className='ml-auto text-xs text-muted-foreground'>Selected</span>
+									)}
+								</DropdownMenuItem>
+							);
+						})}
+					</DropdownMenuContent>
+				</DropdownMenu>
+			</div>
+		</section>
 	);
 }
 

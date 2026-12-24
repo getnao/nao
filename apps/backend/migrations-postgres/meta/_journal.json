@@ -946,6 +946,13 @@
       "when": 1797937072887,
       "tag": "0134_share_row_security_bypass",
       "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "7",
+      "when": 1798125661115,
+      "tag": "0135_automation_admin_mode",
+      "breakpoints": true
     }
   ]
 }

@@ -105,6 +105,14 @@ function AutomationDetailPage() {
 
 	const automation = detail.data?.automation;
 	const runs = detail.data?.runs ?? [];
+	const [adminModeOverride, setAdminModeOverride] = useState<{
+		automationId: string;
+		adminMode: boolean;
+	}>();
+	const editorAdminMode =
+		adminModeOverride?.automationId === automationId
+			? adminModeOverride.adminMode
+			: (automation?.adminMode ?? false);
 	const isOwner = automation?.accessRole === 'owner';
 	const canEdit = isOwner || automation?.accessRole === 'editor';
 	const canShare = canEdit || isAdmin;
@@ -122,6 +130,7 @@ function AutomationDetailPage() {
 						key={automationId}
 						automationId={automationId}
 						formHandleRef={formHandleRef}
+						adminMode={editorAdminMode}
 						isOpen={isChatOpen}
 						onOpenChange={setIsChatOpen}
 					/>
@@ -238,6 +247,7 @@ function AutomationDetailPage() {
 						prompt: automation.prompt,
 						cron: automation.cron,
 						scheduleDescription: automation.scheduleDescription ?? undefined,
+						adminMode: automation.adminMode,
 						modelProvider: automation.modelProvider ?? undefined,
 						modelId: automation.modelId ?? undefined,
 						llmConfigId: automation.llmConfigId ?? undefined,
@@ -272,6 +282,7 @@ function AutomationDetailPage() {
 					autoSaveControls
 					saveShortcut={canEdit}
 					readOnly={!canEdit}
+					onAdminModeChange={(adminMode) => setAdminModeOverride({ automationId, adminMode })}
 					onDirtyChange={setHasUnsavedChanges}
 					onSubmit={handleUpdate}
 				/>

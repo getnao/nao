@@ -1,15 +1,30 @@
 import type { DBAutomation } from '../../db/abstractSchema';
 import { hasNaoInternalMcpTools } from '../../services/nao-internal-mcp';
 import { getTools } from '../tools';
+import { ADMIN_TOOLS, adminAgent } from './admin';
 import type { AgentProfile } from './types';
 
 const AUTOMATION_STEP_BUDGET = 20;
 
 /** Runs an automation prompt unattended and delivers the answer through the automation's integration tools. */
 export function automationAgent(
-	automation: Pick<DBAutomation, 'mcpEnabled' | 'mcpServers'>,
+	automation: Pick<DBAutomation, 'mcpEnabled' | 'mcpServers' | 'adminMode'>,
 	integrationTools: Record<string, unknown>,
 ): AgentProfile {
+	if (automation.adminMode) {
+		return {
+			...adminAgent,
+			source: 'automation',
+			tools: ({ agentSettings }) =>
+				getTools(agentSettings, integrationTools, {
+					builtinToolAllowlist: ADMIN_TOOLS,
+					excludeFollowUps: true,
+				}),
+			supportsCustomCharts: false,
+			maxSteps: AUTOMATION_STEP_BUDGET,
+			usageCategory: 'automation',
+		};
+	}
 	return {
 		source: 'automation',
 		mcpServers: automation.mcpServers,

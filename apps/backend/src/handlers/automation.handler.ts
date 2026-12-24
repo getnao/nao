@@ -2,12 +2,14 @@ import type { InferUIMessageChunk } from 'ai';
 import { getToolName, isToolUIPart, readUIMessageStream } from 'ai';
 import { DrizzleQueryError } from 'drizzle-orm';
 
+import { canUseAdminAgent } from '../agents/profiles/admin-access';
 import { automationAgent } from '../agents/profiles/automation';
 import { renderAutomationRunPrompt } from '../components/ai/automation-run-prompt';
 import type { DBAutomationRun, DBScheduledJob } from '../db/abstractSchema';
 import type { AutomationWithSchedule } from '../queries/automation.queries';
 import * as automationQueries from '../queries/automation.queries';
 import * as chatQueries from '../queries/chat.queries';
+import * as projectQueries from '../queries/project.queries';
 import * as userQueries from '../queries/user.queries';
 import { type AgentManager, agentService } from '../services/agent';
 import {
@@ -129,6 +131,7 @@ async function createAutomationRun(
 	const run = await automationQueries.createAutomationRun({
 		automationId,
 		llmConfigId: automation.llmConfigId,
+		adminMode: automation.adminMode,
 		status: 'running',
 		trigger,
 		integrationResults: [],
@@ -149,6 +152,12 @@ async function finishAutomationRun(
 	const running: RunningAutomation = { isInterrupted: false };
 	runningAutomations.set(run.id, running);
 	try {
+		if (automation.adminMode) {
+			const ownerRole = await projectQueries.getUserRoleInProject(automation.projectId, automation.userId);
+			if (!canUseAdminAgent(ownerRole)) {
+				throw new Error('The automation owner can no longer use admin mode.');
+			}
+		}
 		const automationUser = await userQueries.getUser({ id: automation.userId });
 		if (!automationUser) {
 			throw new Error(`Automation user not found: ${automation.userId}`);

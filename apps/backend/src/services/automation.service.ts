@@ -1,6 +1,7 @@
 import type { AutomationEventTriggers, LlmProvider, UserRole } from '@nao/shared/types';
 import { CronExpressionParser } from 'cron-parser';
 
+import { canUseAdminAgent } from '../agents/profiles/admin-access';
 import { env } from '../env';
 import { AUTOMATION_JOB_NAME } from '../handlers/automation.handler';
 import type { AutomationWithAccess, AutomationWithSchedule } from '../queries/automation.queries';
@@ -30,6 +31,7 @@ export interface AutomationSettings {
 	/** An empty cron means the automation has no schedule trigger. */
 	cron: string;
 	scheduleDescription?: string;
+	adminMode: boolean;
 	modelProvider?: LlmProvider;
 	modelId?: string;
 	llmConfigId?: string;
@@ -81,6 +83,7 @@ export async function createAutomation(
 	await assertCanManageAutomations(actor, { billing: true });
 	await assertUserGroupFeature(actor.projectId, actor.userId, 'automationCreation');
 	assertTriggers(settings, [actor.role]);
+	assertCanManageAdminMode({ actorRole: actor.role, ownerRole: actor.role, enabled: settings.adminMode });
 	const { cron, enabled, title, editorChatId, ...fields } = settings;
 	const resolvedTitle =
 		title?.trim() ||
@@ -109,6 +112,12 @@ export async function updateAutomation(
 		return null;
 	}
 	const ownerRole = await projectQueries.getUserRoleInProject(actor.projectId, current.userId);
+	assertCanManageAdminMode({
+		actorRole: actor.role,
+		ownerRole,
+		wasEnabled: current.adminMode,
+		enabled: settings.adminMode,
+	});
 	assertTriggers(settings, [actor.role, ownerRole]);
 	if (settings.enabled) {
 		await assertProjectCloudBillingAccess(actor.projectId, actor.userId);
@@ -159,6 +168,7 @@ export function toAutomationSettings(automation: AutomationWithSchedule): Automa
 		prompt: automation.prompt,
 		cron: automation.cron,
 		scheduleDescription: automation.scheduleDescription ?? undefined,
+		adminMode: automation.adminMode,
 		modelProvider: automation.modelProvider ?? undefined,
 		modelId: automation.modelId ?? undefined,
 		llmConfigId: automation.llmConfigId ?? undefined,
@@ -177,6 +187,10 @@ export async function setAutomationActive(
 	active: boolean,
 	actorRole: UserRole | null,
 ): Promise<AutomationWithSchedule> {
+	if (active && automation.adminMode) {
+		const ownerRole = await projectQueries.getUserRoleInProject(automation.projectId, automation.userId);
+		assertCanManageAdminMode({ actorRole, ownerRole, enabled: true });
+	}
 	const restoresTurnedOffTriggers =
 		active && !automation.cron && !automation.webhookEnabled && !hasEnabledEventTrigger(automation.eventTriggers);
 	if (restoresTurnedOffTriggers) {
@@ -267,6 +281,25 @@ function assertTriggers(
 	}
 }
 
+function assertCanManageAdminMode({
+	actorRole,
+	ownerRole,
+	wasEnabled = false,
+	enabled,
+}: {
+	actorRole: UserRole | null;
+	ownerRole: UserRole | null;
+	wasEnabled?: boolean;
+	enabled: boolean;
+}): void {
+	if ((wasEnabled || enabled) && !canUseAdminAgent(actorRole)) {
+		throw new HandlerError('FORBIDDEN', 'Only admins and context admins can manage admin-mode automations.');
+	}
+	if (enabled && !canUseAdminAgent(ownerRole)) {
+		throw new HandlerError('FORBIDDEN', 'An admin-mode automation must be owned by an admin or context admin.');
+	}
+}
+
 /**
  * Unscheduled automations used to be paused by turning their triggers off. Resuming one of them turns
  * its nao events back on, and its webhook only when it has no nao event.
@@ -299,6 +332,7 @@ function toAutomationColumns(fields: Omit<AutomationSettings, 'cron' | 'enabled'
 		prompt: fields.prompt,
 		scheduleDescription: fields.scheduleDescription || null,
 		timezone: getServerTimezone(),
+		adminMode: fields.adminMode,
 		modelProvider: fields.modelProvider || null,
 		modelId: fields.modelId || null,
 		llmConfigId: fields.llmConfigId || null,

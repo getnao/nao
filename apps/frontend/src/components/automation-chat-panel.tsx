@@ -1,8 +1,8 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { RefObject } from 'react';
-import type { AutomationFormHandle } from '@/components/automations-form';
 
+import type { AutomationFormHandle } from '@/components/automations-form';
 import type { EditorChatCopy, EditorChatSession } from '@/components/editor-chat-panel';
 import type { HandledDraftUpdates } from '@/hooks/use-automation-draft-updates';
 import { EditorChatPanel, toPromptSuggestions, useEditorChatSession } from '@/components/editor-chat-panel';
@@ -55,6 +55,7 @@ export function useAutomationChatPanelOpen() {
 export function AutomationChatPanel({
 	automationId,
 	formHandleRef,
+	adminMode,
 	isOpen,
 	onOpenChange,
 	onChatStarted,
@@ -62,12 +63,13 @@ export function AutomationChatPanel({
 	/** Absent while the automation is being created. */
 	automationId?: string;
 	formHandleRef: RefObject<AutomationFormHandle | null>;
+	adminMode: boolean;
 	isOpen: boolean;
 	onOpenChange: (isOpen: boolean) => void;
 	onChatStarted?: (chatId: string) => void;
 }) {
 	const queryClient = useQueryClient();
-	const session = useAutomationChatSession(automationId);
+	const { session, chatAdminMode } = useAutomationChatSession(automationId, adminMode);
 	const handledUpdatesRef = useRef<HandledDraftUpdates>({ updates: new Map(), saves: new Map() });
 	const refreshSavedAutomation = useCallback(async () => {
 		if (!automationId) {
@@ -87,6 +89,7 @@ export function AutomationChatPanel({
 			isOpen={isOpen}
 			onOpenChange={onOpenChange}
 			getRequestBody={getRequestBody}
+			adminMode={chatAdminMode}
 			sessionEffects={(current: EditorChatSession) => (
 				<FormUpdater
 					isResumed={current.isResumed}
@@ -100,20 +103,27 @@ export function AutomationChatPanel({
 	);
 }
 
-function useAutomationChatSession(automationId: string | undefined) {
+function useAutomationChatSession(automationId: string | undefined, formAdminMode: boolean) {
 	const latestChat = useQuery({
 		...trpc.automation.latestEditChat.queryOptions({ automationId: automationId ?? '' }),
 		enabled: Boolean(automationId),
 	});
 	const startChat = useMutation(trpc.automation.startEditChat.mutationOptions());
+	const [startedChatAdminMode, setStartedChatAdminMode] = useState(formAdminMode);
 
-	return useEditorChatSession({
+	const session = useEditorChatSession({
 		latestChatId: latestChat.data?.chatId,
 		isLoadingLatestChat: latestChat.isLoading && Boolean(automationId),
-		startChat: () => startChat.mutateAsync({ automationId }),
+		startChat: async () => {
+			const chat = await startChat.mutateAsync({ automationId, adminMode: formAdminMode });
+			setStartedChatAdminMode(formAdminMode);
+			return chat;
+		},
 		isStarting: startChat.isPending,
 		hasStartFailed: startChat.isError,
 	});
+	const chatAdminMode = session.current?.isResumed ? latestChat.data?.adminMode : startedChatAdminMode;
+	return { session, chatAdminMode: session.current ? chatAdminMode : formAdminMode };
 }
 
 function FormUpdater({

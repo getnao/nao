@@ -45,6 +45,7 @@ export interface ForkMetadata {
 	selectionStart?: number;
 	selectionEnd?: number;
 	selectionText?: string;
+	automationEditAdminMode?: boolean;
 }
 
 export interface UIChat {
@@ -59,7 +60,7 @@ export interface UIChat {
 	forkMetadata?: ForkMetadata;
 	automationRun?: Pick<
 		DBAutomationRun,
-		'id' | 'automationId' | 'status' | 'startedAt' | 'completedAt' | 'errorMessage'
+		'id' | 'automationId' | 'status' | 'startedAt' | 'completedAt' | 'errorMessage' | 'adminMode'
 	>;
 }
 
@@ -104,6 +105,7 @@ export type MessageSource = (typeof MESSAGE_SOURCES)[number];
 export type UIMessage = UIGenericMessage<unknown, MessageCustomDataParts, UITools> & {
 	feedback?: MessageFeedback;
 	source?: MessageSource;
+	adminMode?: boolean;
 	isForked?: boolean;
 	citations?: CitationData[];
 	stopReason?: StopReason;
