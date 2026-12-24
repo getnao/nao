@@ -59,6 +59,7 @@ export class StoryKitJsxEditError extends Error {}
 
 export const STORY_KIT_MODULE = '@nao/story-kit';
 export const SCRIPT_EXTENSION = /\.[jt]sx?$/i;
+const IMPORTED_SCRIPT_EXTENSIONS = ['jsx', 'tsx', 'js', 'ts'];
 const DYNAMIC = Symbol('dynamic');
 const IGNORED_ATTRIBUTES = new Set(['key', 'ref']);
 const JS_IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
@@ -456,8 +457,25 @@ function findRenderedComponentFile<File extends StorySourceFile>(files: File[], 
 	if (!module?.startsWith('.')) {
 		return null;
 	}
-	const key = moduleKey(posix.join(posix.dirname(file.path), module));
-	return files.find((candidate) => moduleKey(candidate.path) === key) ?? null;
+	return resolveImportedFile(files, file.path, module);
+}
+
+/** Tries the paths in the order the story builder does, so the file edited is the one the story renders. */
+function resolveImportedFile<File extends StorySourceFile>(
+	files: File[],
+	importer: string,
+	module: string,
+): File | null {
+	const base = posix.join(posix.dirname(importer), module);
+	const candidates = [
+		base,
+		...IMPORTED_SCRIPT_EXTENSIONS.map((extension) => `${base}.${extension}`),
+		...IMPORTED_SCRIPT_EXTENSIONS.map((extension) => `${base}/index.${extension}`),
+	];
+	const filesByPath = new Map(files.map((candidate) => [candidate.path, candidate]));
+	return (
+		candidates.map((candidate) => filesByPath.get(candidate)).find((candidate) => candidate !== undefined) ?? null
+	);
 }
 
 function defaultImportSource(program: Program, localName: string): string | null {
