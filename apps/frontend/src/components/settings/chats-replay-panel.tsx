@@ -214,6 +214,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, st
 												messageModels={replay.messageModels}
 												showTimestamps
 												renderAllMessages
+												showQueryDataCopies
 											/>
 										</div>
 										{sidePanel.content && (
