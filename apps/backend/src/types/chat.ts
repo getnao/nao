@@ -45,6 +45,7 @@ export interface ForkMetadata {
 	selectionStart?: number;
 	selectionEnd?: number;
 	selectionText?: string;
+	automationEditAdminMode?: boolean;
 }
 
 export interface UIChat {

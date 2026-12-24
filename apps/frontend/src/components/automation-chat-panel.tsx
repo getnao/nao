@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { RefObject } from 'react';
 
@@ -69,19 +69,7 @@ export function AutomationChatPanel({
 	onChatStarted?: (chatId: string) => void;
 }) {
 	const queryClient = useQueryClient();
-	const session = useAutomationChatSession(automationId);
-	const [modeSnapshot, setModeSnapshot] = useState<{
-		chatId: string;
-		adminMode: boolean;
-	}>();
-	const chatId = session.current?.chatId;
-	const chatAdminMode = chatId && modeSnapshot?.chatId === chatId ? modeSnapshot.adminMode : adminMode;
-
-	useLayoutEffect(() => {
-		if (chatId && modeSnapshot?.chatId !== chatId) {
-			setModeSnapshot({ chatId, adminMode });
-		}
-	}, [chatId, adminMode, modeSnapshot?.chatId]);
+	const { session, chatAdminMode } = useAutomationChatSession(automationId, adminMode);
 	const handledUpdatesRef = useRef<HandledDraftUpdates>({ updates: new Map(), saves: new Map() });
 	const refreshSavedAutomation = useCallback(async () => {
 		if (!automationId) {
@@ -115,20 +103,27 @@ export function AutomationChatPanel({
 	);
 }
 
-function useAutomationChatSession(automationId: string | undefined) {
+function useAutomationChatSession(automationId: string | undefined, formAdminMode: boolean) {
 	const latestChat = useQuery({
 		...trpc.automation.latestEditChat.queryOptions({ automationId: automationId ?? '' }),
 		enabled: Boolean(automationId),
 	});
 	const startChat = useMutation(trpc.automation.startEditChat.mutationOptions());
+	const [startedChatAdminMode, setStartedChatAdminMode] = useState(formAdminMode);
 
-	return useEditorChatSession({
+	const session = useEditorChatSession({
 		latestChatId: latestChat.data?.chatId,
 		isLoadingLatestChat: latestChat.isLoading && Boolean(automationId),
-		startChat: () => startChat.mutateAsync({ automationId }),
+		startChat: async () => {
+			const chat = await startChat.mutateAsync({ automationId, adminMode: formAdminMode });
+			setStartedChatAdminMode(formAdminMode);
+			return chat;
+		},
 		isStarting: startChat.isPending,
 		hasStartFailed: startChat.isError,
 	});
+	const chatAdminMode = session.current?.isResumed ? latestChat.data?.adminMode : startedChatAdminMode;
+	return { session, chatAdminMode: session.current ? chatAdminMode : formAdminMode };
 }
 
 function FormUpdater({

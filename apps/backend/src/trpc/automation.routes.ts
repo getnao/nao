@@ -214,20 +214,19 @@ export const automationRoutes = {
 	}),
 
 	startEditChat: automationProcedure
-		.input(z.object({ automationId: z.string().optional() }))
+		.input(z.object({ automationId: z.string().optional(), adminMode: z.boolean().optional() }))
 		.mutation(async ({ ctx, input }) => {
 			return startAutomationEditChat({
 				userId: ctx.user.id,
 				projectId: ctx.project.id,
 				automationId: input.automationId,
+				adminMode: input.adminMode,
 			});
 		}),
 
 	latestEditChat: automationProcedure
 		.input(z.object({ automationId: z.string() }))
-		.query(async ({ ctx, input }): Promise<{ chatId: string | null }> => {
-			return { chatId: await chatQueries.getLatestAutomationEditChatId(ctx.user.id, input.automationId) };
-		}),
+		.query(({ ctx, input }) => chatQueries.getLatestAutomationEditChat(ctx.user.id, input.automationId)),
 
 	update: projectProtectedProcedure
 		.input(writeAutomationSchema.extend({ id: z.string() }))

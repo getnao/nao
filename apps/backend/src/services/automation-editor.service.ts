@@ -48,7 +48,8 @@ export async function startAutomationEditChat({
 	userId,
 	projectId,
 	automationId,
-}: AutomationEditorRequest & { automationId?: string }): Promise<{ chatId: string }> {
+	adminMode,
+}: AutomationEditorRequest & { automationId?: string; adminMode?: boolean }): Promise<{ chatId: string }> {
 	const automation = await assertCanEditAutomation({ userId, projectId, automationId: automationId ?? null });
 	const title = automation?.title ?? NEW_AUTOMATION_CHAT_TITLE;
 	const chat = await chatQueries.createForkedChat(
@@ -61,6 +62,7 @@ export async function startAutomationEditChat({
 				id: automation?.id ?? '',
 				title,
 				authorName: '',
+				automationEditAdminMode: adminMode,
 			},
 		},
 		[],

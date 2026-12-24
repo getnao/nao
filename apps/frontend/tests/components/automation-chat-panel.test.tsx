@@ -17,9 +17,15 @@ const FIRST_MESSAGE = 'Run it on weekdays at 8am instead, from @[orders]';
 const ORDERS_MENTION = { id: 'orders', label: 'orders', trigger: '@' };
 const SUGGESTION = 'Why did the last runs fail?';
 
-const { renderAgentProvider, startEditChat } = vi.hoisted(() => ({
+const { renderAgentProvider, startEditChat, latestEditChat } = vi.hoisted(() => ({
 	renderAgentProvider: vi.fn(),
-	startEditChat: vi.fn(async (_input: { automationId?: string }) => ({ chatId: 'chat-1' })),
+	startEditChat: vi.fn(async (_input: { automationId?: string; adminMode: boolean }) => ({ chatId: 'chat-1' })),
+	latestEditChat: vi.fn(
+		async (): Promise<{ chatId: string | null; adminMode: boolean }> => ({
+			chatId: null,
+			adminMode: false,
+		}),
+	),
 }));
 
 vi.mock('@/main', () => ({
@@ -28,7 +34,7 @@ vi.mock('@/main', () => ({
 			latestEditChat: {
 				queryOptions: (input: { automationId: string }) => ({
 					queryKey: ['automation.latestEditChat', input],
-					queryFn: async () => ({ chatId: null }),
+					queryFn: latestEditChat,
 				}),
 			},
 			startEditChat: { mutationOptions: () => ({ mutationFn: startEditChat }) },
@@ -98,7 +104,7 @@ describe('AutomationChatPanel', () => {
 		fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
 
 		expect(await screen.findByText(`Sending: ${FIRST_MESSAGE}`)).toBeDefined();
-		expect(startEditChat.mock.calls[0][0]).toEqual({ automationId: 'automation-1' });
+		expect(startEditChat.mock.calls[0][0]).toEqual({ automationId: 'automation-1', adminMode: false });
 	});
 
 	it('reports the conversation started for a new automation', async () => {
@@ -128,6 +134,24 @@ describe('AutomationChatPanel', () => {
 		);
 	});
 
+	it.each([false, true])(
+		'resumes with saved admin mode %s and uses the form mode for a new chat',
+		async (savedMode) => {
+			latestEditChat.mockResolvedValueOnce({ chatId: 'saved-chat', adminMode: savedMode });
+			renderPanel({ automationId: 'automation-1', adminMode: !savedMode });
+
+			await screen.findByRole('button', { name: 'New conversation' });
+			expect(renderAgentProvider.mock.lastCall?.[0].adminMode).toBe(savedMode);
+
+			fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
+			fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+			await screen.findByText(`Sending: ${FIRST_MESSAGE}`);
+			expect(startEditChat.mock.calls[0][0]).toEqual({ automationId: 'automation-1', adminMode: !savedMode });
+			expect(renderAgentProvider.mock.lastCall?.[0].adminMode).toBe(!savedMode);
+		},
+	);
+
 	it('keeps the selected form data source separate from the existing chat mode', async () => {
 		const draft: AutomationDraft = {
 			title: 'Usage report',
@@ -145,11 +169,12 @@ describe('AutomationChatPanel', () => {
 				applyDraftUpdate: vi.fn(),
 			},
 		};
-		renderPanel({ adminMode: false, formHandleRef });
+		const { rerenderWithMode } = renderPanel({ adminMode: false, formHandleRef });
 		fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
 		await screen.findByText(`Sending: ${FIRST_MESSAGE}`);
 
 		draft.adminMode = true;
+		rerenderWithMode(true);
 		const providerProps = renderAgentProvider.mock.calls.at(-1)?.[0];
 
 		expect(providerProps.adminMode).toBe(false);
@@ -211,17 +236,21 @@ function renderPanel({
 	formHandleRef?: { current: AutomationFormHandle | null };
 }) {
 	const queryClient = createTestQueryClient();
-	return render(
-		<QueryClientProvider client={queryClient}>
-			<TooltipProvider>
-				<AutomationChatPanel
-					{...props}
-					adminMode={props.adminMode ?? false}
-					formHandleRef={formHandleRef}
-					isOpen
-					onOpenChange={() => undefined}
-				/>
-			</TooltipProvider>
-		</QueryClientProvider>,
+	const panel = (adminMode: boolean) => (
+		<AutomationChatPanel
+			{...props}
+			adminMode={adminMode}
+			formHandleRef={formHandleRef}
+			isOpen
+			onOpenChange={() => undefined}
+		/>
 	);
+	const view = render(panel(props.adminMode ?? false), {
+		wrapper: ({ children }) => (
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>{children}</TooltipProvider>
+			</QueryClientProvider>
+		),
+	});
+	return { ...view, rerenderWithMode: (adminMode: boolean) => view.rerender(panel(adminMode)) };
 }

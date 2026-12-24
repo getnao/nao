@@ -11,6 +11,7 @@ import {
 	createForkedChat,
 	getChat,
 	getChatMessages,
+	getLatestAutomationEditChat,
 	getLatestContextEditChatId,
 	getPastChatSummary,
 	getQueryResultByQueryId,
@@ -58,6 +59,58 @@ describe('Context Hub chats', () => {
 		expect(historyIds).toContain('regular-chat');
 		expect(historyIds).not.toContain('latest-context-chat');
 	});
+});
+
+describe('automation editor chats', () => {
+	const userId = 'automation-editor-user';
+	const projectId = 'automation-editor-project';
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: userId, name: 'User', email: 'automation-editor@example.com' });
+		await db.insert(s.project).values({ id: projectId, name: 'Orders', type: 'local', path: '/tmp' });
+	});
+
+	it.each([
+		{ savedMode: true, replyModes: [], expected: true },
+		{ savedMode: false, replyModes: [true], expected: false },
+		{ savedMode: undefined, replyModes: [true, false], expected: true },
+		{ savedMode: undefined, replyModes: [false, true], expected: false },
+		{ savedMode: undefined, replyModes: [], expected: false },
+	])(
+		'restores editor mode from $savedMode or saved replies $replyModes',
+		async ({ savedMode, replyModes, expected }) => {
+			const automationId = crypto.randomUUID();
+			const chat = await createForkedChat(
+				{
+					userId,
+					projectId,
+					title: 'Orders',
+					forkMetadata: {
+						type: 'automation_edit',
+						id: automationId,
+						title: 'Orders',
+						authorName: '',
+						automationEditAdminMode: savedMode,
+					},
+				},
+				[],
+			);
+			for (const [index, adminMode] of replyModes.entries()) {
+				await db.insert(s.chatMessage).values({
+					chatId: chat.id,
+					role: 'assistant',
+					source: 'automationEditor',
+					adminMode,
+					createdAt: new Date(index),
+				});
+			}
+
+			await expect(getLatestAutomationEditChat(userId, automationId)).resolves.toEqual({
+				chatId: chat.id,
+				adminMode: expected,
+			});
+		},
+	);
 });
 
 describe('large query results', () => {
