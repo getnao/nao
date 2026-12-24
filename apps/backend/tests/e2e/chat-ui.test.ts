@@ -6,6 +6,7 @@ import {
 	signInThroughLoginPage,
 	submitAuthForm,
 	useE2eBrowser,
+	waitForChatPath,
 	waitForPath,
 } from '../helpers/e2e-browser';
 import { type E2eClient, type E2eMember, useE2eStack } from '../helpers/e2e-server';
@@ -56,7 +57,17 @@ it('signs in, charts the answer to a question, and shows it again after a reload
 	);
 
 	expect(await revealHighlightedSqlQuery(page)).toBe(
-		'SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status',
+		[
+			'SELECT',
+			'  status,',
+			'  count(*) AS orders',
+			'FROM',
+			'  orders',
+			'GROUP BY',
+			'  status',
+			'ORDER BY',
+			'  status',
+		].join('\n'),
 	);
 });
 
@@ -129,7 +140,7 @@ describe('sharing', () => {
 		const held = stack.llm.hold();
 		await sendChatMessage(page, 'A private question');
 		await held.reached;
-		await page.waitForFunction(() => /^\/[0-9a-f-]{36}$/.test(location.pathname));
+		await waitForChatPath(page);
 
 		const link = await shareOpenChat(page);
 		held.release();
@@ -283,5 +294,7 @@ async function revealHighlightedSqlQuery(page: Page): Promise<string> {
 	await sqlElement.hover();
 	await page.locator('button[title="View query"]').click();
 	await page.waitForSelector('pre.sql-query-display span[style*="--shiki-light"]');
-	return page.evaluate(() => document.querySelector('pre.sql-query-display')?.textContent?.trim() ?? '');
+	return page.evaluate(
+		() => document.querySelector<HTMLElement>('pre.sql-query-display code')?.innerText.trim() ?? '',
+	);
 }

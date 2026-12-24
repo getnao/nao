@@ -1,5 +1,6 @@
 import { redactSecrets } from '@nao/shared/secret-redaction';
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouterState } from '@tanstack/react-router';
 import {
 	Activity,
 	CircleAlert,
@@ -31,6 +32,7 @@ import {
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
+import { InboxBreadcrumb } from '@/components/inbox-breadcrumb';
 import { StoryChatButton } from '@/components/story-chat-button';
 import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
@@ -45,6 +47,7 @@ import {
 } from '@/components/story-header-actions';
 import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
+import { StoryRenameDialog, StoryRenameMenuItem } from '@/components/story-rename';
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
 import { Button } from '@/components/ui/button';
 import {
@@ -161,6 +164,7 @@ function StoryPageHeaderContent({
 	isInConversation = false,
 }: StoryPageHeaderProps & { isInConversation?: boolean }) {
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
+	const [isRenaming, setIsRenaming] = useState(false);
 	const movableStory = useMovableStory(storyId);
 	const liveMenu = live?.isLive && live.isInActionsMenu ? live : undefined;
 	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
@@ -218,6 +222,7 @@ function StoryPageHeaderContent({
 								{download && <StoryDownloadMenu {...download} />}
 								{storyId && !isInConversation && <StoryCertifyMenuItem storyId={storyId} />}
 								{storyId && <StoryFavoriteMenuItem storyId={storyId} />}
+								{canRename && storyId && <StoryRenameMenuItem onSelect={() => setIsRenaming(true)} />}
 								{movableStory && (
 									<StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />
 								)}
@@ -246,6 +251,9 @@ function StoryPageHeaderContent({
 			<StorySubHeader viewModeControls={viewModeControls} versionControls={versionControls} />
 			{movableStory && isFolderPickerOpen && (
 				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
+			)}
+			{storyId && isRenaming && (
+				<StoryRenameDialog storyId={storyId} title={title} onClose={() => setIsRenaming(false)} />
 			)}
 		</div>
 	);
@@ -294,11 +302,13 @@ function StoryTitleRow({
 }) {
 	const [hiddenOrigin, setHiddenOrigin] = useState<string | null>(null);
 	const [isTooltipOpen, setIsTooltipOpen] = useState(false);
+	const isFromInbox = useRouterState({ select: (state) => state.location.state.fromInbox === true });
 
 	return (
 		<Tooltip open={isTooltipOpen && !!hiddenOrigin} onOpenChange={setIsTooltipOpen}>
 			<TooltipTrigger asChild>
 				<div className='-ml-1 flex h-6 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden pl-1'>
+					{isFromInbox && <InboxBreadcrumb />}
 					<EditableStoryTitle
 						storyId={storyId}
 						title={title}

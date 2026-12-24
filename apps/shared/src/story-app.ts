@@ -282,6 +282,15 @@ export interface StoryBlockEditPayload extends StoryBlockEditRequest {
 	colors: StoryBlockColors;
 }
 
+/** A block too small for a toolbar asks the host to open its menu, at a point of the frame. */
+export interface StoryBlockMenuRequest {
+	block: StoryBlockReference;
+	anchor: { x: number; y: number };
+	columns: string[];
+	rows: Record<string, unknown>[];
+	edit?: StoryBlockEditPayload;
+}
+
 /** A chart plugin saving its settings into the `settings` prop of its block, as a new story version. */
 export interface StoryChartSettingsSave {
 	block: StoryKitBlockRef & { component: 'Chart' };
@@ -330,6 +339,7 @@ export type StoryFrameMessage =
 	| { type: 'nao-story:image'; requestId: string; src: string }
 	| ({ type: 'nao-story:set-state' } & StoryStateChange)
 	| { type: 'nao-story:ask-block'; block: StoryBlockReference }
+	| ({ type: 'nao-story:block-menu' } & StoryBlockMenuRequest)
 	| ({ type: 'nao-story:ask' } & StoryElementAsk)
 	| ({ type: 'nao-story:keydown' } & KeydownSnapshot)
 	| { type: 'nao-story:open-url'; url: string }
@@ -414,6 +424,7 @@ export const isStoryFrameMessage = (value: unknown): value is StoryFrameMessage 
 			'nao-story:image',
 			'nao-story:set-state',
 			'nao-story:ask-block',
+			'nao-story:block-menu',
 			'nao-story:ask',
 			'nao-story:keydown',
 			'nao-story:open-url',

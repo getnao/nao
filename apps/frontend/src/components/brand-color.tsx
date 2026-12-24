@@ -6,7 +6,7 @@ import { useEffect } from 'react';
 
 import { useBranding } from '@/hooks/use-branding';
 
-const AUTH_PATHS = new Set(['/login', '/signup', '/forgot-password', '/reset-password', '/consent']);
+const AUTH_PATHS = new Set(['/login', '/signup', '/forgot-password', '/reset-password']);
 const STYLE_ID = 'nao-brand-color';
 const DARK_FOREGROUND = 'oklch(0.21 0.008 270)';
 /** Kept as the nominal value the light/dark tipping point was tuned against. */

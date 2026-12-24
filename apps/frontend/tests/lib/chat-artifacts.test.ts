@@ -45,7 +45,7 @@ function replacePart(path: string, oldString: string, newString: string): UIMess
 	} as UIMessagePart;
 }
 
-function filePart(path: string, filename: string, mediaType = 'text/csv'): UIMessagePart {
+function filePart(path: string, filename: string | undefined, mediaType = 'text/csv'): UIMessagePart {
 	return { type: 'file', url: path, filename, mediaType } as UIMessagePart;
 }
 
@@ -67,6 +67,15 @@ function sandboxPart(toolCallId: string, savedFiles: string[]): UIMessagePart {
 		input: { code: 'print(1)' },
 		output: { saved_files: savedFiles },
 	} as unknown as UIMessagePart;
+}
+
+function chartPart(
+	toolCallId: string,
+	input: { chart_type?: string; title?: string },
+	type = 'tool-display_chart',
+	output: { success: boolean; error?: string } = { success: true },
+): UIMessagePart {
+	return { type, toolCallId, state: 'output-available', input, output } as unknown as UIMessagePart;
 }
 
 function message(id: string, role: 'user' | 'assistant', ...parts: UIMessagePart[]): UIMessage {
@@ -96,6 +105,7 @@ describe('collectChatArtifacts', () => {
 				'user',
 				{ type: 'text', text: 'Analyse this' },
 				filePart('/home/uploads/sales.csv', 'sales.csv'),
+				filePart('/i/logo', undefined, 'image/png'),
 			),
 			message(
 				'a1',
@@ -104,7 +114,12 @@ describe('collectChatArtifacts', () => {
 				queryPart('query_b', undefined, ['total'], 1),
 				storyPart('revenue', 'Revenue'),
 			),
-			message('u2', 'user', filePart('/home/uploads/sales.csv', 'sales.csv')),
+			message(
+				'u2',
+				'user',
+				filePart('/home/uploads/sales.csv', 'sales.csv'),
+				filePart('/i/photo', undefined, 'image/jpeg'),
+			),
 			message('a2', 'assistant', queryPart('query_a', 'Monthly revenue', ['month', 'revenue', 'orders'], 13)),
 		];
 
@@ -112,7 +127,27 @@ describe('collectChatArtifacts', () => {
 
 		expect(artifacts.stories).toEqual([{ id: 'revenue', title: 'Revenue' }]);
 		expect(artifacts.files).toEqual([
-			{ path: '/home/uploads/sales.csv', filename: 'sales.csv', origin: 'uploaded' },
+			{
+				path: '/i/logo',
+				filename: 'image-1.png',
+				origin: 'uploaded',
+				kind: 'image',
+				revealTargetId: 'u1:image-0',
+			},
+			{
+				path: '/home/uploads/sales.csv',
+				filename: 'sales.csv',
+				origin: 'uploaded',
+				kind: 'document',
+				revealTargetId: 'u2:document-0',
+			},
+			{
+				path: '/i/photo',
+				filename: 'image-2.jpeg',
+				origin: 'uploaded',
+				kind: 'image',
+				revealTargetId: 'u2:image-0',
+			},
 		]);
 		expect(artifacts.queries.map((query) => [query.id, query.rowCount, query.toolCallId])).toEqual([
 			['query_a', 13, 'call_query_a_13'],
@@ -121,15 +156,49 @@ describe('collectChatArtifacts', () => {
 		expect(collectChatArtifacts(messages)).toBe(artifacts);
 	});
 
-	it('gathers the files the agent saved to storage, once per path', () => {
+	it('gathers the files the agent saved to storage, once per path, pointing at the latest save', () => {
 		const messages = [
 			message('a1', 'assistant', writePart('/home/notes.txt'), writePart('/stories/revenue/app.jsx')),
 			message('a2', 'assistant', sandboxPart('run_1', ['/home/chart.png', '/home/notes.txt'])),
 		];
 
 		expect(collectChatArtifacts(messages).files).toEqual([
-			{ path: '/home/notes.txt', filename: 'notes.txt', origin: 'created' },
-			{ path: '/home/chart.png', filename: 'chart.png', origin: 'created' },
+			{
+				path: '/home/notes.txt',
+				filename: 'notes.txt',
+				origin: 'created',
+				kind: 'document',
+				revealTargetId: 'run_1',
+			},
+			{
+				path: '/home/chart.png',
+				filename: 'chart.png',
+				origin: 'created',
+				kind: 'document',
+				revealTargetId: 'run_1',
+			},
+		]);
+	});
+
+	it('gathers the charts, tables and maps the agent displayed, leaving out the failed ones', () => {
+		const messages = [
+			message(
+				'a1',
+				'assistant',
+				chartPart('chart_1', { chart_type: 'line', title: 'Monthly churn' }),
+				chartPart('table_1', { chart_type: 'table' }),
+				chartPart('chart_2', { chart_type: 'bar', title: 'Broken' }, 'tool-display_chart', {
+					success: false,
+					error: 'Unknown column',
+				}),
+			),
+			message('a2', 'assistant', chartPart('map_1', { title: 'Customers by country' }, 'tool-display_map')),
+		];
+
+		expect(collectChatArtifacts(messages).charts).toEqual([
+			{ toolCallId: 'chart_1', title: 'Monthly churn', kind: 'line' },
+			{ toolCallId: 'table_1', title: undefined, kind: 'table' },
+			{ toolCallId: 'map_1', title: 'Customers by country', kind: 'map' },
 		]);
 	});
 
@@ -150,6 +219,7 @@ describe('collectChatArtifacts', () => {
 			stories: [],
 			slideStoryIds: [],
 			mentionedStories: [],
+			charts: [],
 			files: [],
 			queries: [],
 		});

@@ -27,6 +27,15 @@ export const removeUnsubscribe = async (userId: string, scope: string): Promise<
 		.execute();
 };
 
+export const listScopes = async (userId: string): Promise<string[]> => {
+	const rows = await db
+		.select({ scope: s.notificationUnsubscribe.scope })
+		.from(s.notificationUnsubscribe)
+		.where(eq(s.notificationUnsubscribe.userId, userId))
+		.execute();
+	return rows.map((row) => row.scope);
+};
+
 export const removeUnsubscribesForStory = async (storyId: string): Promise<void> => {
 	await db
 		.delete(s.notificationUnsubscribe)

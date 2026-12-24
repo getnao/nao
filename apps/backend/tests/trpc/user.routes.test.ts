@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	capturePostHogEvent: vi.fn(),
 	dismissGithubStarPrompt: vi.fn(),
 	getUserName: vi.fn(),
+	getUserPreferences: vi.fn(),
 	getUserProfile: vi.fn(),
 	getUserRoleInProject: vi.fn(),
 	hasFeature: vi.fn(),
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 	reconcileGroupsMembershipsForUser: vi.fn(),
 	updateProjectMemberRole: vi.fn(),
 	updateUser: vi.fn(),
+	updateUserPreferences: vi.fn(),
 	UserGroupQueryError: class UserGroupQueryError extends Error {
 		constructor(
 			public readonly code: 'NOT_FOUND' | 'BAD_REQUEST' | 'CONFLICT',
@@ -50,7 +52,10 @@ vi.mock('../../src/queries/user-group.queries', () => ({
 vi.mock('../../src/queries/groups-config.queries', () => ({
 	isGroupsConfigManaged: mocks.isGroupsConfigManaged,
 }));
-vi.mock('../../src/queries/user-preference.queries', () => ({}));
+vi.mock('../../src/queries/user-preference.queries', () => ({
+	getUserPreferences: mocks.getUserPreferences,
+	updateUserPreferences: mocks.updateUserPreferences,
+}));
 vi.mock('../../src/services/context-explorer-git.service', () => ({ cleanupContextWorktree: vi.fn() }));
 vi.mock('../../src/services/license.service', () => ({
 	hasFeature: mocks.hasFeature,
@@ -85,6 +90,7 @@ vi.mock('../../src/utils/email-builders', () => ({ buildUserAddedEmail: vi.fn() 
 
 import { router } from '../../src/trpc/trpc';
 import { userRoutes } from '../../src/trpc/user.routes';
+import type { StoredUserPreferences } from '../../src/types/usage';
 
 const testRouter = router(userRoutes);
 const CALLER_ID = 'caller-id';
@@ -130,6 +136,32 @@ describe('user.get', () => {
 		mockRoles({ [CALLER_ID]: 'viewer' });
 
 		await expect(caller.get({ userId: CALLER_ID })).resolves.toMatchObject({ id: CALLER_ID });
+	});
+});
+
+describe('chat panel sections in user preferences', () => {
+	let storedPreferences: StoredUserPreferences;
+
+	beforeEach(() => {
+		storedPreferences = {};
+		mocks.getUserPreferences.mockImplementation(async () => storedPreferences);
+		mocks.updateUserPreferences.mockImplementation(async (_userId, update: StoredUserPreferences) => {
+			storedPreferences = { ...storedPreferences, ...update };
+			return storedPreferences;
+		});
+	});
+
+	it.each([
+		{ savedWhen: 'before charts existed', savedThroughRoute: false, expected: ['queries', 'files', 'charts'] },
+		{ savedWhen: 'once charts existed', savedThroughRoute: true, expected: ['queries', 'files'] },
+	])('shows $expected for sections saved $savedWhen', async ({ savedThroughRoute, expected }) => {
+		if (savedThroughRoute) {
+			await caller.updatePreferences({ chatPanelSections: ['queries', 'files'] });
+		} else {
+			storedPreferences = { chatPanelSections: ['queries', 'files'] };
+		}
+
+		await expect(caller.getPreferences()).resolves.toEqual({ chatPanelSections: expected });
 	});
 });
 

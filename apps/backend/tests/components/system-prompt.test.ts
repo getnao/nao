@@ -364,6 +364,20 @@ describe('SystemPrompt saved files rules', () => {
 		expect(markdown.includes('**load_skill** with **inline-page**')).toBe(listed);
 	});
 
+	it.each([
+		{ toolNames: ['story', 'write', 'page_preview', 'page_render'], storyFirst: true },
+		{ toolNames: ['story', 'write'], storyFirst: false },
+	])('settles page or story before the custom format only where pages exist: $storyFirst', (row) => {
+		const markdown = renderToMarkdown(
+			SystemPrompt({ toolNames: row.toolNames, options: { customStoriesEnabled: true } }),
+		);
+		const pageChoice = markdown.indexOf('pick the lightest that fits');
+		const formatChoice = markdown.indexOf('Once a story is the right answer, choose custom');
+
+		expect(pageChoice >= 0 && pageChoice < formatChoice).toBe(row.storyFirst);
+		expect(markdown.includes('Choose custom when any of these holds')).toBe(!row.storyFirst);
+	});
+
 	it('does not list the story-kit skill when the run cannot author custom stories', () => {
 		const markdown = renderToMarkdown(SystemPrompt({}));
 		expect(markdown).toContain('Built-in Skills');

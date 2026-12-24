@@ -23,7 +23,7 @@ export const exploreSubagent: SubagentDefinition = {
 	tools: { read, list, grep, search },
 	systemPrompt: (context) => {
 		const { repos, templates, presence } = readProjectContext(context.projectFolder);
-		const userRules = getUserRules(context.projectFolder);
+		const userRules = getUserRules(context.projectFolder, context.userRulesGroupAccess);
 		return renderToMarkdown(
 			ExploreSubagentPrompt({
 				maxSteps: EXPLORE_MAX_STEPS,

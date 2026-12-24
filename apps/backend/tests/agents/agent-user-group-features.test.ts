@@ -30,7 +30,7 @@ vi.mock('../../src/services/story-template-validation', () => ({
 
 import storyTool from '../../src/agents/tools/story';
 import { env } from '../../src/env';
-import { resolveStoryMode } from '../../src/services/agent';
+import { getMentionedConnectors, resolveStoryMode } from '../../src/services/agent';
 import { resolveAgentUserGroupAccess } from '../../src/services/user-group-feature-access.service';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
@@ -46,6 +46,18 @@ describe('agent user group feature tools', () => {
 
 		expect(resolveStoryMode(mentions, restrictedAccess)).toBeNull();
 		expect(resolveStoryMode(mentions, allowedAccess)).toBe('classic');
+	});
+
+	it('points the agent at the mentioned MCP servers the user is granted', () => {
+		const mentions = ['connector:linear', 'connector:github', 'connector:linear', 'warehouse.public.orders'].map(
+			(id) => ({ id, label: id, trigger: '@' }),
+		);
+
+		expect(getMentionedConnectors(mentions, { mode: 'all' })).toEqual(['linear', 'github']);
+		expect(
+			getMentionedConnectors(mentions, { mode: 'restricted', grants: [{ kind: 'server', server: 'linear' }] }),
+		).toEqual(['linear']);
+		expect(getMentionedConnectors(undefined, { mode: 'all' })).toEqual([]);
 	});
 
 	it('picks the custom story mode only when the instance and the user group allow it', () => {

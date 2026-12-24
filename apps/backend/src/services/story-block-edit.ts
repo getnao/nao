@@ -81,12 +81,8 @@ export async function editCustomStoryBlock(input: StoryBlockEditInput): Promise<
 	const story = await getEditableCustomStory(input);
 	const draft = await loadDraftMatchingLatestVersion(story.id, input.versionNumber);
 
-	const target = locateBlock(draft, input.block);
-	const content = await formatStoryFile(
-		target.file.path,
-		applyKitBlockChange(target.file.content, target.kitSource, target.element, input.change),
-	);
-	const files = draft.map((file) => (file.path === target.file.path ? { path: file.path, content } : file));
+	const edit = await changeBlock(draft, input.block, input.change);
+	const files = draft.map((file) => (file.path === edit.path ? edit : file));
 	await assertWriterAddsNoChatQueries(story, input.authorId, files, { fromMcpApp: input.fromMcpApp });
 
 	const build = await buildStoryApp(files);
@@ -94,9 +90,19 @@ export async function editCustomStoryBlock(input: StoryBlockEditInput): Promise<
 		throw new StoryBlockEditError(`This edit would break the story: ${build.errors[0]}`);
 	}
 
-	const edit = { path: target.file.path, content };
 	const version = await publishFileEdits(story.id, input, draft, [edit], build.app);
 	return { version: version.version };
+}
+
+/** The file that writes a block, with the change applied to it. */
+export async function changeBlock(
+	files: StoryFileInput[],
+	block: StoryKitBlockRef,
+	change: StoryKitBlockChange,
+): Promise<StoryFileInput> {
+	const { file, kitSource, element } = locateBlock(files, block);
+	const content = applyKitBlockChange(file.content, kitSource, element, change);
+	return { path: file.path, content: await formatStoryFile(file.path, content) };
 }
 
 export async function appendCustomStoryBlock(input: StoryBlockAppendInput): Promise<{ version: number }> {

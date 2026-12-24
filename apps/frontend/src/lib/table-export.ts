@@ -13,7 +13,7 @@ const neutralizeFormula = (value: string, preserveNegativeNumericValue = false) 
 
 const escapeCsvCell = (value: string, preserveNegativeNumericValue = false) => {
 	const safe = neutralizeFormula(value, preserveNegativeNumericValue);
-	return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+	return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 
 function getColumnLabel(column: string, columnLabels?: Record<string, string>): string {
@@ -46,7 +46,7 @@ export function tableToTsv(
 	columnLabels?: Record<string, string>,
 ): string {
 	const clean = (value: string, preserveNegativeNumericValue = false) =>
-		neutralizeFormula(value, preserveNegativeNumericValue).replace(/[\t\n]/g, ' ');
+		neutralizeFormula(value, preserveNegativeNumericValue).replace(/\r\n|[\t\r\n]/g, ' ');
 	return [
 		columns.map((column) => clean(getColumnLabel(column, columnLabels))).join('\t'),
 		...rows.map((row) =>

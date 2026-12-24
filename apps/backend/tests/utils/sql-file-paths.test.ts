@@ -3,15 +3,15 @@ import { describe, expect, it } from 'vitest';
 import {
 	filePathAccessIn,
 	referencedQueryIds,
-	rewriteStorageLiterals,
+	rewriteFileLiterals,
 	storagePathsIn,
 } from '../../src/utils/sql-file-paths';
 
 const toRealPath = (relativePath: string): string => `/var/data/users/u1/${relativePath}`;
 
-describe('rewriteStorageLiterals', () => {
+describe('rewriteFileLiterals', () => {
 	it('rewrites a /home path to where the file really is', () => {
-		const { sql } = rewriteStorageLiterals("SELECT * FROM read_csv('/home/uploads/sales.csv')", toRealPath);
+		const { sql } = rewriteFileLiterals("SELECT * FROM read_csv('/home/uploads/sales.csv')", toRealPath);
 
 		expect(sql).toBe("SELECT * FROM read_csv('/var/data/users/u1/uploads/sales.csv')");
 	});
@@ -25,14 +25,14 @@ describe('rewriteStorageLiterals', () => {
 	it('rewrites every path in a file-reader array argument', () => {
 		const sql = "SELECT * FROM read_parquet(['/home/a.parquet', '/home/b.parquet'])";
 
-		expect(rewriteStorageLiterals(sql, toRealPath)).toEqual({
+		expect(rewriteFileLiterals(sql, toRealPath)).toEqual({
 			sql: "SELECT * FROM read_parquet(['/var/data/users/u1/a.parquet', '/var/data/users/u1/b.parquet'])",
 			storagePaths: ['a.parquet', 'b.parquet'],
 		});
 	});
 
 	it('accepts the ~ shorthand the model reaches for', () => {
-		const { sql } = rewriteStorageLiterals("SELECT * FROM read_csv('~/uploads/sales.csv')", toRealPath);
+		const { sql } = rewriteFileLiterals("SELECT * FROM read_csv('~/uploads/sales.csv')", toRealPath);
 
 		expect(sql).toBe("SELECT * FROM read_csv('/var/data/users/u1/uploads/sales.csv')");
 	});
@@ -40,44 +40,61 @@ describe('rewriteStorageLiterals', () => {
 	it('leaves every other literal alone, including one holding a quote', () => {
 		const sql = "SELECT 'o''brien' AS name, '%/home/%' AS pattern FROM t WHERE country = 'FR'";
 
-		expect(rewriteStorageLiterals(sql, () => '/rewritten')).toEqual({ sql, storagePaths: [] });
+		expect(rewriteFileLiterals(sql, () => '/rewritten')).toEqual({ sql, storagePaths: [] });
 	});
 
 	it('leaves a virtual path used as an ordinary SQL value alone', () => {
 		const sql = "SELECT '/home/uploads/sales.csv' AS path";
 
-		expect(rewriteStorageLiterals(sql, () => '/private/path')).toEqual({ sql, storagePaths: [] });
+		expect(rewriteFileLiterals(sql, () => '/private/path')).toEqual({ sql, storagePaths: [] });
 	});
 
 	it('ignores virtual paths in SQL comments', () => {
 		const sql = "SELECT 1 /* read_csv('/home/missing.csv') */ -- read_csv('/home/also-missing.csv')";
 
-		expect(rewriteStorageLiterals(sql, () => '/private/path')).toEqual({ sql, storagePaths: [] });
+		expect(rewriteFileLiterals(sql, () => '/private/path')).toEqual({ sql, storagePaths: [] });
 	});
 
 	it('does not treat reader names in comments or values as active calls', () => {
 		const comment = "SELECT 1 /* read_csv( */ , '/home/ordinary-value.csv' AS path";
 		const value = "SELECT 'read_csv(' AS function_name, '/home/ordinary-value.csv' AS path";
 
-		expect(rewriteStorageLiterals(comment, () => '/private/path')).toEqual({ sql: comment, storagePaths: [] });
-		expect(rewriteStorageLiterals(value, () => '/private/path')).toEqual({ sql: value, storagePaths: [] });
+		expect(rewriteFileLiterals(comment, () => '/private/path')).toEqual({ sql: comment, storagePaths: [] });
+		expect(rewriteFileLiterals(value, () => '/private/path')).toEqual({ sql: value, storagePaths: [] });
 	});
 
 	it('preserves a quote inside a rewritten path rather than breaking the literal', () => {
-		const { sql } = rewriteStorageLiterals("SELECT * FROM read_csv('/home/o''brien.csv')", toRealPath);
+		const { sql } = rewriteFileLiterals("SELECT * FROM read_csv('/home/o''brien.csv')", toRealPath);
 
 		expect(sql).toBe("SELECT * FROM read_csv('/var/data/users/u1/o''brien.csv')");
 		expect(storagePathsIn("SELECT * FROM read_csv('/home/o''brien.csv')")).toEqual(["o'brien.csv"]);
 	});
 
-	it('does not touch a project path, which DuckDB can already open', () => {
-		const sql = "SELECT * FROM read_csv('/databases/duckdb/sales.csv')";
+	it.each([
+		['a lone path', "read_csv('/a.csv')", "read_csv('/home/nao/project/a.csv')"],
+		[
+			'a glob, as the list of its matches',
+			"read_csv('/*.csv', header = true)",
+			"read_csv(['/home/nao/project/a.csv', '/home/nao/project/b.csv'], header = true)",
+		],
+		[
+			'a glob inside a list of paths',
+			"read_csv(['/*.csv', '/home/c.csv'])",
+			"read_csv(['/home/nao/project/a.csv', '/home/nao/project/b.csv', '/var/data/users/u1/c.csv'])",
+		],
+		['a remote URL, left alone', "read_csv('https://example.com/a.csv')", "read_csv('https://example.com/a.csv')"],
+		['an ordinary value, left alone', "upper('/a.csv')", "upper('/a.csv')"],
+	])('rewrites project paths: %s', (_case, from, expected) => {
+		const toRealProjectPaths = (projectPath: string) =>
+			(projectPath === '/*.csv' ? ['/a.csv', '/b.csv'] : [projectPath]).map((file) => `/home/nao/project${file}`);
 
-		expect(rewriteStorageLiterals(sql, toRealPath)).toEqual({ sql, storagePaths: [] });
+		expect(rewriteFileLiterals(`SELECT * FROM ${from}`, toRealPath, toRealProjectPaths).sql).toBe(
+			`SELECT * FROM ${expected}`,
+		);
 	});
 
 	it('refuses the storage root, which is a directory', () => {
-		expect(() => rewriteStorageLiterals("SELECT * FROM read_csv('/home')", toRealPath)).toThrow(
+		expect(() => rewriteFileLiterals("SELECT * FROM read_csv('/home')", toRealPath)).toThrow(
 			'is the root of your saved files',
 		);
 	});
@@ -85,7 +102,24 @@ describe('rewriteStorageLiterals', () => {
 	it('hands an unterminated literal to the parser untouched', () => {
 		const sql = "SELECT * FROM read_csv('/home/sales.csv";
 
-		expect(rewriteStorageLiterals(sql, toRealPath).sql).toBe(sql);
+		expect(rewriteFileLiterals(sql, toRealPath).sql).toBe(sql);
+	});
+
+	it.each([
+		['a whole argument', "'/a.csv')", true],
+		['a whole argument before a comment', `'/a.csv' /* note */ --${'-'.repeat(5000)}\n, header = true)`, true],
+		['a list item', "['/a.csv'])", true],
+		['part of a computed path', "'/a' || '.csv')", false],
+		['part of a computed path, behind a long comment', `'/a' --${'-'.repeat(5000)}\n || '.csv')`, false],
+	])('tells whether a project path is whole: %s', (_case, argument, expected) => {
+		const seen: boolean[] = [];
+
+		rewriteFileLiterals(`SELECT * FROM read_csv(${argument}`, toRealPath, (projectPath, isWholePath) => {
+			seen.push(isWholePath);
+			return [projectPath];
+		});
+
+		expect(seen).toEqual([expected]);
 	});
 });
 

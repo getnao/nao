@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ShareRole } from '@nao/shared/types';
+import type { RowSecurityBypassStatus, ShareRole } from '@nao/shared/types';
 import type { TrpcRouter } from '@nao/backend/trpc';
 import type { inferRouterOutputs } from '@trpc/server';
 
@@ -31,6 +31,7 @@ export interface ShareModel {
 	withGroups: boolean;
 	shareUrl: string | null;
 	placement: SharePlacement | null;
+	rowSecurity: { bypass: RowSecurityBypassStatus | null; canApprove: boolean } | null;
 }
 
 interface SharePlacement {
@@ -143,6 +144,7 @@ function useStoryShareTarget(target: StoryShareLookup | null, enabled: boolean):
 					groups: toRoleGrants(grants, 'group'),
 					folderId,
 					notify,
+					bypassRowSecurity: draft.bypassRowSecurity,
 				});
 				return isShareDraftEmpty(draft) ? null : buildStoryUrl(storyId);
 			},
@@ -227,6 +229,7 @@ function toChatModel(settings: ChatShareSettings): ShareModel {
 		withGroups: true,
 		shareUrl: settings.shareId && buildSharedChatUrl(settings.shareId),
 		placement: null,
+		rowSecurity: null,
 	};
 }
 
@@ -243,6 +246,10 @@ function toStoryModel(settings: StoryShareSettings): ShareModel {
 		withGroups: true,
 		shareUrl: buildStoryUrl(settings.storyId),
 		placement: { folderId: settings.folderId, lastUsedFolderId: settings.lastUsedFolderId },
+		rowSecurity:
+			settings.rowSecurity.hasPolicies || settings.rowSecurity.bypass
+				? { bypass: settings.rowSecurity.bypass, canApprove: settings.rowSecurity.canApprove }
+				: null,
 	};
 }
 
@@ -259,6 +266,7 @@ function toAutomationModel(settings: AutomationShareSettings): ShareModel {
 		withGroups: true,
 		shareUrl: buildAutomationUrl(settings.automationId),
 		placement: null,
+		rowSecurity: null,
 	};
 }
 

@@ -7,6 +7,8 @@ import { STORY_OVERLAY_Z_INDEX, useCitedElementHighlight } from '@/hooks/use-cit
 import { cn } from '@/lib/utils';
 import { describeElement, findInspectableElement } from '@/story-runtime/story-elements';
 
+const CLIPPING_OVERFLOW = /^(auto|scroll|hidden|clip)$/;
+
 interface StoryElementPickerProps {
 	isPicking: boolean;
 	storySlug?: string;
@@ -71,11 +73,14 @@ function PickOutline({ element }: { element: Element }) {
 		if (!outline) {
 			return;
 		}
-		const place = () => placeOver(outline, element.getBoundingClientRect());
+		const place = () => placeOver(outline, element);
 		const options = { capture: true, passive: true };
 		const resizeObserver = new ResizeObserver(place);
 		place();
 		resizeObserver.observe(element);
+		for (const { ancestor } of clippingAncestors(element)) {
+			resizeObserver.observe(ancestor);
+		}
 		window.addEventListener('scroll', place, options);
 		window.addEventListener('resize', place, options);
 		return () => {
@@ -95,13 +100,46 @@ function PickOutline({ element }: { element: Element }) {
 	);
 }
 
-function placeOver(element: HTMLElement, rect: DOMRect) {
-	Object.assign(element.style, {
+function placeOver(outline: HTMLElement, element: Element) {
+	const rect = element.getBoundingClientRect();
+	const visible = visibleRect(element, rect);
+	Object.assign(outline.style, {
 		top: `${rect.top}px`,
 		left: `${rect.left}px`,
 		width: `${rect.width}px`,
 		height: `${rect.height}px`,
+		clipPath: `inset(${visible.top - rect.top}px ${rect.right - visible.right}px ${rect.bottom - visible.bottom}px ${visible.left - rect.left}px)`,
 	});
+}
+
+/** The outline is portaled out of the story, so it is cut where the story's scrolling ancestors cut the element. */
+function visibleRect(element: Element, rect: DOMRect) {
+	let { top, right, bottom, left } = rect;
+	for (const { ancestor, clipsX, clipsY } of clippingAncestors(element)) {
+		const bounds = ancestor.getBoundingClientRect();
+		if (clipsY) {
+			top = Math.max(top, bounds.top);
+			bottom = Math.min(bottom, bounds.bottom);
+		}
+		if (clipsX) {
+			left = Math.max(left, bounds.left);
+			right = Math.min(right, bounds.right);
+		}
+	}
+	return { top, right: Math.max(left, right), bottom: Math.max(top, bottom), left };
+}
+
+function clippingAncestors(element: Element) {
+	const ancestors: { ancestor: Element; clipsX: boolean; clipsY: boolean }[] = [];
+	for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+		const { overflowX, overflowY } = getComputedStyle(ancestor);
+		const clipsX = CLIPPING_OVERFLOW.test(overflowX);
+		const clipsY = CLIPPING_OVERFLOW.test(overflowY);
+		if (clipsX || clipsY) {
+			ancestors.push({ ancestor, clipsX, clipsY });
+		}
+	}
+	return ancestors;
 }
 
 function hasTextSelection(): boolean {

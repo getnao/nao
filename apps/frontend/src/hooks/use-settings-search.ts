@@ -117,4 +117,4 @@ const settingsSuggestionPages = [
 	'/settings/usage',
 ];
 
-const viewerVisiblePages = ['/settings/account', '/settings/usage'];
+const viewerVisiblePages = ['/settings/account', '/settings/connectors', '/settings/usage'];

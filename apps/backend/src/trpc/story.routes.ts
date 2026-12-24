@@ -35,7 +35,7 @@ import { listCustomStoryModels, runCustomStoryModel } from '../services/custom-s
 import { assertWriterAddsNoMarkdownChatQueries } from '../services/custom-story-query-access';
 import { runCustomStorySql } from '../services/custom-story-sql';
 import { getCustomStoryState, setCustomStoryState } from '../services/custom-story-state';
-import { saveInlinePageAsStory } from '../services/inline-page';
+import { editInlinePageBlock, saveInlinePageAsStory } from '../services/inline-page';
 import {
 	executeLiveQuery,
 	executeStoryLiveQuery,
@@ -45,7 +45,7 @@ import {
 	requireStoryById,
 } from '../services/live-story';
 import { listShareableGroups } from '../services/project-sharing.service';
-import { listSharedStoriesForViewer } from '../services/shared-story.service';
+import { isReviewingRowSecurityBypass, listSharedStoriesForViewer } from '../services/shared-story.service';
 import {
 	appendCustomStoryBlock,
 	editCustomStoryBlock,
@@ -949,6 +949,31 @@ export const storyRoutes = {
 			}
 		}),
 
+	/** Edits a chart or table of a page the agent showed in the chat, in the page's own app.jsx. */
+	editInlinePageBlock: chatStoryProcedure
+		.input(
+			z.object({
+				chatId: z.string(),
+				messageId: z.string(),
+				toolCallId: z.string(),
+				block: storyKitBlockRef,
+				change: storyKitBlockChange,
+			}),
+		)
+		.mutation(async ({ input, ctx }) => {
+			if (agentService.get(input.chatId)) {
+				throw new TRPCError({
+					code: 'CONFLICT',
+					message: 'The agent is working on this chat. Edit the page once it is done.',
+				});
+			}
+			try {
+				return await editInlinePageBlock({ ...input, projectId: ctx.projectId });
+			} catch (error) {
+				throw toStoryBlockEditTrpcError(error);
+			}
+		}),
+
 	/** Keeps a page the agent showed in the chat as a custom story of that chat, from the page's own app.jsx. */
 	saveInlinePage: chatStoryProcedure
 		.input(
@@ -1558,10 +1583,18 @@ async function assertCanOpenStoryInContext(
 
 async function assertCanOpenStory(storyId: string, projectId: string | null, userId: string): Promise<string> {
 	const hasProjectAccess = projectId ? await canAccessStoryProject(projectId, userId) : false;
-	if (!projectId || !hasProjectAccess || !(await storyQueries.canUserAccessStory(storyId, userId))) {
+	if (!projectId || !hasProjectAccess || !(await canOpenStory(storyId, projectId, userId))) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 	}
 	return projectId;
+}
+
+async function canOpenStory(storyId: string, projectId: string, userId: string): Promise<boolean> {
+	if (await storyQueries.canUserAccessStory(storyId, userId)) {
+		return true;
+	}
+	const share = await sharedStoryQueries.getSharedStoryInfo(storyId, projectId);
+	return isReviewingRowSecurityBypass(share, projectId, userId);
 }
 
 async function assertCanEditStory(storyId: string, userId: string): Promise<void> {
