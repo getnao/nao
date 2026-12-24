@@ -10,6 +10,7 @@ export function useOpenStoryInSidePanel() {
 			open(
 				<LazyStoryViewer chatId={story.chatId} storySlug={story.slug} initialTabIndex={story.tabIndex} />,
 				story.slug,
+				story.chatId,
 			);
 		},
 		[open],

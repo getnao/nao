@@ -57,7 +57,11 @@ export function useOpenCitation() {
 			}
 			if (block) {
 				if (storySlug && storyChatId && panelState.currentStorySlug !== storySlug) {
-					sidePanel.open(<LazyStoryViewer chatId={storyChatId} storySlug={storySlug} />, storySlug);
+					sidePanel.open(
+						<LazyStoryViewer chatId={storyChatId} storySlug={storySlug} />,
+						storySlug,
+						storyChatId,
+					);
 				}
 				revealInStory(citation);
 				return;
@@ -68,7 +72,7 @@ export function useOpenCitation() {
 					return;
 				}
 
-				sidePanel.open(<LazyStoryViewer chatId={storyChatId} storySlug={storySlug} />, storySlug);
+				sidePanel.open(<LazyStoryViewer chatId={storyChatId} storySlug={storySlug} />, storySlug, storyChatId);
 				retryUntilShown(() => scrollToStoryText(start, end, text));
 				return;
 			}

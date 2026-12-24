@@ -101,6 +101,7 @@ function renderPill(page: ReactNode, { sidePanelChatId }: { sidePanelChatId?: st
 			<SidePanelProvider
 				isVisible={false}
 				currentStorySlug={null}
+				currentStoryChatId={null}
 				setCurrentStorySlug={() => {}}
 				currentStoryTabIndex={0}
 				setCurrentStoryTabIndex={() => {}}

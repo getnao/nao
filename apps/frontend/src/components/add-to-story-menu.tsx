@@ -54,8 +54,7 @@ export function AddChartToStoryMenu({
 
 /**
  * Adds something of the conversation at the end of one of its stories, then opens that story.
- * A story of the conversation already open beside it gets it in the tab the user is looking at;
- * slugs are only unique within a conversation, so a mentioned story is opened again instead.
+ * A story already open beside the conversation gets it in the tab the user is looking at.
  */
 function AddToStoryMenu({ label, stories, addToStory, onAdded, children }: AddToStoryMenuProps) {
 	const chatId = useChatId();
@@ -78,7 +77,9 @@ function AddToStoryMenu({ label, stories, addToStory, onAdded, children }: AddTo
 		}
 		const sidePanel = getSidePanelState();
 		const isOpenBeside =
-			sidePanel.isVisible && sidePanel.currentStorySlug === story.slug && sidePanel.chatId === story.chatId;
+			sidePanel.isVisible &&
+			sidePanel.currentStorySlug === story.slug &&
+			(sidePanel.currentStoryChatId ?? sidePanel.chatId) === story.chatId;
 		add(
 			{ chatId, storyId: story.storyId, tabIndex: isOpenBeside ? sidePanel.currentStoryTabIndex : undefined },
 			{

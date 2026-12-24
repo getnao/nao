@@ -29,6 +29,7 @@ export const useSidePanel = ({
 
 	const [content, setContent] = useState<React.ReactNode>(null);
 	const [currentStorySlug, setCurrentStorySlug] = useState<string | null>(null);
+	const [currentStoryChatId, setCurrentStoryChatId] = useState<string | null>(null);
 	const [currentStoryTabIndex, setCurrentStoryTabIndex] = useState(0);
 
 	const contentEpochRef = useRef(0);
@@ -127,11 +128,12 @@ export const useSidePanel = ({
 	}, [isVisible, isMobile, animateSidePanel, containerRef, sidePanelRef, defaultWidthRatio, shouldCollapseSidebar]);
 
 	const open = useCallback(
-		(newContent: React.ReactNode, storySlug?: string) => {
+		(newContent: React.ReactNode, storySlug?: string, storyChatId?: string) => {
 			contentEpochRef.current += 1;
 			setIsVisible(true);
 			setContent(createElement(Fragment, { key: contentEpochRef.current }, newContent));
 			setCurrentStorySlug(storySlug ?? null);
+			setCurrentStoryChatId(storyChatId ?? null);
 			setCurrentStoryTabIndex(0);
 			const widthRatio = resolveWidthRatio(defaultWidthRatio);
 			const isTooNarrow = !hasRoomForSidePanel(containerRef.current, widthRatio);
@@ -153,6 +155,7 @@ export const useSidePanel = ({
 	const close = useCallback(() => {
 		setIsVisible(false);
 		setCurrentStorySlug(null);
+		setCurrentStoryChatId(null);
 		setCurrentStoryTabIndex(0);
 		if (isMobile) {
 			setContent(null);
@@ -172,6 +175,7 @@ export const useSidePanel = ({
 		setIsVisible(false);
 		setContent(null);
 		setCurrentStorySlug(null);
+		setCurrentStoryChatId(null);
 		setCurrentStoryTabIndex(0);
 	}, [routeKey, expandSidebarIfWasCollapsed]);
 
@@ -182,6 +186,7 @@ export const useSidePanel = ({
 		content,
 		currentStorySlug,
 		setCurrentStorySlug,
+		currentStoryChatId,
 		currentStoryTabIndex,
 		setCurrentStoryTabIndex,
 		open,

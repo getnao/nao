@@ -178,6 +178,7 @@ function ChatPage() {
 		<SidePanelProvider
 			isVisible={sidePanel.isVisible}
 			currentStorySlug={sidePanel.currentStorySlug}
+			currentStoryChatId={sidePanel.currentStoryChatId}
 			setCurrentStorySlug={sidePanel.setCurrentStorySlug}
 			currentStoryTabIndex={sidePanel.currentStoryTabIndex}
 			setCurrentStoryTabIndex={sidePanel.setCurrentStoryTabIndex}
