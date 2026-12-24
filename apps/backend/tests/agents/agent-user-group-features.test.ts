@@ -4,10 +4,14 @@ const mocks = vi.hoisted(() => ({
 	getStoryById: vi.fn(),
 	getStoryByChatAndSlug: vi.fn(),
 	getLatestVersionByStoryId: vi.fn(),
-	createStoryVersion: vi.fn(),
+	createStoryVersionSteps: vi.fn(),
 }));
 
 vi.mock('../../src/db/db', () => ({ db: {} }));
+vi.mock('../../src/db/query-steps', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('../../src/db/query-steps')>();
+	return { ...actual, runStepsInTransaction: vi.fn((steps) => actual.runSteps(steps(), {} as never)) };
+});
 vi.mock('../../src/services/story-edit-lock.service', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/services/story-edit-lock.service')>()),
 	acquireStoryEditLock: vi.fn(async () => undefined),
@@ -16,7 +20,8 @@ vi.mock('../../src/queries/story.queries', () => ({
 	getStoryById: mocks.getStoryById,
 	getStoryByChatAndSlug: mocks.getStoryByChatAndSlug,
 	getLatestVersionByStoryId: mocks.getLatestVersionByStoryId,
-	createStoryVersion: mocks.createStoryVersion,
+	createStoryVersionSteps: mocks.createStoryVersionSteps,
+	StoryVersionConflictError: class extends Error {},
 }));
 vi.mock('../../src/queries/chart-image', () => ({
 	getDisplayChartTableFormatsForChat: vi.fn().mockResolvedValue([]),
@@ -96,7 +101,7 @@ describe('agent user group feature tools', () => {
 			error: 'Story creation is unavailable for this user in this project.',
 		});
 		expect(mocks.getStoryByChatAndSlug).not.toHaveBeenCalled();
-		expect(mocks.createStoryVersion).not.toHaveBeenCalled();
+		expect(mocks.createStoryVersionSteps).not.toHaveBeenCalled();
 	});
 
 	it.each([
@@ -122,12 +127,15 @@ describe('agent user group feature tools', () => {
 			version: 1,
 			title: 'Existing Story',
 		});
-		mocks.createStoryVersion.mockImplementation(async (values) => ({ ...values, version: 2 }));
+		mocks.createStoryVersionSteps.mockImplementation(function* (values) {
+			yield* [];
+			return { ...values, version: 2 };
+		});
 
 		const output = await executeRestrictedStory({ action, id: 'story-1', ...input });
 
 		expect(output).toMatchObject({ success: true, code: expectedCode, version: 2 });
-		expect(mocks.createStoryVersion).toHaveBeenCalledWith(
+		expect(mocks.createStoryVersionSteps).toHaveBeenCalledWith(
 			expect.objectContaining({ action, slug: 'existing-story', code: expectedCode }),
 		);
 	});

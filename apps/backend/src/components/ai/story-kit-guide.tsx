@@ -235,8 +235,11 @@ export function storyKitGuideItems(): ReactElement[] {
 			query column; size it with <Bold>className</Bold> or <Bold>style</Bold>. nao reads the file with its own
 			credentials, so pass the bucket link itself, never a signed URL. Only files under the sources nao can read
 			in this project load, and publish refuses a story whose code or query rows name an image file under any
-			other. A plain <Bold>{'<img>'}</Bold> or CSS background pointing at a remote URL is blocked. In an HTML
-			story, set an image's src to <Bold>{`await ${STORY_HTML_API_GLOBAL}.image("gs://...")`}</Bold>.
+			other. An image the user attached in the conversation is shown with its{' '}
+			<Bold>{'<Image src="attachment://<id>" alt="..." />'}</Bold> link, written literally. A plain{' '}
+			<Bold>{'<img>'}</Bold> or CSS background pointing at a remote URL is blocked. In an HTML story, set an
+			image's src to <Bold>{`await ${STORY_HTML_API_GLOBAL}.image("gs://...")`}</Bold>, or{' '}
+			<Bold>{`await ${STORY_HTML_API_GLOBAL}.image("attachment://<id>")`}</Bold> for an attached image.
 		</ListItem>,
 		<ListItem key='theme'>
 			<Bold>Never hardcode data, colours or fonts.</Bold> Read rows with <Bold>useQueryData</Bold>; style with{' '}

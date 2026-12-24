@@ -2,14 +2,86 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { isReadableSource } from '../src/readable-source';
 import {
+	findMarkdownImageSources,
+	findStoryAttachmentIds,
 	findStoryImageSources,
+	isHostReadStoryImage,
 	isStoryImageTemplateBlocked,
 	MAX_STORY_EXPORT_IMAGE_BYTES,
 	readEmbeddableStoryImages,
+	storyAttachmentId,
 	type StoryImageResult,
 } from '../src/story-image';
 
 const READABLE = ['https://cdn.acme.com/brand', 'gs://acme-assets/marketing/', 's3://acme-products'];
+const IMAGE_ID = '2f1c9b3e-0000-4000-8000-000000000000';
+const OTHER_IMAGE_ID = '2f1c9b3e-0000-4000-8000-000000000001';
+
+describe('story attachments', () => {
+	it('finds each attached image the code shows once, ignoring links the story cannot read', () => {
+		const code = [
+			`jsx(Image, { src: "attachment://${IMAGE_ID}" })`,
+			`await nao.image('attachment://${IMAGE_ID}')`,
+			'jsx(Image, { src: "attachment://logo.png" })',
+			'jsx(Image, { src: "attachment://2f1c9b3e-0000-4000-8000-000000000001.png" })',
+		];
+		expect(findStoryAttachmentIds(code)).toEqual([IMAGE_ID]);
+	});
+
+	it('finds the attached images a classic story shows in markdown, not the ones it only links to', () => {
+		const code = `![Logo](attachment://${IMAGE_ID} "Our logo")\n\n[See it](attachment://${OTHER_IMAGE_ID})`;
+		expect(findStoryAttachmentIds([code])).toEqual([IMAGE_ID]);
+	});
+
+	it('finds the attached image of every option a classic story parameter can pick', () => {
+		const code = `<parameter id="photo" options='["${IMAGE_ID}","${OTHER_IMAGE_ID}"]' />\n\n![Photo](attachment://{{ params.photo }})`;
+		expect(findStoryAttachmentIds([code])).toEqual([IMAGE_ID, OTHER_IMAGE_ID]);
+	});
+
+	it.each([
+		[`attachment://${IMAGE_ID}`, IMAGE_ID],
+		[`attachment://${IMAGE_ID}.png`, null],
+		[` attachment://${IMAGE_ID}`, null],
+		['https://cdn.acme.com/brand/logo.png', null],
+	])('reads the image id of %j', (src, expected) => {
+		expect(storyAttachmentId(src)).toBe(expected);
+	});
+});
+
+describe('findMarkdownImageSources', () => {
+	it.each([
+		['![Hero](gs://acme-assets/marketing/hero.png)', ['gs://acme-assets/marketing/hero.png']],
+		[
+			'![Team](<gs://acme-assets/marketing/Team photo (2).jpg> "The team")',
+			['gs://acme-assets/marketing/Team photo (2).jpg'],
+		],
+		[`![](attachment://${IMAGE_ID})\n![](attachment://${IMAGE_ID})`, [`attachment://${IMAGE_ID}`]],
+		['[Docs](https://docs.acme.com) and gs://acme-assets/marketing/hero.png', []],
+		[`![Logo][logo]\n\n[logo]: attachment://${IMAGE_ID}`, [`attachment://${IMAGE_ID}`]],
+		['![Chart](https://cdn.acme.com/brand/chart_(v2).png)', ['https://cdn.acme.com/brand/chart_(v2).png']],
+		['`![a](gs://acme-assets/a.png)`\n\n```\n![b](gs://acme-assets/b.png)\n```', []],
+		['<grid cols="2">\nOur team\n![Team](gs://acme-assets/team.png)\n</grid>', ['gs://acme-assets/team.png']],
+		[
+			'<tab title="Team">\n![Team](gs://acme-assets/team.png)\n</tab>\n<tab title="Office">\n![Office](gs://acme-assets/office.png)\n</tab>',
+			['gs://acme-assets/team.png', 'gs://acme-assets/office.png'],
+		],
+	])('%s', (code, expected) => {
+		expect(findMarkdownImageSources(code)).toEqual(expected);
+	});
+});
+
+describe('isHostReadStoryImage', () => {
+	it.each([
+		[`attachment://${IMAGE_ID}`, true],
+		['gs://acme-assets/marketing/hero.png', true],
+		['https://cdn.acme.com/brand/logo.png', true],
+		['HTTP://cdn.acme.com/brand/logo.png', true],
+		['data:image/png;base64,iVBORw0KGgo=', false],
+		['logo.png', false],
+	])('%s', (src, expected) => {
+		expect(isHostReadStoryImage(src)).toBe(expected);
+	});
+});
 
 describe('findStoryImageSources', () => {
 	it('finds image links in the code and the query rows, keeping links with spaces or brackets whole', () => {
@@ -93,19 +165,22 @@ describe('isStoryImageTemplateBlocked', () => {
 });
 
 describe('readEmbeddableStoryImages', () => {
-	it('drops failures and stops reading once the export budget is spent', async () => {
+	it('drops failures, keeps the smaller images past one that does not fit, and stops reading after', async () => {
 		const large = `data:image/png;base64,${'a'.repeat(MAX_STORY_EXPORT_IMAGE_BYTES / 2 + 1)}`;
+		const small = 'data:image/png;base64,a';
 		const sources = Array.from({ length: 25 }, (_, index) => `gs://b/${index}.png`);
 		const readBatch = vi.fn(async (batch: string[]) =>
 			Object.fromEntries(
-				batch.map((src): [string, StoryImageResult] => [
-					src,
-					src === 'gs://b/1.png' ? { error: 'Not found' } : { dataUri: large },
-				]),
+				batch.map((src): [string, StoryImageResult] => {
+					if (src === 'gs://b/1.png') {
+						return [src, { error: 'Not found' }];
+					}
+					return [src, { dataUri: src === 'gs://b/9.png' ? small : large }];
+				}),
 			),
 		);
 		const images = await readEmbeddableStoryImages(sources, readBatch);
-		expect(Object.keys(images)).toEqual(['gs://b/0.png']);
+		expect(Object.keys(images)).toEqual(['gs://b/0.png', 'gs://b/9.png']);
 		expect(readBatch).toHaveBeenCalledTimes(1);
 	});
 

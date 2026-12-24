@@ -235,6 +235,31 @@ describe('generateStoryHtml theme', () => {
 	});
 });
 
+describe('generateStoryHtml markdown images', () => {
+	const PNG_DATA_URI = 'data:image/png;base64,iVBORw0KGgo=';
+	const IMAGE_STORY = {
+		title: 'Story',
+		code: '![Revenue](gs://bucket/revenue.png)\n\n![Hidden](gs://bucket/hidden.png)\n\n![Logo](https://example.com/logo.png)\n\n![Revenue again](gs://bucket/revenue.png)',
+		images: { 'gs://bucket/revenue.png': PNG_DATA_URI },
+	};
+
+	it('embeds the images nao read and leaves out the ones it could not read', async () => {
+		const html = await generateStoryHtml(IMAGE_STORY, null);
+
+		expect(html).toContain(`src="${PNG_DATA_URI}"`);
+		expect(html).not.toContain('gs://bucket');
+		expect(html).not.toContain('example.com/logo.png');
+	});
+
+	it('attaches each image nao read once to an emailed story, however often it shows', async () => {
+		const { html, images } = await generateStoryEmailHtml(IMAGE_STORY, null);
+
+		expect(html.match(/src="cid:story-img-0"/g)).toHaveLength(2);
+		expect(images).toEqual([expect.objectContaining({ cid: 'story-img-0', contentType: 'image/png' })]);
+		expect(html).not.toContain('gs://bucket');
+	});
+});
+
 describe('generateStoryHtml table formatting', () => {
 	it('colors the cells a table formatting rule matches', async () => {
 		const code = `<table query_id="q2" formatting='{"orders":{"type":"threshold","operator":">=","value":3,"color":"#123456"}}' />`;

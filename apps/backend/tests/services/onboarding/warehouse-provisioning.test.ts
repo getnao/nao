@@ -1649,8 +1649,9 @@ describe('warehouse provisioning', () => {
 		});
 		await submitContextSources(jobId);
 
-		await vi.waitFor(async () => {
-			expect((await getWarehouseProvisioningJob(jobId, 'user-1'))?.status).toBe('awaiting_context');
+		await vi.waitFor(() => {
+			expect(warehouseJobs.get(jobId)?.status).toBe('awaiting_context');
+			expect(warehouseJobs.get(jobId)?.lockedBy).toBeNull();
 		});
 		await vi.waitFor(() => expect(warehouseJobs.get(jobId)?.lockedBy).toBeNull());
 		const job = warehouseJobs.get(jobId);

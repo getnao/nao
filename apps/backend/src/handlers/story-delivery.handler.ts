@@ -422,8 +422,8 @@ async function deliver(
 	const [attachments, storyEmail] = await Promise.all([
 		isCustom
 			? buildCustomStoryPdfAttachment(story, queryData, projectId, narratives)
-			: buildStoryPdfAttachment(version.title, renderedCode, queryData, projectId),
-		isCustom ? undefined : buildStoryEmailHtml(version.title, renderedCode, queryData, projectId),
+			: buildStoryPdfAttachment(version.title, renderedCode, queryData, projectId, story.id),
+		isCustom ? undefined : buildStoryEmailHtml(version.title, renderedCode, queryData, projectId, story.id),
 	]);
 
 	const payload: StoryRefreshNotificationPayload = {

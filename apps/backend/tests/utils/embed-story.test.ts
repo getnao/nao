@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 	backfillMissingQueryDataForSandbox: vi.fn(),
 	getActiveThemeForProject: vi.fn(),
 	hasEffectiveWarehouseRestrictions: vi.fn(),
+	readClassicStoryImages: vi.fn(),
 }));
 
 vi.mock('../../src/utils/embed-token', () => ({
@@ -45,8 +46,11 @@ vi.mock('../../src/services/custom-story', () => ({
 vi.mock('../../src/utils/story-query-data', () => ({
 	backfillMissingQueryDataForSandbox: mocks.backfillMissingQueryDataForSandbox,
 }));
+vi.mock('../../src/services/story-image', () => ({
+	readClassicStoryImages: mocks.readClassicStoryImages,
+}));
 
-import { loadEmbedStoryContent } from '../../src/utils/embed-story';
+import { loadEmbedStoryContent, readEmbedStoryImages } from '../../src/utils/embed-story';
 
 const ORDERS_TABLE_CODE = '<table query_id="query_orders" />';
 
@@ -335,6 +339,59 @@ describe('embedded Story query data', () => {
 		});
 		expect(mocks.getStoryQueryData).not.toHaveBeenCalled();
 		expect(mocks.backfillMissingQueryDataForSandbox).not.toHaveBeenCalled();
+	});
+
+	it('reads embed images against the code of the story the token opens', async () => {
+		mocks.getLatestVersionByStoryId.mockResolvedValue(storyVersion());
+		mocks.readClassicStoryImages.mockResolvedValue({});
+
+		await readEmbedStoryImages('story-1', 'token', ['gs://bucket/logo.png']);
+
+		expect(mocks.readClassicStoryImages).toHaveBeenCalledWith(
+			{ id: 'story-1', projectId: 'project-1', code: ORDERS_TABLE_CODE },
+			['gs://bucket/logo.png'],
+		);
+	});
+
+	it.each([
+		[
+			'a token made for another story',
+			() =>
+				mocks.verifyEmbedToken.mockReturnValue({
+					type: 'story',
+					resourceId: 'story-2',
+					projectId: 'project-1',
+				}),
+			'UNAUTHORIZED',
+		],
+		[
+			'an anonymous viewer when row security is configured',
+			() => mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] }),
+			'UNAUTHORIZED',
+		],
+		[
+			'a viewer with restricted data access on a standalone story',
+			() => {
+				mocks.verifyEmbedToken.mockReturnValue({
+					type: 'story',
+					resourceId: 'story-1',
+					projectId: 'project-1',
+					viewerId: 'viewer-1',
+				});
+				mocks.getUserRoleInProject.mockResolvedValue('viewer');
+				mocks.hasEffectiveWarehouseRestrictions.mockResolvedValue(true);
+				mocks.getLatestVersionByStoryId.mockResolvedValue(storyVersion({ chatId: null }));
+				mocks.getStoryOwnerId.mockResolvedValue('owner-1');
+			},
+			'FORBIDDEN',
+		],
+	])('reads no embed image for %s', async (_case, arrange, codeMessage) => {
+		arrange();
+
+		await expect(readEmbedStoryImages('story-1', 'token', ['gs://bucket/logo.png'])).rejects.toMatchObject({
+			codeMessage,
+		});
+		expect(mocks.readClassicStoryImages).not.toHaveBeenCalled();
 	});
 });
 

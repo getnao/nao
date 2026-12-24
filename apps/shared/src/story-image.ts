@@ -1,3 +1,6 @@
+import { marked } from 'marked';
+
+import { IMAGE_ID_PATTERN } from './attachments';
 import {
 	BUCKET_SOURCE_PATTERN,
 	isSourceWithin,
@@ -6,6 +9,14 @@ import {
 	parseSourceLocation,
 } from './readable-source';
 import type { StoryApp, StoryQueryResult } from './story-app';
+import { type ResolvedStoryParameter, substituteStoryParameters } from './story-parameter-template';
+import {
+	getStoryParametersFromCode,
+	type ParsedParameterBlock,
+	type Segment,
+	splitCodeIntoSegments,
+} from './story-segments';
+import { parseStoryTabs, stripStoryTabsMarkup } from './story-tabs';
 
 export type StoryImageResult = { dataUri: string } | { error: string };
 
@@ -22,6 +33,9 @@ const MAX_STORY_IMAGE_SOURCE_CHARS_PER_REQUEST = 2048;
 /** Most links a scan finds are not images, so the scan stops before a story full of links costs much. */
 const MAX_STORY_IMAGE_CANDIDATES = 200;
 
+const PARAMETER_MARKER_PREFIX = 'nao-story-parameter-';
+const MAX_PARAMETER_IMAGE_SOURCES = 200;
+
 const STORY_IMAGE_MEDIA_TYPES: Record<string, string> = {
 	png: 'image/png',
 	jpg: 'image/jpeg',
@@ -34,9 +48,13 @@ const STORY_IMAGE_MEDIA_TYPES: Record<string, string> = {
 	ico: 'image/x-icon',
 };
 
+const STORY_ATTACHMENT_SCHEME = 'attachment://';
+const STORY_ATTACHMENT_PATTERN = new RegExp(`(["'\`])${STORY_ATTACHMENT_SCHEME}(${IMAGE_ID_PATTERN})\\1`, 'g');
+const STORY_ATTACHMENT_SOURCE_PATTERN = new RegExp(`^${STORY_ATTACHMENT_SCHEME}(${IMAGE_ID_PATTERN})$`);
 const SOURCE_CANDIDATE_PATTERN = /\b(?:gs|s3|https):\/\/[^\s"'`<>()[\]{}\\^|]+/gi;
 const QUOTED_SOURCE_PATTERN = /(["'`])((?:gs|s3):\/\/[^"'`\n]+|https:\/\/[^"'`\s]+)\1/gi;
 const WHOLE_HTTPS_SOURCE_PATTERN = /^https:\/\/\S+$/i;
+const WEB_SOURCE_PATTERN = /^https?:\/\//i;
 const LINK_ATTRIBUTE_PATTERN = /\bhref\s*[=:]\s*\{?\s*(["'`])[^"'`\n]*\1/gi;
 const DIRECT_IMAGE_SOURCE_PATTERN =
 	/(?:<Image\b[^>]*?\bsrc=\{?\s*|\.image\(\s*)(["'`])((?:gs|s3|https):\/\/[^"'`\n]+)\1/g;
@@ -51,6 +69,58 @@ type StoryRow = Record<string, unknown>;
 /** Data and blob URLs already live in the frame: the story shows them without asking the host. */
 export function isInlineStoryImage(src: string): boolean {
 	return /^(data|blob):/i.test(src);
+}
+
+/** An image the user attached in a chat, which a story shows once publishing has linked it to the story. */
+export function storyAttachmentSource(imageId: string): string {
+	return `${STORY_ATTACHMENT_SCHEME}${imageId}`;
+}
+
+export function storyAttachmentId(src: string): string | null {
+	return STORY_ATTACHMENT_SOURCE_PATTERN.exec(src)?.[1] ?? null;
+}
+
+/** Bundles are scanned too, so markdown is only parsed in code that names an attachment. */
+export function findStoryAttachmentIds(code: string[]): string[] {
+	const imageIds = code.flatMap((text) => {
+		if (!text.includes(STORY_ATTACHMENT_SCHEME)) {
+			return [];
+		}
+		return [
+			...[...text.matchAll(STORY_ATTACHMENT_PATTERN)].map((match) => match[2]),
+			...findClassicStoryImageSources(text).flatMap((src) => storyAttachmentId(src) ?? []),
+		];
+	});
+	return [...new Set(imageIds)];
+}
+
+/** A reader can pick any option of a parameter, so a link with `{{ params.<id> }}` names one image per option. */
+export function findClassicStoryImageSources(code: string): string[] {
+	const parameters = getStoryParametersFromCode(code);
+	const markers = Object.fromEntries(parameters.map((parameter, index) => [parameter.id, parameterMarker(index)]));
+	const sources = findMarkdownImageSources(substituteStoryParameters(code, markers));
+	return [...new Set(sources.flatMap((src) => fillParameterMarkers(src, parameters)))];
+}
+
+/**
+ * The images a classic story shows in markdown, read as the story renders it: each markdown block on its own, layout
+ * tags set aside, references count, code does not.
+ */
+export function findMarkdownImageSources(code: string): string[] {
+	const sources = new Set<string>();
+	for (const markdown of renderedMarkdownBlocks(code)) {
+		marked.walkTokens(marked.lexer(markdown), (token) => {
+			if (token.type === 'image') {
+				sources.add(token.href.trim());
+			}
+		});
+	}
+	return [...sources];
+}
+
+/** nao reads these images for whoever views the story, so a web image shows only from a source an admin allowed. */
+export function isHostReadStoryImage(src: string): boolean {
+	return storyAttachmentId(src) !== null || BUCKET_SOURCE_PATTERN.test(src) || WEB_SOURCE_PATTERN.test(src);
 }
 
 export function storyAppCode(app: StoryApp): string[] {
@@ -85,6 +155,18 @@ export function findStoryImageSources(
 	return [...sources];
 }
 
+/** The images a downloaded or printed story embeds: the attached images it shows, then the images its sources name. */
+export function findEmbeddableStoryImageSources(
+	code: string[],
+	queries: Record<string, StoryQueryResult>,
+	options?: { isWanted?: (src: string) => boolean },
+): string[] {
+	return [
+		...findStoryAttachmentIds(code).map(storyAttachmentSource),
+		...findStoryImageSources(code, queries, options),
+	];
+}
+
 /** Links written straight into `<Image src>` or `.image()`, which show an image whatever their file name. */
 export function findDirectStoryImageSources(code: string[]): string[] {
 	const sources = code.flatMap((text) => [...text.matchAll(DIRECT_IMAGE_SOURCE_PATTERN)].map((match) => match[2]));
@@ -110,24 +192,32 @@ export function isStoryImageTemplateBlocked(template: string, readableSources: s
 	);
 }
 
-/** Reads the images batch by batch, keeps what loaded and stops once the export budget is spent. */
+/**
+ * Reads the images batch by batch and keeps what loaded. An image that does not fit the export budget is left out
+ * while the smaller ones of its batch still go in, and no further batch is read.
+ */
 export async function readEmbeddableStoryImages(
 	sources: string[],
 	readBatch: (batch: string[]) => Promise<Record<string, StoryImageResult>>,
 ): Promise<Record<string, string>> {
 	const images: Record<string, string> = {};
-	let totalBytes = 0;
+	let remainingBytes = MAX_STORY_EXPORT_IMAGE_BYTES;
 	for (const batch of chunkStoryImageSources(sources)) {
 		const results = await readBatch(batch).catch(() => ({}));
+		let isBudgetSpent = false;
 		for (const [src, result] of Object.entries(results)) {
 			if (!('dataUri' in result)) {
 				continue;
 			}
-			totalBytes += result.dataUri.length;
-			if (totalBytes > MAX_STORY_EXPORT_IMAGE_BYTES) {
-				return images;
+			if (result.dataUri.length > remainingBytes) {
+				isBudgetSpent = true;
+				continue;
 			}
+			remainingBytes -= result.dataUri.length;
 			images[src] = result.dataUri;
+		}
+		if (isBudgetSpent || remainingBytes === 0) {
+			return images;
 		}
 	}
 	return images;
@@ -140,6 +230,28 @@ export function storyImageMediaTypeFromPath(path: string): string | null {
 
 export function isStoryImageMediaType(mediaType: string): boolean {
 	return Object.values(STORY_IMAGE_MEDIA_TYPES).includes(mediaType);
+}
+
+function parameterMarker(index: number): ResolvedStoryParameter {
+	return { value: `${PARAMETER_MARKER_PREFIX}${index}-value`, label: `${PARAMETER_MARKER_PREFIX}${index}-label` };
+}
+
+function fillParameterMarkers(src: string, parameters: ParsedParameterBlock[]): string[] {
+	return parameters.reduce(
+		(sources, parameter, index) => {
+			const { value, label } = parameterMarker(index);
+			return sources
+				.flatMap((source) =>
+					source.includes(value) || source.includes(label)
+						? parameter.options.map((option) =>
+								source.replaceAll(value, option.value).replaceAll(label, option.label),
+							)
+						: [source],
+				)
+				.slice(0, MAX_PARAMETER_IMAGE_SOURCES);
+		},
+		[src],
+	);
 }
 
 function linksInText(text: string): string[] {
@@ -245,4 +357,20 @@ function chunkStoryImageSources(sources: string[]): string[][] {
 		chunkChars += source.length;
 	}
 	return chunks;
+}
+
+/** Each tab is split into blocks on its own, as the story page shows one tab at a time. */
+function renderedMarkdownBlocks(code: string): string[] {
+	const tabs = parseStoryTabs(code);
+	const views = tabs?.length ? tabs.map((tab) => tab.innerCode) : [stripStoryTabsMarkup(code)];
+	return views.flatMap((view) => markdownSegmentContents(splitCodeIntoSegments(view)));
+}
+
+function markdownSegmentContents(segments: Segment[]): string[] {
+	return segments.flatMap((segment) => {
+		if (segment.type === 'markdown') {
+			return [segment.content];
+		}
+		return segment.type === 'grid' ? markdownSegmentContents(segment.children) : [];
+	});
 }

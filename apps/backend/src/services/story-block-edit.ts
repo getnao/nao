@@ -4,22 +4,37 @@ import {
 	type StoryKitBlockChange,
 	type StoryKitBlockRef,
 } from '@nao/shared/story-app';
+import { storyAttachmentSource } from '@nao/shared/story-image';
+import { appendBlockToStoryCode } from '@nao/shared/story-tabs';
 
-import type { DBStoryVersion } from '../db/abstractSchema';
+import type { DBStory, DBStoryVersion } from '../db/abstractSchema';
 import { runStepsInTransaction, type Steps } from '../db/query-steps';
+import * as imageQueries from '../queries/image.queries';
 import * as storyQueries from '../queries/story.queries';
 import type { StoryFileInput } from '../queries/story-file.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
+import * as storyImageQueries from '../queries/story-image.queries';
 import { formatStoryFile } from '../utils/story-file-format';
 import { isViewableStoryFile, normalizeStoryFilePath } from '../utils/story-file-path';
-import { appendKitBlock, applyKitBlockChange, matchesKitBlock, parseKitSource } from '../utils/story-kit-jsx';
+import {
+	appendKitBlock,
+	applyKitBlockChange,
+	matchesKitBlock,
+	parseKitSource,
+	type StoryKitAppendedBlock,
+} from '../utils/story-kit-jsx';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { storyHasLocalState, storyUsesState } from '../utils/story-state-usage';
 import { CustomStoryNotFoundError, getStoredCustomStoryQueryDataByStoryId } from './custom-story';
 import { assertWriterAddsNoChatQueries } from './custom-story-query-access';
 import { queueCustomStoryThumbnail } from './custom-story-thumbnail';
 import { buildStoryApp, resolveStoryEntry } from './story-app-build';
-import { describeBlockedStoryImagesToEditor, findBlockedStoryImageSources } from './story-image';
+import {
+	describeBlockedStoryImagesToEditor,
+	describeUnknownStoryAttachmentsToEditor,
+	findBlockedStoryImageSources,
+	findStoryAttachmentsToLink,
+} from './story-image';
 
 /** A custom story found in its chat by its slug, or outside any chat by its id. */
 type CustomStoryLocator = { chatId: string; storySlug: string } | { storyId: string };
@@ -38,6 +53,14 @@ interface StoryBlockAppendInput {
 	storySlug: string;
 	versionNumber: number;
 	block: StoryKitBlockRef;
+}
+
+interface StoryImageAppendInput {
+	chatId: string;
+	authorId: string;
+	storySlug: string;
+	sourceChatId: string;
+	imageId: string;
 }
 
 interface StoryVersionRestoreInput {
@@ -76,6 +99,8 @@ const SCRIPT_FILE = /\.(jsx?|tsx?)$/i;
 const NEWER_VERSION_MESSAGE = 'The story has a newer version. Reload it and edit again.';
 const AGENT_CHANGES_MESSAGE = 'The agent has unpublished changes to this story. Edit it once they are published.';
 const ARCHIVED_MESSAGE = 'This story is archived. Unarchive it to edit it.';
+const IMAGE_NOT_IN_CHAT_MESSAGE = 'This image is not part of this conversation.';
+const ATTACHED_IMAGE_ALT = 'Image attached in the conversation';
 
 export async function editCustomStoryBlock(input: StoryBlockEditInput): Promise<{ version: number }> {
 	const story = await getEditableCustomStory(input);
@@ -105,22 +130,70 @@ export async function changeBlock(
 	return { path: file.path, content: await formatStoryFile(file.path, content) };
 }
 
-export async function appendCustomStoryBlock(input: StoryBlockAppendInput): Promise<{ version: number }> {
-	const story = await getEditableCustomStory(input);
-	const draft = await loadDraftMatchingLatestVersion(story.id, input.versionNumber);
-	const entry = findEntryFile(draft);
-	const content = await formatStoryFile(entry.path, appendKitBlock(entry.path, entry.content, input.block));
-	const files = draft.map((file) => (file.path === entry.path ? { path: file.path, content } : file));
-	await assertWriterAddsNoChatQueries(story, input.authorId, files);
+export function appendCustomStoryBlock(input: StoryBlockAppendInput): Promise<{ version: number }> {
+	return appendBlock(input);
+}
 
-	const build = await buildStoryApp(files);
-	if (!build.ok) {
-		throw new StoryBlockEditError(`Adding this block would break the story: ${build.errors[0]}`);
+export async function appendCustomStoryImage(input: StoryImageAppendInput): Promise<{ version: number }> {
+	const imageId = await findSourceChatImage(input);
+	const latest = await storyQueries.getLatestVersionByChatAndSlug(input.chatId, input.storySlug);
+	if (!latest) {
+		throw new CustomStoryNotFoundError();
 	}
+	const block = {
+		component: 'Image' as const,
+		props: { src: storyAttachmentSource(imageId), alt: ATTACHED_IMAGE_ALT },
+	};
+	return appendBlock({ ...input, versionNumber: latest.version, block }, [imageId]);
+}
 
-	const edit = { path: entry.path, content };
-	const version = await publishFileEdits(story.id, input, draft, [edit], build.app);
-	return { version: version.version };
+/** Checked before a standalone story gets its chat, so a refused image leaves the story as it was. */
+export async function assertChatImageCanJoinStory(
+	story: Pick<DBStory, 'archivedAt'>,
+	input: Pick<StoryImageAppendInput, 'sourceChatId' | 'imageId'>,
+): Promise<void> {
+	if (story.archivedAt) {
+		throw new StoryBlockEditError(ARCHIVED_MESSAGE);
+	}
+	await findSourceChatImage(input);
+}
+
+/** The image goes at the end of the story, in its last tab when it has tabs, as the markdown a classic story reads. */
+export async function appendClassicStoryImage(input: StoryImageAppendInput): Promise<{ version: number }> {
+	const imageId = await findSourceChatImage(input);
+	const latest = await storyQueries.getLatestVersionByChatAndSlug(input.chatId, input.storySlug);
+	if (!latest || latest.format === 'custom') {
+		throw new CustomStoryNotFoundError();
+	}
+	if (latest.archivedAt) {
+		throw new StoryBlockEditError(ARCHIVED_MESSAGE);
+	}
+	const image = `![${ATTACHED_IMAGE_ALT}](${storyAttachmentSource(imageId)})`;
+	const { code } = appendBlockToStoryCode(latest.code, image, { usingVisibleStory: false, activeTabIndex: 0 });
+	try {
+		const version = await runStepsInTransaction(function* () {
+			const saved = yield* storyQueries.createStoryVersionSteps({
+				chatId: input.chatId,
+				slug: input.storySlug,
+				title: latest.title,
+				code,
+				action: 'update',
+				source: 'user',
+				basedOnVersion: latest.version,
+				origin: 'editor',
+				authorId: input.authorId,
+				sourceChatId: null,
+			});
+			yield* storyImageQueries.linkStoryImagesSteps(saved.storyId, [imageId]);
+			return saved;
+		});
+		return { version: version.version };
+	} catch (error) {
+		if (error instanceof storyQueries.StoryVersionConflictError) {
+			throw new StoryBlockEditError(NEWER_VERSION_MESSAGE);
+		}
+		throw error;
+	}
 }
 
 export async function saveCustomStoryFiles(input: StoryFilesSaveInput): Promise<StoryFilesSaveResult> {
@@ -223,6 +296,39 @@ export async function restoreCustomStoryVersion(input: StoryVersionRestoreInput)
 	return { version: version.version };
 }
 
+async function appendBlock(
+	input: Omit<StoryBlockAppendInput, 'block'> & { block: StoryKitAppendedBlock },
+	imageIds: string[] = [],
+): Promise<{ version: number }> {
+	const story = await getEditableCustomStory(input);
+	const draft = await loadDraftMatchingLatestVersion(story.id, input.versionNumber);
+	const entry = findEntryFile(draft);
+	const content = await formatStoryFile(entry.path, appendKitBlock(entry.path, entry.content, input.block));
+	const files = draft.map((file) => (file.path === entry.path ? { path: file.path, content } : file));
+	await assertWriterAddsNoChatQueries(story, input.authorId, files);
+
+	const build = await buildStoryApp(files);
+	if (!build.ok) {
+		throw new StoryBlockEditError(`Adding this block would break the story: ${build.errors[0]}`);
+	}
+
+	const edit = { path: entry.path, content };
+	const version = await publishFileEdits(story.id, input, draft, [edit], build.app, imageIds);
+	return { version: version.version };
+}
+
+/** Only an image of the chat it is added from can join the story, so nobody shows an image from a conversation they cannot read. */
+async function findSourceChatImage({
+	sourceChatId,
+	imageId,
+}: Pick<StoryImageAppendInput, 'sourceChatId' | 'imageId'>): Promise<string> {
+	const [chatImageId] = await imageQueries.listChatImageIds(sourceChatId, [imageId]);
+	if (!chatImageId) {
+		throw new StoryBlockEditError(IMAGE_NOT_IN_CHAT_MESSAGE);
+	}
+	return chatImageId;
+}
+
 async function getEditableCustomStory(locator: CustomStoryLocator) {
 	const story =
 		'storyId' in locator
@@ -244,6 +350,7 @@ function publishFileEdits(
 	draft: StoryFileInput[],
 	changedFiles: StoryFileInput[],
 	app: StoryApp,
+	imageIds: string[] = [],
 ): Promise<DBStoryVersion> {
 	return commitEdit(storyId, function* () {
 		if (!storyFileQueries.hasSameFiles(yield* storyFileQueries.listDraftFilesSteps(storyId), draft)) {
@@ -252,6 +359,7 @@ function publishFileEdits(
 		for (const file of changedFiles) {
 			yield* storyFileQueries.writeDraftFileSteps(storyId, file);
 		}
+		yield* storyImageQueries.linkStoryImagesSteps(storyId, imageIds);
 		const cut = yield* storyFileQueries.cutVersionFromDraftSteps({
 			storyId,
 			action: 'update',
@@ -293,6 +401,14 @@ async function assertStoryImagesAllowed(storyId: string, files: StoryFileInput[]
 	);
 	if (blockedImages.length > 0) {
 		throw new StoryBlockEditError(describeBlockedStoryImagesToEditor(blockedImages));
+	}
+	const attachments = await findStoryAttachmentsToLink(
+		storyId,
+		null,
+		files.map((file) => file.content),
+	);
+	if (attachments.unknownSources.length > 0) {
+		throw new StoryBlockEditError(describeUnknownStoryAttachmentsToEditor(attachments.unknownSources));
 	}
 }
 

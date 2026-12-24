@@ -1,15 +1,19 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { Pencil, Check, Copy, RotateCcw, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Pencil, Check, Copy, RotateCcw, ChevronLeft, ChevronRight, FilePlus } from 'lucide-react';
 import { Message } from 'prompt-mentions';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { createPortal } from 'react-dom';
 import { getStoryIdFromMentionId, quoteCitationTokens } from '@nao/shared';
+import { getImageIdFromUrl } from '@nao/shared/attachments';
 import type { UIMessage } from '@nao/backend/chat';
 import type { CitationData } from '@nao/shared/types';
 import type { MessageMentionConfig, MentionOption, PromptTheme } from 'prompt-mentions';
+import type { ResolvedStory } from '@/hooks/use-mentioned-stories';
 import { cn } from '@/lib/utils';
-import { useAgentActions, useAgentRunning } from '@/contexts/agent.provider';
+import { useAgentActions, useAgentRunning, useOptionalAgentActions } from '@/contexts/agent.provider';
+import { AddImageToStoryMenu } from '@/components/add-image-to-story-menu';
+import { useEditableChatStories } from '@/hooks/use-mentioned-stories';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { useIsEditingMessage } from '@/hooks/use-is-editing-message-store';
 import { useClickOutside } from '@/hooks/use-click-outside';
@@ -139,7 +143,11 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 	const images = useMemo(() => getMessageImages(message), [message]);
 	const documents = useMemo(() => getMessageDocuments(message), [message]);
 	const mentionConfigs = useMentionConfigs(rawText);
-	const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+	const agent = useOptionalAgentActions();
+	const targetStories = useEditableChatStories(images.length > 0 && Boolean(agent && !agent.isReadonly));
+	const [lightboxImage, setLightboxImage] = useState<MessageImage | null>(null);
+	const closeLightbox = useCallback(() => setLightboxImage(null), []);
+	const lightboxImageId = lightboxImage && getImageIdFromUrl(lightboxImage.url);
 
 	const legacyCitation = useMemo(() => parseChatMessageCitation(rawText), [rawText]);
 	const citations = useMemo(
@@ -169,15 +177,13 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 			{images.length > 0 && (
 				<div className='flex gap-2 flex-wrap mb-2'>
 					{images.map((img, idx) => (
-						<button
+						<MessageImageThumbnail
 							key={idx}
-							type='button'
-							onClick={() => setLightboxSrc(img.url)}
-							className='cursor-pointer'
-							data-replay-target-id={getAttachmentRevealTargetId(message.id, 'image', idx)}
-						>
-							<img src={img.url} alt='' className='max-w-48 max-h-48 rounded-lg object-cover' />
-						</button>
+							image={img}
+							replayTargetId={getAttachmentRevealTargetId(message.id, 'image', idx)}
+							targetStories={targetStories}
+							onOpen={() => setLightboxImage(img)}
+						/>
 					))}
 				</div>
 			)}
@@ -206,11 +212,74 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 					/>
 				</div>
 			)}
-			{lightboxSrc &&
-				createPortal(<ImageLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />, document.body)}
+			{lightboxImage &&
+				createPortal(
+					<ImageLightbox
+						src={lightboxImage.url}
+						onClose={closeLightbox}
+						actions={
+							lightboxImageId &&
+							targetStories.length > 0 && (
+								<AddImageToStoryMenu
+									imageId={lightboxImageId}
+									stories={targetStories}
+									onAdded={closeLightbox}
+								>
+									<button
+										type='button'
+										className='h-9 px-3 rounded-full bg-white/10 hover:bg-white/20 text-white text-sm flex items-center gap-1.5 transition-colors cursor-pointer'
+									>
+										<FilePlus className='size-4' />
+										Add to story
+									</button>
+								</AddImageToStoryMenu>
+							)
+						}
+					/>,
+					document.body,
+				)}
 		</div>
 	);
 });
+
+type MessageImage = ReturnType<typeof getMessageImages>[number];
+
+function MessageImageThumbnail({
+	image,
+	replayTargetId,
+	targetStories,
+	onOpen,
+}: {
+	image: MessageImage;
+	replayTargetId: string;
+	targetStories: ResolvedStory[];
+	onOpen: () => void;
+}) {
+	const imageId = getImageIdFromUrl(image.url);
+	return (
+		<div className='group/image relative'>
+			<button type='button' onClick={onOpen} className='cursor-pointer' data-replay-target-id={replayTargetId}>
+				<img src={image.url} alt='' className='max-w-48 max-h-48 rounded-lg object-cover' />
+			</button>
+			{imageId && targetStories.length > 0 && (
+				<AddImageToStoryMenu imageId={imageId} stories={targetStories}>
+					<Button
+						variant='ghost-muted'
+						size='icon-xs'
+						className='group/add-to-story absolute top-1.5 right-1.5 rounded-full bg-panel hover:bg-background dark:hover:bg-background opacity-0 transition-opacity duration-150 group-hover/image:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100'
+						title='Add to story'
+						aria-label='Add to story'
+					>
+						<FilePlus
+							className='size-3 text-muted-foreground/70 group-hover/add-to-story:text-foreground'
+							strokeWidth={2.25}
+						/>
+					</Button>
+				</AddImageToStoryMenu>
+			)}
+		</div>
+	);
+}
 
 export const UserMessage = memo(({ message }: { message: UIMessage }) => {
 	const { editMessage, resendMessage, switchMessageVersion } = useAgentActions();

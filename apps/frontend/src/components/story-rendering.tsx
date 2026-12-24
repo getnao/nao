@@ -1,13 +1,25 @@
+import { findMarkdownImageSources, isHostReadStoryImage } from '@nao/shared/story-image';
 import { getGridClass, getGridTemplateColumns } from '@nao/shared/story-segments';
-import { Fragment, memo } from 'react';
-import { Streamdown } from 'streamdown';
+import { useQuery } from '@tanstack/react-query';
+import { createContext, Fragment, memo, useContext, useMemo } from 'react';
+import { defaultRehypePlugins, defaultUrlTransform, Streamdown } from 'streamdown';
+import type { CustomStoryViewerAccess } from '@nao/shared/story-app';
 import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock, Segment } from '@nao/shared/story-segments';
+import type { StreamdownProps, UrlTransform } from 'streamdown';
 
 import { MarkdownTable } from '@/components/chat-messages/markdown-table';
 import { StoryTableFrame } from '@/components/story-block';
 import { StoryGridProvider } from '@/contexts/story-grid';
 import { markdownPlugins } from '@/lib/markdown';
 import { markdownLinkSafety } from '@/components/external-link-dialog';
+import { trpc } from '@/main';
+
+type RehypePlugin = NonNullable<StreamdownProps['rehypePlugins']>[number];
+
+const HOST_READ_IMAGE_PROTOCOLS = ['gs', 's3', 'attachment'];
+const STORY_IMAGE_STALE_TIME_MS = 5 * 60 * 1000;
+
+const StoryImagesContext = createContext<StoryImagesSource>({ storyId: null, isSharedStory: false });
 
 const markdownComponents = {
 	table: ({ node, className }: any) => (
@@ -17,8 +29,31 @@ const markdownComponents = {
 	),
 };
 
+/** Streamdown only keeps http(s) images, so the attached and bucket images nao reads for the viewer are let through. */
+const storyImageMarkdown = {
+	components: { ...markdownComponents, img: StoryMarkdownImage },
+	rehypePlugins: allowHostReadImages(defaultRehypePlugins),
+	urlTransform: keepHostReadImageSources,
+};
+
+/**
+ * A story opened through its share or its embed reads its images through that share or embed token,
+ * which a viewer outside the project holds. A read-only chat reads them through the chat's share or replay.
+ */
+interface StoryImagesSource {
+	storyId: string | null;
+	isSharedStory: boolean;
+	embedToken?: string;
+	viewer?: { access: CustomStoryViewerAccess; storySlug: string };
+}
+
 interface SegmentRendererProps {
 	segments: Segment[];
+	storyId?: string | null;
+	isSharedStory?: boolean;
+	embedToken?: string;
+	viewerAccess?: CustomStoryViewerAccess | null;
+	storySlug?: string;
 	versionKey?: string | number;
 	isStreaming?: boolean;
 	renderChart: (chart: ParsedChartBlock, key: number) => React.ReactNode;
@@ -28,6 +63,11 @@ interface SegmentRendererProps {
 
 export const SegmentList = memo(function SegmentList({
 	segments,
+	storyId = null,
+	isSharedStory = false,
+	embedToken,
+	viewerAccess,
+	storySlug,
 	versionKey,
 	isStreaming = false,
 	renderChart,
@@ -35,9 +75,18 @@ export const SegmentList = memo(function SegmentList({
 	renderMap,
 }: SegmentRendererProps) {
 	const blockOccurrences = new Map<string, number>();
+	const images = useMemo(
+		() => ({
+			storyId,
+			isSharedStory,
+			embedToken,
+			viewer: viewerAccess && storySlug ? { access: viewerAccess, storySlug } : undefined,
+		}),
+		[storyId, isSharedStory, embedToken, viewerAccess, storySlug],
+	);
 
 	return (
-		<>
+		<StoryImagesContext.Provider value={images}>
 			{segments.map((segment, i) => {
 				const key = getSegmentKey(segment, i, blockOccurrences, versionKey);
 				switch (segment.type) {
@@ -71,7 +120,7 @@ export const SegmentList = memo(function SegmentList({
 						);
 				}
 			})}
-		</>
+		</StoryImagesContext.Provider>
 	);
 });
 
@@ -82,17 +131,79 @@ const MarkdownSegment = memo(function MarkdownSegment({
 	content: string;
 	isStreaming?: boolean;
 }) {
+	const showsHostReadImages = findMarkdownImageSources(content).some(isHostReadStoryImage);
 	return (
 		<Streamdown
 			linkSafety={markdownLinkSafety}
 			mode={isStreaming ? 'streaming' : 'static'}
 			plugins={markdownPlugins}
 			components={markdownComponents}
+			{...(showsHostReadImages && storyImageMarkdown)}
 		>
 			{content}
 		</Streamdown>
 	);
 });
+
+function StoryMarkdownImage({ src, alt }: React.ComponentProps<'img'>) {
+	const images = useContext(StoryImagesContext);
+	const canReadImages = images.storyId !== null || images.viewer !== undefined;
+	const source = typeof src === 'string' ? src : '';
+	const isHostRead = isHostReadStoryImage(source);
+	const { data, isError } = useQuery({
+		...storyImageOptions(images, source),
+		enabled: canReadImages && isHostRead,
+		staleTime: STORY_IMAGE_STALE_TIME_MS,
+	});
+	const image = data?.[source];
+
+	if (!isHostRead || (image && 'dataUri' in image)) {
+		return (
+			<img
+				src={image && 'dataUri' in image ? image.dataUri : source}
+				alt={alt}
+				className='max-w-full rounded-lg'
+			/>
+		);
+	}
+	if (!canReadImages || isError || image) {
+		return (
+			<span className='text-muted-foreground text-xs italic' title={image?.error}>
+				Image not available
+			</span>
+		);
+	}
+	return (
+		<span
+			aria-busy='true'
+			aria-label={alt}
+			className='block h-48 w-full max-w-md animate-pulse rounded-lg bg-muted'
+		/>
+	);
+}
+
+function storyImageOptions({ storyId, isSharedStory, embedToken, viewer }: StoryImagesSource, source: string) {
+	if (viewer) {
+		return trpc.customStoryViewer.getImages.queryOptions({ ...viewer, sources: [source] });
+	}
+	const input = { storyId: storyId ?? '', sources: [source] };
+	if (embedToken) {
+		return trpc.embed.getStoryImages.queryOptions({ ...input, token: embedToken });
+	}
+	return isSharedStory
+		? trpc.storyShare.getCustomStoryImages.queryOptions(input)
+		: trpc.story.getStoryImages.queryOptions(input);
+}
+
+function allowHostReadImages(plugins: Record<string, RehypePlugin>): RehypePlugin[] {
+	const [sanitize, schema] = plugins.sanitize as [RehypePlugin, { protocols: Record<string, string[]> }];
+	const protocols = { ...schema.protocols, src: [...schema.protocols.src, ...HOST_READ_IMAGE_PROTOCOLS] };
+	return Object.values({ ...plugins, sanitize: [sanitize, { ...schema, protocols }] as RehypePlugin });
+}
+
+function keepHostReadImageSources(url: string, key: string, node: Parameters<UrlTransform>[2]) {
+	return key === 'src' && isHostReadStoryImage(url) ? url : defaultUrlTransform(url, key, node);
+}
 
 const StoryGrid = memo(function StoryGrid({
 	cols,

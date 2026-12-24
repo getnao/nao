@@ -352,7 +352,9 @@ export const sharedStoryRoutes = {
 
 	getCustomStoryImages: shareAccessProcedure
 		.input(z.object({ storyId: z.string(), sources: requestedStoryImages }))
-		.query(({ ctx, input }) => readStoryImages(ctx.resource.projectId, input.sources)),
+		.query(({ ctx, input }) =>
+			readStoryImages({ id: ctx.resource.storyId, projectId: ctx.resource.projectId }, input.sources),
+		),
 
 	getCustomStoryState: shareAccessProcedure.input(z.object({ storyId: z.string() })).query(async ({ ctx }) => {
 		const shared = ctx.resource;
@@ -729,6 +731,7 @@ export const sharedStoryRoutes = {
 				queryData,
 				displaySettings?.dateFormat,
 				theme,
+				shared.storyId,
 			);
 		}),
 };

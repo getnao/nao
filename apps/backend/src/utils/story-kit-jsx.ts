@@ -46,6 +46,9 @@ interface SourceEdit extends SourceRange {
 	text: string;
 }
 
+/** An image can be added at the end of a story, but is not edited in place like the other blocks. */
+export type StoryKitAppendedBlock = StoryKitBlockRef | { component: 'Image'; props: Record<string, unknown> };
+
 export class StoryKitJsxEditError extends Error {}
 
 export const STORY_KIT_MODULE = '@nao/story-kit';
@@ -152,7 +155,7 @@ export function injectDataTableFormats(
  * Adds a kit block after the last child of the element the file's default export renders, like a block
  * appended at the end of a markdown story. In a deck, the block gets a slide of its own.
  */
-export function appendKitBlock(path: string, source: string, block: StoryKitBlockRef): string {
+export function appendKitBlock(path: string, source: string, block: StoryKitAppendedBlock): string {
 	const program = parseScript(path, source);
 	if (program?.type !== 'Program') {
 		throw new StoryKitJsxEditError(`${path} could not be read.`);
