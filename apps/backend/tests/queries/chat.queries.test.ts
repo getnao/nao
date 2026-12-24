@@ -7,14 +7,18 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { queryAllProvidersCostsSince } from '../../src/queries/budget.queries';
 import {
+	attachSlackThread,
 	createChat,
 	createForkedChat,
 	getChat,
+	getChatBySlackThread,
 	getChatMessages,
+	getFirstSavedSlackTsForLegacyChat,
 	getLatestContextEditChatId,
 	getPastChatSummary,
 	getQueryResultByQueryId,
 	getShownPage,
+	getSavedSlackMessageKeys,
 	listGroupedChats,
 	type PastChatFilters,
 	saveEditedMessage,
@@ -417,14 +421,21 @@ describe('a chat its owner deletes', () => {
 	});
 });
 
-describe('a chat change that fails partway', () => {
+describe('chat saves', () => {
 	const chatId = 'failing-change-chat';
 	const owner = { userId: 'failing-change-user', projectId: 'failing-change-project' };
+	const threadId = 'slack:C123:1700000000.000100';
 
 	beforeAll(async () => {
 		await db.insert(s.user).values({ id: owner.userId, name: 'User', email: 'failing-change@example.com' });
 		await db.insert(s.project).values({ id: owner.projectId, name: 'Sales', type: 'local', path: '/tmp/failing' });
-		await db.insert(s.chat).values({ id: chatId, ...owner, title: 'Sales' });
+		await db.insert(s.chat).values({
+			id: chatId,
+			...owner,
+			title: 'Sales',
+			slackThreadId: threadId,
+			lastProcessedSlackTs: '1700000000.000100',
+		});
 		await upsertMessage({
 			id: 'failing-change-question',
 			chatId,
@@ -435,14 +446,18 @@ describe('a chat change that fails partway', () => {
 
 	it.each([
 		{
-			action: 'saving a message',
+			action: 'saving a Slack message with its cursor',
 			run: () =>
-				upsertMessage({
-					id: 'failing-change-question',
-					chatId,
-					role: 'user',
-					parts: [{ type: 'text', text: 'Q2' }],
-				}),
+				upsertMessage(
+					{
+						id: 'failing-change-question',
+						chatId,
+						role: 'user',
+						source: 'slack',
+						parts: [{ type: 'text', text: 'Q2' }],
+					},
+					{ slackCursor: { threadId, messageTs: '1700000000.000200' } },
+				),
 		},
 		{
 			action: 'editing a message',
@@ -468,6 +483,113 @@ describe('a chat change that fails partway', () => {
 		await expect(run()).rejects.toThrow('disk full');
 
 		expect(await chatsOf(owner.userId)).toEqual(before);
+	});
+
+	it('finds saved Slack turns only in the chat being recovered', async () => {
+		const firstKey = `${threadId}:1700000000.000100`;
+		const nextKey = `${threadId}:1700000000.000200`;
+		const [chat] = await createChat(
+			{ ...owner, title: 'Slack recovery' },
+			{ text: 'First question', source: 'slack', slackMessageKey: firstKey },
+		);
+		await upsertMessage({
+			chatId: chat.id,
+			role: 'user',
+			source: 'slack',
+			parts: [{ type: 'text', text: 'Follow-up' }],
+			slackMessageKey: nextKey,
+		});
+
+		const candidates = [firstKey, nextKey, `${threadId}:1700000000.000300`];
+		await expect(getSavedSlackMessageKeys(chat.id, candidates)).resolves.toEqual(new Set([firstKey, nextKey]));
+		await expect(getSavedSlackMessageKeys(chatId, candidates)).resolves.toEqual(new Set());
+	});
+
+	it('finds the first keyed turn of the requested thread only for chats with legacy Slack turns', async () => {
+		const firstTs = '1700000000.000200';
+		const [legacyChat] = await createChat(
+			{ ...owner, title: 'Legacy Slack chat' },
+			{ text: 'Before upgrade', source: 'slack' },
+		);
+		const [newChat] = await createChat(
+			{ ...owner, title: 'New Slack chat' },
+			{ text: 'After upgrade', source: 'slack', slackMessageKey: `${threadId}:${firstTs}` },
+		);
+		for (const key of [
+			`${threadId}:1700000000.000300`,
+			`${threadId}:${firstTs}`,
+			'slack:C123:1699999999.000100:1699999999.000200',
+		]) {
+			await upsertMessage({
+				chatId: legacyChat.id,
+				role: 'user',
+				source: 'slack',
+				parts: [{ type: 'text', text: 'Follow-up' }],
+				slackMessageKey: key,
+			});
+		}
+
+		await expect(getFirstSavedSlackTsForLegacyChat(legacyChat.id, threadId)).resolves.toBe(firstTs);
+		await expect(getFirstSavedSlackTsForLegacyChat(newChat.id, threadId)).resolves.toBeNull();
+	});
+
+	it('tracks Slack history retries and cursors for the attached thread only', async () => {
+		const slackThreadId = 'slack:C456:1700000001.000100';
+		const [chat] = await createChat(
+			{ ...owner, slackThreadId, lastProcessedSlackTs: '1700000001.000100' },
+			{ text: 'First question', source: 'slack' },
+		);
+		const message = {
+			chatId: chat.id,
+			role: 'user',
+			source: 'slack',
+			parts: [{ type: 'text', text: 'Follow-up' }],
+		} satisfies Parameters<typeof upsertMessage>[0];
+		const saveTurn = (threadId: string, messageTs: string, historyFailed = false) =>
+			upsertMessage(message, { slackCursor: { threadId, messageTs, historyFailed } });
+
+		await saveTurn(slackThreadId, '1700000001.000400', true);
+		await expect(getChatBySlackThread(slackThreadId)).resolves.toMatchObject({
+			lastProcessedSlackTs: '1700000001.000100',
+			slackHistoryRetryTs: '1700000001.000400',
+		});
+
+		await saveTurn(slackThreadId, '1700000001.000300');
+		await saveTurn(slackThreadId, '1700000001.000200', true);
+		await attachSlackThread(chat.id, slackThreadId);
+		await expect(getChatBySlackThread(slackThreadId)).resolves.toMatchObject({
+			lastProcessedSlackTs: '1700000001.000300',
+			slackHistoryRetryTs: '1700000001.000400',
+		});
+
+		await saveTurn(slackThreadId, '1700000001.000500');
+		await saveTurn(slackThreadId, '1700000001.000450');
+		await expect(getChatBySlackThread(slackThreadId)).resolves.toMatchObject({
+			lastProcessedSlackTs: '1700000001.000500',
+			slackHistoryRetryTs: null,
+		});
+
+		await saveTurn(slackThreadId, '1700000001.000600', true);
+		const newThreadId = 'slack:C456:1700000001.000700';
+		await attachSlackThread(chat.id, newThreadId);
+		await saveTurn(slackThreadId, '1700000001.000800', true);
+		await saveTurn(slackThreadId, '1700000001.000900');
+		await expect(getChatBySlackThread(newThreadId)).resolves.toMatchObject({
+			lastProcessedSlackTs: null,
+			slackHistoryRetryTs: null,
+		});
+
+		await saveTurn(newThreadId, '1700000001.001000', true);
+		await expect(getChatBySlackThread(newThreadId)).resolves.toMatchObject({
+			lastProcessedSlackTs: null,
+			slackHistoryRetryTs: '1700000001.001000',
+		});
+
+		await saveTurn(newThreadId, '1700000001.001100');
+		await expect(getChatBySlackThread(newThreadId)).resolves.toMatchObject({
+			lastProcessedSlackTs: '1700000001.001100',
+			slackHistoryRetryTs: null,
+		});
 	});
 });
 
@@ -601,8 +723,11 @@ describe('past chats a user can reuse', () => {
 });
 
 async function chatsOf(userId: string) {
-	const chats = await db.select({ id: s.chat.id }).from(s.chat).where(eq(s.chat.userId, userId));
-	return Promise.all(chats.map(async (chat) => ({ id: chat.id, messages: await getChatMessages(chat.id) })));
+	const chats = await db
+		.select({ id: s.chat.id, lastProcessedSlackTs: s.chat.lastProcessedSlackTs })
+		.from(s.chat)
+		.where(eq(s.chat.userId, userId));
+	return Promise.all(chats.map(async (chat) => ({ ...chat, messages: await getChatMessages(chat.id) })));
 }
 
 function pastChat(id: string, userId: string, title: string, updatedAt: string) {

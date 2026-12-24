@@ -575,6 +575,8 @@ export const chat = pgTable(
 		isStarred: boolean('is_starred').default(false).notNull(),
 		deletedAt: timestamp('deleted_at'),
 		slackThreadId: text('slack_thread_id'),
+		lastProcessedSlackTs: text('last_processed_slack_ts'),
+		slackHistoryRetryTs: text('slack_history_retry_ts'),
 		teamsThreadId: text('teams_thread_id'),
 		telegramThreadId: text('telegram_thread_id'),
 		mattermostThreadId: text('mattermost_thread_id'),
@@ -641,6 +643,7 @@ export const chatMessage = pgTable(
 		isForked: boolean('isForked'),
 		citations: jsonb('citations').$type<CitationData[]>(),
 		discordMessageId: text('discord_message_id'),
+		slackMessageKey: text('slack_message_key'),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 
 		// Token usage columns

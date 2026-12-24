@@ -71,6 +71,7 @@ function buildSlackManifest(webhookUrl: string, mentionName: string, transportMo
 					'chat:write',
 					'chat:write.public',
 					'files:write',
+					'files:read',
 				],
 			},
 		},

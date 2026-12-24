@@ -946,6 +946,13 @@
       "when": 1797937071729,
       "tag": "0134_share_row_security_bypass",
       "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "6",
+      "when": 1797947467834,
+      "tag": "0135_add_slack_history_cursor",
+      "breakpoints": true
     }
   ]
 }
