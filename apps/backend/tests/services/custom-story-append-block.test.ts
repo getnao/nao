@@ -204,7 +204,7 @@ describe('custom story file edits', () => {
 					sourceChatId: 'chat-1',
 					imageId: CHAT_IMAGE_ID,
 				}),
-			).resolves.toEqual({ version: 2 });
+			).resolves.toEqual({ version: 2, tabIndex: 0 });
 
 			const latest = await storyQueries.getLatestVersionByChatAndSlug('chat-1', 'notes');
 			expect(latest?.code).toMatch(new RegExp(`^# Notes\\s+!\\[[^\\]]+\\]\\(attachment://${CHAT_IMAGE_ID}\\)$`));

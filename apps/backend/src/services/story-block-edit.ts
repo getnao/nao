@@ -180,11 +180,12 @@ export async function assertChatImageCanJoinStory(
 }
 
 /** The image goes at the end of the story, in its last tab when it has tabs, as the markdown a classic story reads. */
-export async function appendClassicStoryImage(input: StoryImageAppendInput): Promise<{ version: number }> {
+export async function appendClassicStoryImage(
+	input: StoryImageAppendInput,
+): Promise<{ version: number; tabIndex: number }> {
 	const imageId = await findSourceChatImage(input);
 	const image = `![${ATTACHED_IMAGE_ALT}](${storyAttachmentSource(imageId)})`;
-	const { version } = await appendClassicBlock(input, image, [imageId]);
-	return { version };
+	return appendClassicBlock(input, image, [imageId]);
 }
 
 /** Checked before a standalone story gets its chat, so a refused chart leaves the story as it was. */

@@ -927,7 +927,7 @@ export const storyRoutes = {
 			try {
 				await assertChatImageCanJoinStory(story, { sourceChatId: input.chatId, imageId: input.imageId });
 				const storyChatId = await ensureStoryChat(story, scope);
-				const { version } = await appendImage({
+				const appended = await appendImage({
 					chatId: storyChatId,
 					storySlug: story.slug,
 					authorId: ctx.user.id,
@@ -935,7 +935,7 @@ export const storyRoutes = {
 					imageId: input.imageId,
 					tabIndex: input.tabIndex,
 				});
-				return { chatId: storyChatId, storySlug: story.slug, version };
+				return { chatId: storyChatId, storySlug: story.slug, ...appended };
 			} catch (error) {
 				throw toStoryBlockEditTrpcError(error);
 			}
