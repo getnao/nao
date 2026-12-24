@@ -244,12 +244,38 @@ const KpiCardInputSchema = ChartInputObjectSchema.extend({
 	.refine(leftYAxisBoundsValid, LEFT_Y_AXIS_BOUNDS_MESSAGE)
 	.refine(rightYAxisBoundsValid, RIGHT_Y_AXIS_BOUNDS_MESSAGE);
 
+const TableColumnSchema = z.object({
+	key: z
+		.string()
+		.min(1)
+		.refine((value) => value.trim().length > 0)
+		.describe('Original query-result column name.'),
+	label: z
+		.string()
+		.min(1)
+		.refine((value) => value.trim().length > 0)
+		.describe('Displayed column heading.')
+		.optional(),
+});
+
+const TableColumnsSchema = z
+	.array(TableColumnSchema)
+	.min(1)
+	.refine((columns) => new Set(columns.map(({ key }) => key.toLowerCase())).size === columns.length, {
+		message: 'Table columns must be unique.',
+	})
+	.describe('Columns to display, in order. Labels change headings without changing query-result column names.');
+
 export const TableInputSchema = z.object({
 	query_id: z
 		.string()
 		.describe('The id of a previous query result (`execute_sql` or a semantic query) to get data from.'),
-	chart_type: z.literal('table').describe('Display the SQL result as a table.'),
+	chart_type: z.literal('table').describe('Display the query result as an editable table.'),
 	title: z.string().describe('A concise, descriptive title of what the table shows.').optional(),
+	columns: TableColumnsSchema.optional(),
+	original_columns: TableColumnsSchema.describe(
+		'Original table columns retained by the editor for reverting user changes. Do not set this field.',
+	).optional(),
 	conditional_formats: ColumnConditionalFormatsSchema.optional(),
 });
 
@@ -271,6 +297,10 @@ const BaseInputSchema = z.object({
 	chart_type: DisplayTypeSchema.describe(
 		'Type of visualization to display. Use "table" for tabular results or an available custom chart type.',
 	),
+	columns: TableColumnsSchema.optional(),
+	original_columns: TableColumnsSchema.describe(
+		'Original table columns retained by the editor for reverting user changes. Do not set this field.',
+	).optional(),
 	x_axis_key: z.string().describe('Column name for X-axis/category labels. Required for charts.').optional(),
 	x_axis_type: XAxisTypeEnum.nullable()
 		.describe(

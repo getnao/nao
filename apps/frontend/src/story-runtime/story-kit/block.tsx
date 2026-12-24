@@ -216,19 +216,20 @@ export function Block({
 interface ExportMenuProps {
 	rows: Row[];
 	columns: string[];
+	columnLabels?: Record<string, string>;
 	filename: string;
 	className?: string;
 }
 
 /** A download button opening the CSV and Excel exports of rows. */
-export function ExportMenu({ rows, columns, filename, className }: ExportMenuProps) {
+export function ExportMenu({ rows, columns, columnLabels, filename, className }: ExportMenuProps) {
 	const [isOpen, setIsOpen] = useState(false);
 	const menuRef = useRef<HTMLDivElement>(null);
 
 	useClickOutside({ containerRef: menuRef, enabled: isOpen, onClickOutside: () => setIsOpen(false) }, [isOpen]);
 
 	const handleExport = (format: StoryTableExportFormat) => {
-		exportTable(format, filename, columns, rows);
+		exportTable(format, filename, columns, rows, columnLabels);
 		setIsOpen(false);
 	};
 

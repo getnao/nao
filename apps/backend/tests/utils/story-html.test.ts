@@ -243,6 +243,17 @@ describe('generateStoryHtml table formatting', () => {
 
 		expect(html).toContain('background:#123456');
 	});
+
+	it('renders saved display labels without changing the data keys', async () => {
+		const code = `<table query_id="q2" columns="month, orders" column_labels='{"orders":"Order count"}' />`;
+
+		const html = await generateStoryHtml({ title: 'Story', code }, QUERY_DATA);
+
+		expect(html).toContain('Order count');
+		expect(html).toContain('Jan');
+		expect(html).toContain('>3<');
+		expect(html).not.toContain('>Orders<');
+	});
 });
 
 describe('generateStoryHtml chart height', () => {

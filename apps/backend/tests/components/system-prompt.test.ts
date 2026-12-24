@@ -294,11 +294,24 @@ describe('SystemPrompt live story follow-up', () => {
 
 describe('SystemPrompt query tables', () => {
 	it.each([
-		[true, true],
-		[false, false],
-	])('asks for table tags instead of Markdown tables only in the web app (%s)', (queryTablesEnabled, expected) => {
-		const markdown = renderToMarkdown(SystemPrompt({ options: { queryTablesEnabled } }));
-		expect(markdown.includes('Never copy query results into a Markdown table.')).toBe(expected);
+		[['execute_sql', 'display_chart'], true],
+		[['execute_sql'], false],
+	])('uses editable table tool calls when display_chart is available (%s)', (toolNames, expected) => {
+		const markdown = renderToMarkdown(SystemPrompt({ toolNames }));
+		expect(markdown.includes('When the user asks for a table')).toBe(expected);
+	});
+
+	it('uses a text fallback when the client cannot render table tool calls', () => {
+		const markdown = renderToMarkdown(
+			SystemPrompt({
+				toolNames: ['execute_sql', 'display_chart'],
+				options: { canRenderTableToolCalls: false },
+			}),
+		);
+
+		expect(markdown).not.toContain('When the user asks for a table or you need to show rows');
+		expect(markdown).toContain('do not use **chart_type: "table"**');
+		expect(markdown).toContain('include a concise selection of the result directly in the final response');
 	});
 });
 

@@ -16,6 +16,40 @@ describe('buildChatStoryCode inline pages', () => {
 	});
 });
 
+describe('buildChatStoryCode tables', () => {
+	it('keeps edited column order and labels in chat exports', () => {
+		const code = buildChatStoryCode([tableMessage()], { title: 'Customers' });
+
+		expect(code).toContain(
+			`<table query_id="query-1" title="Customers" columns="revenue, customer_id" column_labels='{"revenue":"Revenue","customer_id":"Customer ID"}' />`,
+		);
+	});
+});
+
+function tableMessage(): UIMessage {
+	return {
+		id: 'message-1',
+		role: 'assistant',
+		parts: [
+			{
+				type: 'tool-display_chart',
+				toolCallId: 'table-call',
+				state: 'output-available',
+				input: {
+					query_id: 'query-1',
+					chart_type: 'table',
+					title: 'Customers',
+					columns: [
+						{ key: 'revenue', label: 'Revenue' },
+						{ key: 'customer_id', label: 'Customer ID' },
+					],
+				},
+				output: { success: true },
+			},
+		],
+	} as UIMessage;
+}
+
 function pageMessage(): UIMessage {
 	return {
 		id: 'message-1',

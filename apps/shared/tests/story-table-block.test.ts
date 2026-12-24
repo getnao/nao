@@ -58,6 +58,21 @@ describe('buildStoryTableBlock', () => {
 		expect(table?.type === 'table' && [table.table.columns, table.table.limit]).toEqual([['region', 'revenue'], 5]);
 	});
 
+	it('round-trips display labels without changing column keys', () => {
+		const block = buildStoryTableBlock({
+			query_id: 'query_labels',
+			columns: ['customer_id', 'revenue'],
+			column_labels: { customer_id: 'Customer ID', revenue: 'Net revenue' },
+		});
+
+		const table = splitCodeIntoSegments(block).find((segment) => segment.type === 'table');
+		expect(table?.type === 'table' && table.table.columns).toEqual(['customer_id', 'revenue']);
+		expect(table?.type === 'table' && table.table.columnLabels).toEqual({
+			customer_id: 'Customer ID',
+			revenue: 'Net revenue',
+		});
+	});
+
 	it.each([
 		['columns=" , " limit="0"', undefined, undefined],
 		['limit="-2"', undefined, undefined],

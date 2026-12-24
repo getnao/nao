@@ -316,12 +316,18 @@ export type StoryFrameMessage =
 	| { type: 'nao-story:model'; requestId: string; request: StoryModelRequest; fresh?: boolean }
 	| { type: 'nao-story:narratives'; requestId: string }
 	| { type: 'nao-story:error'; message: string; stack?: string; source?: 'runtime' | 'console' }
-	| { type: 'nao-story:copy-table'; columns: string[]; rows: Record<string, unknown>[] }
+	| {
+			type: 'nao-story:copy-table';
+			columns: string[];
+			columnLabels?: Record<string, string>;
+			rows: Record<string, unknown>[];
+	  }
 	| {
 			type: 'nao-story:export-table';
 			format: StoryTableExportFormat;
 			filename: string;
 			columns: string[];
+			columnLabels?: Record<string, string>;
 			rows: Record<string, unknown>[];
 	  }
 	| ({ type: 'nao-story:edit-block' } & StoryBlockEditPayload)

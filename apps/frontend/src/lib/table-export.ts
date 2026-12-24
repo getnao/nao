@@ -16,9 +16,18 @@ const escapeCsvCell = (value: string, preserveNegativeNumericValue = false) => {
 	return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 
-export function tableToCsv(columns: string[], rows: TableRow[], dateFormat: DateFormatSettings | null): string {
+function getColumnLabel(column: string, columnLabels?: Record<string, string>): string {
+	return columnLabels && Object.hasOwn(columnLabels, column) ? columnLabels[column] : column;
+}
+
+export function tableToCsv(
+	columns: string[],
+	rows: TableRow[],
+	dateFormat: DateFormatSettings | null,
+	columnLabels?: Record<string, string>,
+): string {
 	return [
-		columns.map((column) => escapeCsvCell(column)).join(','),
+		columns.map((column) => escapeCsvCell(getColumnLabel(column, columnLabels))).join(','),
 		...rows.map((row) =>
 			columns
 				.map((column) => {
@@ -30,11 +39,16 @@ export function tableToCsv(columns: string[], rows: TableRow[], dateFormat: Date
 	].join('\n');
 }
 
-export function tableToTsv(columns: string[], rows: TableRow[], dateFormat: DateFormatSettings | null): string {
+export function tableToTsv(
+	columns: string[],
+	rows: TableRow[],
+	dateFormat: DateFormatSettings | null,
+	columnLabels?: Record<string, string>,
+): string {
 	const clean = (value: string, preserveNegativeNumericValue = false) =>
 		neutralizeFormula(value, preserveNegativeNumericValue).replace(/\r\n|[\t\r\n]/g, ' ');
 	return [
-		columns.map((column) => clean(column)).join('\t'),
+		columns.map((column) => clean(getColumnLabel(column, columnLabels))).join('\t'),
 		...rows.map((row) =>
 			columns
 				.map((column) => {
@@ -54,9 +68,10 @@ async function tableToXlsxBlob(
 	columns: string[],
 	rows: TableRow[],
 	dateFormat: DateFormatSettings | null,
+	columnLabels?: Record<string, string>,
 ): Promise<Blob> {
 	const { default: writeXlsxFile } = await import('write-excel-file/universal');
-	const header: Row = columns.map((column) => ({ value: column, fontWeight: 'bold' }));
+	const header: Row = columns.map((column) => ({ value: getColumnLabel(column, columnLabels), fontWeight: 'bold' }));
 	const body: Row[] = rows.map((row) => columns.map((column) => toXlsxCell(row[column], dateFormat)));
 	return writeXlsxFile([header, ...body]).toBlob();
 }
@@ -83,20 +98,21 @@ export async function downloadXlsx(
 	columns: string[],
 	rows: TableRow[],
 	dateFormat: DateFormatSettings | null,
+	columnLabels?: Record<string, string>,
 ): Promise<void> {
-	triggerDownload(filename, await tableToXlsxBlob(columns, rows, dateFormat));
+	triggerDownload(filename, await tableToXlsxBlob(columns, rows, dateFormat, columnLabels));
 }
 
 /** Downloads a table a story asked to export, under a filename the story cannot use to escape the download folder. */
 export function exportStoryTable(
-	{ format, filename, columns, rows }: Extract<StoryFrameMessage, { type: 'nao-story:export-table' }>,
+	{ format, filename, columns, columnLabels, rows }: Extract<StoryFrameMessage, { type: 'nao-story:export-table' }>,
 	dateFormat: DateFormatSettings | null,
 ): void {
 	const safeName = toSafeFilename(filename);
 	if (format === 'csv') {
-		downloadCsv(`${safeName}.csv`, tableToCsv(columns, rows, dateFormat));
+		downloadCsv(`${safeName}.csv`, tableToCsv(columns, rows, dateFormat, columnLabels));
 	} else {
-		void downloadXlsx(`${safeName}.xlsx`, columns, rows, dateFormat);
+		void downloadXlsx(`${safeName}.xlsx`, columns, rows, dateFormat, columnLabels);
 	}
 }
 

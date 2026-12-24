@@ -91,6 +91,7 @@ export function StoryTableEditControls({
 				open={isEditOpen}
 				onOpenChange={setIsEditOpen}
 				columns={columns}
+				columnLabels={table.columnLabels}
 				data={data}
 				formats={formats}
 				onSave={(next) =>
@@ -98,6 +99,7 @@ export function StoryTableEditControls({
 						query_id: table.queryId,
 						title: table.title || undefined,
 						columns: table.columns,
+						column_labels: table.columnLabels,
 						limit: table.limit,
 						conditional_formats: next,
 					})

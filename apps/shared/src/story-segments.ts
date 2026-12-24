@@ -53,6 +53,8 @@ export interface ParsedTableBlock {
 	title: string;
 	/** Result columns to show, in order. */
 	columns?: string[];
+	/** Display labels keyed by result column name. */
+	columnLabels?: Record<string, string>;
 	/** Number of first rows to show. */
 	limit?: number;
 	conditionalFormats?: ColumnConditionalFormats;
@@ -247,6 +249,7 @@ export function parseTableBlock(attrString: string): ParsedTableBlock | null {
 		queryId: attrs.query_id,
 		title: attrs.title || '',
 		columns: parseStringListAttribute(attrs.columns),
+		columnLabels: parseStringRecordAttribute(attrs.column_labels),
 		limit: parsePositiveIntegerAttribute(attrs.limit),
 		conditionalFormats: parseConditionalFormats(attrs.formatting),
 	};
@@ -258,6 +261,25 @@ function parseStringListAttribute(value: string | undefined): string[] | undefin
 		.map((item) => item.trim())
 		.filter(Boolean);
 	return items.length > 0 ? items : undefined;
+}
+
+function parseStringRecordAttribute(value: string | undefined): Record<string, string> | undefined {
+	if (!value) {
+		return undefined;
+	}
+	try {
+		const parsed: unknown = JSON.parse(value);
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			return undefined;
+		}
+		const entries = Object.entries(parsed).filter(
+			(entry): entry is [string, string] =>
+				entry[0].length > 0 && typeof entry[1] === 'string' && entry[1].length > 0,
+		);
+		return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 function parsePositiveIntegerAttribute(value: string | undefined): number | undefined {

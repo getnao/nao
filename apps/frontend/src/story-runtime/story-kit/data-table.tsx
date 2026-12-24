@@ -5,7 +5,7 @@ import { copyTable, isStoryExport, requestTableFormatEdit } from '../story-host'
 import { blockRef } from './block-config';
 import { useStoryEditing } from './hooks';
 import { Block, BlockState, ExportMenu } from './block';
-import { resolveColumns, TableView } from './table-view';
+import { columnLabelsOf, resolveColumns, TableView } from './table-view';
 import { useBlockData } from './use-block-data';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type { ReactNode } from 'react';
@@ -94,7 +94,8 @@ interface TableActionsProps {
 
 function TableActions({ rows, columns, filename, onEditFormat, onFullscreen }: TableActionsProps) {
 	const columnKeys = columns.map((column) => column.key);
-	const handleCopy = () => copyTable(columnKeys, rows);
+	const columnLabels = columnLabelsOf(columns);
+	const handleCopy = () => copyTable(columnKeys, rows, columnLabels);
 
 	return (
 		<div className='nao-table__actions'>
@@ -108,7 +109,7 @@ function TableActions({ rows, columns, filename, onEditFormat, onFullscreen }: T
 					<button type='button' onClick={handleCopy} title='Copy rows' aria-label='Copy rows'>
 						<CopyIcon />
 					</button>
-					<ExportMenu rows={rows} columns={columnKeys} filename={filename} />
+					<ExportMenu rows={rows} columns={columnKeys} columnLabels={columnLabels} filename={filename} />
 				</>
 			)}
 			{onFullscreen && (

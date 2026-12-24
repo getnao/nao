@@ -1,12 +1,15 @@
-import { colorToHex, DEFAULT_THRESHOLD_COLOR } from '@nao/shared/conditional-formatting';
-import { getFormattableColumnType } from '@nao/shared/story-table-utils';
+import { colorToHex, DEFAULT_THRESHOLD_COLOR, getColorScaleEndpoints } from '@nao/shared/conditional-formatting';
+import { formatColumnLabel, getFormattableColumnType } from '@nao/shared/story-table-utils';
+import { Pipette } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { TabBar, TabPanel } from '../ui/tab-bar';
 import type {
 	ColumnConditionalFormats,
+	ColorScaleRule,
 	ConditionalFormatRule,
 	StringOperator,
 	StringRule,
@@ -56,7 +59,7 @@ interface TableFormatEditDialogProps extends Omit<TableFormatEditFormProps, 'onC
 	description?: string;
 }
 
-/** Presentational dialog for editing per-column conditional formatting. */
+/** Presentational dialog for editing table conditional formatting. */
 export function TableFormatEditDialog({
 	open,
 	onOpenChange,
@@ -65,9 +68,9 @@ export function TableFormatEditDialog({
 }: TableFormatEditDialogProps) {
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className='sm:max-w-xl max-h-[90vh] overflow-y-auto'>
+			<DialogContent className='min-w-0 max-h-[90vh] overflow-x-hidden overflow-y-auto sm:max-w-xl'>
 				<DialogHeader>
-					<DialogTitle>Edit table formatting</DialogTitle>
+					<DialogTitle>Conditional formatting</DialogTitle>
 					<DialogDescription className='text-sm text-muted-foreground font-medium'>
 						{description}
 					</DialogDescription>
@@ -84,11 +87,18 @@ export function TableFormatEditDialog({
 	);
 }
 
+interface FormattableColumn {
+	column: string;
+	label: string;
+	type: FormattableColumnType;
+}
+
 interface TableFormatEditFormProps {
 	columns: string[];
+	columnLabels?: Record<string, string>;
 	data: Record<string, unknown>[];
 	formats: ColumnConditionalFormats;
-	onSave: (next: ColumnConditionalFormats) => Promise<void>;
+	onSave: (formats: ColumnConditionalFormats) => Promise<void>;
 	isSaving?: boolean;
 	onCancel: () => void;
 	onSaved: () => void;
@@ -96,6 +106,7 @@ interface TableFormatEditFormProps {
 
 function TableFormatEditForm({
 	columns,
+	columnLabels,
 	data,
 	formats,
 	onSave,
@@ -103,19 +114,25 @@ function TableFormatEditForm({
 	onCancel,
 	onSaved,
 }: TableFormatEditFormProps) {
-	const [draft, setDraft] = useState<ColumnConditionalFormats>(formats);
+	const [formatDraft, setFormatDraft] = useState(formats);
+	const [selectedColumnKey, setSelectedColumnKey] = useState<string>();
 	const [error, setError] = useState<string | null>(null);
 
 	const formattableColumns = useMemo(
 		() =>
 			columns
-				.map((column) => ({ column, type: getFormattableColumnType(data, column) }))
-				.filter((entry): entry is { column: string; type: FormattableColumnType } => entry.type !== null),
-		[columns, data],
+				.map((key) => ({
+					column: key,
+					label: columnLabels?.[key] ?? formatColumnLabel(key),
+					type: getFormattableColumnType(data, key),
+				}))
+				.filter((entry): entry is FormattableColumn => entry.type !== null),
+		[columnLabels, columns, data],
 	);
+	const activeFormattingColumnKey = selectedColumnKey ?? formattableColumns[0]?.column;
 
 	const setColumnRule = (column: string, rule: ConditionalFormatRule | undefined) => {
-		setDraft((prev) => {
+		setFormatDraft((prev) => {
 			const next = { ...prev };
 			if (rule) {
 				next[column] = rule;
@@ -129,32 +146,26 @@ function TableFormatEditForm({
 	const handleSubmit = async (event: React.FormEvent) => {
 		event.preventDefault();
 		try {
-			await onSave(draft);
+			await onSave(formatDraft);
 			onSaved();
 		} catch (err) {
-			setError(err instanceof Error ? err.message : 'Failed to update formatting.');
+			setError(err instanceof Error ? err.message : 'Failed to update table.');
 		}
 	};
 
 	return (
-		<form onSubmit={handleSubmit} className='flex flex-col gap-3'>
-			{formattableColumns.length === 0 ? (
-				<p className='text-sm text-muted-foreground'>No columns available to format.</p>
-			) : (
-				formattableColumns.map(({ column, type }) => (
-					<ColumnRuleRow
-						key={column}
-						column={column}
-						columnType={type}
-						rule={draft[column]}
-						onChange={(rule) => setColumnRule(column, rule)}
-					/>
-				))
-			)}
+		<form onSubmit={handleSubmit} className='flex min-w-0 max-w-full flex-col gap-3'>
+			<ColumnFormattingTabs
+				columns={formattableColumns}
+				activeColumnKey={activeFormattingColumnKey}
+				onColumnChange={setSelectedColumnKey}
+				formats={formatDraft}
+				onRuleChange={setColumnRule}
+			/>
 
 			{error && <p className='text-xs text-destructive'>{error}</p>}
 
-			<DialogFooter>
+			<DialogFooter className='shrink-0'>
 				<Button type='button' variant='ghost' className='rounded-full border' onClick={onCancel}>
 					Cancel
 				</Button>
@@ -172,14 +183,80 @@ function TableFormatEditForm({
 	);
 }
 
+function ColumnFormattingTabs({
+	columns,
+	activeColumnKey,
+	onColumnChange,
+	formats,
+	onRuleChange,
+}: {
+	columns: FormattableColumn[];
+	activeColumnKey?: string;
+	onColumnChange: (column: string) => void;
+	formats: ColumnConditionalFormats;
+	onRuleChange: (column: string, rule: ConditionalFormatRule | undefined) => void;
+}) {
+	const activeColumn = columns.find(({ column }) => column === activeColumnKey);
+	if (!activeColumn) {
+		return <p className='text-sm text-muted-foreground'>No columns support conditional formatting.</p>;
+	}
+
+	const tabs = columns.map(({ column, label }, index) => ({
+		id: `column-${index}`,
+		label,
+		column,
+	}));
+	const activeTabId = tabs.find(({ column }) => column === activeColumn.column)?.id;
+	if (!activeTabId) {
+		return null;
+	}
+
+	return (
+		<section className='flex min-w-0 flex-col'>
+			<div className='min-w-0 overflow-x-auto border-b border-border'>
+				<TabBar
+					tabs={tabs}
+					activeTab={activeTabId}
+					onTabChange={(tabId) => {
+						const column = tabs.find(({ id }) => id === tabId)?.column;
+						if (column !== undefined) {
+							onColumnChange(column);
+						}
+					}}
+					idBase='table-format-columns'
+					className='min-w-max overflow-x-auto overflow-y-hidden'
+					label='Table columns'
+				/>
+			</div>
+			<TabPanel
+				key={activeColumn.column}
+				idBase='table-format-columns'
+				tabId={activeTabId}
+				className='mt-3 flex flex-col gap-3 rounded-xl bg-panel p-3'
+			>
+				<div className='flex items-baseline gap-2'>
+					<h3 className='text-sm font-medium text-foreground'>{activeColumn.label}</h3>
+					<code className='text-[10px] text-muted-foreground'>{activeColumn.column}</code>
+				</div>
+				<ColumnRuleRow
+					label={activeColumn.label}
+					columnType={activeColumn.type}
+					rule={formats[activeColumn.column]}
+					onChange={(rule) => onRuleChange(activeColumn.column, rule)}
+				/>
+			</TabPanel>
+		</section>
+	);
+}
+
 interface ColumnRuleRowProps {
-	column: string;
+	label: string;
 	columnType: FormattableColumnType;
 	rule: ConditionalFormatRule | undefined;
 	onChange: (rule: ConditionalFormatRule | undefined) => void;
 }
 
-function ColumnRuleRow({ column, columnType, rule, onChange }: ColumnRuleRowProps) {
+function ColumnRuleRow({ label, columnType, rule, onChange }: ColumnRuleRowProps) {
 	const kind: RuleKind = rule?.type ?? 'none';
 	const availableKinds = RULE_KINDS_BY_TYPE[columnType];
 
@@ -188,14 +265,14 @@ function ColumnRuleRow({ column, columnType, rule, onChange }: ColumnRuleRowProp
 	};
 
 	return (
-		<div className='flex flex-col gap-2 rounded-md border border-border/60 p-2'>
-			<div className='grid grid-cols-[1fr_auto] items-center gap-2'>
-				<span className='truncate text-sm font-medium text-foreground'>{column}</span>
+		<div role='group' aria-label={`Conditional formatting for ${label}`} className='flex min-w-0 flex-col gap-1'>
+			<span className='text-xs text-muted-foreground'>Conditional formatting</span>
+			<div className='flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap'>
 				<Select value={kind} onValueChange={(value) => handleKindChange(value as RuleKind)}>
-					<SelectTrigger className='w-36 bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
+					<SelectTrigger className='h-8 w-44 shrink-0 bg-background sm:w-56 [&_svg]:text-foreground! [&_svg]:opacity-100!'>
 						<SelectValue />
 					</SelectTrigger>
-					<SelectContent className='bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
+					<SelectContent className='bg-background [&_svg]:text-foreground! [&_svg]:opacity-100!'>
 						<SelectItem value='none'>None</SelectItem>
 						{availableKinds.map((option) => (
 							<SelectItem key={option} value={option}>
@@ -204,103 +281,137 @@ function ColumnRuleRow({ column, columnType, rule, onChange }: ColumnRuleRowProp
 						))}
 					</SelectContent>
 				</Select>
+
+				{rule?.type === 'color-scale' && (
+					<>
+						<ColorScaleRuleEditor label={label} rule={rule} onChange={onChange} />
+						<ColorScalePreview label={label} rule={rule} />
+					</>
+				)}
+
+				{rule?.type === 'threshold' && (
+					<div className='flex min-w-0 items-center gap-2'>
+						<ColorSwatch
+							ariaLabel={`Threshold color for ${label}`}
+							value={toHexColor(rule.color, DEFAULT_THRESHOLD_HEX)}
+							onChange={(color) => onChange({ ...rule, color })}
+						/>
+						<Select
+							value={rule.operator}
+							onValueChange={(operator) => onChange({ ...rule, operator: operator as ThresholdOperator })}
+						>
+							<SelectTrigger className='w-16 bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent className='bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
+								{OPERATOR_OPTIONS.map((option) => (
+									<SelectItem key={option.value} value={option.value}>
+										{option.label}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+						<Input
+							type='number'
+							value={Number.isFinite(rule.value) ? rule.value : 0}
+							onChange={(e) => onChange({ ...rule, value: Number(e.target.value) })}
+							className='h-8 w-24 bg-panel'
+							aria-label={`Threshold value for ${label}`}
+						/>
+					</div>
+				)}
+
+				{rule?.type === 'boolean' && (
+					<div className='flex min-w-0 items-center gap-4'>
+						<span className='flex items-center gap-2 text-xs text-muted-foreground'>
+							True
+							<ColorSwatch
+								ariaLabel={`True color for ${label}`}
+								value={toHexColor(rule.trueColor, DEFAULT_TRUE_HEX)}
+								onChange={(color) => onChange({ ...rule, trueColor: color })}
+							/>
+						</span>
+						<span className='flex items-center gap-2 text-xs text-muted-foreground'>
+							False
+							<ColorSwatch
+								ariaLabel={`False color for ${label}`}
+								value={toHexColor(rule.falseColor, DEFAULT_FALSE_HEX)}
+								onChange={(color) => onChange({ ...rule, falseColor: color })}
+							/>
+						</span>
+					</div>
+				)}
+
+				{rule?.type === 'string' && (
+					<div className='flex min-w-0 flex-1 items-center gap-2'>
+						<Select
+							value={rule.operator}
+							onValueChange={(operator) => onChange(withStringOperator(rule, operator as StringOperator))}
+						>
+							<SelectTrigger className='w-28 bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent className='bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
+								{STRING_OPERATOR_OPTIONS.map((option) => (
+									<SelectItem key={option.value} value={option.value}>
+										{option.label}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+						<Input
+							value={stringValueToText(rule.value)}
+							onChange={(e) =>
+								onChange({ ...rule, value: textToStringValue(rule.operator, e.target.value) })
+							}
+							placeholder={rule.operator === 'in' ? 'value1, value2' : 'value'}
+							className='h-8 flex-1 bg-panel'
+							aria-label={`Match value for ${label}`}
+						/>
+						<ColorSwatch
+							ariaLabel={`String color for ${label}`}
+							value={toHexColor(rule.color, DEFAULT_THRESHOLD_HEX)}
+							onChange={(color) => onChange({ ...rule, color })}
+						/>
+					</div>
+				)}
 			</div>
+		</div>
+	);
+}
 
-			{rule?.type === 'color-scale' && (
-				<div className='flex items-center gap-2 pl-0.5'>
-					<span className='text-xs text-muted-foreground'>Color</span>
-					<ColorSwatch
-						ariaLabel={`Color scale color for ${column}`}
-						value={toHexColor(rule.color ?? rule.maxColor ?? rule.minColor, DEFAULT_SCALE_HEX)}
-						onChange={(color) => onChange({ type: 'color-scale', color, min: rule.min, max: rule.max })}
-					/>
-				</div>
-			)}
+function ColorScalePreview({ label, rule }: { label: string; rule: ColorScaleRule }) {
+	const { minColor, maxColor } = getColorScaleEndpoints(rule);
 
-			{rule?.type === 'threshold' && (
-				<div className='flex items-center gap-2 pl-0.5'>
-					<Select
-						value={rule.operator}
-						onValueChange={(operator) => onChange({ ...rule, operator: operator as ThresholdOperator })}
-					>
-						<SelectTrigger className='w-16 bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent className='bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
-							{OPERATOR_OPTIONS.map((option) => (
-								<SelectItem key={option.value} value={option.value}>
-									{option.label}
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
-					<Input
-						type='number'
-						value={Number.isFinite(rule.value) ? rule.value : 0}
-						onChange={(e) => onChange({ ...rule, value: Number(e.target.value) })}
-						className='h-8 w-24 bg-panel'
-						aria-label={`Threshold value for ${column}`}
-					/>
-					<ColorSwatch
-						ariaLabel={`Threshold color for ${column}`}
-						value={toHexColor(rule.color, DEFAULT_THRESHOLD_HEX)}
-						onChange={(color) => onChange({ ...rule, color })}
-					/>
-				</div>
-			)}
+	return (
+		<span
+			role='img'
+			aria-label={`Color scale preview for ${label}`}
+			className='h-3 max-w-70 flex-1 overflow-hidden rounded-full'
+			style={{
+				backgroundColor: 'var(--background)',
+				backgroundImage: `linear-gradient(to right, ${minColor}, ${maxColor})`,
+			}}
+		/>
+	);
+}
 
-			{rule?.type === 'boolean' && (
-				<div className='flex items-center gap-4 pl-0.5'>
-					<label className='flex items-center gap-2 text-xs text-muted-foreground'>
-						True
-						<ColorSwatch
-							ariaLabel={`True color for ${column}`}
-							value={toHexColor(rule.trueColor, DEFAULT_TRUE_HEX)}
-							onChange={(color) => onChange({ ...rule, trueColor: color })}
-						/>
-					</label>
-					<label className='flex items-center gap-2 text-xs text-muted-foreground'>
-						False
-						<ColorSwatch
-							ariaLabel={`False color for ${column}`}
-							value={toHexColor(rule.falseColor, DEFAULT_FALSE_HEX)}
-							onChange={(color) => onChange({ ...rule, falseColor: color })}
-						/>
-					</label>
-				</div>
-			)}
-
-			{rule?.type === 'string' && (
-				<div className='flex items-center gap-2 pl-0.5'>
-					<Select
-						value={rule.operator}
-						onValueChange={(operator) => onChange(withStringOperator(rule, operator as StringOperator))}
-					>
-						<SelectTrigger className='w-28 bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent className='bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
-							{STRING_OPERATOR_OPTIONS.map((option) => (
-								<SelectItem key={option.value} value={option.value}>
-									{option.label}
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
-					<Input
-						value={stringValueToText(rule.value)}
-						onChange={(e) => onChange({ ...rule, value: textToStringValue(rule.operator, e.target.value) })}
-						placeholder={rule.operator === 'in' ? 'value1, value2' : 'value'}
-						className='h-8 flex-1 bg-panel'
-						aria-label={`Match value for ${column}`}
-					/>
-					<ColorSwatch
-						ariaLabel={`String color for ${column}`}
-						value={toHexColor(rule.color, DEFAULT_THRESHOLD_HEX)}
-						onChange={(color) => onChange({ ...rule, color })}
-					/>
-				</div>
-			)}
+function ColorScaleRuleEditor({
+	label,
+	rule,
+	onChange,
+}: {
+	label: string;
+	rule: ColorScaleRule;
+	onChange: (rule: ConditionalFormatRule) => void;
+}) {
+	return (
+		<div className='flex min-w-0 items-center gap-2'>
+			<ColorSwatch
+				ariaLabel={`Color scale color for ${label}`}
+				value={toHexColor(rule.color ?? rule.maxColor ?? rule.minColor, DEFAULT_SCALE_HEX)}
+				onChange={(color) => onChange({ type: 'color-scale', color, min: rule.min, max: rule.max })}
+			/>
 		</div>
 	);
 }
@@ -353,13 +464,19 @@ function ColorSwatch({
 	onChange: (color: string) => void;
 }) {
 	return (
-		<input
-			type='color'
-			aria-label={ariaLabel}
-			value={value}
-			onChange={(e) => onChange(e.target.value)}
-			className='h-8 w-8 cursor-pointer overflow-hidden rounded-lg border-none bg-transparent p-0 [&::-moz-color-swatch]:rounded-lg [&::-moz-color-swatch]:border-none [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-lg [&::-webkit-color-swatch]:border-none'
-		/>
+		<label
+			className='relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-[3px] bg-background text-foreground outline outline-1 outline-border/70 transition-colors hover:bg-accent has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2'
+			style={{ borderColor: value }}
+		>
+			<Pipette className='size-3.5' aria-hidden='true' />
+			<input
+				type='color'
+				aria-label={ariaLabel}
+				value={value}
+				onChange={(e) => onChange(e.target.value)}
+				className='absolute inset-0 size-full cursor-pointer opacity-0'
+			/>
+		</label>
 	);
 }
 

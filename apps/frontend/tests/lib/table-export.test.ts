@@ -43,6 +43,18 @@ describe('tableToCsv', () => {
 		);
 	});
 
+	it('uses display labels for headers without changing row lookup keys', () => {
+		expect(tableToCsv(columns, rows, null, { day: 'Launch day', label: 'Event' })).toBe(
+			'Launch day,Event\n15/03/2024,launch',
+		);
+	});
+
+	it('does not use inherited object properties as display labels', () => {
+		expect(tableToCsv(['toString', 'constructor'], [{ toString: 'method', constructor: 'class' }], null, {})).toBe(
+			'toString,constructor\nmethod,class',
+		);
+	});
+
 	it.each(lineBreaks)('quotes cells and headers that contain a %s line break', (_name, lineBreak) => {
 		const text = `A${lineBreak}B`;
 		expect(tableToCsv(['id', text], [{ id: '0007', [text]: text }], null)).toBe(`id,"${text}"\n0007,"${text}"`);
@@ -57,6 +69,14 @@ describe('tableToTsv', () => {
 	it('keeps negative numbers as numbers while still neutralizing formulas', () => {
 		const signedRows = [{ delta: -5, code: '-007', note: '@cmd' }];
 		expect(tableToTsv(['delta', 'code', 'note'], signedRows, null)).toBe("delta\tcode\tnote\n-5\t'-007\t'@cmd");
+	});
+
+	it('uses display labels for copied headers', () => {
+		expect(tableToTsv(columns, rows, null, { day: 'Launch day' })).toBe('Launch day\tlabel\n15/03/2024\tlaunch');
+	});
+
+	it('does not use inherited object properties as copied labels', () => {
+		expect(tableToTsv(['toString'], [{ toString: 'method' }], null, {})).toBe('toString\nmethod');
 	});
 
 	it.each(lineBreaks)('replaces a %s line break with one space', (_name, lineBreak) => {
@@ -79,6 +99,25 @@ describe('downloadXlsx', () => {
 		const content = await readXlsxText(blob);
 		expect(content).toContain('03/15/2024');
 		expect(content).not.toContain('15/03/2024');
+	});
+
+	it('uses display labels for workbook headers', async () => {
+		const blob = await captureDownloadedBlob(() =>
+			downloadXlsx('table.xlsx', columns, rows, null, { day: 'Launch day' }),
+		);
+
+		expect(await readXlsxText(blob)).toContain('Launch day');
+	});
+
+	it('does not use inherited object properties as workbook labels', async () => {
+		const inheritedLabels = Object.create({ day: 'Inherited label' }) as Record<string, string>;
+		const blob = await captureDownloadedBlob(() =>
+			downloadXlsx('table.xlsx', ['day'], [{ day: '2024-03-15' }], null, inheritedLabels),
+		);
+		const content = await readXlsxText(blob);
+
+		expect(content).toContain('day');
+		expect(content).not.toContain('Inherited label');
 	});
 });
 

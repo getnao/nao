@@ -226,7 +226,9 @@ export function InlinePageFrame({ app, chatId, title, heights, fitContent = fals
 					return;
 				case 'nao-story:copy-table':
 					if (isUserGesture()) {
-						void navigator.clipboard.writeText(tableToTsv(message.columns, message.rows, readDateFormat()));
+						void navigator.clipboard.writeText(
+							tableToTsv(message.columns, message.rows, readDateFormat(), message.columnLabels),
+						);
 					}
 					return;
 				case 'nao-story:export-table':

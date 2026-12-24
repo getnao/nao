@@ -341,8 +341,12 @@ export function subscribeToTheme(listener: () => void): () => void {
 	};
 }
 
-export function copyTable(columns: string[], rows: Record<string, unknown>[]): void {
-	send({ type: 'nao-story:copy-table', columns, rows });
+export function copyTable(
+	columns: string[],
+	rows: Record<string, unknown>[],
+	columnLabels?: Record<string, string>,
+): void {
+	send({ type: 'nao-story:copy-table', columns, columnLabels, rows });
 }
 
 export function exportTable(
@@ -350,8 +354,9 @@ export function exportTable(
 	filename: string,
 	columns: string[],
 	rows: Record<string, unknown>[],
+	columnLabels?: Record<string, string>,
 ): void {
-	send({ type: 'nao-story:export-table', format, filename, columns, rows });
+	send({ type: 'nao-story:export-table', format, filename, columns, columnLabels, rows });
 }
 
 export function isEditingEnabled(): boolean {

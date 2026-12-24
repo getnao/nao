@@ -68,3 +68,27 @@ describe('display chart height', () => {
 		expect(displayChart.clampChartHeight(input)).toBe(expected);
 	});
 });
+
+describe('display chart table columns', () => {
+	it('preserves column order and optional display labels', () => {
+		const input = displayChart.InputSchema.parse({
+			query_id: 'query-1',
+			chart_type: 'table',
+			columns: [{ key: 'revenue', label: 'Net revenue' }, { key: 'region' }],
+			original_columns: [{ key: 'region' }, { key: 'revenue', label: 'Revenue' }],
+		});
+
+		expect(input.columns).toEqual([{ key: 'revenue', label: 'Net revenue' }, { key: 'region' }]);
+		expect(input.original_columns).toEqual([{ key: 'region' }, { key: 'revenue', label: 'Revenue' }]);
+	});
+
+	it('rejects duplicate columns case-insensitively', () => {
+		const result = displayChart.InputSchema.safeParse({
+			query_id: 'query-1',
+			chart_type: 'table',
+			columns: [{ key: 'Revenue' }, { key: 'revenue' }],
+		});
+
+		expect(result.success).toBe(false);
+	});
+});
