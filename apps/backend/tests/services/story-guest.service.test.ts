@@ -392,7 +392,11 @@ describe('story guests', () => {
 			slug: 'app',
 		});
 		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
-		mocks.getCustomStoryVersion.mockResolvedValue({ title: 'App', version: { number: 1 } });
+		mocks.getCustomStoryVersion.mockResolvedValue({
+			title: 'App',
+			version: { number: 1 },
+			lastRefreshFailure: { errorMessage: 'Table finance_private.payroll does not exist', failedAt: new Date() },
+		});
 		mocks.getStoredCustomStoryQueryData.mockResolvedValue({ data: [{ n: 1 }], columns: ['n'] });
 		mocks.getStoredCustomStoryNarrativesByStoryId.mockResolvedValue({ intro: 'Saved' });
 
@@ -400,7 +404,11 @@ describe('story guests', () => {
 		const cookies = { [storyGuestCookieName(GUEST_ID)]: token };
 		const guest = await requireVerifiedStoryGuest(GUEST_ID, cookies);
 
-		await expect(getGuestCustomVersion(guest)).resolves.toEqual({ title: 'App', version: { number: 1 } });
+		await expect(getGuestCustomVersion(guest)).resolves.toEqual({
+			title: 'App',
+			version: { number: 1 },
+			lastRefreshFailure: null,
+		});
 		await expect(getGuestCustomStoryQueryData(guest, 'q_revenue')).resolves.toEqual({
 			data: [{ n: 1 }],
 			columns: ['n'],
@@ -425,7 +433,11 @@ describe('story guests', () => {
 		const token = generateStoryGuestToken(GUEST_ID);
 		const guest = await requireVerifiedStoryGuest(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
 
-		await expect(getGuestCustomVersion(guest)).resolves.toEqual({ title: 'App', version: { number: 2 } });
+		await expect(getGuestCustomVersion(guest)).resolves.toEqual({
+			title: 'App',
+			version: { number: 2 },
+			lastRefreshFailure: null,
+		});
 		expect(mocks.getStandaloneCustomStoryVersion).toHaveBeenCalledWith('story-1');
 	});
 

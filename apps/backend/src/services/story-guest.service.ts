@@ -248,12 +248,16 @@ export async function requirePublicStoryViewer(publicToken: string): Promise<Sto
 	return target;
 }
 
-/** Only the latest version: an older one can still name a chart the owner removed before sharing. */
+/**
+ * Only the latest version: an older one can still name a chart the owner removed before sharing. A refresh failure
+ * quotes the warehouse error, with its SQL and table names, so it stays inside nao.
+ */
 export async function getGuestCustomVersion(guest: StoryGuestViewer) {
 	const target = await requireGuestCustomStory(guest.storyId);
-	return target.chatId
-		? getCustomStoryVersion(target.chatId, target.slug)
-		: getStandaloneCustomStoryVersion(target.storyId);
+	const version = target.chatId
+		? await getCustomStoryVersion(target.chatId, target.slug)
+		: await getStandaloneCustomStoryVersion(target.storyId);
+	return { ...version, lastRefreshFailure: null };
 }
 
 /**
