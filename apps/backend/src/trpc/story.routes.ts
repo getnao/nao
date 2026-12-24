@@ -6,6 +6,7 @@ import { DOWNLOAD_FORMATS, NOTIFICATION_CHANNELS, RECIPIENT_MODES, STORY_DOWNLOA
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
+import type { DBStory } from '../db/abstractSchema';
 import * as activityQueries from '../queries/activity.queries';
 import * as chatQueries from '../queries/chat.queries';
 import * as projectQueries from '../queries/project.queries';
@@ -36,7 +37,7 @@ import { listCustomStoryModels, runCustomStoryModel } from '../services/custom-s
 import { assertWriterAddsNoMarkdownChatQueries } from '../services/custom-story-query-access';
 import { runCustomStorySql } from '../services/custom-story-sql';
 import { getCustomStoryState, setCustomStoryState } from '../services/custom-story-state';
-import { ensureStoryChat, findEditableStory } from '../services/editable-story';
+import { type EditableStoryScope, ensureStoryChat, findEditableStory } from '../services/editable-story';
 import { editInlinePageBlock, saveInlinePageAsStory } from '../services/inline-page';
 import {
 	executeLiveQuery,
@@ -49,11 +50,13 @@ import {
 import { listShareableGroups } from '../services/project-sharing.service';
 import { isReviewingRowSecurityBypass, listSharedStoriesForViewer } from '../services/shared-story.service';
 import {
+	appendChatChart,
 	appendClassicStoryImage,
 	appendCustomStoryBlock,
 	appendCustomStoryImage,
 	assertChatImageCanJoinStory,
 	editCustomStoryBlock,
+	findChartThatCanJoinStory,
 	previewCustomStoryFiles,
 	restoreCustomStoryVersion,
 	saveCustomStoryFiles,
@@ -198,6 +201,11 @@ const cloudBillingStoryOwnerProjectProcedure = storyOwnerProjectProcedure.use(
 );
 
 const chatStoryInput = z.object({ chatId: z.string(), storySlug: z.string() });
+const chatBlockTargetInput = z.object({
+	chatId: z.string(),
+	storyId: z.string(),
+	tabIndex: z.number().int().nonnegative().optional(),
+});
 const customStoryFilesInput = z.object({
 	chatId: z.string(),
 	storySlug: z.string(),
@@ -912,21 +920,9 @@ export const storyRoutes = {
 		}),
 
 	addChatImage: chatStoryProcedure
-		.input(z.object({ chatId: z.string(), imageId: z.string(), storyId: z.string() }))
+		.input(chatBlockTargetInput.extend({ imageId: z.string() }))
 		.mutation(async ({ input, ctx }) => {
-			const scope = { chatId: input.chatId, userId: ctx.user.id, projectId: ctx.projectId };
-			const editable = await findEditableStory(scope, input.storyId);
-			if ('error' in editable) {
-				throw new TRPCError({ code: 'FORBIDDEN', message: 'You can only add images to stories you can edit.' });
-			}
-			const { story } = editable;
-			await assertNoOneElseEditingStory(story.id, ctx.user.id);
-			if (story.chatId && agentService.get(story.chatId)) {
-				throw new TRPCError({
-					code: 'CONFLICT',
-					message: 'The agent is working on this story. Add to the story once it is done.',
-				});
-			}
+			const { story, scope } = await findStoryToAddChatBlockTo(input, ctx, 'images');
 			const appendImage = story.format === 'custom' ? appendCustomStoryImage : appendClassicStoryImage;
 			try {
 				await assertChatImageCanJoinStory(story, { sourceChatId: input.chatId, imageId: input.imageId });
@@ -937,8 +933,30 @@ export const storyRoutes = {
 					authorId: ctx.user.id,
 					sourceChatId: input.chatId,
 					imageId: input.imageId,
+					tabIndex: input.tabIndex,
 				});
 				return { chatId: storyChatId, storySlug: story.slug, version };
+			} catch (error) {
+				throw toStoryBlockEditTrpcError(error);
+			}
+		}),
+
+	addChatChart: chatStoryProcedure
+		.input(chatBlockTargetInput.extend({ toolCallId: z.string() }))
+		.mutation(async ({ input, ctx }) => {
+			const { story, scope } = await findStoryToAddChatBlockTo(input, ctx, 'charts');
+			const chart = { sourceChatId: input.chatId, toolCallId: input.toolCallId };
+			try {
+				await findChartThatCanJoinStory(story, chart);
+				const storyChatId = await ensureStoryChat(story, scope);
+				const appended = await appendChatChart({
+					...chart,
+					chatId: storyChatId,
+					storySlug: story.slug,
+					authorId: ctx.user.id,
+					tabIndex: input.tabIndex,
+				});
+				return { chatId: storyChatId, storySlug: story.slug, ...appended };
 			} catch (error) {
 				throw toStoryBlockEditTrpcError(error);
 			}
@@ -1677,6 +1695,28 @@ async function assertNoOneElseEditing(chatId: string, storySlug: string, userId:
 	if (story) {
 		await assertNoOneElseEditingStory(story.id, userId);
 	}
+}
+
+/** A story of the chat, or a story it mentions that the user can edit, while nobody else is editing it. */
+async function findStoryToAddChatBlockTo(
+	input: { chatId: string; storyId: string },
+	ctx: { user: { id: string }; projectId: string },
+	blocks: 'images' | 'charts',
+): Promise<{ story: DBStory; scope: EditableStoryScope }> {
+	const scope = { chatId: input.chatId, userId: ctx.user.id, projectId: ctx.projectId };
+	const editable = await findEditableStory(scope, input.storyId);
+	if ('error' in editable) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: `You can only add ${blocks} to stories you can edit.` });
+	}
+	const { story } = editable;
+	await assertNoOneElseEditingStory(story.id, ctx.user.id);
+	if (story.chatId && agentService.get(story.chatId)) {
+		throw new TRPCError({
+			code: 'CONFLICT',
+			message: 'The agent is working on this story. Add to the story once it is done.',
+		});
+	}
+	return { story, scope };
 }
 
 async function assertNoOneElseEditingStory(storyId: string, userId: string): Promise<void> {

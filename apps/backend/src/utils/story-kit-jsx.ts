@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { parse } from '@babel/parser';
@@ -46,12 +47,18 @@ interface SourceEdit extends SourceRange {
 	text: string;
 }
 
+interface StorySourceFile {
+	path: string;
+	content: string;
+}
+
 /** An image can be added at the end of a story, but is not edited in place like the other blocks. */
 export type StoryKitAppendedBlock = StoryKitBlockRef | { component: 'Image'; props: Record<string, unknown> };
 
 export class StoryKitJsxEditError extends Error {}
 
 export const STORY_KIT_MODULE = '@nao/story-kit';
+export const SCRIPT_EXTENSION = /\.[jt]sx?$/i;
 const DYNAMIC = Symbol('dynamic');
 const IGNORED_ATTRIBUTES = new Set(['key', 'ref']);
 const JS_IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
@@ -149,6 +156,17 @@ export function injectDataTableFormats(
 	}
 	const change = { set: { conditionalFormats: inheritedFormats(target, formatsByQueryId) }, unset: [] };
 	return injectDataTableFormats(path, applyKitBlockChange(source, kitSource, target, change), formatsByQueryId);
+}
+
+/** The file holding the story's layout: an entry that only renders a component of the story, like `<Report />`, leaves it to that component's file. */
+export function findLayoutFile<File extends StorySourceFile>(files: File[], entry: File): File {
+	const visited = new Set<string>();
+	let layout = entry;
+	while (!visited.has(layout.path)) {
+		visited.add(layout.path);
+		layout = findRenderedComponentFile(files, layout) ?? layout;
+	}
+	return layout;
 }
 
 /**
@@ -416,9 +434,46 @@ function collectIdentifierNames(program: Node): Set<string> {
 	return names;
 }
 
+/** Imports leave out the extension and an `/index` file name, so paths are compared without them. */
+export function moduleKey(path: string): string {
+	return posix
+		.normalize(path)
+		.replace(SCRIPT_EXTENSION, '')
+		.replace(/\/index$/, '');
+}
+
+function findRenderedComponentFile<File extends StorySourceFile>(files: File[], file: File): File | null {
+	const program = parseScript(file.path, file.content);
+	if (program?.type !== 'Program') {
+		return null;
+	}
+	const rendered = renderedByDefaultExport(program);
+	if (rendered?.type !== 'JSXElement' || rendered.closingElement) {
+		return null;
+	}
+	const name = rendered.openingElement.name;
+	const module = name.type === 'JSXIdentifier' ? defaultImportSource(program, name.name) : null;
+	if (!module?.startsWith('.')) {
+		return null;
+	}
+	const key = moduleKey(posix.join(posix.dirname(file.path), module));
+	return files.find((candidate) => moduleKey(candidate.path) === key) ?? null;
+}
+
+function defaultImportSource(program: Program, localName: string): string | null {
+	const declaration = program.body.find(
+		(statement): statement is ImportDeclaration =>
+			statement.type === 'ImportDeclaration' &&
+			!isTypeOnly(statement.importKind) &&
+			statement.specifiers.some(
+				(specifier) => specifier.type === 'ImportDefaultSpecifier' && specifier.local.name === localName,
+			),
+	);
+	return declaration?.source.value ?? null;
+}
+
 function findRenderedRoot(program: Program, kitImport: KitImport): RenderedRoot | null {
-	const component = findDefaultExportedFunction(program);
-	const rendered = component ? renderedExpression(component) : null;
+	const rendered = renderedByDefaultExport(program);
 	if (rendered?.type === 'JSXFragment') {
 		const deck = findFragmentDeck(rendered.children, kitImport);
 		return deck ? deckRoot(deck) : { isDeck: false, childrenEnd: rendered.closingFragment.start! };
@@ -441,6 +496,11 @@ function findFragmentDeck(children: Node[], kitImport: KitImport): JSXElement | 
 
 function deckRoot(deck: JSXElement): RenderedRoot {
 	return { isDeck: true, childrenEnd: deck.closingElement!.start! };
+}
+
+function renderedByDefaultExport(program: Program): Node | null {
+	const component = findDefaultExportedFunction(program);
+	return component ? renderedExpression(component) : null;
 }
 
 function findDefaultExportedFunction(program: Program): Node | null {

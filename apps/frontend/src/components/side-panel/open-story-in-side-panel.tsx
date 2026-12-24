@@ -6,8 +6,11 @@ import { useSidePanelActions } from '@/contexts/side-panel';
 export function useOpenStoryInSidePanel() {
 	const { open } = useSidePanelActions();
 	return useCallback(
-		(story: { chatId: string; slug: string }) => {
-			open(<LazyStoryViewer chatId={story.chatId} storySlug={story.slug} />, story.slug);
+		(story: { chatId: string; slug: string; tabIndex?: number }) => {
+			open(
+				<LazyStoryViewer chatId={story.chatId} storySlug={story.slug} initialTabIndex={story.tabIndex} />,
+				story.slug,
+			);
 		},
 		[open],
 	);
