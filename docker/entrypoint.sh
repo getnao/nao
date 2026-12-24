@@ -75,7 +75,7 @@ EOF
             chmod 600 "$SSH_KEY_FILE"
             chmod 640 "$KNOWN_HOSTS_FILE"
             
-            export GIT_SSH_COMMAND="ssh -i $SSH_KEY_FILE -o IdentitiesOnly=yes -o UserKnownHostsFile=$KNOWN_HOSTS_FILE -o StrictHostKeyChecking=yes"
+            export GIT_SSH_COMMAND="ssh -i $SSH_KEY_FILE -o IdentitiesOnly=yes -o UserKnownHostsFile=$KNOWN_HOSTS_FILE -o StrictHostKeyChecking=yes -o KexAlgorithms=mlkem768x25519-sha256,ecdh-sha2-nistp384"
             echo "Using SSH deploy key authentication"
             ;;
         https://*|http://*)
