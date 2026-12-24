@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	findBedrockGeoTwin,
+	getDefaultMaxOutputTokens,
 	getModelCapabilities,
 	getModelParameterSpec,
 	isAnthropicApiModel,
@@ -170,6 +171,28 @@ describe('getModelCapabilities', () => {
 
 	it('keeps the budget fallback for geo-prefixed Bedrock ids with no listed twin', () => {
 		expect(getModelCapabilities('bedrock', 'eu.anthropic.claude-future-9')).toMatchObject({ thinking: 'budget' });
+	});
+});
+
+describe('getDefaultMaxOutputTokens', () => {
+	it.each([
+		['anthropic', 'claude-haiku-5-5', 32_000],
+		['anthropic', 'claude-haiku-4-5', 32_000],
+		['bedrock', 'us.anthropic.claude-sonnet-5-5', 32_000],
+		['bedrock', 'apac.anthropic.claude-sonnet-5-5', 32_000],
+		['bedrock', 'us.openai.gpt-6-luna', 32_000],
+		['vertex', 'claude-sonnet-4-6', 32_000],
+		['openai', 'gpt-6-luna', 32_000],
+		['google', 'gemini-2.5-flash', 32_000],
+		['openai', 'gpt-4o', undefined],
+		['google', 'gemini-2.0-flash', undefined],
+		['anthropic', 'my-claude', undefined],
+		['vertex', 'claude-custom', undefined],
+		['bedrock', 'my.claude-custom', undefined],
+		['openaiCompatible', 'my-model', undefined],
+		['ollama', 'llama3.2:3b', undefined],
+	] as const)('gives %s %s a default of %s', (provider, modelId, expected) => {
+		expect(getDefaultMaxOutputTokens(provider, modelId)).toBe(expected);
 	});
 });
 

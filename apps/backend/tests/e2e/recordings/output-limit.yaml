@@ -1,0 +1,13 @@
+description: The model reaches its output token limit, once before writing anything and once in the middle of its answer.
+messages:
+    - user: Analyse every order in depth
+      turns:
+          - thinking: Let me go through the orders one by one.
+            cut_off: true
+    - user: Write a long report on orders
+      turns:
+          - text: The report starts with completed orders, which
+            cut_off: true
+    - user: Continue where you left off.
+      turns:
+          - text: are most of them.

@@ -113,6 +113,7 @@ const ANTHROPIC_ADAPTIVE: ModelCapabilities = {
 	sampling: true,
 	topK: false,
 	maxOutputTokens: true,
+	maxOutputCap: 128_000,
 	effortOptions: CLAUDE_EFFORTS,
 	temperatureMax: 1,
 	extraParams: ANTHROPIC_ADAPTIVE_EXTRAS,
@@ -150,6 +151,7 @@ const OPENAI_REASONING: ModelCapabilities = {
 	sampling: false,
 	topK: false,
 	maxOutputTokens: true,
+	maxOutputCap: 128_000,
 	effortOptions: OPENAI_LISTED_EFFORTS,
 	extraParams: OPENAI_REASONING_EXTRAS,
 	serviceTierOptions: OPENAI_TIERS,
@@ -162,6 +164,7 @@ type KnownModel = { id: string; contextWindow?: number; capabilities?: ModelCapa
 /** Custom/unlisted OpenAI reasoning models: full effort surface incl. xhigh (e.g. Codex-Max variants). */
 const OPENAI_REASONING_CUSTOM: ModelCapabilities = {
 	...OPENAI_REASONING,
+	maxOutputCap: undefined,
 	effortOptions: undefined,
 };
 /** GPT-5.6 (Sol/Terra/Luna) and GPT-6 (Astra/Sol/Luna): same surface as GPT-5.x, on the wider none…max effort scale. */
@@ -184,6 +187,7 @@ const OPENAI_SAMPLING: ModelCapabilities = {
 	sampling: true,
 	topK: false,
 	maxOutputTokens: true,
+	maxOutputCap: 32_768,
 	extraParams: OPENAI_SAMPLING_EXTRAS,
 	serviceTierOptions: OPENAI_TIERS,
 };
@@ -194,6 +198,7 @@ const GOOGLE_LEVEL_PRO: ModelCapabilities = {
 	sampling: true,
 	topK: true,
 	maxOutputTokens: true,
+	maxOutputCap: 65_536,
 	effortOptions: GEMINI_PRO_EFFORTS,
 	extraParams: GOOGLE_EXTRAS,
 	serviceTierOptions: GOOGLE_TIERS,
@@ -212,6 +217,7 @@ const GOOGLE_LEVEL_NEON: ModelCapabilities = {
 /** Custom/unlisted Gemini models: restrict to the levels every thinking-level model accepts. */
 const GOOGLE_LEVEL_CUSTOM: ModelCapabilities = {
 	...GOOGLE_LEVEL_PRO,
+	maxOutputCap: undefined,
 	effortOptions: GEMINI_CUSTOM_EFFORTS,
 };
 /** Gemini 2.5: extended thinking with an explicit token budget; full sampling incl. topK. */
@@ -220,6 +226,7 @@ const GOOGLE_BUDGET: ModelCapabilities = {
 	sampling: true,
 	topK: true,
 	maxOutputTokens: true,
+	maxOutputCap: 65_536,
 	extraParams: GOOGLE_EXTRAS,
 	serviceTierOptions: GOOGLE_TIERS,
 };
@@ -259,6 +266,7 @@ const BEDROCK_ADAPTIVE: ModelCapabilities = {
 	sampling: true,
 	topK: false,
 	maxOutputTokens: true,
+	maxOutputCap: 128_000,
 	effortOptions: CLAUDE_EFFORTS,
 	temperatureMax: 1,
 	extraParams: BEDROCK_EXTRAS,
@@ -292,6 +300,7 @@ const BEDROCK_OPENAI_REASONING: ModelCapabilities = {
 	sampling: false,
 	topK: false,
 	maxOutputTokens: true,
+	maxOutputCap: 128_000,
 };
 
 /** Ollama local models: sampling + max output tokens (thinking is a model-creation setting, deferred). */
@@ -1202,6 +1211,18 @@ export function getModelCapabilities(provider: LlmProvider, modelId: string): Mo
 		default:
 			return undefined;
 	}
+}
+
+const DEFAULT_MAX_OUTPUT_TOKENS = 32_000;
+
+/**
+ * Undefined when nao does not know how much the model can write, which includes every model outside the catalogue:
+ * asking for more than the model allows fails the request.
+ */
+export function getDefaultMaxOutputTokens(provider: LlmProvider, modelId: string): number | undefined {
+	const isKnown = findKnownModel(provider, modelId) !== undefined;
+	const maxOutputCap = isKnown ? getModelCapabilities(provider, modelId)?.maxOutputCap : undefined;
+	return maxOutputCap && Math.min(DEFAULT_MAX_OUTPUT_TOKENS, maxOutputCap);
 }
 
 /** The catalogue entry of a model, or of its Bedrock geo twin when the geo id itself is not listed. */

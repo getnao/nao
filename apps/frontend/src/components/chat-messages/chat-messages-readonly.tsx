@@ -7,6 +7,7 @@ import type { StickToBottomContext } from 'use-stick-to-bottom';
 import type { ForkMetadata, MessageModel, UIMessage } from '@nao/backend/chat';
 import type { CitationData } from '@nao/shared/types';
 import type { MessageGroup } from '@/types/ai';
+import { OutputLimitNotice } from '@/components/chat-messages/output-limit-notice';
 import { CitationPill } from '@/components/citation-pill';
 import { MessageModelLabel } from '@/components/chat-messages/message-model-label';
 import { AnswerDuration, MessageDateTime } from '@/components/chat-messages/message-timing';
@@ -289,7 +290,11 @@ const AssistantMessageReadonly = memo(
 						</div>
 					)}
 
-					{!hasContent && <div className='text-muted-foreground italic text-sm'>No response</div>}
+					{message.stopReason === 'length' ? (
+						<OutputLimitNotice />
+					) : (
+						!hasContent && <div className='text-muted-foreground italic text-sm'>No response</div>
+					)}
 
 					{isCompacting && <AssistantCompaction />}
 				</div>
