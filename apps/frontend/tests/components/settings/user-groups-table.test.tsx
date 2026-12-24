@@ -2709,6 +2709,7 @@ function createMcpServer(name: string, toolNames: string[]): McpServerStatus {
 		connectionOk: true,
 		oauth: false,
 		oauthConnected: false,
+		oauthExpired: false,
 		toolCount: toolNames.length,
 		enabledToolCount: toolNames.length,
 		tools: toolNames.map((toolName) => ({ name: toolName, description: '', enabled: true })),

@@ -18,6 +18,7 @@ import {
 	getProjectRequestHeaders,
 	subscribeToExternalActiveProjectChanges,
 } from './lib/active-project';
+import { getMcpAppAuthorizationHeader } from './lib/mcp-app-session';
 import { trackPageUnload } from './lib/page-unload';
 import { reloadOnStaleChunkError } from './lib/stale-chunk-reload';
 import { routeTree } from './routeTree.gen';
@@ -34,6 +35,7 @@ declare module '@tanstack/react-router' {
 	}
 	interface HistoryState {
 		fromMessageSend?: boolean;
+		fromInbox?: boolean;
 		openStorySlug?: string;
 	}
 }
@@ -90,6 +92,7 @@ export const trpcClient = createTRPCClient<TrpcRouter>({
 					{ organizationId: activeOrganizationId, projectId: activeProjectId },
 				);
 				return {
+					...getMcpAppAuthorizationHeader(),
 					...getProjectRequestHeaders(),
 					...(activeOrganizationId ? { 'x-nao-organization-id': activeOrganizationId } : {}),
 				};

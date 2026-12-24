@@ -167,6 +167,18 @@ function resolveDeprecatedEnvAliases(value: unknown): unknown {
 			resolved.OIDC_GROUP_ROLE_MAPPING as string | undefined,
 		),
 	);
+	for (const flag of ['AUTOMATIONS_ENABLED', 'CONTEXT_RECOMMENDATIONS_ENABLED', 'CUSTOM_STORIES_ENABLED']) {
+		setResolvedEnvValue(
+			resolved,
+			flag,
+			resolveDeprecatedEnvAlias(
+				resolved[flag] as string | undefined,
+				resolved[`BETA_${flag}`] as string | undefined,
+				flag,
+				`BETA_${flag}`,
+			),
+		);
+	}
 	return resolved;
 }
 
@@ -391,6 +403,7 @@ const baseRawEnvSchema = z.object({
 		.transform((val) => val?.trim() || undefined)
 		.pipe(z.string().min(32).optional()),
 	NAO_MANAGED_OPENAI_API_KEY: optionalNonEmptyString,
+	OPENAI_APPS_CHALLENGE_TOKEN: optionalNonEmptyString,
 	/** Base URL of the optional private service that allows, blocks or holds nao cloud signups; needs the token, unreachable means allowed. */
 	SIGNUP_SCREENING_URL: optionalNonEmptyString.pipe(z.url().optional()),
 	SIGNUP_SCREENING_TOKEN: optionalNonEmptyString,
@@ -581,28 +594,22 @@ const baseRawEnvSchema = z.object({
 		.pipe(z.url({ message: 'OTEL_EXPORTER_OTLP_ENDPOINT must be a valid URL' }).optional()),
 	OTEL_SERVICE_NAME: z.string().default('nao'),
 
-	BETA_AUTOMATIONS_ENABLED: z
+	AUTOMATIONS_ENABLED: z
 		.enum(['true', 'false'])
 		.optional()
 		.default('true')
 		.transform((val) => val === 'true'),
 
-	BETA_CONTEXT_RECOMMENDATIONS_ENABLED: z
+	CONTEXT_RECOMMENDATIONS_ENABLED: z
 		.enum(['true', 'false'])
 		.optional()
 		.default('true')
 		.transform((val) => val === 'true'),
 
-	BETA_STORY_FILTERS_ENABLED: z
+	CUSTOM_STORIES_ENABLED: z
 		.enum(['true', 'false'])
 		.optional()
 		.default('true')
-		.transform((val) => val === 'true'),
-
-	BETA_CUSTOM_STORIES_ENABLED: z
-		.enum(['true', 'false'])
-		.optional()
-		.default('false')
 		.transform((val) => val === 'true'),
 
 	BETA_SUBAGENTS_ENABLED: z

@@ -1,12 +1,11 @@
 import { redactSecrets } from '@nao/shared/secret-redaction';
 import type { StoryQueryResult } from '@nao/shared/story-app';
 import { extractQueryIds, injectTableFormatting } from '@nao/shared/story-segments';
-import { story } from '@nao/shared/tools';
+import { pageRender, story } from '@nao/shared/tools';
 
 import { renderToModelOutput, StoryOutput } from '../../components/tool-outputs';
 import type { DBStory } from '../../db/abstractSchema';
 import { runStepsInTransaction } from '../../db/query-steps';
-import { env } from '../../env';
 import { getDisplayChartTableFormatsForChat } from '../../queries/chart-image';
 import * as storyQueries from '../../queries/story.queries';
 import type { StoryFileInput } from '../../queries/story-file.queries';
@@ -23,6 +22,7 @@ import {
 } from '../../services/custom-story-authoring';
 import { reportStoryBoards } from '../../services/dbt-charts.service';
 import { ensureStoryChat, findEditableStory } from '../../services/editable-story';
+import { findPageCode } from '../../services/inline-page';
 import type { StoryDataSource } from '../../services/live-story';
 import { getQueryResult } from '../../services/query-result.service';
 import { describeSemanticLayerCached } from '../../services/semantic-layer.service';
@@ -86,7 +86,7 @@ export function buildStoryToolDescription({
 					'A point or lines map without its coordinate columns renders a placeholder instead of the map.',
 				]
 			: []),
-		...(env.BETA_STORY_FILTERS_ENABLED ? [STORY_FILTER_DESCRIPTION] : []),
+		STORY_FILTER_DESCRIPTION,
 		`Use <grid>...</grid> to place 2–4 charts/tables${mapsEnabled ? '/maps' : ''} side by side; its direct <chart>/<table>${mapsEnabled ? '/<map>' : ''} blocks are the columns.`,
 		'For unequal columns add widths="w1,w2,..." to the <grid> — one positive integer per column giving its relative width (e.g. widths="2,1" makes the first column twice as wide as the second). The number of values must equal the number of columns; omit widths for equal columns. Choose widths that fit the content, e.g. a wide time-series next to a narrow KPI or pie.',
 		'Use consecutive <tab title="...">...</tab> blocks to organize a story into top-level tabs.',
@@ -139,16 +139,32 @@ export default createTool<story.Input, story.Output>({
 });
 
 /** A new story is named after its title, so the agent only ever handles story ids. */
-function createStory(input: story.Input, context: ToolContext): Promise<story.Output> {
+async function createStory(input: story.Input, context: ToolContext): Promise<story.Output> {
 	const slug = input.title ? generateStorySlug(input.title) : '';
 	if (slug && slug === context.linkedStory?.slug) {
-		return Promise.resolve(
-			fail(slug, `Story "${input.title}" already exists: it is the story this question is about.`),
-		);
+		return fail(slug, `Story "${input.title}" already exists: it is the story this question is about.`);
+	}
+	if (input.page) {
+		return createStoryFromPage(input, input.page, slug, context);
 	}
 	return input.format === 'custom'
 		? createCustomStory(input, slug, context)
 		: createClassicStory(input, slug, context);
+}
+
+/** An inline page runs the app.jsx of a custom story, so its code is the story's first draft. */
+async function createStoryFromPage(
+	input: story.Input,
+	previewId: string,
+	slug: string,
+	context: ToolContext,
+): Promise<story.Output> {
+	const code = await findPageCode(context.chatId, previewId);
+	if (code === null) {
+		return fail(slug, `No page with preview_id "${previewId}" was shown in this chat.`);
+	}
+	const files = [{ path: pageRender.PAGE_ENTRY_PATH, content: code }];
+	return createCustomStory({ ...input, format: 'custom', files }, slug, context);
 }
 
 /** A failed edit leaves a standalone story without a chat. */
@@ -606,6 +622,9 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 		const renderErrors = await checkCustomStoryRender(existingStory.id, queryData);
 		return {
 			...customResult(existingStory.slug, { title: existingStory.title, version: result.version }, result.files),
+			...(result.isUnchanged && {
+				message: `The draft has the same files as v${result.version}, so no new version was published.`,
+			}),
 			...(renderErrors.length > 0 && { render_errors: renderErrors }),
 		};
 	} catch (error) {

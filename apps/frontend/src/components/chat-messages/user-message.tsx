@@ -16,7 +16,7 @@ import { useClickOutside } from '@/hooks/use-click-outside';
 import { ChatInputInline } from '@/components/chat-input';
 import { FileChip } from '@/components/file-chip';
 import { ImageLightbox } from '@/components/image-lightbox';
-import { getMessageText, getMessageImages, getMessageDocuments } from '@/lib/ai';
+import { getAttachmentRevealTargetId, getMessageText, getMessageImages, getMessageDocuments } from '@/lib/ai';
 import { parseChatMessageCitation } from '@/lib/chat-messages-citation-parser';
 import { CITATION_MENTION_TRIGGER, placeCitationsInline, toSentCitationOptions } from '@/lib/citation-mention';
 import { useOpenCitation } from '@/hooks/use-open-citation';
@@ -27,6 +27,7 @@ import { useTimeAgo } from '@/hooks/use-time-ago';
 import { editedMessageIdStore } from '@/stores/chat-edited-message';
 import { trpc } from '@/main';
 import { customStoryMentionOption, storyMentionOption } from '@/components/chat-input-prompt';
+import { useConnectorMentionOptions } from '@/hooks/use-connector-mention-options';
 import { useMentionedStoryOptions, useReferenceMentionMenu } from '@/hooks/use-reference-mention-menu';
 import DiscordIcon from '@/components/icons/discord.svg';
 import MattermostIcon from '@/components/icons/mattermost.svg';
@@ -87,9 +88,10 @@ function useMentionConfigs(text: string): MessageMentionConfig[] {
 	const skills = hasProject ? skillsQuery.data : undefined;
 	const { searchOptions } = useReferenceMentionMenu({ enabled: hasAtMention });
 	const mentionedStoryOptions = useMentionedStoryOptions(text, searchOptions, hasAtMention);
+	const { connectors } = useConnectorMentionOptions(hasAtMention);
 	const referenceOptions = useMemo(
-		() => (hasAtMention ? [...searchOptions, ...mentionedStoryOptions] : []),
-		[hasAtMention, searchOptions, mentionedStoryOptions],
+		() => (hasAtMention ? [...searchOptions, ...mentionedStoryOptions, ...connectors] : []),
+		[hasAtMention, searchOptions, mentionedStoryOptions, connectors],
 	);
 
 	return useMemo(() => {
@@ -172,6 +174,7 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 							type='button'
 							onClick={() => setLightboxSrc(img.url)}
 							className='cursor-pointer'
+							data-replay-target-id={getAttachmentRevealTargetId(message.id, 'image', idx)}
 						>
 							<img src={img.url} alt='' className='max-w-48 max-h-48 rounded-lg object-cover' />
 						</button>
@@ -180,8 +183,14 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 			)}
 			{documents.length > 0 && (
 				<div className='flex gap-1.5 flex-wrap mb-2 justify-end'>
-					{documents.map((document) => (
-						<FileChip key={document.path} path={document.path} label={document.filename} />
+					{documents.map((document, index) => (
+						<span
+							key={document.path}
+							className='flex'
+							data-replay-target-id={getAttachmentRevealTargetId(message.id, 'document', index)}
+						>
+							<FileChip path={document.path} label={document.filename} />
+						</span>
 					))}
 				</div>
 			)}

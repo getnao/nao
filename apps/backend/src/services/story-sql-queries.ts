@@ -33,6 +33,21 @@ export async function loadStorySqlQueries(
 	return { ...(await storyQueryQueries.listStoryQueries(story.id, missing)), ...fromChat };
 }
 
+/** Rows read from the app database are for admins only. A chat story is judged by its whole chat, like its blocks. */
+export function readsAppDatabase(story: StoryQueryOrigin): Promise<boolean> {
+	return story.chatId
+		? chatReadsAppDatabase(story.chatId)
+		: storyQueryQueries.hasAppDatabaseStoryQuery({ storyId: story.id });
+}
+
+export async function chatReadsAppDatabase(chatId: string): Promise<boolean> {
+	const [inChat, inStories] = await Promise.all([
+		executeSqlQueries.hasAppDatabaseQueryInChat(chatId),
+		storyQueryQueries.hasAppDatabaseStoryQuery({ chatId }),
+	]);
+	return inChat || inStories;
+}
+
 /** Queries the given local queries read from, recursively, which are not part of them. */
 export async function loadUpstreamSqlQueries(
 	sqlQueries: StorySqlQueries,

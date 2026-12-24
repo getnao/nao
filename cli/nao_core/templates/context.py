@@ -51,6 +51,10 @@ class FileProvider:
         self._resolved_root = project_path.resolve()
         self._cache: dict[str, Any] = {}
 
+    def clear_cache(self) -> None:
+        """Forget cached reads so the next template sees files written by earlier ones."""
+        self._cache.clear()
+
     def _validate_path(self, path: str) -> Path:
         """Validate and resolve a relative path against the project root."""
         p = Path(path)

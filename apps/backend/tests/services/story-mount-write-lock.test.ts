@@ -41,12 +41,12 @@ vi.mock('../../src/services/story-edit-lock.service', () => ({
 
 describe('writing story files in parallel from the same agent', () => {
 	beforeAll(() => {
-		process.env.BETA_CUSTOM_STORIES_ENABLED = 'true';
+		process.env.CUSTOM_STORIES_ENABLED = 'true';
 		__reloadEnvForTesting();
 	});
 
 	afterAll(() => {
-		delete process.env.BETA_CUSTOM_STORIES_ENABLED;
+		delete process.env.CUSTOM_STORIES_ENABLED;
 		__reloadEnvForTesting();
 	});
 

@@ -342,6 +342,29 @@ describe('SystemPrompt saved files rules', () => {
 		expect(markdown).not.toContain('useStoryState("key", initial)');
 	});
 
+	it.each([
+		{ toolNames: ['story', 'write', 'load_skill', 'page_preview', 'page_render'], listed: true },
+		{ toolNames: ['story', 'write', 'load_skill'], listed: false },
+	])('lists the inline-page skill only with the tools that show a page: $listed', ({ toolNames, listed }) => {
+		const markdown = renderToMarkdown(SystemPrompt({ toolNames, options: { customStoriesEnabled: true } }));
+		expect(markdown.includes('- **inline-page** — ')).toBe(listed);
+		expect(markdown.includes('**load_skill** with **inline-page**')).toBe(listed);
+	});
+
+	it.each([
+		{ toolNames: ['story', 'write', 'page_preview', 'page_render'], storyFirst: true },
+		{ toolNames: ['story', 'write'], storyFirst: false },
+	])('settles page or story before the custom format only where pages exist: $storyFirst', (row) => {
+		const markdown = renderToMarkdown(
+			SystemPrompt({ toolNames: row.toolNames, options: { customStoriesEnabled: true } }),
+		);
+		const pageChoice = markdown.indexOf('pick the lightest that fits');
+		const formatChoice = markdown.indexOf('Once a story is the right answer, choose custom');
+
+		expect(pageChoice >= 0 && pageChoice < formatChoice).toBe(row.storyFirst);
+		expect(markdown.includes('Choose custom when any of these holds')).toBe(!row.storyFirst);
+	});
+
 	it('does not list the story-kit skill when the run cannot author custom stories', () => {
 		const markdown = renderToMarkdown(SystemPrompt({}));
 		expect(markdown).toContain('Built-in Skills');

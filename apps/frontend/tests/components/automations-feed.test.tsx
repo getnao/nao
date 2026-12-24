@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { rowSecurityRequestItem } from '../helpers/notification-feed-item';
 import { AutomationsFeed } from '@/components/automations-feed';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
@@ -17,7 +18,18 @@ vi.mock('@/components/story-embeds', () => ({
 vi.mock('@/components/story-rendering', () => ({
 	SegmentList: () => null,
 }));
-vi.mock('@/main', () => ({ trpc: {} }));
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+	const actual = await importOriginal<object>();
+	return {
+		...actual,
+		useQuery: () => ({ data: undefined, isLoading: false }),
+	};
+});
+vi.mock('@/main', () => ({
+	trpc: {
+		storyShare: { get: { queryOptions: () => ({ queryKey: ['storyShare.get'] }) } },
+	},
+}));
 
 describe('AutomationsFeed', () => {
 	afterEach(cleanup);
@@ -69,7 +81,118 @@ describe('AutomationsFeed', () => {
 
 		expect(onSetRead).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'notification-1' }), read);
 	});
+
+	it('shows Decline, Approve and Open story on a waiting request, and the approve icon on the row only opens it', () => {
+		const onReviewRequest = vi.fn();
+		const onOpenNotification = vi.fn();
+		renderWaitingRequest(onReviewRequest, onOpenNotification);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Open to approve' }));
+
+		expect(onReviewRequest).not.toHaveBeenCalled();
+		expect(screen.getByText('2 people')).toBeDefined();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Open story' }));
+
+		expect(onOpenNotification).toHaveBeenCalledExactlyOnceWith('notification-1', '/stories/story-1');
+
+		fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+		expect(onReviewRequest).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ id: 'notification-1' }),
+			true,
+		);
+	});
+
+	it('declines a waiting request with the note typed last, after a cancelled attempt', () => {
+		const onReviewRequest = vi.fn();
+		renderWaitingRequest(onReviewRequest);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+		fireEvent.change(screen.getByPlaceholderText('Note to the requester'), { target: { value: 'Draft' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+
+		const note = screen.getByPlaceholderText<HTMLTextAreaElement>('Note to the requester');
+		expect(note.value).toBe('');
+
+		fireEvent.change(note, { target: { value: 'Too broad' } });
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Decline' }));
+
+		expect(onReviewRequest).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ id: 'notification-1' }),
+			false,
+			'Too broad',
+		);
+	});
+
+	it.each([
+		{ ownerName: 'Marc', rows: 'your' },
+		{ ownerName: 'Ada', rows: "Ada's" },
+	])('tells a waiting requester whose rows, $ownerName, the request would share', ({ ownerName, rows }) => {
+		render(
+			<TooltipProvider>
+				<AutomationsFeed
+					items={[rowSecurityRequestItem('notification-1', { role: 'requester', ownerName })]}
+					isLoading={false}
+					hasAutomations={false}
+					canCreateAutomation={false}
+				/>
+			</TooltipProvider>,
+		);
+
+		const sentences = screen.getAllByText(/Waiting for an admin/).map((sentence) => sentence.textContent);
+		expect(new Set(sentences)).toEqual(
+			new Set([`Waiting for an admin to approve sharing with ${rows} row-level data rights.`]),
+		);
+	});
+
+	it('describes a decided request in the reading pane as asked, not as a new request', () => {
+		render(
+			<TooltipProvider>
+				<AutomationsFeed
+					layout='split'
+					items={[
+						rowSecurityRequestItem('notification-1', {
+							role: 'requester',
+							status: 'approved',
+							decidedByName: 'Lea',
+						}),
+					]}
+					isLoading={false}
+					hasAutomations={false}
+					canCreateAutomation={false}
+				/>
+			</TooltipProvider>,
+		);
+
+		expect(screen.getByText(/to share this story/).textContent).toBe(
+			'Marc asked to share this story with their data rights.',
+		);
+	});
 });
+
+function renderWaitingRequest(onReviewRequest: () => void, onOpenNotification?: () => void) {
+	render(
+		<TooltipProvider>
+			<AutomationsFeed
+				layout='rows'
+				items={[
+					rowSecurityRequestItem(
+						'notification-1',
+						{ audienceLabel: '2 people' },
+						{ title: 'Pricing', linkUrl: '/stories/story-1' },
+					),
+				]}
+				onReviewRequest={onReviewRequest}
+				onOpenNotification={onOpenNotification}
+				isLoading={false}
+				hasAutomations={false}
+				canCreateAutomation={false}
+			/>
+		</TooltipProvider>,
+	);
+}
 
 function renderSharedNotification(
 	access: { role: 'viewer' | 'editor'; isRoleChange?: boolean },

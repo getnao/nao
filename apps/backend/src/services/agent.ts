@@ -2,11 +2,12 @@ import {
 	canRoleManagePersonalSkills,
 	CITATION_MENTION_TRIGGER,
 	type CustomBoundarySet,
+	getConnectorFromMentionId,
 	getSchemaKeyFromMentionId,
-	isSchemaMentionId,
+	isMcpServerGranted,
 	isSkillGranted,
-	isStoryFolderMentionId,
-	isStoryReferenceMentionId,
+	isTableMentionId,
+	type McpAccess,
 	NAO_INTERNAL_MCP_SERVER,
 	normalizeCitationMarkers,
 	quoteCitationTokens,
@@ -53,7 +54,7 @@ import { interactiveStopConditions } from '../agents/stop-conditions';
 import { getSystemPromptOverride, hasNaoPromptPlaceholder, injectNaoPrompt } from '../agents/system-prompts';
 import { llmTelemetry } from '../agents/telemetry';
 import { protectInternalToolResults } from '../agents/tool-result-clearing';
-import { getTools } from '../agents/tools';
+import { getTools, uiToolset } from '../agents/tools';
 import { createWebSearchTools } from '../agents/tools/web-search';
 import { getConnections, getTableColumnsContent, getUserRules, listSchemaTableFqdns } from '../agents/user-rules';
 import { ChatForkContextPrompt, MessagingProviderSystemPrompt, SystemPrompt } from '../components/ai';
@@ -117,11 +118,17 @@ import { replaceForeignWebToolParts } from '../utils/web-tool-parts';
 import { assertUserIsActive } from './account-status.service';
 import { resolveUserBackgroundModel } from './background-model.service';
 import { listChartPlugins } from './chart-plugin';
-import { appendChatArtifacts, collapseStoryToolOutputs, safeGetChatArtifacts } from './chat-artifacts';
+import {
+	appendChatArtifacts,
+	collapseStoryToolOutputs,
+	describeChartAndQueryMentions,
+	safeGetChatArtifacts,
+} from './chat-artifacts';
 import { assertProjectCloudBillingAccess, assertProjectUserHasSeat } from './cloud-billing-access.service';
 import { compactionService, RunCompaction } from './compaction';
 import { assertManagedAiCreditsAvailable } from './credit-wallet.service';
 import { canDrawBoards } from './dbt-charts.service';
+import { forgetPreviewScreenshots } from './inline-page';
 import { mcpService } from './mcp';
 import { memoryService } from './memory';
 import { hasNaoInternalMcpTools } from './nao-internal-mcp';
@@ -214,10 +221,16 @@ export function resolveStoryMode(
 		return null;
 	}
 	const mentioned = (id: string) => Boolean(mentions?.some((mention) => mention.id === id));
-	if (env.BETA_CUSTOM_STORIES_ENABLED && access.features.customStoryCreation && mentioned(story.CUSTOM_MENTION_ID)) {
+	if (env.CUSTOM_STORIES_ENABLED && access.features.customStoryCreation && mentioned(story.CUSTOM_MENTION_ID)) {
 		return 'custom';
 	}
 	return mentioned(story.MENTION_ID) ? 'classic' : null;
+}
+
+/** The MCP servers a message mentions, except those the user's groups do not grant. */
+export function getMentionedConnectors(mentions: Mention[] | undefined, access: McpAccess): string[] {
+	const servers = (mentions ?? []).flatMap((mention) => getConnectorFromMentionId(mention.id) ?? []);
+	return [...new Set(servers)].filter((server) => isMcpServerGranted(access, server));
 }
 
 const MAX_SCHEMA_TABLES_WITH_COLUMNS = 15;
@@ -939,7 +952,12 @@ export class AgentManager {
 		const uiMessagesWithCitation = this._addCitationContext(uiMessagesWithSkills);
 		const uiMessagesWithStoryFilters = await this._addStoryFilterContext(uiMessagesWithCitation, storyFilters);
 		const uiMessagesWithDbContext = this._addDatabaseContext(uiMessagesWithStoryFilters, mentions);
-		const uiMessagesWithStoryQuestion = addStoryQuestionReference(uiMessagesWithDbContext, this.chat.forkMetadata);
+		const uiMessagesWithConnectors = this._addMentionedConnectors(uiMessagesWithDbContext, mentions);
+		const uiMessagesWithChartAndQueryMentions = describeChartAndQueryMentions(uiMessagesWithConnectors);
+		const uiMessagesWithStoryQuestion = addStoryQuestionReference(
+			uiMessagesWithChartAndQueryMentions,
+			this.chat.forkMetadata,
+		);
 		const uiMessagesWithCompaction = keepStoryReferencesThroughCompaction(
 			uiMessagesWithStoryQuestion,
 			compactionService.useLastCompaction(uiMessagesWithStoryQuestion),
@@ -964,7 +982,7 @@ export class AgentManager {
 		);
 
 		const modelMessages = await convertToModelMessages<UIMessage>(conversationMessages, {
-			tools: this._agentTools,
+			tools: withReplayedTools(this._agentTools),
 		});
 
 		return sanitizeToolCalls(modelMessages, this._modelSelection.provider);
@@ -1333,6 +1351,7 @@ export class AgentManager {
 
 	private _finish(): void {
 		try {
+			forgetPreviewScreenshots(this._toolContext.usageRunId ?? this.chat.id);
 			this._onDispose();
 		} finally {
 			this._markFinished();
@@ -1430,6 +1449,17 @@ export class AgentManager {
 		return this._transformLastUserMessageText(
 			messages,
 			(text) => `${text}\n\n---\nReferenced tables:\n${dbContext}`,
+		);
+	}
+
+	private _addMentionedConnectors(messages: UIMessage[], mentions?: Mention[]): UIMessage[] {
+		const servers = getMentionedConnectors(mentions, this._toolContext.mcpAccess);
+		if (servers.length === 0) {
+			return messages;
+		}
+		return this._transformLastUserMessageText(
+			messages,
+			(text) => `${text}\n\n---\nThe user wants you to use these MCP servers: ${servers.join(', ')}`,
 		);
 	}
 
@@ -1619,6 +1649,9 @@ function describeCitation({ start, end, text, storySlug, block, intent }: Citati
 		const quote = text && text !== block.title ? `:\n"${text}"` : '';
 		return `[The user is asking about ${describeStoryElement(block)} of ${describeStory(storySlug)}${quote}]`;
 	}
+	if (!storySlug) {
+		return `[The user is referring to ${describeStoryElement(block)} of an inline page shown in this chat. Apply their request to that block in the page's app.jsx, then show the page again with page_preview and page_render.]`;
+	}
 	return `[The user is referring to ${describeStoryElement(block)} of ${describeStory(storySlug)}. Apply their request to that block in the story's source and publish again.]`;
 }
 
@@ -1708,9 +1741,13 @@ async function safeInitializeProjectState(projectId: string, knownProjectPath?: 
 	]);
 }
 
-function isTableMentionId(mentionId: string): boolean {
-	return !isStoryReferenceMentionId(mentionId) && !isStoryFolderMentionId(mentionId) && !isSchemaMentionId(mentionId);
-}
-
 // Singleton instance of the agent service
 export const agentService = new AgentService();
+
+/**
+ * A past call of a tool this run lacks, such as `page_render` once custom stories are off, must still replay through
+ * its `toModelOutput`: otherwise its whole output, built page included, reaches the model as JSON.
+ */
+function withReplayedTools(agentTools: AgentTools): AgentTools {
+	return { ...uiToolset, ...agentTools } as AgentTools;
+}

@@ -10,7 +10,7 @@ import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
 import type { SemanticLayerMode } from '@nao/shared/types';
 
 import type { InternalSkill } from '../../agents/skills';
-import { dbtChartsSkill, listInternalSkills, storyKitSkill } from '../../agents/skills';
+import { dbtChartsSkill, inlinePageSkill, listInternalSkills, storyKitSkill } from '../../agents/skills';
 import { Block, Bold, Br, Link, List, ListItem, Location, Span, Title } from '../../lib/markdown';
 import { NAO_INTERNAL_MCP_DESCRIPTION } from '../../services/nao-internal-mcp';
 import type { SandboxSecretDefinition } from '../../services/sandbox-secret.service';
@@ -135,12 +135,14 @@ export function SystemPrompt({
 	const dialectSqlQueryRules = getDialectSqlQueryRules(warehouseConnections);
 	const listedSkills = excludePreloadedSkills(skills, preloadedSkills);
 	const canAuthorCustomStories = customStoriesEnabled && hasTool('story') && hasTool('write');
+	const canShowInlinePages = canAuthorCustomStories && hasTool('page_render');
 	const builtInSkills = excludeShadowedInternalSkills(internalSkills, [
 		...skills,
 		...preloadedSkills,
 		...personalSkills,
 	])
 		.filter((skill) => skill.name !== storyKitSkill.name || canAuthorCustomStories)
+		.filter((skill) => skill.name !== inlinePageSkill.name || canShowInlinePages)
 		.filter((skill) => skill.name !== dbtChartsSkill.name || dbtChartsEnabled);
 
 	return (
@@ -257,8 +259,10 @@ export function SystemPrompt({
 					canExecuteSql={hasTool('execute_sql')}
 				/>
 			)}
+			{canShowInlinePages && <InlinePagesBlock />}
 			{canAuthorCustomStories && (
 				<CustomStoriesBlock
+					canShowInlinePages={canShowInlinePages}
 					canReplace={hasTool('str_replace')}
 					readableSources={readableSources}
 					canLoadSkill={hasTool('load_skill')}
@@ -681,10 +685,12 @@ function PermanentStorageBlock({
 
 /** The story-kit guide is long, so it is loaded as a skill whenever the run can load one. */
 function CustomStoriesBlock({
+	canShowInlinePages,
 	canReplace,
 	readableSources,
 	canLoadSkill,
 }: {
+	canShowInlinePages: boolean;
 	canReplace: boolean;
 	readableSources: string[];
 	canLoadSkill: boolean;
@@ -705,7 +711,11 @@ function CustomStoriesBlock({
 				and made visible with <Bold>story</Bold> "publish". Pick the format before the first <Bold>story</Bold>{' '}
 				call; a request gets exactly one story, never a classic one alongside or as a draft of a custom one.
 			</Span>
-			<Span>Choose custom when any of these holds, even if the user never says "custom":</Span>
+			<Span>
+				{canShowInlinePages
+					? 'Once a story is the right answer, choose custom when any of these holds, even if the user never says "custom":'
+					: 'Choose custom when any of these holds, even if the user never says "custom":'}
+			</Span>
 			<List>
 				<ListItem>
 					They ask for a "custom story" or an "app" — "custom" names the format, not a tailored classic story.
@@ -750,6 +760,42 @@ function CustomStoriesBlock({
 					<ReadableSourcesItem key='readable-sources' sources={readableSources} />,
 				]}
 			</List>
+		</Block>
+	);
+}
+
+/** Inline pages are custom story apps that are never saved, so the agent can answer once and keep the option open. */
+function InlinePagesBlock() {
+	return (
+		<Block>
+			<Title level={2}>Inline Pages</Title>
+			<Span>
+				An inline page is a custom story's app.jsx shown in the conversation with <Bold>page_preview</Bold> then{' '}
+				<Bold>page_render</Bold>, without saving a story. Call <Bold>load_skill</Bold> with{' '}
+				<Bold>{inlinePageSkill.name}</Bold> before the first one: it replaces {storyKitSkill.name}, which is for
+				stories. Before any visual answer, pick the lightest that fits:
+			</Span>
+			<List>
+				<ListItem>
+					<Bold>display_chart</Bold> for a single chart or table of a type it has.
+				</ListItem>
+				<ListItem>
+					An <Bold>inline page</Bold> for a one-off answer or a quick exploration that needs a chart
+					display_chart lacks (waterfall, funnel, heatmap) or more than one visual: KPIs with their breakdown,
+					a side-by-side comparison, a short annotated analysis. It can be interactive too, such as a what-if
+					slider or a toggle between metrics.
+				</ListItem>
+				<ListItem>
+					A <Bold>story</Bold> when the user asks for one, or wants to keep, share, refresh or come back to
+					the result, or for a deliverable such as a report, dashboard or deck. A visual display_chart lacks
+					or a need for interaction is not by itself a reason to create one.
+				</ListItem>
+			</List>
+			<Span>
+				When the user wants to keep an inline page, turn it into a story rather than rebuilding it: call{' '}
+				<Bold>story</Bold> "create" with a title and <Bold>page</Bold> set to the page's preview_id, then
+				"publish". The user can also click Save as story on the page.
+			</Span>
 		</Block>
 	);
 }
@@ -1015,7 +1061,9 @@ function CustomChartsBlock({ charts }: { charts: ChartPluginManifestEntry[] }) {
 			<Span>
 				The project provides the custom chart types below. Use them only when their description fits the
 				request: through display_chart, which draws them in interactive web chats only, or in a custom story as{' '}
-				{'<Chart type="...">'} from @nao/story-kit. Do not use them in classic stories.
+				{'<Chart type="...">'} from @nao/story-kit. Do not use them in classic stories. A custom chart may save
+				its own settings into a {'settings'} prop of its block: keep that prop unchanged when rewriting the
+				story.
 			</Span>
 			<List>
 				{visibleCharts.map((chart) => (

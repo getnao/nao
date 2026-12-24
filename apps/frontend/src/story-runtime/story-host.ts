@@ -3,9 +3,10 @@ import {
 	isStoryConnectMessage,
 	isStoryHostMessage,
 	STORY_HTML_API_GLOBAL,
+	STORY_PENDING_CHARTS_ATTRIBUTE,
 	STORY_PRINT_FLAG,
+	STORY_THEME_STYLE_ID,
 } from '@nao/shared/story-app';
-import { STORY_THEME_STYLE_ID, storyThemeStyles } from '@nao/shared/story-document';
 import { hasStoryQueryInputs, storySqlRequestKey } from '@nao/shared/story-query-inputs';
 import { isInlineStoryImage } from '@nao/shared/story-image';
 import { randomUUID } from '@nao/shared/utils';
@@ -14,18 +15,20 @@ import { createRoot } from 'react-dom/client';
 
 import { resolveBlockColors } from './story-colors';
 import { readExportedQueryData, readExportedRequest } from './story-export-query';
-import { highlightStoryElement } from './story-highlight';
-import { configureStoryInspector } from './story-inspector';
 import { routeLinkClicks } from './story-links';
 import { initStoryState, readStoryState, writeStoryState } from './story-state';
 import type { StoryModel, StoryModelRequest, StoryModelResult } from '@nao/shared/story-models';
+import type { StoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type { ErrorInfo, ReactNode } from 'react';
 import type { Shortcut } from '@nao/shared/keyboard-shortcut';
 import type { StoryTheme } from '@nao/shared/story-theme';
 import type { StoryBlockReference } from '@nao/shared/types';
 import type {
 	StoryAppKind,
+	StoryBlockEditPayload,
 	StoryBlockEditRequest,
+	StoryBlockMenuRequest,
+	StoryChartSettingsSave,
 	StoryElementAsk,
 	StoryTableFormatEditRequest,
 	StoryExportData,
@@ -47,8 +50,12 @@ interface BootOptions {
 	source: string;
 	theme: StoryTheme;
 	exportData?: StoryExportData;
+	/** Query rows already present in the chat when the frame boots, so the first render needs no round-trip. */
+	initialQueries?: Record<string, StoryQueryResult>;
 	state?: StoryStateSnapshot;
 	channel?: string;
+	/** The host sizes the frame to the page, so the page reports its height from the start, crash included. */
+	fitsContent?: boolean;
 }
 
 interface PendingRequest<T> {
@@ -61,6 +68,7 @@ const OFFLINE_MODEL_MESSAGE = 'This copy of the story cannot call models: open i
 const pendingQueries = new Map<string, PendingRequest<StoryQueryResult>>();
 const pendingQuerySql = new Map<string, PendingRequest<string>>();
 const pendingChartPlugins = new Map<string, PendingRequest<string>>();
+const pendingChartSettingsSaves = new Map<string, PendingRequest<void>>();
 const pendingMapBoundaries = new Map<string, PendingRequest<StoryMapBoundary>>();
 const pendingModels = new Map<string, PendingRequest<StoryModel[]>>();
 const pendingModelCalls = new Map<string, PendingRequest<StoryModelResult>>();
@@ -71,26 +79,45 @@ const themeListeners = new Set<() => void>();
 let activeTheme: StoryTheme | null = null;
 let editingEnabled = false;
 let exportData: StoryExportData | null = null;
+let initialQueries: Record<string, StoryQueryResult> | null = null;
 let frameChannel: string | undefined;
 let hostPort: MessagePort | null = null;
 let hostShortcuts: Shortcut[] = [];
 let stopPendingHighlight: () => void = () => {};
+let inspectorSequence = 0;
+let highlightSequence = 0;
+let fitsContentMode = false;
+let hasMounted = false;
+let hasSentDrawn = false;
+let drawFrame = 0;
+let skeletonObserver: MutationObserver | null = null;
+let drawingCharts = 0;
 
 export async function bootStory({
 	kind = 'react',
 	source,
 	theme,
 	exportData: embeddedData,
+	initialQueries: preloadedQueries,
 	state,
 	channel,
+	fitsContent = false,
 }: BootOptions): Promise<void> {
 	activeTheme = theme;
 	frameChannel = channel;
 	exportData = embeddedData ?? null;
+	initialQueries = preloadedQueries ?? null;
+	fitsContentMode = fitsContent;
+	hasMounted = false;
+	hasSentDrawn = false;
+	activateAsyncFonts();
 	bootStoryState(state);
 	installGlobalErrorReporting();
 	if (!exportData) {
 		routeLinkClicks((url) => send({ type: 'nao-story:open-url', url }));
+	}
+	if (fitsContent) {
+		reportContentHeight();
 	}
 
 	try {
@@ -99,12 +126,79 @@ export async function bootStory({
 		} else {
 			await mountReactStory(source);
 		}
+		hasMounted = true;
 		send({ type: 'nao-story:ready' });
 		document.documentElement.dataset.naoStoryReady = 'true';
+		scheduleDrawnCheck();
 	} catch (error) {
 		reportError(error);
 		showCrash(error);
 	}
+}
+
+/** Flips non-blocking font stylesheets to active media as soon as they finish downloading. */
+function activateAsyncFonts(): void {
+	for (const link of document.head.querySelectorAll<HTMLLinkElement>('link[data-nao-font]')) {
+		const activate = () => {
+			link.media = 'all';
+		};
+		if (link.sheet) {
+			activate();
+		} else {
+			link.addEventListener('load', activate, { once: true });
+		}
+	}
+}
+
+/** Lets a host that sizes the frame to its content, like an inline page in the chat, follow it as it changes. */
+function reportContentHeight(): void {
+	const root = document.documentElement;
+	new ResizeObserver(() => {
+		sendCurrentHeight();
+	}).observe(root);
+}
+
+function sendCurrentHeight(): void {
+	send({ type: 'nao-story:size', height: Math.ceil(document.documentElement.getBoundingClientRect().height) });
+}
+
+/** Tells an inline host the chart has painted its real content at its measured height, instead of waiting on a fixed timer. */
+function scheduleDrawnCheck(): void {
+	if (!fitsContentMode || hasSentDrawn || !hasMounted || pendingQueries.size > 0) {
+		return;
+	}
+	cancelAnimationFrame(drawFrame);
+	drawFrame = requestAnimationFrame(() => {
+		drawFrame = requestAnimationFrame(() => {
+			if (hasSentDrawn || pendingQueries.size > 0) {
+				return;
+			}
+			if (document.querySelector('.nao-skeleton')) {
+				watchForSkeletonRemoval();
+				return;
+			}
+			skeletonObserver?.disconnect();
+			skeletonObserver = null;
+			hasSentDrawn = true;
+			sendCurrentHeight();
+			send({ type: 'nao-story:drawn' });
+		});
+	});
+}
+
+function watchForSkeletonRemoval(): void {
+	if (skeletonObserver) {
+		return;
+	}
+	const root = document.getElementById('root') ?? document.body;
+	skeletonObserver = new MutationObserver(() => {
+		if (!document.querySelector('.nao-skeleton')) {
+			skeletonObserver?.disconnect();
+			skeletonObserver = null;
+			scheduleDrawnCheck();
+		}
+	});
+	skeletonObserver.observe(root, { childList: true, subtree: true });
 }
 
 async function mountReactStory(source: string): Promise<void> {
@@ -149,6 +243,17 @@ function exposeHtmlApi(): void {
 	Object.defineProperty(globalThis, STORY_HTML_API_GLOBAL, { value: Object.freeze(api), enumerable: true });
 }
 
+/** Synchronous lookup for query rows already embedded at boot, so hooks render data on frame 1. */
+export function readInitialQueryData(queryId: string, inputs?: StoryQueryInputs): StoryQueryResult | null {
+	if (hasStoryQueryInputs(inputs)) {
+		return null;
+	}
+	if (initialQueries && Object.hasOwn(initialQueries, queryId)) {
+		return initialQueries[queryId];
+	}
+	return null;
+}
+
 export function requestQueryData(
 	queryId: string,
 	{ fresh = false, filters, params }: StoryQueryRequestOptions = {},
@@ -156,6 +261,12 @@ export function requestQueryData(
 	const inputs = { filters, params };
 	if (exportData) {
 		return readExportedQueryData(exportData, queryId, inputs);
+	}
+	if (!fresh) {
+		const preloaded = readInitialQueryData(queryId, inputs);
+		if (preloaded) {
+			return Promise.resolve(preloaded);
+		}
 	}
 	return awaitReply(pendingQueries, (requestId) => ({
 		type: 'nao-story:query',
@@ -254,15 +365,31 @@ export function subscribeToEditing(listener: () => void): () => void {
 	};
 }
 
-export function requestBlockEdit({ block, config, columns, rows }: StoryBlockEditRequest): void {
+export function requestBlockEdit(request: StoryBlockEditRequest): void {
+	send({ type: 'nao-story:edit-block', ...toEditPayload(request) });
+}
+
+export function requestBlockMenu({
+	edit,
+	rows,
+	...menu
+}: Omit<StoryBlockMenuRequest, 'edit'> & { edit?: StoryBlockEditRequest }): void {
 	send({
-		type: 'nao-story:edit-block',
+		type: 'nao-story:block-menu',
+		...menu,
+		rows: toJsonSafe(rows),
+		edit: edit && toEditPayload(edit),
+	});
+}
+
+function toEditPayload({ block, config, columns, rows }: StoryBlockEditRequest): StoryBlockEditPayload {
+	return {
 		block: { component: block.component, props: toJsonSafe(block.props) },
 		config,
 		columns,
 		rows: toJsonSafe(rows),
 		colors: resolveBlockColors(config),
-	});
+	};
 }
 
 export function requestTableFormatEdit({ block, formats, columns, rows }: StoryTableFormatEditRequest): void {
@@ -293,6 +420,27 @@ export function requestChartPlugin(chartType: string): Promise<string> {
 		return readExportedChartPlugin(exportData, chartType);
 	}
 	return awaitReply(pendingChartPlugins, (requestId) => ({ type: 'nao-story:chart-plugin', requestId, chartType }));
+}
+
+export async function requestChartSettingsSave({ block, settings }: StoryChartSettingsSave): Promise<void> {
+	return awaitReply(pendingChartSettingsSaves, (requestId) => ({
+		type: 'nao-story:save-chart-settings',
+		requestId,
+		block: toJsonSafe(block),
+		settings: toJsonSafe(settings ?? null),
+	}));
+}
+
+/** Counts a chart plugin as drawing until the returned function is called, so the PDF waits for it. */
+export function beginChartDrawing(): () => void {
+	let finished = false;
+	updateDrawingCharts(1);
+	return () => {
+		if (!finished) {
+			finished = true;
+			updateDrawingCharts(-1);
+		}
+	};
 }
 
 export function requestMapBoundary(key: string): Promise<StoryMapBoundary> {
@@ -344,19 +492,32 @@ function handleHostMessage(message: unknown): void {
 		return;
 	}
 	if (message.type === 'nao-story:inspector') {
-		configureStoryInspector({
-			onAsk: message.enabled ? requestElementAsk : null,
-			selectsElements: message.selectsElements,
+		const sequence = ++inspectorSequence;
+		if (!message.enabled && sequence === 1) {
+			return;
+		}
+		void import('./story-inspector').then(({ configureStoryInspector }) => {
+			if (sequence === inspectorSequence) {
+				configureStoryInspector({
+					onAsk: message.enabled ? requestElementAsk : null,
+					selectsElements: message.selectsElements,
+				});
+			}
 		});
 		return;
 	}
 	if (message.type === 'nao-story:highlight') {
+		const sequence = ++highlightSequence;
 		stopPendingHighlight();
-		stopPendingHighlight = highlightStoryElement({ block: message.block, text: message.text });
+		void import('./story-highlight').then(({ highlightStoryElement }) => {
+			if (sequence === highlightSequence) {
+				stopPendingHighlight = highlightStoryElement({ block: message.block, text: message.text });
+			}
+		});
 		return;
 	}
 	if (message.type === 'nao-story:theme') {
-		applyTheme(message.theme);
+		applyTheme(message.theme, message.css);
 		return;
 	}
 	if (message.type === 'nao-story:shortcuts') {
@@ -408,6 +569,14 @@ function handleHostMessage(message: unknown): void {
 		rejectPending(pendingImages, message.requestId, message.message);
 		return;
 	}
+	if (message.type === 'nao-story:chart-settings-saved') {
+		resolvePending(pendingChartSettingsSaves, message.requestId, undefined);
+		return;
+	}
+	if (message.type === 'nao-story:chart-settings-error') {
+		rejectPending(pendingChartSettingsSaves, message.requestId, message.message);
+		return;
+	}
 	const pending = pendingQueries.get(message.requestId);
 	if (!pending) {
 		return;
@@ -418,13 +587,22 @@ function handleHostMessage(message: unknown): void {
 	} else {
 		pending.reject(new Error(message.message));
 	}
+	scheduleDrawnCheck();
 }
 
-function applyTheme(theme: StoryTheme): void {
+function applyTheme(theme: StoryTheme, css?: string): void {
 	activeTheme = theme;
 	const themeStyle = document.getElementById(STORY_THEME_STYLE_ID);
 	if (themeStyle) {
-		themeStyle.textContent = storyThemeStyles(theme);
+		if (css !== undefined) {
+			themeStyle.textContent = css;
+		} else {
+			void import('@nao/shared/story-document').then(({ storyThemeStyles }) => {
+				if (activeTheme === theme) {
+					themeStyle.textContent = storyThemeStyles(theme);
+				}
+			});
+		}
 	}
 	for (const href of theme.text.fontStylesheets) {
 		ensureFontStylesheet(href);
@@ -479,6 +657,15 @@ function settleMapBoundary(
 	}
 }
 
+function updateDrawingCharts(change: number): void {
+	drawingCharts += change;
+	if (drawingCharts > 0) {
+		document.documentElement.setAttribute(STORY_PENDING_CHARTS_ATTRIBUTE, String(drawingCharts));
+	} else {
+		document.documentElement.removeAttribute(STORY_PENDING_CHARTS_ATTRIBUTE);
+	}
+}
+
 function resolvePending<T>(pending: Map<string, PendingRequest<T>>, requestId: string, answer: T): void {
 	pending.get(requestId)?.resolve(answer);
 	pending.delete(requestId);
@@ -499,6 +686,7 @@ function awaitReply<T>(
 		const timeout = window.setTimeout(() => {
 			pending.delete(requestId);
 			reject(new Error('The story did not get an answer in time. Retry to load it again.'));
+			scheduleDrawnCheck();
 		}, HOST_REPLY_TIMEOUT_MS);
 		pending.set(requestId, {
 			resolve: (result) => {

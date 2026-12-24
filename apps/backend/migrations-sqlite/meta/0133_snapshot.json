@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "80e0ac85-b751-4aec-bf3c-7032b827a255",
+  "id": "3d638eb1-b7dd-479a-a4e9-44ad615e10ca",
   "prevId": "373b4eb8-a55c-4805-855e-e76249fe2bac",
   "tables": {
     "account": {
@@ -885,14 +885,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "admin_mode": {
-          "name": "admin_mode",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
         "model_provider": {
           "name": "model_provider",
           "type": "text",
@@ -1113,14 +1105,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "admin_mode": {
-          "name": "admin_mode",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
         },
         "read_at": {
           "name": "read_at",
@@ -1749,14 +1733,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "admin_mode": {
-          "name": "admin_mode",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
         },
         "isForked": {
           "name": "isForked",
@@ -4546,6 +4522,115 @@
             "id"
           ],
           "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "mcp_app_session": {
+      "name": "mcp_app_session",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "code_hash": {
+          "name": "code_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        }
+      },
+      "indexes": {
+        "mcp_app_session_code_hash_unique": {
+          "name": "mcp_app_session_code_hash_unique",
+          "columns": [
+            "code_hash"
+          ],
+          "isUnique": true
+        },
+        "mcp_app_session_token_hash_unique": {
+          "name": "mcp_app_session_token_hash_unique",
+          "columns": [
+            "token_hash"
+          ],
+          "isUnique": true
+        },
+        "mcp_app_session_userId_idx": {
+          "name": "mcp_app_session_userId_idx",
+          "columns": [
+            "user_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "mcp_app_session_user_id_user_id_fk": {
+          "name": "mcp_app_session_user_id_user_id_fk",
+          "tableFrom": "mcp_app_session",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "mcp_app_session_project_id_project_id_fk": {
+          "name": "mcp_app_session_project_id_project_id_fk",
+          "tableFrom": "mcp_app_session",
+          "tableTo": "project",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },

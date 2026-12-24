@@ -1,5 +1,6 @@
+import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { MessageSquare, X, ThumbsDown, ThumbsUp, Check, Plug } from 'lucide-react';
+import { MessageSquare, X, ThumbsDown, ThumbsUp, Check } from 'lucide-react';
 import { FeedbackDialog } from './chat-messages/assistant-message-actions';
 import { Button } from './ui/button';
 import StoryIcon from './ui/story-icon';
@@ -16,6 +17,9 @@ import { countDisplayCharts } from '@/lib/charts.utils';
 import { createLocalStorage } from '@/lib/local-storage';
 import { lastUserMessagePayload } from '@/lib/mcp-auth-retry';
 import { openMcpConnectPopup } from '@/lib/mcp-oauth';
+import { getMcpConnectionName } from '@/lib/mcp-connection';
+import { useMcpContext } from '@/contexts/mcp';
+import { McpServerIcon } from '@/components/mcp-server-icon';
 import { cn } from '@/lib/utils';
 
 /**
@@ -43,17 +47,20 @@ const feedbackDismissedChatsStorage = createLocalStorage<string[]>('nao-feedback
 export function ChatInputSuggestions({
 	storyCreationEnabled,
 	isHidden = false,
+	mentionedConnector,
 }: {
 	storyCreationEnabled: boolean;
 	isHidden?: boolean;
+	/** A connector the message being written mentions, which still needs the user to sign in. */
+	mentionedConnector?: string;
 }) {
 	const { isReadonly } = useAgentContext();
-	const mcpAuth = useMcpAuthSuggestion();
+	const mcpAuth = useMcpAuthSuggestion(mentionedConnector);
 	const story = useStorySuggestion();
 	const feedback = useConversationFeedback();
 
 	const content = renderSuggestion({ isReadonly, storyCreationEnabled, mcpAuth, story, feedback });
-	const isCollapsed = isHidden || !content;
+	const isCollapsed = !content || (isHidden && !mcpAuth.isVisible && !mcpAuth.connectedServer);
 	const { ref, height } = useMeasuredHeight();
 
 	return (
@@ -109,32 +116,12 @@ function renderSuggestion({
 		return null;
 	}
 
+	if (mcpAuth.connectedServer) {
+		return <McpConnectedCard server={mcpAuth.connectedServer} />;
+	}
+
 	if (mcpAuth.isVisible && mcpAuth.server) {
-		return (
-			<SuggestionCard
-				icon={<Plug className='size-4 text-primary' />}
-				message={`Connect your account to "${mcpAuth.server}" to continue`}
-				description={mcpAuth.error}
-			>
-				<Button
-					variant='ghost'
-					size='sm'
-					className='rounded-full text-muted-foreground'
-					onClick={mcpAuth.dismiss}
-				>
-					Not now
-				</Button>
-				<Button
-					variant='primary-gradient'
-					size='sm'
-					className='rounded-full'
-					onClick={mcpAuth.connect}
-					disabled={mcpAuth.connecting}
-				>
-					{mcpAuth.connecting ? 'Connecting…' : 'Connect'}
-				</Button>
-			</SuggestionCard>
-		);
+		return <McpAuthCard mcpAuth={mcpAuth} server={mcpAuth.server} />;
 	}
 
 	if (storyCreationEnabled && story.isVisible) {
@@ -217,7 +204,63 @@ function renderSuggestion({
 	return null;
 }
 
+const CONNECTED_CARD_MS = 6000;
+
+function McpAuthCard({ mcpAuth, server }: { mcpAuth: McpAuthSuggestion; server: string }) {
+	const { servers } = useMcpContext();
+	const isExpired = servers?.find((entry) => entry.name === server)?.oauthExpired;
+	const label = getMcpConnectionName(server);
+
+	return (
+		<SuggestionCard
+			icon={<McpServerIcon server={server} className='size-5' />}
+			message={
+				isExpired
+					? `Your ${label} sign-in expired`
+					: `Connect ${label} to ${mcpAuth.isMentioned ? 'use it in this message' : 'continue'}`
+			}
+			description={
+				mcpAuth.error ??
+				(isExpired
+					? mcpAuth.isMentioned
+						? 'Sign in again to use it in this message.'
+						: 'Sign in again and nao picks up where it stopped.'
+					: `nao will act with your ${label} permissions. You can disconnect any time.`)
+			}
+		>
+			<Button variant='ghost' size='sm' className='rounded-full text-muted-foreground' onClick={mcpAuth.dismiss}>
+				Not now
+			</Button>
+			<Button
+				variant='primary-gradient'
+				size='sm'
+				className='rounded-full'
+				onClick={mcpAuth.connect}
+				disabled={mcpAuth.connecting}
+			>
+				{mcpAuth.connecting ? 'Connecting…' : isExpired ? 'Reconnect' : 'Connect'}
+			</Button>
+		</SuggestionCard>
+	);
+}
+
+function McpConnectedCard({ server }: { server: string }) {
+	return (
+		<SuggestionCard
+			icon={<McpServerIcon server={server} className='size-5' />}
+			message={`${getMcpConnectionName(server)} is connected`}
+			description='nao can use it in all your chats.'
+		>
+			<Button variant='ghost' size='sm' className='rounded-full' asChild>
+				<Link to='/settings/connectors'>Manage</Link>
+			</Button>
+		</SuggestionCard>
+	);
+}
+
 interface McpAuthSuggestion {
+	connectedServer: string | null;
+	isMentioned: boolean;
 	isVisible: boolean;
 	server: string | null;
 	connecting: boolean;
@@ -230,7 +273,7 @@ interface McpAuthSuggestion {
  * Detects when the agent attempted an MCP tool that needs the current user to connect their
  * account, and offers an inline Connect action. On success it re-sends the user's last request.
  */
-function useMcpAuthSuggestion(): McpAuthSuggestion {
+function useMcpAuthSuggestion(mentionedConnector?: string): McpAuthSuggestion {
 	const { isRunning, queueOrSendMessage } = useAgentContext();
 	const getAgentMessages = useAgentMessagesGetter();
 	const chatId = useChatId();
@@ -238,14 +281,31 @@ function useMcpAuthSuggestion(): McpAuthSuggestion {
 	const [connecting, setConnecting] = useState(false);
 	const [failure, setFailure] = useState<{ server: string; error?: string }>();
 	const [resolved, setResolved] = useState<ReadonlySet<string>>(() => new Set());
+	const [connectedServer, setConnectedServer] = useState<string | null>(null);
+	const { refresh } = useMcpContext();
 
 	useEffect(() => {
 		setResolved(new Set());
 		setFailure(undefined);
 	}, [chatId]);
 
-	const server = useAgentMessagesSelector(findPendingAuthServer);
-	const pendingServer = server && !resolved.has(server) ? server : null;
+	useEffect(() => {
+		if (!connectedServer) {
+			return;
+		}
+		const timer = window.setTimeout(() => setConnectedServer(null), CONNECTED_CARD_MS);
+		return () => window.clearTimeout(timer);
+	}, [connectedServer]);
+
+	const requestedServer = useAgentMessagesSelector(findPendingAuthServer);
+	useEffect(() => {
+		if (requestedServer) {
+			void refresh();
+		}
+	}, [requestedServer, refresh]);
+	const pendingServer =
+		[mentionedConnector, requestedServer].find((server) => !!server && !resolved.has(server)) ?? null;
+	const isMentioned = !!pendingServer && pendingServer === mentionedConnector;
 	const error = failure?.server === pendingServer ? failure.error : undefined;
 
 	const connect = useCallback(async () => {
@@ -261,11 +321,16 @@ function useMcpAuthSuggestion(): McpAuthSuggestion {
 			return;
 		}
 		setResolved((prev) => new Set(prev).add(pendingServer));
+		setConnectedServer(pendingServer);
+		void refresh();
+		if (isMentioned) {
+			return;
+		}
 		const payload = lastUserMessagePayload(getAgentMessages());
 		if (payload) {
 			void queueOrSendMessage(payload);
 		}
-	}, [pendingServer, getAgentMessages, queueOrSendMessage]);
+	}, [pendingServer, isMentioned, getAgentMessages, queueOrSendMessage, refresh]);
 
 	const dismiss = useCallback(() => {
 		if (pendingServer) {
@@ -273,7 +338,16 @@ function useMcpAuthSuggestion(): McpAuthSuggestion {
 		}
 	}, [pendingServer]);
 
-	return { isVisible: !!pendingServer && !isRunning, server: pendingServer, connecting, error, connect, dismiss };
+	return {
+		connectedServer,
+		isMentioned,
+		isVisible: !!pendingServer && (!isRunning || isMentioned),
+		server: pendingServer,
+		connecting,
+		error,
+		connect,
+		dismiss,
+	};
 }
 
 /** Returns the server from the most recent MCP tool call that reported it needs the user to connect. */

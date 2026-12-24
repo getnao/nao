@@ -116,7 +116,7 @@ async function assertCanEditAutomation({
 	projectId,
 	automationId,
 }: AutomationEditorRequest & { automationId: string | null }) {
-	if (!env.BETA_AUTOMATIONS_ENABLED) {
+	if (!env.AUTOMATIONS_ENABLED) {
 		throw new HandlerError('FORBIDDEN', 'Automations are disabled on this instance.');
 	}
 	if (!automationId) {

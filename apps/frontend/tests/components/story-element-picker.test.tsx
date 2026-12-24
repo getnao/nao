@@ -2,6 +2,7 @@
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { stubResizeObserver } from '../helpers/browser-stubs';
 import type { ParsedChartBlock } from '@nao/shared/story-segments';
 import { StoryElementPicker } from '@/components/story-element-picker';
 import { chartBlockReference, StoryBlock } from '@/components/story-block';
@@ -53,21 +54,45 @@ describe('StoryElementPicker', () => {
 		expect(onStoryClick).toHaveBeenCalled();
 	});
 
+	it('cuts the hover outline where the scrolled story hides the block, so it never covers the page header', () => {
+		stubResizeObserver();
+		const { container } = renderStory(true);
+		const scrollContainer = container.querySelector<HTMLElement>('[data-testid="story-scroll"]')!;
+		const block = container.querySelector<HTMLElement>('[data-nao-block-kind]')!;
+		stubRect(scrollContainer, new DOMRect(0, 100, 800, 400));
+		stubRect(block, new DOMRect(20, 40, 600, 200));
+
+		fireEvent.pointerOver(screen.getByRole('heading', { name: 'Revenue' }));
+
+		const outlineStyle = document.body.querySelector<HTMLElement>('.fixed.border-primary')?.style;
+		expect([outlineStyle?.top, outlineStyle?.height, outlineStyle?.clipPath]).toEqual([
+			'40px',
+			'200px',
+			'inset(60px 0px 0px 0px)',
+		]);
+	});
+
 	function renderStory(isPicking: boolean) {
 		const chart = { chartType: 'stacked_bar', title: 'Revenue', queryId: 'q1' } as ParsedChartBlock;
-		render(
-			<StoryElementPicker isPicking={isPicking} onPick={onPick}>
-				<StoryBlock block={chartBlockReference(chart)}>
-					<h3>Revenue</h3>
-					<button type='button' onClick={onStoryClick} onDoubleClick={onStoryClick}>
-						Legend
-					</button>
-				</StoryBlock>
-				<p>
-					Sales dropped in <b>March</b>.
-				</p>
-			</StoryElementPicker>,
+		return render(
+			<div data-testid='story-scroll' style={{ overflowY: 'auto' }}>
+				<StoryElementPicker isPicking={isPicking} onPick={onPick}>
+					<StoryBlock block={chartBlockReference(chart)}>
+						<h3>Revenue</h3>
+						<button type='button' onClick={onStoryClick} onDoubleClick={onStoryClick}>
+							Legend
+						</button>
+					</StoryBlock>
+					<p>
+						Sales dropped in <b>March</b>.
+					</p>
+				</StoryElementPicker>
+			</div>,
 		);
+	}
+
+	function stubRect(element: HTMLElement, rect: DOMRect) {
+		vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(rect);
 	}
 });
 

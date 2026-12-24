@@ -236,8 +236,8 @@ describe('agent profiles', () => {
 		{ isEnabled: true, label: 'gives' },
 		{ isEnabled: false, label: 'keeps out' },
 	])('$label the Context Hub agent the recommendations when they are enabled: $isEnabled', async ({ isEnabled }) => {
-		const wasEnabled = env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED;
-		env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED = isEnabled;
+		const wasEnabled = env.CONTEXT_RECOMMENDATIONS_ENABLED;
+		env.CONTEXT_RECOMMENDATIONS_ENABLED = isEnabled;
 		try {
 			const profile = contextEditorAgent({
 				editor: { id: 'user-1', name: 'Ada', email: 'ada@example.com' },
@@ -253,7 +253,7 @@ describe('agent profiles', () => {
 			expect('apply_recommendation' in tools).toBe(isEnabled);
 			expect(profile.promptAppendix?.includes('list_recommendations')).toBe(isEnabled);
 		} finally {
-			env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED = wasEnabled;
+			env.CONTEXT_RECOMMENDATIONS_ENABLED = wasEnabled;
 		}
 	});
 

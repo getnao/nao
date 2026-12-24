@@ -45,6 +45,17 @@ const settingsNavGroups: NavGroup[] = [
 				visible: ({ isViewer }) => !isViewer,
 				exact: true,
 			},
+			{
+				label: 'Connectors',
+				to: '/settings/connectors',
+				visible: ({ isViewer }) => !isViewer,
+				requiresProject: true,
+			},
+			{
+				label: 'Notifications',
+				to: '/settings/notifications',
+				exact: true,
+			},
 		],
 	},
 	{
@@ -162,8 +173,8 @@ const settingsNavGroups: NavGroup[] = [
 				exact: true,
 			},
 			{
-				label: 'Wrapped',
-				to: '/settings/organization/wrapped',
+				label: 'Analysed',
+				to: '/settings/organization/analysed',
 				visible: ({ isOrgAdmin }) => isOrgAdmin,
 				exact: true,
 				badge: '🎁 New',

@@ -27,10 +27,11 @@ const mocks = vi.hoisted(() => ({
 	updateAutomation: vi.fn(),
 	upsertRecurringJob: vi.fn(),
 	userHasAdminModeAutomationHistory: vi.fn(),
+	withdrawRowSecurityReviews: vi.fn(),
 	roles: {} as Record<string, UserRole | null>,
 }));
 
-vi.mock('../../src/env', () => ({ env: { BETA_AUTOMATIONS_ENABLED: true } }));
+vi.mock('../../src/env', () => ({ env: { AUTOMATIONS_ENABLED: true } }));
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
 vi.mock('../../src/db/db', () => ({ db: {} }));
 vi.mock('../../src/services/seat-notification.service', () => ({ notifyScheduledWorkPaused: vi.fn() }));
@@ -71,6 +72,9 @@ vi.mock('../../src/queries/project.queries', () => ({
 	listUsersWithProjectAccess: mocks.listUsersWithProjectAccess,
 }));
 vi.mock('../../src/services/agent', () => ({ agentService: { get: vi.fn() } }));
+vi.mock('../../src/services/notification.service', () => ({
+	withdrawRowSecurityReviews: mocks.withdrawRowSecurityReviews,
+}));
 vi.mock('../../src/services/project-sharing.service', () => ({ listShareableMembers: mocks.listShareableMembers }));
 vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
@@ -316,14 +320,16 @@ describe('automation admin routes', () => {
 		).rejects.toMatchObject({ code: 'NOT_FOUND' });
 	});
 
-	it('transfers ownership to a project member who can run automations', async () => {
+	it("transfers ownership to a project member who can run automations, withdrawing its stories' data rights requests", async () => {
 		mocks.getProjectAutomation.mockResolvedValue(scheduledAutomation);
+		mocks.transferAutomationOwnership.mockResolvedValue({ count: 1, resetStoryIds: ['run-story'] });
 
 		await expect(
 			createCaller('admin-id').automation.transferOwnership({ id: 'scheduled-id', newOwnerId: 'admin-id' }),
 		).resolves.toEqual({ success: true });
 
 		expect(mocks.transferAutomationOwnership).toHaveBeenCalledWith('scheduled-id', 'admin-id');
+		expect(mocks.withdrawRowSecurityReviews).toHaveBeenCalledWith('project-id', ['run-story']);
 	});
 
 	it('refuses to transfer an automation with admin-mode history to a regular user', async () => {
@@ -363,7 +369,8 @@ describe('automation admin routes', () => {
 		mocks.getProjectAutomation.mockResolvedValue(scheduledAutomation);
 		mocks.automationHasAdminModeHistory.mockResolvedValue(true);
 		mocks.userHasAdminModeAutomationHistory.mockResolvedValue(true);
-		mocks.transferProjectAutomationsOfUser.mockResolvedValue(2);
+		mocks.transferAutomationOwnership.mockResolvedValue({ count: 1, resetStoryIds: ['single-run-story'] });
+		mocks.transferProjectAutomationsOfUser.mockResolvedValue({ count: 2, resetStoryIds: ['bulk-run-story'] });
 
 		await expect(
 			createCaller('admin-id').automation.transferOwnership({ id: 'scheduled-id', newOwnerId: recipientId }),
@@ -374,6 +381,8 @@ describe('automation admin routes', () => {
 				recipientId,
 			}),
 		).resolves.toEqual({ transferredCount: 2 });
+		expect(mocks.withdrawRowSecurityReviews).toHaveBeenNthCalledWith(1, 'project-id', ['single-run-story']);
+		expect(mocks.withdrawRowSecurityReviews).toHaveBeenNthCalledWith(2, 'project-id', ['bulk-run-story']);
 	});
 
 	it('refuses to transfer ownership to viewers or users outside the project', async () => {
@@ -415,7 +424,7 @@ describe('automation admin routes', () => {
 	});
 
 	it("transfers all of a member's automations in the project to another member", async () => {
-		mocks.transferProjectAutomationsOfUser.mockResolvedValue(2);
+		mocks.transferProjectAutomationsOfUser.mockResolvedValue({ count: 2, resetStoryIds: [] });
 
 		await expect(
 			createCaller('admin-id').automation.transferAllFromUser({

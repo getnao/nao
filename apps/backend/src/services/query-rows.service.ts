@@ -1,6 +1,8 @@
+import type { StoryQueryResult } from '@nao/shared/story-app';
 import { type SortDirection, sortTableRows } from '@nao/shared/story-table-utils';
+import { pageRender } from '@nao/shared/tools';
 
-import { getQueryToolOutputInChat } from '../queries/execute-sql.queries';
+import { getLatestSqlQueryDataByIds, getQueryToolOutputInChat } from '../queries/execute-sql.queries';
 import type { QueryResult } from '../types/tools';
 import { agentService } from './agent';
 
@@ -29,6 +31,15 @@ export async function getQueryRowsPage(request: QueryRowsRequest): Promise<Query
 	const rows = request.sort ? sortTableRows(result.data, request.sort.column, request.sort.direction) : result.data;
 	const end = request.limit === undefined ? undefined : request.offset + request.limit;
 	return { columns: result.columns, rows: rows.slice(request.offset, end), totalRows: rows.length };
+}
+
+/** The rows an inline page reads of a chat query, up to its cap; the running turn's result wins over a saved one. */
+export async function getChatQueryResult(chatId: string, queryId: string): Promise<StoryQueryResult | null> {
+	const running = agentService.get(chatId)?.getQueryResult(queryId);
+	const { [queryId]: result } = running
+		? { [queryId]: running }
+		: await getLatestSqlQueryDataByIds(chatId, new Set([queryId]));
+	return result ? { columns: result.columns, data: result.data.slice(0, pageRender.MAX_INLINE_PAGE_ROWS) } : null;
 }
 
 /** A query from the turn still running is only in the agent's memory: its part is saved when the turn ends. */

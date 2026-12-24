@@ -1,16 +1,19 @@
 import { formatCellValue } from '@nao/shared/story-table-utils';
 import type { DateFormatSettings } from '@nao/shared/date';
+import type { StoryFrameMessage } from '@nao/shared/story-app';
 import type { Cell, Row } from 'write-excel-file/universal';
 import { triggerDownload } from '@/lib/download';
 
 type TableRow = Record<string, unknown>;
+
+const MAX_EXPORT_FILENAME_LENGTH = 100;
 
 const neutralizeFormula = (value: string, preserveNegativeNumericValue = false) =>
 	/^[=+\-@\t\r]/.test(value) && !(preserveNegativeNumericValue && value.startsWith('-')) ? `'${value}` : value;
 
 const escapeCsvCell = (value: string, preserveNegativeNumericValue = false) => {
 	const safe = neutralizeFormula(value, preserveNegativeNumericValue);
-	return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+	return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 
 export function tableToCsv(columns: string[], rows: TableRow[], dateFormat: DateFormatSettings | null): string {
@@ -29,7 +32,7 @@ export function tableToCsv(columns: string[], rows: TableRow[], dateFormat: Date
 
 export function tableToTsv(columns: string[], rows: TableRow[], dateFormat: DateFormatSettings | null): string {
 	const clean = (value: string, preserveNegativeNumericValue = false) =>
-		neutralizeFormula(value, preserveNegativeNumericValue).replace(/[\t\n]/g, ' ');
+		neutralizeFormula(value, preserveNegativeNumericValue).replace(/\r\n|[\t\r\n]/g, ' ');
 	return [
 		columns.map((column) => clean(column)).join('\t'),
 		...rows.map((row) =>
@@ -82,4 +85,26 @@ export async function downloadXlsx(
 	dateFormat: DateFormatSettings | null,
 ): Promise<void> {
 	triggerDownload(filename, await tableToXlsxBlob(columns, rows, dateFormat));
+}
+
+/** Downloads a table a story asked to export, under a filename the story cannot use to escape the download folder. */
+export function exportStoryTable(
+	{ format, filename, columns, rows }: Extract<StoryFrameMessage, { type: 'nao-story:export-table' }>,
+	dateFormat: DateFormatSettings | null,
+): void {
+	const safeName = toSafeFilename(filename);
+	if (format === 'csv') {
+		downloadCsv(`${safeName}.csv`, tableToCsv(columns, rows, dateFormat));
+	} else {
+		void downloadXlsx(`${safeName}.xlsx`, columns, rows, dateFormat);
+	}
+}
+
+function toSafeFilename(name: string): string {
+	const safe = name
+		.replace(/[^\p{L}\p{N} ._-]+/gu, '_')
+		.replace(/^[.\s]+/, '')
+		.slice(0, MAX_EXPORT_FILENAME_LENGTH)
+		.trim();
+	return safe || 'table';
 }

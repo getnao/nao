@@ -51,7 +51,7 @@ export type NewAutomationSettings = Omit<AutomationSettings, 'title'> & {
 };
 
 export function assertAutomationsEnabled(): void {
-	if (!env.BETA_AUTOMATIONS_ENABLED) {
+	if (!env.AUTOMATIONS_ENABLED) {
 		throw new HandlerError('FORBIDDEN', 'Automations are disabled on this instance.');
 	}
 }

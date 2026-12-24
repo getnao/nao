@@ -218,19 +218,19 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 
 	if (!chartConfig.series?.length) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the chart because no series are configured.
 			</div>
 		);
 	}
 
 	if (isLoadingRows) {
-		return <VisualizationSkeleton label='Loading chart data' />;
+		return <VisualizationSkeleton label='Loading chart data' revealTargetId={toolCallId} />;
 	}
 
 	if (!sourceData) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the chart because the data is missing.
 			</div>
 		);
@@ -238,7 +238,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 
 	if (!sourceData.data || sourceData.data.length === 0) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the chart because the data is empty.
 			</div>
 		);
@@ -325,6 +325,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 				isKpiChartView ? 'py-3' : '',
 				hasFixedAspect ? 'aspect-3/2' : '',
 			)}
+			data-replay-target-id={toolCallId}
 		>
 			<div
 				className={cn(
@@ -466,10 +467,13 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 
 			{viewMode === 'data' ? (
 				<div
-					className={cn('min-h-0 overflow-auto', hasFixedAspect && 'flex-1')}
+					className={cn('flex min-h-0 flex-col overflow-auto', hasFixedAspect && 'flex-1')}
 					style={resolvedCardHeight !== undefined ? { height: resolvedCardHeight } : undefined}
 				>
-					<SqlResultDisplay output={sourceData} />
+					<SqlResultDisplay
+						output={sourceData}
+						fillHeight={hasFixedAspect || resolvedCardHeight !== undefined}
+					/>
 				</div>
 			) : viewMode === 'query' && sqlQuery ? (
 				resolvedCardHeight !== undefined ? (

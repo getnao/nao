@@ -20,7 +20,7 @@ export interface SettingsSearchEntry {
 	cloudOnly?: boolean;
 	cloudBillingOnly?: boolean;
 	betaSubagentsOnly?: boolean;
-	betaAutomationsOnly?: boolean;
+	automationsOnly?: boolean;
 }
 
 export const settingsSearchIndex: SettingsSearchEntry[] = [
@@ -93,13 +93,16 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		page: '/settings/account',
 		pageLabel: 'Account',
 		section: 'General Settings',
-		title: 'Chat overview',
+		title: 'Chat details',
 		description: 'What the panel beside a conversation shows.',
 		keywords: [
 			'library',
 			'overview',
+			'chat details',
 			'panel',
 			'stories',
+			'charts',
+			'maps',
 			'queries',
 			'files',
 			'context window',
@@ -153,6 +156,73 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		title: 'Danger Zone',
 		description: 'Delete your account or perform other destructive actions.',
 		keywords: ['delete account', 'remove'],
+	},
+
+	// ── Connectors ───────────────────────────────────────────
+	{
+		page: '/settings/connectors',
+		pageLabel: 'Connectors',
+		title: 'Connectors',
+		description: 'Connect and disconnect the apps nao can use when it answers you.',
+		keywords: ['mcp', 'apps', 'connect', 'disconnect', 'reconnect', 'sign in', 'account', 'oauth', 'integration'],
+	},
+
+	// ── Notifications ────────────────────────────────────────
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'All types',
+		description: 'Turn a channel on or off for everything below.',
+		keywords: ['all', 'mute', 'all slack', 'all email', 'all inbox', 'turn off'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Requests to review',
+		description: 'Approvals waiting for you, and the outcome of requests you sent.',
+		keywords: ['approve', 'decline', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Problems with my stories and automations',
+		description: 'Failed refreshes, deliveries, cost limits and other things you can fix.',
+		keywords: ['failed', 'health', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Shared with me',
+		description: 'When someone shares a story or chat with you, or makes you the owner.',
+		keywords: ['share', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Story refreshes and subscriptions',
+		description: 'Refresh results and being added to a scheduled delivery.',
+		keywords: ['refresh', 'subscription', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Feedback',
+		description: 'When someone leaves feedback on a chat or a story.',
+		keywords: ['thumbs', 'comment', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Budgets, seats and scheduled tests',
+		description: 'Budget limits, seat changes and failed scheduled tests.',
+		keywords: ['budget', 'seats', 'tests', 'inbox', 'email', 'slack'],
 	},
 
 	// ── Organization ─────────────────────────────────────────
@@ -383,21 +453,21 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		orgAdminOnly: true,
 	},
 	{
-		page: '/settings/organization/wrapped',
-		pageLabel: 'Wrapped',
+		page: '/settings/organization/analysed',
+		pageLabel: 'Analysed',
 		section: 'Availability',
-		title: 'Show Wrapped to members',
-		description: 'Turn the yearly Wrapped story on or off for every member (Enterprise).',
-		keywords: ['wrapped', 'year in review', 'recap', 'story', 'enterprise'],
+		title: 'Show Analysed to members',
+		description: 'Turn the yearly Analysed story on or off for every member (Enterprise).',
+		keywords: ['analysed', 'analyzed', 'wrapped', 'year in review', 'recap', 'story', 'enterprise'],
 		orgAdminOnly: true,
 	},
 	{
-		page: '/settings/organization/wrapped',
-		pageLabel: 'Wrapped',
-		section: "Members' Wrapped",
-		title: "Members' Wrapped",
-		description: "Generate the yearly Wrapped and watch each member's.",
-		keywords: ['wrapped', 'year in review', 'recap', 'members', 'generate'],
+		page: '/settings/organization/analysed',
+		pageLabel: 'Analysed',
+		section: "Members' Analysed",
+		title: "Members' Analysed",
+		description: "Generate the yearly Analysed and watch each member's.",
+		keywords: ['analysed', 'analyzed', 'wrapped', 'year in review', 'recap', 'members', 'generate'],
 		orgAdminOnly: true,
 	},
 
@@ -1137,6 +1207,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'list_stories',
 			'get_story',
 			'archive_story',
+			'unarchive_story',
 			'delete_story',
 			'list_story_folders',
 			'move_story',
@@ -1670,7 +1741,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'remove',
 		],
 		adminOnly: true,
-		betaAutomationsOnly: true,
+		automationsOnly: true,
 	},
 
 	// ── Monitoring ─────────────────────────────────────────────
@@ -1717,7 +1788,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'dashboard',
 		],
 		adminOnly: true,
-		betaAutomationsOnly: true,
+		automationsOnly: true,
 	},
 
 	// ── Usage & Costs ──────────────────────────────────────────
@@ -1838,7 +1909,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		pageLabel: 'Server logs',
 		title: 'Logs',
 		description: 'Real-time backend logs with auto-refresh.',
-		keywords: ['error', 'warn', 'debug', 'info', 'terminal', 'console'],
+		keywords: ['error', 'warn', 'debug', 'info', 'terminal', 'console', 'download', 'export'],
 		adminOnly: true,
 		cloudHidden: true,
 	},

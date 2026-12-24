@@ -19,13 +19,16 @@ import * as userQueries from '../queries/user.queries';
 import { renderCustomStoryPdf } from '../services/custom-story-export';
 import { omitAccessDeniedQueries, refreshStoryById, refreshStoryForViewer } from '../services/live-story';
 import {
+	askAdminsToReviewRowSecurity,
 	NotificationChannelDeliveryError,
 	notifyStoryDeliveryFailed,
 	notifyUsers,
 } from '../services/notification.service';
 import type { JobScope } from '../services/scheduler.service';
+import { borrowsOwnerRows } from '../services/shared-story.service';
 import { resolveDeliveryRecipientUserIds } from '../services/story-recipients';
-import { hasEffectiveWarehouseRestrictions } from '../services/user-group-context-access.service';
+import { readsAppDatabase } from '../services/story-sql-queries';
+import { getWarehouseRestrictions, readsOwnerCopy } from '../services/user-group-context-access.service';
 import type { EmailAttachment } from '../types/email';
 import type { ChannelDeliveryAttempt } from '../types/notification';
 import type { StoryDeliveryActivityPayload } from '../types/story-monitoring';
@@ -279,24 +282,47 @@ async function loadDeliveryContext(storyId: string): Promise<DeliveryContext | n
 
 /**
  * Recipients who read the story with its owner's access share the copy that was just refreshed. One whose warehouse
- * access is restricted gets a copy rebuilt with their own, and a failure for one recipient does not hold back the rest.
+ * access is restricted gets a copy rebuilt with their own, with the owner's rows once an admin approved sharing them,
+ * and a failure for one recipient does not hold back the rest.
  */
 async function deliverToRecipients(
 	context: DeliveryContext,
 	queryData: StoryQueryData,
 	skipDeliveries: ChannelDeliveryAttempt[] = [],
 ): Promise<DeliveryOutcome> {
-	const restrictedUserIds = await listRestrictedRecipientIds(context);
+	const ownerId = context.story.userId ?? (await storyQueries.getStoryOwnerId(context.story.id)) ?? null;
+	const openingRecipientUserIds = await ensureRecipientsCanOpenStory(context, ownerId);
+	if (openingRecipientUserIds.length === 0) {
+		return NOTHING_DELIVERED;
+	}
+	const openingContext = { ...context, recipientUserIds: openingRecipientUserIds };
+	const share = await sharedStoryQueries.getSharedStoryInfo(context.story.id, context.projectId);
+	const access = {
+		storyId: context.story.id,
+		projectId: context.projectId,
+		rowSecurityBypass: share?.rowSecurityBypass,
+		ownerUserId: ownerId,
+	};
+	const borrowsRows = await Promise.all(openingRecipientUserIds.map((userId) => borrowsOwnerRows(access, userId)));
+	const borrowingUserIds = openingRecipientUserIds.filter((_userId, index) => borrowsRows[index]);
+	const copyBorrowingUserIds = (await readsAppDatabase(context.story)) ? [] : borrowingUserIds;
+	const restrictedUserIds = await listRestrictedRecipientIds(openingContext, ownerId, copyBorrowingUserIds);
 	if (restrictedUserIds.length === 0) {
-		return deliver(context, { queryData }, skipDeliveries);
+		return deliver(openingContext, { queryData }, skipDeliveries);
 	}
 
-	const unrestrictedUserIds = context.recipientUserIds.filter((userId) => !restrictedUserIds.includes(userId));
-	const outcomes = [await attemptDelivery(context, unrestrictedUserIds, skipDeliveries, async () => ({ queryData }))];
+	const unrestrictedUserIds = openingRecipientUserIds.filter((userId) => !restrictedUserIds.includes(userId));
+	const outcomes = [
+		await attemptDelivery(openingContext, unrestrictedUserIds, skipDeliveries, async () => ({ queryData })),
+	];
 	for (const userId of restrictedUserIds) {
 		outcomes.push(
-			await attemptDelivery(context, [userId], skipDeliveries, () =>
-				buildRestrictedRecipientContent(context, userId),
+			await attemptDelivery(openingContext, [userId], skipDeliveries, () =>
+				buildRestrictedRecipientContent(
+					openingContext,
+					userId,
+					borrowingUserIds.includes(userId) ? (ownerId ?? undefined) : undefined,
+				),
 			),
 		);
 	}
@@ -309,20 +335,32 @@ async function deliverToRecipients(
 	return { succeeded, failed };
 }
 
-async function listRestrictedRecipientIds(context: DeliveryContext): Promise<string[]> {
-	const ownerId = context.story.userId ?? (await storyQueries.getStoryOwnerId(context.story.id));
+async function listRestrictedRecipientIds(
+	context: DeliveryContext,
+	ownerId: string | null,
+	borrowingUserIds: string[],
+): Promise<string[]> {
 	const isRestricted = await Promise.all(
 		context.recipientUserIds.map(
 			async (userId) =>
-				userId !== ownerId && (await hasEffectiveWarehouseRestrictions(context.projectId, userId)),
+				userId !== ownerId &&
+				!readsOwnerCopy(
+					await getWarehouseRestrictions(context.projectId, userId),
+					borrowingUserIds.includes(userId),
+				),
 		),
 	);
 	return context.recipientUserIds.filter((_userId, index) => isRestricted[index]);
 }
 
-async function buildRestrictedRecipientContent(context: DeliveryContext, userId: string): Promise<DeliveryContent> {
+async function buildRestrictedRecipientContent(
+	context: DeliveryContext,
+	userId: string,
+	rowSecurityUserId: string | undefined,
+): Promise<DeliveryContent> {
 	const snapshot = await refreshStoryForViewer(context.story, userId, {
 		billingAccessVerifiedProjectId: context.projectId,
+		rowSecurityUserId,
 	});
 	return {
 		queryData: omitAccessDeniedQueries(snapshot.queryData),
@@ -378,10 +416,6 @@ async function deliver(
 
 	const ownerId = story.userId ?? (await storyQueries.getStoryOwnerId(story.id)) ?? null;
 	const ownerName = ownerId ? await userQueries.getUserName(ownerId) : null;
-	const openingRecipientUserIds = await ensureRecipientsCanOpenStory(story.id, projectId, ownerId, recipientUserIds);
-	if (openingRecipientUserIds.length === 0) {
-		return NOTHING_DELIVERED;
-	}
 	const linkUrl = storyPath(story.id);
 	const isCustom = story.format === 'custom';
 	const renderedCode = content.code ?? version.code;
@@ -400,7 +434,7 @@ async function deliver(
 		storyTitle: version.title,
 	};
 
-	const currentRecipientUserIds = await filterCurrentProjectMembers(projectId, openingRecipientUserIds);
+	const currentRecipientUserIds = await filterCurrentProjectMembers(projectId, recipientUserIds);
 	if (currentRecipientUserIds.length === 0) {
 		return NOTHING_DELIVERED;
 	}
@@ -459,18 +493,22 @@ async function buildCustomStoryPdfAttachment(
  * A delivery shares the story with its recipients, except in a team folder: there the folder decides who sees the
  * story, so the delivery reaches only the people who can already open it, checked right before sending.
  */
-async function ensureRecipientsCanOpenStory(
-	storyId: string,
-	projectId: string,
-	ownerId: string | null,
-	recipientUserIds: string[],
-): Promise<string[]> {
+async function ensureRecipientsCanOpenStory(context: DeliveryContext, ownerId: string | null): Promise<string[]> {
+	const { story, projectId, recipientUserIds } = context;
+	const storyId = story.id;
 	if (await isFiledInTeamFolder(storyId)) {
 		return listRecipientsWhoCanOpenStory(storyId, ownerId, recipientUserIds);
 	}
 	const access = await sharedStoryQueries.getStoryShareAccess(storyId, projectId);
 	if (access) {
-		await grantShareAccessToRecipients(access, recipientUserIds);
+		const isPendingReview = await grantShareAccessToRecipients(
+			access,
+			{ storyId, projectId, ownerId },
+			recipientUserIds,
+		);
+		if (isPendingReview && ownerId) {
+			askAdminsToReviewRowSecurity({ projectId, requesterId: ownerId, storyIds: [storyId] });
+		}
 		return recipientUserIds;
 	}
 	if (ownerId) {
@@ -501,15 +539,22 @@ async function listRecipientsWhoCanOpenStory(
 	return recipientUserIds.filter((_userId, index) => canOpen[index]);
 }
 
+/** The owner already opens their story, so naming them never counts as sharing it with someone new. */
 async function grantShareAccessToRecipients(
 	access: sharedStoryQueries.StoryShareAccess,
+	story: { storyId: string; projectId: string; ownerId: string | null },
 	recipientUserIds: string[],
-): Promise<void> {
+): Promise<boolean> {
 	if (access.visibility !== 'specific') {
-		return;
+		return false;
 	}
-	const missing = recipientUserIds.filter((id) => !access.recipientUserIds.includes(id));
-	await sharedStoryQueries.addSharedStoryAllowedUsers(access.shareId, missing);
+	const missing = recipientUserIds.filter((id) => id !== story.ownerId && !access.recipientUserIds.includes(id));
+	if (missing.length === 0) {
+		return false;
+	}
+	const ownerRole = story.ownerId ? await projectQueries.getUserRoleInProject(story.projectId, story.ownerId) : null;
+	const share = { id: access.shareId, storyId: story.storyId, projectId: story.projectId };
+	return sharedStoryQueries.addSharedStoryAllowedUsers(share, missing, { isAdmin: ownerRole === 'admin' });
 }
 
 function parseSkipDeliveries(skipDeliveries: ChannelDeliveryAttempt[] | undefined): ChannelDeliveryAttempt[] {

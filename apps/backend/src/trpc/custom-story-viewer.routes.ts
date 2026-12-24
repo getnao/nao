@@ -165,7 +165,9 @@ export const customStoryViewerRoutes = {
 
 	getNarratives: viewerProcedure.query(async ({ ctx, input }) => {
 		try {
-			return await getSharedCustomStoryNarratives(ctx.viewer.chatId, input.storySlug, ctx.user.id);
+			return await getSharedCustomStoryNarratives(ctx.viewer.chatId, input.storySlug, {
+				viewerUserId: ctx.user.id,
+			});
 		} catch (error) {
 			throw toCustomStoryTrpcError(error);
 		}

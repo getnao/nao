@@ -1,15 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { StoryBlockEditPayload, StoryElementCitation, StoryTableFormatEditRequest } from '@nao/shared/story-app';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { StoryElementCitation } from '@nao/shared/story-app';
 
-import type {
-	StoryBlockEditTarget,
-	StoryTableFormatEditTarget,
-} from '@/components/custom-story/custom-story-block-edit';
 import type { CustomStoryViewMode } from '@/components/custom-story/custom-story-view-mode';
 import type { CodeSelection } from '@/stores/ask-bar';
 import {
-	CustomStoryBlockEditDialog,
-	CustomStoryTableFormatDialog,
+	CustomStoryBlockEditDialogs,
+	useCustomStoryBlockEdits,
+	useSaveChartSettings,
 } from '@/components/custom-story/custom-story-block-edit';
 import { ActionErrorBanner, CustomStoryBody, useActiveStoryTheme } from '@/components/custom-story/custom-story-body';
 import { buildFixMessage, CustomStoryFiles, StoryBuildErrors } from '@/components/custom-story/custom-story-files';
@@ -67,13 +64,17 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 	const { content } = story;
 	const theme = useActiveStoryTheme(content?.theme);
 	const storyId = story.versionsQuery.data?.id ?? content?.storyId ?? null;
-	const [editTarget, setEditTarget] = useState<StoryBlockEditTarget | null>(null);
-	const [tableFormatTarget, setTableFormatTarget] = useState<StoryTableFormatEditTarget | null>(null);
+	const blockEdits = useCustomStoryBlockEdits({
+		storyId,
+		chatId,
+		storySlug,
+		versionNumber: content?.version.number,
+	});
 	const [viewMode, setViewMode] = useState<CustomStoryViewMode>('app');
 	const fileEdits = useCustomStoryFileEdits(story.dataSource, content?.version.number ?? 0);
 	const presence = useStoryEditSession({
 		target: !isReadonlyMode && storyId ? { storyId, chatId, storySlug } : null,
-		isEditing: editTarget !== null || tableFormatTarget !== null || fileEdits.hasChanges,
+		isEditing: blockEdits.isEditing || fileEdits.hasChanges,
 		conversationChatId: citingChatId,
 	});
 	const canEditBlocks =
@@ -85,10 +86,7 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 		save: fileEdits.save,
 		discard: fileEdits.discard,
 	});
-	useCloseWhenUneditable(canEditBlocks, () => {
-		setEditTarget(null);
-		setTableFormatTarget(null);
-	});
+	useCloseWhenUneditable(canEditBlocks, blockEdits.closeAll);
 
 	const sharing = useStoryViewerSharing({ chatId, storySlug });
 	const live = useStoryViewerLiveSettings({ chatId, storySlug });
@@ -112,22 +110,12 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 	const { switchStory } = useStoryViewerSwitchStory({ renderStoryViewer });
 	const agent = useOptionalAgentContext();
 
-	const handleEditBlock = useCallback(
-		(payload: StoryBlockEditPayload) => {
-			if (content) {
-				setEditTarget({ chatId, storySlug, versionNumber: content.version.number, payload });
-			}
-		},
-		[chatId, content, storySlug],
+	const versionNumber = content?.version.number;
+	const chartSettingsTarget = useMemo(
+		() => (versionNumber ? { chatId, storySlug, versionNumber } : null),
+		[chatId, storySlug, versionNumber],
 	);
-	const handleEditTableFormat = useCallback(
-		(request: StoryTableFormatEditRequest) => {
-			if (content) {
-				setTableFormatTarget({ chatId, storySlug, versionNumber: content.version.number, request });
-			}
-		},
-		[chatId, content, storySlug],
-	);
+	const handleSaveChartSettings = useSaveChartSettings(chartSettingsTarget);
 
 	const handleAsk = useCallback(
 		(citation: StoryElementCitation) => {
@@ -162,12 +150,12 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 	useEffect(() => {
 		setCurrentStorySlug(storySlug);
 	}, [setCurrentStorySlug, storySlug]);
+	const closeBlockEdits = blockEdits.closeAll;
 	useEffect(() => {
 		if (!canEditBlocks) {
-			setEditTarget(null);
-			setTableFormatTarget(null);
+			closeBlockEdits();
 		}
-	}, [canEditBlocks]);
+	}, [canEditBlocks, closeBlockEdits]);
 
 	return (
 		<div className='flex h-full w-full min-w-0 flex-1 flex-col'>
@@ -235,8 +223,9 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 						error={story.error}
 						hasPublishedVersion={story.hasPublishedVersion}
 						editable={canEditBlocks && viewMode === 'app' && !fileEdits.hasChanges}
-						onEditBlock={handleEditBlock}
-						onEditTableFormat={handleEditTableFormat}
+						onEditBlock={blockEdits.editBlock}
+						onEditTableFormat={blockEdits.editTableFormat}
+						onSaveChartSettings={handleSaveChartSettings}
 						onAsk={canAsk ? handleAsk : undefined}
 						isSelectingElements={isSelectingElements && viewMode === 'app'}
 						onRememberState={
@@ -263,15 +252,7 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 			/>
 
 			<StoryUnsavedChangesDialog {...exitGuard.dialogProps} />
-			<CustomStoryBlockEditDialog
-				target={canEditBlocks ? editTarget : null}
-				theme={theme}
-				onClose={() => setEditTarget(null)}
-			/>
-			<CustomStoryTableFormatDialog
-				target={canEditBlocks ? tableFormatTarget : null}
-				onClose={() => setTableFormatTarget(null)}
-			/>
+			<CustomStoryBlockEditDialogs edits={blockEdits} canEditBlocks={canEditBlocks} theme={theme} />
 			<ShareDialog
 				open={sharing.isShareDialogOpen}
 				onOpenChange={sharing.setIsShareDialogOpen}

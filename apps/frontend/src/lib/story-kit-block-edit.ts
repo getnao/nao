@@ -1,4 +1,4 @@
-import { DEFAULT_COLORS } from '@nao/shared/chart-builder';
+import { DEFAULT_COLORS } from '@nao/shared/chart-types';
 import { formatHex, parse } from 'culori';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type {

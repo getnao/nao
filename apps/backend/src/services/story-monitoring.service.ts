@@ -270,7 +270,7 @@ async function applyActionToStory(
 		case 'archive':
 			return archiveStory(story);
 		case 'restore':
-			return restoreStory(projectId, story);
+			return restoreArchivedStory(projectId, story);
 		case 'set_schedule':
 			if (action.settings.isLive && story.archivedAt) {
 				throw new Error('An archived story cannot go live. Restore it first.');
@@ -293,7 +293,10 @@ async function archiveStory(story: monitoringQueries.MonitoredStoryRow): Promise
  * The story goes back to its owner's stories, and a live one gets its refresh schedule back.
  * It stays archived until both are done, so a retry starts again from a restore that failed halfway.
  */
-async function restoreStory(projectId: string, story: monitoringQueries.MonitoredStoryRow): Promise<void> {
+export async function restoreArchivedStory(
+	projectId: string,
+	story: Pick<monitoringQueries.MonitoredStoryRow, 'id' | 'ownerId' | 'archivedAt'>,
+): Promise<void> {
 	if (!story.archivedAt) {
 		return;
 	}

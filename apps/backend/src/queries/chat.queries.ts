@@ -1,3 +1,5 @@
+import { replaceChartAndQueryReferences, toChartMentionId, toQueryMentionId } from '@nao/shared';
+import type { pageRender } from '@nao/shared/tools';
 import type {
 	ChatFilterType,
 	ChatGroupBy,
@@ -773,8 +775,8 @@ export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UI
 
 		yield* write((executor) => executor.insert(s.chatMessage).values([...messageRows, ...failedReplyRows]));
 
-		const allParts = messages.flatMap((message, i) =>
-			remapToolCallIds(mapUIPartsToDBParts(message.parts, messageRows[i].id)),
+		const allParts = remapToolCallIds(
+			messages.flatMap((message, i) => mapUIPartsToDBParts(message.parts, messageRows[i].id)),
 		);
 
 		if (allParts.length > 0) {
@@ -785,10 +787,13 @@ export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UI
 	});
 };
 
-/** Assigns fresh tool call IDs so forked parts don't collide with the source chat's unique constraint. */
+/**
+ * Assigns fresh tool call IDs so forked parts don't collide with the source chat's unique constraint, and points
+ * the chart mentions of the messages at the copies.
+ */
 const remapToolCallIds = (parts: NewMessagePart[]): NewMessagePart[] => {
 	const idMap = new Map<string, string>();
-	return parts.map((part) => {
+	const remappedParts = parts.map((part) => {
 		if (!part.toolCallId) {
 			return part;
 		}
@@ -797,7 +802,19 @@ const remapToolCallIds = (parts: NewMessagePart[]): NewMessagePart[] => {
 		}
 		return { ...part, toolCallId: idMap.get(part.toolCallId) };
 	});
+	return remappedParts.map((part) => (part.type === 'text' ? remapChartMentions(part, idMap) : part));
 };
+
+function remapChartMentions(part: NewMessagePart, idMap: Map<string, string>): NewMessagePart {
+	if (!part.text) {
+		return part;
+	}
+	const text = replaceChartAndQueryReferences(part.text, {
+		chart: (toolCallId) => `@[${toChartMentionId(idMap.get(toolCallId) ?? toolCallId)}]`,
+		query: (queryId) => `@[${toQueryMentionId(queryId)}]`,
+	});
+	return { ...part, text };
+}
 
 type UpsertedMessage = Omit<UIMessage, 'id'> & {
 	id?: string;
@@ -920,9 +937,13 @@ function* remapToolCallIdsCollidingWithOtherMessages(
 	const collidingIds = new Set(existing.map((row) => row.toolCallId));
 	return parts.map((part) =>
 		part.toolCallId && collidingIds.has(part.toolCallId)
-			? { ...part, toolCallId: `${messageId}:${part.toolCallId}` }
+			? { ...part, toolCallId: namespaceToolCallId(messageId, part.toolCallId) }
 			: part,
 	);
+}
+
+function namespaceToolCallId(messageId: string, toolCallId: string): string {
+	return `${messageId}:${toolCallId}`;
 }
 
 function stripUndefined<T extends Record<string, unknown>>(value: T): Partial<T> {
@@ -1786,4 +1807,64 @@ export async function canUserAccessChat(chatId: string, userId: string): Promise
 		.execute();
 
 	return !!shared;
+}
+
+/** The pages shown with page_render in a chat, oldest first, as stored with their message. */
+export async function listShownPages(chatId: string): Promise<{ toolInput: unknown; toolOutput: unknown }[]> {
+	return db
+		.select({ toolInput: s.messagePart.toolInput, toolOutput: s.messagePart.toolOutput })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				eq(s.chatMessage.chatId, chatId),
+				eq(s.messagePart.type, 'tool-page_render'),
+				isNull(s.chatMessage.supersededAt),
+			),
+		)
+		.orderBy(asc(s.chatMessage.createdAt), asc(s.messagePart.order))
+		.execute();
+}
+
+export interface ShownPage {
+	partId: string;
+	toolOutput: unknown;
+}
+
+/** A page shown in a chat, found with its message: the id of its tool call may be saved namespaced with it. */
+export async function getShownPage(page: {
+	chatId: string;
+	messageId: string;
+	toolCallId: string;
+}): Promise<ShownPage | null> {
+	const [shown] = await db
+		.select({ partId: s.messagePart.id, toolOutput: s.messagePart.toolOutput })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				eq(s.chatMessage.chatId, page.chatId),
+				eq(s.chatMessage.id, page.messageId),
+				inArray(s.messagePart.toolCallId, [
+					page.toolCallId,
+					namespaceToolCallId(page.messageId, page.toolCallId),
+				]),
+				eq(s.messagePart.type, 'tool-page_render'),
+				isNull(s.chatMessage.supersededAt),
+			),
+		)
+		.limit(1)
+		.execute();
+	return shown ?? null;
+}
+
+/** Replaces a page unless it changed since it was read, so that overlapping edits never erase one another. */
+export async function updateShownPage(shown: ShownPage, toolOutput: pageRender.Output): Promise<boolean> {
+	const updated = await db
+		.update(s.messagePart)
+		.set({ toolOutput })
+		.where(and(eq(s.messagePart.id, shown.partId), eq(s.messagePart.toolOutput, shown.toolOutput)))
+		.returning({ id: s.messagePart.id })
+		.execute();
+	return updated.length > 0;
 }

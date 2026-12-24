@@ -28,7 +28,13 @@ import {
 import type { ConfigProviderBudget } from './nao-config-llm';
 
 /** The budget the user is closest to exhausting, whichever scope it comes from. */
-export type TightestBudget = { label: string; spendUsd: number; limitUsd: number; resetLabel: string };
+export type TightestBudget = {
+	label: string;
+	spendUsd: number;
+	limitUsd: number;
+	resetLabel: string;
+	period: CalendarPeriod;
+};
 
 export type BudgetStatus = {
 	level: 'ok' | 'warning' | 'exceeded';
@@ -128,6 +134,7 @@ export async function checkBudgetStatus(
 			spendUsd: usage.currentSpend,
 			limitUsd: usage.limitUsd,
 			resetLabel: usage.resetLabel,
+			period: usage.period,
 		},
 	}));
 	if (memberUsage) {
@@ -261,6 +268,7 @@ type BudgetUsage = {
 	limitUsd: number;
 	ratio: number;
 	resetLabel: string;
+	period: BudgetPeriod;
 	scope: 'project' | 'user';
 };
 
@@ -312,6 +320,7 @@ function toTightestBudget(label: string, usage: MemberBudgetUsage | GroupSharedB
 		spendUsd: usage.spendUsd,
 		limitUsd: usage.limitUsd,
 		resetLabel: formatResetDate(usage.resetsAt, usage.period),
+		period: usage.period,
 	};
 }
 
@@ -373,6 +382,7 @@ async function resolveBudgetUsages(
 			limitUsd: budget.limitUsd,
 			ratio: projectSpend / budget.limitUsd,
 			resetLabel,
+			period: budget.period,
 			scope: 'project',
 		});
 	}
@@ -382,6 +392,7 @@ async function resolveBudgetUsages(
 			limitUsd: budget.perUserLimitUsd,
 			ratio: userSpend / budget.perUserLimitUsd,
 			resetLabel,
+			period: budget.period,
 			scope: 'user',
 		});
 	}

@@ -49,7 +49,7 @@ def parse_filters(
     filters = [
         filter_definition
         for worksheet in worksheet_elements
-        for filter_definition in extract_categorical_filters(worksheet, warnings)
+        for filter_definition in extract_worksheet_filters(worksheet, warnings)
     ]
     parameters = extract_parameters(root, worksheet_elements)
     controls = extract_controls(xml_bytes, filters, parameters, warnings, dashboard_name)
@@ -64,7 +64,7 @@ def parse_filters(
     }
 
 
-def extract_categorical_filters(
+def extract_worksheet_filters(
     worksheet: ElementTree.Element,
     warnings: list[str],
 ) -> list[dict[str, object]]:
@@ -73,17 +73,48 @@ def extract_categorical_filters(
 
     for filter_element in elements_named(worksheet, "filter"):
         field = attribute(filter_element, "column")
-        filter_type = (attribute(filter_element, "class") or attribute(filter_element, "type")).lower()
+        filter_type = (attribute(filter_element, "class") or attribute(filter_element, "type")).lower() or "unknown"
+        definition = compact(
+            {
+                "worksheet": worksheet_name,
+                "field": field or None,
+                "caption": field_display_name(field) if field else None,
+                "data_source": field_data_source(field) if field else None,
+                "filter_type": filter_type,
+                "context": any(
+                    attribute(filter_element, name).lower() in TRUE_VALUES
+                    for name in ("context", "is-context", "context-filter")
+                ),
+                "target_worksheets": [worksheet_name],
+                "raw_expression": ElementTree.tostring(
+                    filter_element,
+                    encoding="unicode",
+                ),
+            }
+        )
 
         if not field:
-            warnings.append(f"{worksheet_name} contains a filter without a field reference; it was skipped.")
-            continue
+            warnings.append(
+                f"{worksheet_name} contains a filter without a field reference; it was preserved as raw metadata."
+            )
         if filter_type != "categorical":
-            warnings.append(f'{worksheet_name} filter {field} uses unsupported type "{filter_type}".')
+            warnings.append(
+                f'{worksheet_name} filter {field or "(unknown field)"} uses unsupported type "{filter_type}"; '
+                "it was preserved as raw metadata."
+            )
+            definitions.append(definition)
             continue
 
         group_filters = elements_named(filter_element, "groupfilter")
         functions = [attribute(group_filter, "function").lower() for group_filter in group_filters]
+        has_all_rollup = any(
+            attribute(group_filter, "function").lower() == "level-members"
+            and any(
+                key.rsplit("}", 1)[-1].rsplit(":", 1)[-1] == "ui-enumeration" and value.lower() == "all"
+                for key, value in group_filter.attrib.items()
+            )
+            for group_filter in group_filters
+        )
         values = unique(
             [
                 value
@@ -92,29 +123,22 @@ def extract_categorical_filters(
                 if (value := clean_value(attribute(group_filter, "member")))
             ]
         )
-        if not values:
+        if not values and not has_all_rollup:
             warnings.append(f"{worksheet_name} categorical filter {field} has no explicit member values.")
 
         definitions.append(
-            compact(
-                {
-                    "field": field,
-                    "caption": field_display_name(field),
-                    "data_source": field_data_source(field),
-                    "filter_type": filter_type,
-                    "context": any(
-                        attribute(filter_element, name).lower() in TRUE_VALUES
-                        for name in ("context", "is-context", "context-filter")
-                    ),
-                    "mode": ("exclude" if any(value in {"except", "exclude"} for value in functions) else "include"),
-                    "values": values,
-                    "target_worksheets": [worksheet_name],
-                    "raw_expression": ElementTree.tostring(
-                        filter_element,
-                        encoding="unicode",
-                    ),
-                }
-            )
+            {
+                **definition,
+                **compact(
+                    {
+                        "mode": (
+                            "exclude" if any(value in {"except", "exclude"} for value in functions) else "include"
+                        ),
+                        "values": values,
+                        "has_all_rollup": has_all_rollup or None,
+                    }
+                ),
+            }
         )
 
     return definitions
@@ -135,15 +159,25 @@ def extract_parameters(
             continue
 
         calculation = next(iter(elements_named(column, "calculation")), None)
+        allowed_range_element = next(iter(elements_named(column, "range")), None)
         caption = attribute(column, "caption") or field_display_name(field)
         data_type = attribute(column, "datatype")
         current_value = clean_value(attribute(column, "value") or attribute(calculation, "formula"))
+        domain_type = attribute(column, "param-domain-type")
         allowed_values = [
             value
             for member in elements_named(column, "member")
             if "value" in member.attrib
             if (value := clean_value(attribute(member, "value")))
         ]
+        allowed_range = compact(
+            {
+                "minimum": clean_value(attribute(allowed_range_element, "min")) or None,
+                "maximum": clean_value(attribute(allowed_range_element, "max")) or None,
+                "step_size": clean_value(attribute(allowed_range_element, "granularity")) or None,
+                "period_type": attribute(allowed_range_element, "period-type") or None,
+            }
+        )
         target_worksheets = [
             attribute(worksheet, "name")
             for worksheet in worksheets
@@ -157,13 +191,16 @@ def extract_parameters(
                 "field": field,
                 "caption": caption or None,
                 "data_type": data_type or None,
+                "domain_type": domain_type or None,
                 "current_value": current_value or None,
+                "default_value": current_value or None,
                 "allowed_values": unique(
                     [
                         *cast(list[str], existing.get("allowed_values", [])),
                         *allowed_values,
                     ]
                 ),
+                "allowed_range": allowed_range or existing.get("allowed_range"),
                 "target_worksheets": unique(
                     [
                         *cast(list[str], existing.get("target_worksheets", [])),
@@ -242,6 +279,8 @@ def extract_controls(
                             "caption": parameter.get("caption"),
                             "field": field or str(parameter["field"]),
                             "source_worksheet": source_worksheet,
+                            "display_mode": control.get("display_mode"),
+                            "selection_mode": control.get("selection_mode"),
                             "target_worksheets": target_worksheets,
                             "current_value": parameter.get("current_value"),
                             "allowed_values": parameter.get("allowed_values"),
@@ -266,7 +305,9 @@ def extract_controls(
             matches = [
                 filter_definition
                 for filter_definition in filters
-                if fields_match(field, str(filter_definition["field"]))
+                if filter_definition.get("filter_type") == "categorical"
+                and isinstance(filter_definition.get("field"), str)
+                and fields_match(field, str(filter_definition["field"]))
                 and any(
                     worksheet in dashboard_worksheets
                     for worksheet in cast(
@@ -280,6 +321,13 @@ def extract_controls(
                     f"{name} filter control {field or '(unknown field)'} has no matching categorical filter."
                 )
                 continue
+
+            if any(match.get("has_all_rollup") is True for match in matches) and any(
+                bool(match.get("values")) for match in matches
+            ):
+                warnings.append(
+                    f"{name} filter control {field} includes an All rollup member alongside explicit values."
+                )
 
             modes = {str(match["mode"]) for match in matches}
             if len(modes) != 1:
@@ -316,6 +364,8 @@ def extract_controls(
                         "caption": field_display_name(field),
                         "field": field,
                         "source_worksheet": source_worksheet,
+                        "display_mode": control.get("display_mode"),
+                        "selection_mode": control.get("selection_mode"),
                         "mode": next(iter(modes)),
                         "values": unique([value for match in matches for value in cast(list[str], match["values"])]),
                         "target_worksheets": unique([str(mapping["worksheet"]) for mapping in mappings]),

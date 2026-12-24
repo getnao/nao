@@ -529,8 +529,16 @@ class TestSyncLocalRepo:
         assert (output_dir / "local-repo" / "file1.txt").read_text() == "hello"
         assert not (output_dir / "local-repo" / ".git").exists()
 
-    def test_strips_git_dir_with_filters(self, tmp_path: Path, output_dir: Path):
-        source = _write_files(tmp_path / "source", {"model.sql": "SELECT 1", ".git/HEAD": "ref: refs/heads/main"})
+    @pytest.mark.parametrize(
+        "git_entry",
+        [
+            {".git/HEAD": "ref: refs/heads/main"},
+            {".git": "gitdir: /elsewhere/.git/worktrees/source"},
+        ],
+        ids=["directory", "worktree-file"],
+    )
+    def test_strips_git_dir_with_filters(self, tmp_path: Path, output_dir: Path, git_entry: dict[str, str]):
+        source = _write_files(tmp_path / "source", {"model.sql": "SELECT 1", **git_entry})
 
         repo = RepoConfig(name="filtered", local_path=str(source), exclude=["*.pyc"])
         result = sync_local_repo(repo, output_dir)

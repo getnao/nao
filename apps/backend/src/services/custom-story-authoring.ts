@@ -14,7 +14,7 @@ import { buildStoryApp } from './story-app-build';
 import { scaffoldCustomStoryFiles } from './story-scaffold';
 
 export type CustomStoryPublishResult =
-	| { ok: true; version: number; files: string[] }
+	| { ok: true; version: number; files: string[]; isUnchanged?: boolean }
 	| { ok: false; buildErrors: string[]; files: string[] };
 
 interface DraftChanges {
@@ -77,17 +77,21 @@ export async function previewCustomStoryFiles(
 	return storyFileQueries.normalizeFileSet([...contentByPath].map(([path, content]) => ({ path, content })));
 }
 
+/** A draft that holds the files of the latest version cuts no new version. */
 export async function publishCustomStoryDraft(
 	story: DBStory,
 	owner: StoryOwner,
 	version: { source: DBStoryVersion['source'] } & VersionProvenance,
 ): Promise<CustomStoryPublishResult> {
 	const draft = await storyFileQueries.listDraftFiles(story.id);
+	const previousVersion = await storyQueries.getLatestVersionByStoryId(story.id);
+	if (previousVersion && (await isDraftPublishedAs(draft, previousVersion.id))) {
+		return { ok: true, version: previousVersion.version, files: draft.map((file) => file.path), isUnchanged: true };
+	}
 	const build = await buildStoryApp(draft.map((file) => ({ path: file.path, content: file.content })));
 	if (!build.ok) {
 		return { ok: false, buildErrors: build.errors, files: draft.map((file) => file.path) };
 	}
-	const previousVersion = await storyQueries.getLatestVersionByStoryId(story.id);
 
 	const published = await runStepsInTransaction(function* () {
 		if (!storyFileQueries.hasSameFiles(yield* storyFileQueries.listDraftFilesSteps(story.id), draft)) {
@@ -121,6 +125,10 @@ async function prepareDraftChanges(storyId: string, changes: DraftChanges) {
 		throw new CustomStoryDraftChangeError(`Not in the draft: ${missing.join(', ')}. Nothing was changed.`);
 	}
 	return { draft, files, deletePaths };
+}
+
+async function isDraftPublishedAs(draft: StoryFileInput[], storyVersionId: string): Promise<boolean> {
+	return storyFileQueries.hasSameFiles(draft, await storyFileQueries.listVersionFiles(storyVersionId));
 }
 
 /** A frozen narrative rewrites the text written in its source, so it only outlives a publish that keeps that text. */

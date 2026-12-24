@@ -8,6 +8,7 @@ import {
 	appendChatArtifacts,
 	collapseStoryToolOutputs,
 	collectQueryArtifacts,
+	describeChartAndQueryMentions,
 	getChatArtifacts,
 	hasChatArtifacts,
 	safeGetChatArtifacts,
@@ -317,6 +318,52 @@ describe('appendChatArtifacts', () => {
 		expect(appended[2].parts).toHaveLength(2);
 		expect(appended[0].parts).toHaveLength(1);
 		expect(appendChatArtifacts(messages, { queries: [], stories: [] })).toBe(messages);
+	});
+});
+
+describe('describeChartAndQueryMentions', () => {
+	it('tells the model which chart, table, map or query result the user mentioned', () => {
+		const chart = {
+			type: 'tool-display_chart',
+			toolCallId: 'call_chart',
+			state: 'output-available',
+			input: { query_id: 'query_aaaa1111', chart_type: 'line', title: 'Monthly "churn"' },
+			output: { success: true },
+		} as unknown as UIMessagePart;
+		const table = {
+			type: 'tool-display_chart',
+			toolCallId: 'call_table',
+			state: 'output-available',
+			input: { query_id: 'query_aaaa1111', chart_type: 'table' },
+			output: { success: true },
+		} as unknown as UIMessagePart;
+		const map = {
+			type: 'tool-display_map',
+			toolCallId: 'call_map',
+			state: 'output-available',
+			input: { query_id: 'query_bbbb2222', map_type: 'points' },
+			output: { success: true },
+		} as unknown as UIMessagePart;
+		const messages = [
+			assistant('a1', chart, table, map),
+			user(
+				'u1',
+				'Compare @[chart:call_chart] and @[chart:call_table] with @[chart:call_map], @[query:query_aaaa1111] and @[chart:call_gone]',
+			),
+		];
+
+		const [, described] = describeChartAndQueryMentions(messages);
+
+		expect(described.parts[0]).toEqual({
+			type: 'text',
+			text: 'Compare @(chart "Monthly \\"churn\\"" of tool call call_chart, drawn from query result query_aaaa1111) and @(table "untitled" of tool call call_table, drawn from query result query_aaaa1111) with @(map "untitled" of tool call call_map, drawn from query result query_bbbb2222), @(query result query_aaaa1111) and @(a chart that is no longer in this conversation)',
+		});
+		expect(
+			describeChartAndQueryMentions([assistant('a2', { type: 'text', text: '@[chart:call_chart]' })])[0].parts[0],
+		).toEqual({
+			type: 'text',
+			text: '@[chart:call_chart]',
+		});
 	});
 });
 

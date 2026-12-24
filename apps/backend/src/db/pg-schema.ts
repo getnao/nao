@@ -42,6 +42,7 @@ import {
 	MEMBER_BUDGET_PERIODS,
 	NOTIFICATION_CATEGORIES,
 	RECIPIENT_MODES,
+	ROW_SECURITY_BYPASS_STATUSES,
 	SHARE_ROLES,
 	SHARE_VISIBILITY,
 	STORY_ACTIONS,
@@ -1139,6 +1140,7 @@ export const sharedStory = pgTable(
 			.references(() => user.id, { onDelete: 'cascade' }),
 		visibility: text('visibility', { enum: SHARE_VISIBILITY }).default('project').notNull(),
 		projectRole: text('project_role', { enum: SHARE_ROLES }).default('viewer').notNull(),
+		rowSecurityBypass: text('row_security_bypass', { enum: ROW_SECURITY_BYPASS_STATUSES }),
 		isPinned: boolean('is_pinned').default(false).notNull(),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 	},
@@ -1913,6 +1915,7 @@ export const notification = pgTable(
 	(t) => [
 		index('notification_user_read_idx').on(t.userId, t.readAt),
 		index('notification_user_project_read_idx').on(t.userId, t.projectId, t.readAt),
+		index('notification_project_category_idx').on(t.projectId, t.category),
 		index('notification_createdAt_idx').on(t.createdAt),
 	],
 );
@@ -2257,6 +2260,27 @@ export const apiKey = pgTable(
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 	},
 	(t) => [index('api_key_orgId_idx').on(t.orgId)],
+);
+
+/** A short sign-in to the nao app inside an MCP client: a one-time code first, then a bearer token scoped to one project. */
+export const mcpAppSession = pgTable(
+	'mcp_app_session',
+	{
+		id: text('id')
+			.$defaultFn(() => crypto.randomUUID())
+			.primaryKey(),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		projectId: text('project_id')
+			.notNull()
+			.references(() => project.id, { onDelete: 'cascade' }),
+		codeHash: text('code_hash').unique(),
+		tokenHash: text('token_hash').unique(),
+		expiresAt: timestamp('expires_at').notNull(),
+		createdAt: timestamp('created_at').defaultNow().notNull(),
+	},
+	(t) => [index('mcp_app_session_userId_idx').on(t.userId)],
 );
 
 export const log = pgTable(

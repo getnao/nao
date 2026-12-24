@@ -14,6 +14,14 @@ export interface WrappedSearch {
 	slide?: string;
 }
 
+/** `member` lets an org admin watch a member's Analysed from the settings, `slide` opens it on a slide id such as `chart`. */
+export function parseWrappedSearch(search: Record<string, unknown>): WrappedSearch {
+	return {
+		...(typeof search.member === 'string' && { member: search.member }),
+		...(typeof search.slide === 'string' && { slide: search.slide }),
+	};
+}
+
 /** The deck is a standalone page (public/wrapped-deck) that asks for its data once loaded. */
 const DECK_URL = '/wrapped-deck/index.html';
 
@@ -86,9 +94,9 @@ export function WrappedDeckPage({ member, slide }: WrappedSearch) {
 			)}
 			{hasError ? (
 				<div role='alert' className='max-w-md px-6 text-center'>
-					<h1 className='mb-3 font-borna text-3xl font-bold tracking-tight'>Wrapped</h1>
+					<h1 className='mb-3 font-borna text-3xl font-bold tracking-tight'>Analysed</h1>
 					<p className='text-sm text-white/80'>
-						{notice ?? `This Wrapped could not be loaded: ${deck.error?.message}`}
+						{notice ?? `This Analysed could not be loaded: ${deck.error?.message}`}
 					</p>
 				</div>
 			) : (
@@ -96,13 +104,13 @@ export function WrappedDeckPage({ member, slide }: WrappedSearch) {
 					{!isReady && (
 						<div role='status' className='flex items-center gap-3 font-borna text-white/85'>
 							<Spinner />
-							Loading Wrapped…
+							Loading Analysed…
 						</div>
 					)}
 					<iframe
 						ref={frameRef}
 						src={slide ? `${DECK_URL}?slide=${encodeURIComponent(slide)}` : DECK_URL}
-						title={`${appName} Wrapped`}
+						title={`${appName} Analysed`}
 						className='absolute inset-0 size-full border-0'
 						hidden={!isReady}
 						allow='autoplay; clipboard-write; web-share'
@@ -122,13 +130,13 @@ function useOwnDeck(enabled: boolean) {
 		enabled: enabled && availability.data?.hasDeck === true,
 	});
 	const notice = availability.isError
-		? `Wrapped could not be loaded: ${availability.error.message}`
+		? `Analysed could not be loaded: ${availability.error.message}`
 		: !availability.data
 			? null
 			: !availability.data.enabled
-				? 'Wrapped is turned off for your organization.'
+				? 'Analysed is turned off for your organization.'
 				: !availability.data.hasDeck
-					? 'You have no Wrapped this year: it covers the members who used nao before this month.'
+					? 'You have no Analysed this year: it covers the members who used nao before this month.'
 					: null;
 	return { deck, notice };
 }
