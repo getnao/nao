@@ -306,6 +306,30 @@ describe('custom story file edits', () => {
 			).rejects.toBeInstanceOf(StoryBlockEditError);
 			expect(await db.select().from(s.storyVersion)).toEqual(versionsBefore);
 		});
+
+		it('brings the latest rows of a query the story chat already has with the same SQL', async () => {
+			const rerun = ordersQueryPart('query_orders');
+			await insertChatPart('chat-1', 'stale-sql', ordersQueryPart('query_orders'), undefined, new Date(0));
+			await insertChatPart(
+				CHART_CHAT_ID,
+				'rerun-sql',
+				{ ...rerun, toolOutput: { ...rerun.toolOutput, data: [{ month: 'Jan', orders: 5 }] } },
+				undefined,
+				new Date(Date.now() + 60_000),
+			);
+
+			await appendChatChart({
+				chatId: 'chat-1',
+				authorId: 'user-1',
+				storySlug: 'revenue',
+				sourceChatId: CHART_CHAT_ID,
+				toolCallId: BAR_CHART_CALL,
+			});
+
+			expect(await getLatestSqlQueryDataByIds('chat-1', new Set(['query_orders']))).toEqual({
+				query_orders: expect.objectContaining({ data: [{ month: 'Jan', orders: 5 }] }),
+			});
+		});
 	});
 
 	describe('previewing custom story files', () => {
@@ -411,9 +435,10 @@ async function insertChatPart(
 	toolCallId: string,
 	part: Pick<typeof s.messagePart.$inferInsert, 'type' | 'toolName' | 'queryId' | 'toolInput' | 'toolOutput'>,
 	source?: typeof s.chatMessage.$inferInsert.source,
+	createdAt?: Date,
 ) {
 	const messageId = `${chatId}-${toolCallId}`;
-	await db.insert(s.chatMessage).values({ id: messageId, chatId, role: 'assistant', source });
+	await db.insert(s.chatMessage).values({ id: messageId, chatId, role: 'assistant', source, createdAt });
 	await db.insert(s.messagePart).values({
 		messageId,
 		order: 0,

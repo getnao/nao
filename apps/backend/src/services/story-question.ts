@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import { toStoryReferenceMentionId } from '@nao/shared';
 
 import * as chatQueries from '../queries/chat.queries';
@@ -68,6 +70,18 @@ export async function copyQueriesToStoryChat(
 	storyChatId: string,
 	queryIds: Set<string>,
 ): Promise<void> {
+	const message = await buildStoryChatQueryCopy(question, storyChatId, queryIds);
+	if (message) {
+		await chatQueries.upsertMessage(message);
+	}
+}
+
+/** The message bringing the story chat the queries it lacks, for a caller that saves it with the story. */
+export async function buildStoryChatQueryCopy(
+	question: StoryQuestion,
+	storyChatId: string,
+	queryIds: Set<string>,
+): Promise<chatQueries.UpsertedMessage | null> {
 	const idsToCopy = await withUpstreamQueryIds(question, queryIds);
 	const currentTurnIds = question.adminMode ? [] : [...idsToCopy].filter((queryId) => runThisTurn(question, queryId));
 	const storedIds = new Set([...idsToCopy].filter((queryId) => !currentTurnIds.includes(queryId)));
@@ -75,9 +89,7 @@ export async function copyQueriesToStoryChat(
 		...currentTurnIds.map((queryId) => fromCurrentTurn(queryId, question.queryResults.get(queryId)!)),
 		...(await fromStoredQueriesOutdatedInStoryChat(question.chatId, storyChatId, storedIds)),
 	];
-	if (parts.length > 0) {
-		await chatQueries.upsertMessage({ chatId: storyChatId, role: 'assistant', isForked: true, parts });
-	}
+	return parts.length > 0 ? { chatId: storyChatId, role: 'assistant', isForked: true, parts } : null;
 }
 
 /** A local query reads the queries it names, so they join the story chat with it or it could not refresh there. */
@@ -116,7 +128,10 @@ function fromCurrentTurn(queryId: string, result: QueryResult): UIMessagePart {
 	);
 }
 
-/** A query the question re-ran under the same id in an earlier turn must replace the story chat's older version. */
+/**
+ * A query the question re-ran under the same id in an earlier turn must replace the story chat's older version,
+ * even with the same SQL, since its rows may have changed since.
+ */
 async function fromStoredQueriesOutdatedInStoryChat(
 	chatId: string,
 	storyChatId: string,
@@ -125,7 +140,7 @@ async function fromStoredQueriesOutdatedInStoryChat(
 	if (queryIds.size === 0) {
 		return [];
 	}
-	const [sqlByChat, dataById] = await Promise.all([
+	const [sqlByChat, dataById, storyChatDataById] = await Promise.all([
 		executeSqlQueries.getLatestSqlQueriesByChats(
 			new Map([
 				[chatId, queryIds],
@@ -133,13 +148,15 @@ async function fromStoredQueriesOutdatedInStoryChat(
 			]),
 		),
 		executeSqlQueries.getLatestSqlQueryDataByIds(chatId, queryIds),
+		executeSqlQueries.getLatestSqlQueryDataByIds(storyChatId, queryIds),
 	]);
 	const sqlById = sqlByChat.get(chatId) ?? {};
 	const storyChatSqlById = sqlByChat.get(storyChatId) ?? {};
 	return [...queryIds].flatMap((queryId) => {
 		const query = sqlById[queryId];
 		const result = dataById[queryId];
-		const isOutdated = !isSameQuery(query, storyChatSqlById[queryId]);
+		const isOutdated =
+			!isSameQuery(query, storyChatSqlById[queryId]) || !isDeepStrictEqual(result, storyChatDataById[queryId]);
 		return query && result && !query.adminMode && isOutdated ? [buildQueryPart(queryId, query, result)] : [];
 	});
 }

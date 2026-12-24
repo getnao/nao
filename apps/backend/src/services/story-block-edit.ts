@@ -15,6 +15,7 @@ import { displayChart } from '@nao/shared/tools';
 import type { DBStory, DBStoryVersion } from '../db/abstractSchema';
 import { runStepsInTransaction, type Steps } from '../db/query-steps';
 import * as chartImageQueries from '../queries/chart-image';
+import * as chatQueries from '../queries/chat.queries';
 import * as executeSqlQueries from '../queries/execute-sql.queries';
 import * as imageQueries from '../queries/image.queries';
 import * as storyQueries from '../queries/story.queries';
@@ -43,7 +44,7 @@ import {
 	findBlockedStoryImageSources,
 	findStoryAttachmentsToLink,
 } from './story-image';
-import { copyQueriesToStoryChat } from './story-question';
+import { buildStoryChatQueryCopy } from './story-question';
 
 /** A custom story found in its chat by its slug, or outside any chat by its id. */
 type CustomStoryLocator = { chatId: string; storySlug: string } | { storyId: string };
@@ -111,6 +112,12 @@ export type StoryFilesPreviewResult =
 
 type EditorInput = Pick<StoryBlockEditInput, 'authorId' | 'versionNumber'>;
 
+/** What joins the story with its new version, in the same transaction. */
+interface StoryVersionAdditions {
+	imageIds?: string[];
+	queryCopy?: chatQueries.UpsertedMessage | null;
+}
+
 export class StoryBlockEditError extends Error {}
 
 const SCRIPT_FILE = /\.(jsx?|tsx?)$/i;
@@ -165,7 +172,7 @@ export async function appendCustomStoryImage(input: StoryImageAppendInput): Prom
 		component: 'Image' as const,
 		props: { src: storyAttachmentSource(imageId), alt: ATTACHED_IMAGE_ALT },
 	};
-	return appendBlock({ ...input, versionNumber: latest.version, block }, [imageId]);
+	return appendBlock({ ...input, versionNumber: latest.version, block }, { imageIds: [imageId] });
 }
 
 /** Checked before a standalone story gets its chat, so a refused image leaves the story as it was. */
@@ -185,7 +192,7 @@ export async function appendClassicStoryImage(
 ): Promise<{ version: number; tabIndex: number }> {
 	const imageId = await findSourceChatImage(input);
 	const image = `![${ATTACHED_IMAGE_ALT}](${storyAttachmentSource(imageId)})`;
-	return appendClassicBlock(input, image, [imageId]);
+	return appendClassicBlock(input, image, { imageIds: [imageId] });
 }
 
 /** Checked before a standalone story gets its chat, so a refused chart leaves the story as it was. */
@@ -209,25 +216,27 @@ export async function findChartThatCanJoinStory(
 	return chart;
 }
 
-/** A story reads the queries of its own chat, so a chart added from another chat brings its query along. */
+/**
+ * A story reads the queries of its own chat, so a chart added from another chat brings its query along, saved with
+ * the new version: the story never shows the chart without its data.
+ */
 export async function appendChatChart(input: StoryChartAppendInput): Promise<{ version: number; tabIndex?: number }> {
 	const latest = await storyQueries.getLatestVersionByChatAndSlug(input.chatId, input.storySlug);
 	if (!latest) {
 		throw new CustomStoryNotFoundError();
 	}
 	const chart = await findChartThatCanJoinStory(latest, input);
-	const appended =
-		latest.format === 'custom'
-			? await appendBlock({ ...input, versionNumber: latest.version, block: toKitBlock(chart) })
-			: await appendClassicBlock(input, toClassicBlock(chart));
-	if (input.sourceChatId !== input.chatId) {
-		await copyQueriesToStoryChat(
-			{ chatId: input.sourceChatId, queryResults: new Map() },
-			input.chatId,
-			new Set([chart.query_id]),
-		);
-	}
-	return appended;
+	const queryCopy =
+		input.sourceChatId === input.chatId
+			? null
+			: await buildStoryChatQueryCopy(
+					{ chatId: input.sourceChatId, queryResults: new Map() },
+					input.chatId,
+					new Set([chart.query_id]),
+				);
+	return latest.format === 'custom'
+		? appendBlock({ ...input, versionNumber: latest.version, block: toKitBlock(chart) }, { queryCopy })
+		: appendClassicBlock(input, toClassicBlock(chart), { queryCopy });
 }
 
 export async function saveCustomStoryFiles(input: StoryFilesSaveInput): Promise<StoryFilesSaveResult> {
@@ -332,7 +341,7 @@ export async function restoreCustomStoryVersion(input: StoryVersionRestoreInput)
 
 async function appendBlock(
 	input: Omit<StoryBlockAppendInput, 'block'> & { block: StoryKitAppendedBlock },
-	imageIds: string[] = [],
+	additions: StoryVersionAdditions = {},
 ): Promise<{ version: number }> {
 	const story = await getEditableCustomStory(input);
 	const draft = await loadDraftMatchingLatestVersion(story.id, input.versionNumber);
@@ -347,7 +356,7 @@ async function appendBlock(
 	}
 
 	const edit = { path: layout.path, content };
-	const version = await publishFileEdits(story.id, input, draft, [edit], build.app, imageIds);
+	const version = await publishFileEdits(story.id, input, draft, [edit], build.app, additions);
 	return { version: version.version };
 }
 
@@ -355,7 +364,7 @@ async function appendBlock(
 async function appendClassicBlock(
 	input: ClassicBlockAppendInput,
 	block: string,
-	imageIds: string[] = [],
+	additions: StoryVersionAdditions = {},
 ): Promise<{ version: number; tabIndex: number }> {
 	const latest = await storyQueries.getLatestVersionByChatAndSlug(input.chatId, input.storySlug);
 	if (!latest || latest.format === 'custom') {
@@ -383,7 +392,7 @@ async function appendClassicBlock(
 				authorId: input.authorId,
 				sourceChatId: null,
 			});
-			yield* storyImageQueries.linkStoryImagesSteps(saved.storyId, imageIds);
+			yield* saveVersionAdditionsSteps(saved.storyId, additions);
 			return saved;
 		});
 		return { version: version.version, tabIndex };
@@ -455,7 +464,7 @@ function publishFileEdits(
 	draft: StoryFileInput[],
 	changedFiles: StoryFileInput[],
 	app: StoryApp,
-	imageIds: string[] = [],
+	additions: StoryVersionAdditions = {},
 ): Promise<DBStoryVersion> {
 	return commitEdit(storyId, function* () {
 		if (!storyFileQueries.hasSameFiles(yield* storyFileQueries.listDraftFilesSteps(storyId), draft)) {
@@ -464,7 +473,7 @@ function publishFileEdits(
 		for (const file of changedFiles) {
 			yield* storyFileQueries.writeDraftFileSteps(storyId, file);
 		}
-		yield* storyImageQueries.linkStoryImagesSteps(storyId, imageIds);
+		yield* saveVersionAdditionsSteps(storyId, additions);
 		const cut = yield* storyFileQueries.cutVersionFromDraftSteps({
 			storyId,
 			action: 'update',
@@ -477,6 +486,13 @@ function publishFileEdits(
 		yield* storyFileQueries.setVersionBundleSteps(cut.version.id, app);
 		return cut.version;
 	});
+}
+
+function* saveVersionAdditionsSteps(storyId: string, { imageIds = [], queryCopy }: StoryVersionAdditions): Steps<void> {
+	yield* storyImageQueries.linkStoryImagesSteps(storyId, imageIds);
+	if (queryCopy) {
+		yield* chatQueries.upsertMessageSteps(queryCopy);
+	}
 }
 
 /** Each edit creates the version right after the one it started from, so a concurrent edit loses on the unique constraint. */

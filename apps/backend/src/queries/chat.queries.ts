@@ -814,7 +814,7 @@ function remapChartMentions(part: NewMessagePart, idMap: Map<string, string>): N
 	return { ...part, text };
 }
 
-type UpsertedMessage = Omit<UIMessage, 'id'> & {
+export type UpsertedMessage = Omit<UIMessage, 'id'> & {
 	id?: string;
 	chatId: string;
 	senderUserId?: string;
@@ -836,7 +836,7 @@ export const upsertMessage = async (
 	return runStepsInTransaction(() => upsertMessageSteps(message, options));
 };
 
-function* upsertMessageSteps(
+export function* upsertMessageSteps(
 	message: UpsertedMessage,
 	options: UpsertMessageOptions = {},
 ): Steps<{ messageId: string }> {
