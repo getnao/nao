@@ -26,6 +26,7 @@ import { rows, runStepsInTransaction, type Steps, write } from '../db/query-step
 import { databaseNow, databaseTimeIn } from './database-time';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIds, listLockedUserGroupIdsOfMember } from './locked-user-groups';
+import { turnOffStoryPublicLinksSteps } from './story-public-link.queries';
 
 const storyCertifier = aliasedTable(s.user, 'story_certifier');
 
@@ -832,8 +833,15 @@ export async function deleteSharedStoryRecipients(sharedStoryId: string): Promis
 		.execute();
 }
 
-export async function deleteSharedStory(id: string): Promise<void> {
-	await db.delete(s.sharedStory).where(eq(s.sharedStory.id, id)).execute();
+/** A story its owner stops sharing must not stay readable by anyone holding its public link. */
+export async function deleteSharedStory(
+	share: Pick<DBSharedStory, 'id' | 'storyId' | 'projectId'>,
+	actorId: string,
+): Promise<void> {
+	await runStepsInTransaction(function* () {
+		yield* turnOffStoryPublicLinksSteps([share.storyId], { userId: actorId, projectId: share.projectId });
+		yield* write((executor) => executor.delete(s.sharedStory).where(eq(s.sharedStory.id, share.id)));
+	});
 }
 
 export async function listSharedStoryGuests(sharedStoryId: string): Promise<SharedStoryGuestGrant[]> {
@@ -1026,7 +1034,10 @@ export async function deleteSharedStoryGuestChallenge(guestId: string, codeHash:
 	return deleted.length > 0;
 }
 
-/** Tells whether the share stopped reaching the whole project, deleted or narrowed to the guests it holds. */
+/**
+ * Tells whether the share stopped reaching the whole project, deleted or narrowed to the guests it holds. A deleted
+ * share takes its public link with it, like one its owner stopped sharing.
+ */
 export async function revokeProjectWideSharedStory(id: string): Promise<boolean> {
 	return runStepsInTransaction(function* () {
 		if ((yield* narrowProjectWideSharesWithGuests(eq(s.sharedStory.id, id))).length > 0) {
@@ -1036,8 +1047,11 @@ export async function revokeProjectWideSharedStory(id: string): Promise<boolean>
 			executor
 				.delete(s.sharedStory)
 				.where(and(eq(s.sharedStory.id, id), eq(s.sharedStory.visibility, 'project')))
-				.returning({ id: s.sharedStory.id }),
+				.returning({ storyId: s.sharedStory.storyId, projectId: s.sharedStory.projectId }),
 		);
+		for (const share of deleted) {
+			yield* turnOffStoryPublicLinksSteps([share.storyId], { userId: null, projectId: share.projectId });
+		}
 		return deleted.length > 0;
 	});
 }

@@ -348,7 +348,7 @@ async function createStoryShare(
 async function unshareIfShared(story: DBStory, actor: ShareActor): Promise<void> {
 	const share = await sharedStoryQueries.getSharedStoryInfo(story.id, actor.projectId);
 	if (share) {
-		await unshareStory({ id: share.id, storyId: story.id, projectId: actor.projectId, userId: actor.id });
+		await unshareStory({ id: share.id, storyId: story.id, projectId: actor.projectId, userId: actor.id }, actor.id);
 	}
 }
 

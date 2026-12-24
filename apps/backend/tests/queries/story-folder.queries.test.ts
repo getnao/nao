@@ -32,6 +32,7 @@ import {
 	unarchiveFolders,
 	withProjectFolderLock,
 } from '../../src/queries/story-folder.queries';
+import { getStoryPublicLinkToken } from '../../src/queries/story-public-link.queries';
 import { failInsertsInto } from '../helpers/in-memory-db';
 
 vi.mock('../../src/db/db', async () => {
@@ -73,6 +74,8 @@ describe('team folders', () => {
 
 	beforeEach(async () => {
 		await db.delete(s.storyDelivery);
+		await db.delete(s.storyPublicLink);
+		await db.delete(s.activity);
 		await db.delete(s.sharedStory);
 		await db.delete(s.storyFolderItem);
 		await db.delete(s.storyFolder);
@@ -217,6 +220,7 @@ describe('team folders', () => {
 		await moveStoryToFolder(STORY_ID, source, placement);
 		const [share] = await db.select().from(s.sharedStory).where(eq(s.sharedStory.storyId, STORY_ID));
 		const [guest] = await replaceSharedStoryGuests(share.id, ['ada@example.com'], OWNER_ID);
+		await turnOnPublicLink();
 
 		await moveStoryToFolder(STORY_ID, await ensurePrivateRoot(OWNER_ID, PROJECT_ID), placement);
 
@@ -227,6 +231,29 @@ describe('team folders', () => {
 		});
 		expect(await getSharedStoryGuest(guest.id)).toMatchObject({ email: 'ada@example.com' });
 		expect(await canUserAccessStory(STORY_ID, MEMBER_ID)).toBe(false);
+		expect(await getStoryPublicLinkToken(STORY_ID)).toBe('public-token');
+	});
+
+	it.each([
+		{ from: 'the open folders', groupIds: undefined },
+		{ from: 'a team folder', groupIds: [GROUP_ID] },
+	])('turns off the public link of a story moved from $from into a private folder', async ({ groupIds }) => {
+		const source = groupIds
+			? (await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'Sales', groupIds })).id
+			: null;
+		const placement = { storyOwnerId: OWNER_ID, projectId: PROJECT_ID };
+		await moveStoryToFolder(STORY_ID, source, placement);
+		await turnOnPublicLink();
+
+		await moveStoryToFolder(STORY_ID, await ensurePrivateRoot(OWNER_ID, PROJECT_ID), placement);
+
+		expect(await getStoryPublicLinkToken(STORY_ID)).toBeNull();
+		expect(
+			await db
+				.select({ userId: s.activity.userId, storyId: s.activity.storyId })
+				.from(s.activity)
+				.where(eq(s.activity.type, 'story.public_link_disabled')),
+		).toEqual([{ userId: OWNER_ID, storyId: STORY_ID }]);
 	});
 
 	it('lists the stories of an archived team folder only to its groups and admins', async () => {
@@ -453,6 +480,12 @@ async function folderAndShareState() {
 
 async function rowSecurityBypass() {
 	return (await getSharedStoryInfo(STORY_ID, PROJECT_ID))?.rowSecurityBypass;
+}
+
+async function turnOnPublicLink(): Promise<void> {
+	await db
+		.insert(s.storyPublicLink)
+		.values({ storyId: STORY_ID, projectId: PROJECT_ID, token: 'public-token', createdByUserId: ADMIN_ID });
 }
 
 async function archivedSharedStoryIds(userId: string): Promise<string[]> {

@@ -25,6 +25,7 @@ import {
 } from './shared-story.queries';
 import { getStoryOwnerId, getStoryOwnerIdSqlite } from './story.queries';
 import * as storyDeliveryQueries from './story-delivery.queries';
+import { turnOffStoryPublicLinksSteps } from './story-public-link.queries';
 import type { ReferenceableStoryFilters } from './story-reference.queries';
 import { listUserIdsInGroups, listUserIdsInGroupsSqlite } from './user-group.queries';
 
@@ -873,8 +874,8 @@ function insertStoryFolderItem(storyId: string, folderId: string, executor: DBEx
 }
 
 /**
- * A story losing its share also loses its delivery, which would otherwise reach every project member. A narrower
- * share keeps the delivery for the recipients it still reaches. A folder reaching new people sends a story shared
+ * A story losing its share also loses its delivery, which would otherwise reach every project member, and its public
+ * link, like one its owner stopped sharing. A narrower share keeps the delivery for the recipients it still reaches. A folder reaching new people sends a story shared
  * with its owner's row-level data rights back to the admins, like the share dialog, unless an admin moved it.
  */
 function* propagateShareChange(
@@ -931,11 +932,9 @@ function* propagateShareChange(
 		const narrowedToGuests = yield* narrowProjectWideSharesWithGuests(inArray(s.sharedStory.storyId, storyIds));
 		const unsharedProjectWide = yield* rows((executor) => deleteProjectWideShares(storyIds, executor));
 		const unsharedFromGroups = yield* revokeTeamGroups(storyIds, projectId, removedGroupIds);
-		const unsharedStoryIds = [
-			...narrowedToGuests,
-			...unsharedProjectWide.map((share) => share.storyId),
-			...unsharedFromGroups,
-		];
+		const deletedShareStoryIds = [...unsharedProjectWide.map((share) => share.storyId), ...unsharedFromGroups];
+		yield* turnOffStoryPublicLinksSteps(deletedShareStoryIds, { userId: actor.id, projectId });
+		const unsharedStoryIds = [...narrowedToGuests, ...deletedShareStoryIds];
 		yield* call({
 			sync: (transaction) => storyDeliveryQueries.disableAndResetRecipientsSqlite(unsharedStoryIds, transaction),
 			promise: (executor) => storyDeliveryQueries.disableAndResetRecipients(unsharedStoryIds, executor),

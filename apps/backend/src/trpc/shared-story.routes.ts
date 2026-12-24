@@ -678,7 +678,7 @@ export const sharedStoryRoutes = {
 		if (ctx.resource.userId !== ctx.user.id && ctx.userRole !== 'admin') {
 			throw new TRPCError({ code: 'FORBIDDEN', message: 'Only the creator or an admin can delete this.' });
 		}
-		await unshareStory(ctx.resource);
+		await unshareStory(ctx.resource, ctx.user.id);
 	}),
 
 	download: shareAccessProcedure

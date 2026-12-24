@@ -15,6 +15,7 @@ import {
 import { getStoryById } from '../../src/queries/story.queries';
 import { getByStoryId } from '../../src/queries/story-delivery.queries';
 import { setStoryFolder } from '../../src/queries/story-folder.queries';
+import { getStoryPublicLinkToken } from '../../src/queries/story-public-link.queries';
 import { getReferenceableStory } from '../../src/queries/story-reference.queries';
 import { ensureStoryChat } from '../../src/services/editable-story';
 import {
@@ -124,6 +125,7 @@ describe('story edit rights shared through roles', () => {
 	beforeEach(async () => {
 		await db.delete(s.sharedStory);
 		await db.delete(s.storyDelivery);
+		await db.delete(s.storyPublicLink);
 		vi.clearAllMocks();
 		mocks.assertStoryNotBeingEdited.mockReset();
 		mocks.assertCanInviteStoryGuests.mockReset();
@@ -422,12 +424,16 @@ describe('story edit rights shared through roles', () => {
 	it.each([
 		['the whole project', { visibility: 'project' as const }],
 		['guests', { guests: ['client@example.com'] }],
-	])('unshares the story when it goes from %s to nobody', async (_label, shared) => {
+	])('unshares the story and turns off its public link when it goes from %s to nobody', async (_label, shared) => {
 		await save(shared);
+		await db
+			.insert(s.storyPublicLink)
+			.values({ storyId: STORY_ID, projectId: PROJECT_ID, token: 'public-token', createdByUserId: OUTSIDER_ID });
 
 		await save({});
 
 		expect(await getSharedStoryInfo(STORY_ID, PROJECT_ID)).toBeNull();
+		expect(await getStoryPublicLinkToken(STORY_ID)).toBeNull();
 		expect(teardownStoryDelivery).toHaveBeenCalledWith(STORY_ID);
 	});
 

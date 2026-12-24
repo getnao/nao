@@ -206,9 +206,9 @@ function withoutOwnerCopy(code: string): string {
 }
 
 /** Delivery is torn down first: an enabled delivery without a share would reach every project member. */
-export async function unshareStory(share: StoryShare): Promise<void> {
+export async function unshareStory(share: StoryShare, actorId: string): Promise<void> {
 	await teardownStoryDelivery(share.storyId);
-	await sharedStoryQueries.deleteSharedStory(share.id);
+	await sharedStoryQueries.deleteSharedStory(share, actorId);
 	await makeStoryPrivate(share);
 }
 
