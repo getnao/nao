@@ -79,39 +79,47 @@ export function setRoleForWholeProject(draft: ShareDraft, role: ShareRole): Shar
 	return { ...draft, projectRole: role, grants: draft.grants.filter((grant) => grant.kind === 'guest') };
 }
 
-export type GuestGrantsByVisibility = Record<'project' | 'specific', ShareGrant[]>;
+/** What each mode was left with: the people picked in specific people, the roles and guests of the whole project. */
+export type GrantsByVisibility = Record<'project' | 'specific', ShareGrant[]>;
+
+export function initialGrantsByVisibility(draft: ShareDraft): GrantsByVisibility {
+	return {
+		project: draft.visibility === 'project' ? draft.grants : guestGrantsOf(draft),
+		specific: draft.visibility === 'specific' ? draft.grants : [],
+	};
+}
+
+/** Every draft change counts, a folder change too, so switching back to a mode restores it as it was left. */
+export function rememberGrants(snapshots: GrantsByVisibility, draft: ShareDraft): GrantsByVisibility {
+	return { ...snapshots, [draft.visibility]: draft.grants };
+}
+
+/**
+ * Specific people comes back as it was left, and starts empty when the share was project-wide. The whole project
+ * keeps the people picked in specific people, unless it already gave them a role of its own.
+ */
+export function switchShareVisibility(
+	draft: ShareDraft,
+	visibility: Visibility,
+	snapshots: GrantsByVisibility,
+): { draft: ShareDraft; snapshots: GrantsByVisibility } {
+	if (visibility === draft.visibility) {
+		return { draft, snapshots };
+	}
+	const nextSnapshots = rememberGrants(snapshots, draft);
+	const grants =
+		visibility === 'specific' ? nextSnapshots.specific : withPeoplePicked(nextSnapshots.project, draft.grants);
+	return { draft: { ...draft, visibility, grants }, snapshots: nextSnapshots };
+}
 
 function guestGrantsOf(draft: ShareDraft): ShareGrant[] {
 	return draft.grants.filter((grant) => grant.kind === 'guest');
 }
 
-export function initialGuestGrantsByVisibility(draft: ShareDraft): GuestGrantsByVisibility {
-	const guests = guestGrantsOf(draft);
-	return {
-		project: guests,
-		specific: draft.visibility === 'specific' ? guests : [],
-	};
-}
-
-/** Every draft change counts, a folder change too, so switching back to a mode restores its guests as they were left. */
-export function rememberGuestGrants(snapshots: GuestGrantsByVisibility, draft: ShareDraft): GuestGrantsByVisibility {
-	return { ...snapshots, [draft.visibility]: guestGrantsOf(draft) };
-}
-
-/** Specific people starts empty unless those guests were already chosen in specific mode. */
-export function switchShareVisibility(
-	draft: ShareDraft,
-	visibility: Visibility,
-	snapshots: GuestGrantsByVisibility,
-): { draft: ShareDraft; snapshots: GuestGrantsByVisibility } {
-	if (visibility === draft.visibility) {
-		return { draft, snapshots };
-	}
-	const nextSnapshots = rememberGuestGrants(snapshots, draft);
-	const guests = nextSnapshots[visibility];
-	const grants =
-		visibility === 'specific' ? guests : [...draft.grants.filter((grant) => grant.kind !== 'guest'), ...guests];
-	return { draft: { ...draft, visibility, grants }, snapshots: nextSnapshots };
+function withPeoplePicked(projectGrants: ShareGrant[], specificGrants: ShareGrant[]): ShareGrant[] {
+	const projectKeys = new Set(projectGrants.map((grant) => grant.key));
+	const picked = specificGrants.filter((grant) => grant.kind !== 'guest' && !projectKeys.has(grant.key));
+	return [...picked, ...projectGrants];
 }
 
 export function projectMemberRole(draft: ShareDraft, key: string): ShareRole {

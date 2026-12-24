@@ -22,10 +22,10 @@ import { Switch } from '@/components/ui/switch';
 import { parseInviteEmail, pendingGuestInvite, rememberShareGuests, shareListSections } from '@/lib/share-access';
 import {
 	findGrant,
-	initialGuestGrantsByVisibility,
+	initialGrantsByVisibility,
 	isProjectOverride,
 	projectMemberRole,
-	rememberGuestGrants,
+	rememberGrants,
 	setGrantRole,
 	setProjectMemberRole,
 	setRoleForWholeProject,
@@ -59,11 +59,11 @@ export function ShareAccessPanel(props: ShareAccessPanelProps) {
 	const { draft, onDraftChange, canManage, withRoles, children } = props;
 	const hasNotifyToggle = canManage && props.canNotify;
 	const seenGuests = useSeenGuestCandidates(draft);
-	const [guestGrantsByVisibility, setGuestGrantsByVisibility] = useState(() => initialGuestGrantsByVisibility(draft));
+	const [grantsByVisibility, setGrantsByVisibility] = useState(() => initialGrantsByVisibility(draft));
 	const [rememberedDraft, setRememberedDraft] = useState(draft);
 	if (rememberedDraft !== draft) {
 		setRememberedDraft(draft);
-		setGuestGrantsByVisibility((snapshots) => rememberGuestGrants(snapshots, draft));
+		setGrantsByVisibility((snapshots) => rememberGrants(snapshots, draft));
 	}
 	const candidates = useMemo(() => {
 		const keys = new Set(props.candidates.map((candidate) => candidate.key));
@@ -78,8 +78,8 @@ export function ShareAccessPanel(props: ShareAccessPanelProps) {
 				canShareToProject={props.canShareToProject}
 				disabled={!canManage}
 				onChange={(visibility) => {
-					const next = switchShareVisibility(draft, visibility, guestGrantsByVisibility);
-					setGuestGrantsByVisibility(next.snapshots);
+					const next = switchShareVisibility(draft, visibility, grantsByVisibility);
+					setGrantsByVisibility(next.snapshots);
 					onDraftChange(next.draft);
 				}}
 			/>

@@ -6,12 +6,12 @@ import type { FolderItem } from '@/lib/stories-page';
 import {
 	createShareDraft,
 	fitDraftToFolder,
-	initialGuestGrantsByVisibility,
+	initialGrantsByVisibility,
 	isProjectOverride,
 	isShareDraftChanged,
 	isShareDraftEmpty,
 	projectMemberRole,
-	rememberGuestGrants,
+	rememberGrants,
 	setGrantRole,
 	setProjectMemberRole,
 	setRoleForWholeProject,
@@ -127,14 +127,14 @@ describe('share draft', () => {
 			grants: [grant(ADA, 'viewer'), guest],
 		};
 
-		expect(switchShareVisibility(draft, 'specific', initialGuestGrantsByVisibility(draft)).draft).toEqual({
+		expect(switchShareVisibility(draft, 'specific', initialGrantsByVisibility(draft)).draft).toEqual({
 			visibility: 'specific',
 			projectRole: 'editor',
 			grants: [],
 		});
 	});
 
-	it('selects a guest again when switching back to specific people if they were already on that share', () => {
+	it('selects the people, groups and guests picked in specific people again when switching back to them', () => {
 		const guest = grant(
 			{
 				key: 'guest:client@example.com',
@@ -145,18 +145,18 @@ describe('share draft', () => {
 			},
 			'viewer',
 		);
-		const draft: ShareDraft = {
-			visibility: 'specific',
-			projectRole: 'viewer',
-			grants: [guest],
-		};
-		const snapshots = initialGuestGrantsByVisibility(draft);
+		const picked = [grant(ADA, 'editor'), grant(ANALYSTS, 'viewer'), guest];
+		const draft: ShareDraft = { visibility: 'specific', projectRole: 'viewer', grants: picked };
+		const snapshots = initialGrantsByVisibility(draft);
 		const toProject = switchShareVisibility(draft, 'project', snapshots);
+		const withProjectRole = setRoleForWholeProject(toProject.draft, 'editor');
 
-		expect(switchShareVisibility(toProject.draft, 'specific', toProject.snapshots).draft.grants).toEqual([guest]);
+		const remembered = rememberGrants(toProject.snapshots, withProjectRole);
+
+		expect(switchShareVisibility(withProjectRole, 'specific', remembered).draft.grants).toEqual(picked);
 	});
 
-	it('selects a project guest again when switching back to the whole project', () => {
+	it('gives back the project roles and guests when switching back to the whole project', () => {
 		const guest = grant(
 			{
 				key: 'guest:client@example.com',
@@ -170,12 +170,14 @@ describe('share draft', () => {
 		const draft: ShareDraft = {
 			visibility: 'project',
 			projectRole: 'viewer',
-			grants: [guest],
+			grants: [grant(ADA, 'editor'), guest],
 		};
-		const snapshots = initialGuestGrantsByVisibility(draft);
+		const snapshots = initialGrantsByVisibility(draft);
 		const toSpecific = switchShareVisibility(draft, 'specific', snapshots);
 
-		expect(switchShareVisibility(toSpecific.draft, 'project', toSpecific.snapshots).draft.grants).toEqual([guest]);
+		expect(switchShareVisibility(toSpecific.draft, 'project', toSpecific.snapshots).draft.grants).toEqual(
+			draft.grants,
+		);
 	});
 
 	it('does not bring back a guest removed in specific people after a folder moved the share to the project', () => {
@@ -192,10 +194,7 @@ describe('share draft', () => {
 		const draft: ShareDraft = { visibility: 'specific', projectRole: 'viewer', grants: [guest] };
 		const withoutGuest = toggleGrant(draft, guest);
 		const inOpenFolder = fitDraftToFolder(withoutGuest, null, []);
-		const snapshots = rememberGuestGrants(
-			rememberGuestGrants(initialGuestGrantsByVisibility(draft), withoutGuest),
-			inOpenFolder,
-		);
+		const snapshots = rememberGrants(rememberGrants(initialGrantsByVisibility(draft), withoutGuest), inOpenFolder);
 
 		expect(switchShareVisibility(inOpenFolder, 'specific', snapshots).draft.grants).toEqual([]);
 	});
@@ -207,7 +206,7 @@ describe('share draft', () => {
 			grants: [grant(ADA, 'viewer')],
 		};
 
-		expect(switchShareVisibility(draft, 'project', initialGuestGrantsByVisibility(draft)).draft).toEqual({
+		expect(switchShareVisibility(draft, 'project', initialGrantsByVisibility(draft)).draft).toEqual({
 			visibility: 'project',
 			projectRole: 'viewer',
 			grants: [grant(ADA, 'viewer')],
