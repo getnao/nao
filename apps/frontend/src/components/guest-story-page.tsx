@@ -19,6 +19,7 @@ import { isNotFoundError } from '@/lib/trpc-error';
 import { trpc } from '@/main';
 
 type GuestStory = {
+	storyId: string;
 	title: string;
 	format: string;
 	code: string;
@@ -124,6 +125,8 @@ export function GuestStoryView({ access, story }: { access: StoryLinkAccess; sto
 			) : (
 				<InlinedMapBoundariesProvider value={story.mapBoundaries}>
 					<StoryAppView
+						storyId={story.storyId}
+						linkAccess={access}
 						title={story.title}
 						code={story.code}
 						queryData={story.queryData}

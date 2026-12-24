@@ -61,6 +61,7 @@ describe('GuestStoryView', () => {
 	afterEach(cleanup);
 
 	const storyFields = {
+		storyId: 'story-1',
 		queryData: null,
 		mapBoundaries: {},
 		theme: null,
