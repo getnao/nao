@@ -891,7 +891,10 @@ export async function getSharedStoryGuest(guestId: string) {
 		})
 		.from(s.sharedStoryGuest)
 		.innerJoin(s.sharedStory, eq(s.sharedStory.id, s.sharedStoryGuest.sharedStoryId))
-		.where(and(eq(s.sharedStoryGuest.id, guestId), isNull(s.sharedStoryGuest.revokedAt)))
+		.innerJoin(s.story, eq(s.story.id, s.sharedStory.storyId))
+		.where(
+			and(eq(s.sharedStoryGuest.id, guestId), isNull(s.sharedStoryGuest.revokedAt), isNull(s.story.archivedAt)),
+		)
 		.limit(1)
 		.execute();
 	return row ?? null;

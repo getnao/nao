@@ -1,5 +1,6 @@
 import '../../src/env';
 
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
@@ -86,6 +87,17 @@ describe('shared story guests', () => {
 		expect(await listKnownGuestEmailsForUser(PROJECT_ID, OWNER_ID)).toEqual(['ada@example.com']);
 	});
 
+	it('stops a guest link while its story is archived, and opens it again once restored', async () => {
+		const [guest] = await replaceSharedStoryGuests(shareId, ['ada@example.com'], OWNER_ID);
+		await setStoryArchivedAt(new Date());
+		onTestFinished(() => setStoryArchivedAt(null));
+
+		expect(await getSharedStoryGuest(guest.id)).toBeNull();
+
+		await setStoryArchivedAt(null);
+		expect(await getSharedStoryGuest(guest.id)).toMatchObject({ email: 'ada@example.com' });
+	});
+
 	it('suggests a guest to whoever invited them last', async () => {
 		await replaceSharedStoryGuests(shareId, ['ada@example.com'], OTHER_USER_ID);
 		await replaceSharedStoryGuests(shareId, []);
@@ -159,6 +171,10 @@ describe('shared story guests', () => {
 		expect(await incrementSharedStoryGuestChallengeAttempts(guest.id)).toMatchObject({ codeHash: 'hash-2' });
 	});
 });
+
+async function setStoryArchivedAt(archivedAt: Date | null) {
+	await db.update(s.story).set({ archivedAt }).where(eq(s.story.id, STORY_ID));
+}
 
 function challenge(codeHash: string, resendAfterMs = 0) {
 	return { codeHash, expiresAt: new Date(Date.now() + 60_000), resendAfterMs };

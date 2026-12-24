@@ -367,7 +367,10 @@ function assertEmailSetUp(): void {
 	}
 }
 
-/** A guest link works while its invite stands, the project is active and no warehouse row or column is restricted. */
+/**
+ * A guest link works while its invite stands, its story is unarchived, the project is active and no warehouse row or
+ * column is restricted.
+ */
 async function getAvailableGuest(guestId: string) {
 	const guest = await sharedStoryQueries.getSharedStoryGuest(guestId);
 	if (
