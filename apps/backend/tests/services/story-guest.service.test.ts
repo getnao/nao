@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
 	hasUserGroupFeature: vi.fn(async () => true),
 	hasFeature: vi.fn(async () => true),
 	findStoryPublicLinkTarget: vi.fn(),
+	readClassicStoryImages: vi.fn(),
 	americanDateFormat: { preset: 'american' },
 }));
 
@@ -75,6 +76,10 @@ vi.mock('../../src/services/story-map-boundary', () => ({
 	readStoryMapBoundary: mocks.readStoryMapBoundary,
 	readClassicStoryMapBoundaries: mocks.readClassicStoryMapBoundaries,
 }));
+vi.mock('../../src/services/story-image', () => ({
+	readClassicStoryImages: mocks.readClassicStoryImages,
+	readStoryImagesShownByStory: vi.fn(),
+}));
 vi.mock('../../src/services/live-story', () => ({
 	getStoryQueryData: mocks.getStoryQueryData,
 	getStandaloneStoryLiveQueryData: vi.fn(),
@@ -110,6 +115,7 @@ import {
 	getGuestCustomStoryNarratives,
 	getGuestCustomStoryQueryData,
 	getGuestCustomVersion,
+	getGuestStoryImages,
 	getPublicStoryView,
 	getStoryGuestView,
 	requestStoryGuestCode,
@@ -463,6 +469,21 @@ describe('story guests', () => {
 		expect(boundary).toEqual(loads ? { geojson: {}, joinProperties: [] } : null);
 		expect(mocks.readStoryMapBoundary).toHaveBeenCalledTimes(loads ? 1 : 0);
 		expect(mocks.listVersionFiles).toHaveBeenCalledWith('version-1');
+	});
+
+	it("checks a classic story's images against the latest version of the guest's own story", async () => {
+		const code = '![Logo](gs://acme-assets/logo.png)';
+		mocks.getLatestVersionByStoryId.mockResolvedValue({ code });
+		mocks.readClassicStoryImages.mockResolvedValue({});
+		const token = generateStoryGuestToken(GUEST_ID);
+		const guest = await requireVerifiedStoryGuest(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
+
+		await getGuestStoryImages(guest, ['gs://acme-assets/logo.png']);
+
+		expect(mocks.getLatestVersionByStoryId).toHaveBeenCalledWith('story-1');
+		expect(mocks.readClassicStoryImages).toHaveBeenCalledWith({ id: 'story-1', projectId: 'project-1', code }, [
+			'gs://acme-assets/logo.png',
+		]);
 	});
 });
 

@@ -10,6 +10,7 @@ import {
 	getGuestCustomStoryQueryData,
 	getGuestCustomStoryState,
 	getGuestCustomVersion,
+	getGuestStoryImages,
 	getPublicStoryView,
 	getStoryGuestView,
 	requestStoryGuestCode,
@@ -55,6 +56,10 @@ export const storyGuestRoutes = router({
 			ctx.setCookie(cookie);
 			return { ok: true as const };
 		}),
+
+	getStoryImages: guestProcedure
+		.input(z.object({ sources: requestedStoryImages }))
+		.query(({ ctx, input }) => getGuestStoryImages(ctx.guest, input.sources)),
 
 	getCustomVersion: guestProcedure.query(async ({ ctx }) => {
 		try {

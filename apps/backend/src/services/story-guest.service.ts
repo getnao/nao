@@ -39,7 +39,7 @@ import {
 import { getUnattendedCustomStoryStateByStoryId } from './custom-story-state';
 import { emailService } from './email';
 import { hasFeature, LICENSE_FEATURES } from './license.service';
-import { readStoryImagesShownByStory } from './story-image';
+import { readClassicStoryImages, readStoryImagesShownByStory } from './story-image';
 import { readClassicStoryMapBoundaries, readStoryMapBoundary } from './story-map-boundary';
 import { hasUserGroupFeature } from './user-group-feature-access.service';
 
@@ -277,6 +277,15 @@ export async function getGuestCustomStoryNarratives(guest: StoryGuestViewer) {
 
 export function getGuestCustomStoryChartPlugins(guest: StoryGuestViewer) {
 	return readStoryChartPluginSources(guest.storyId);
+}
+
+/** A classic story's images are checked against the markdown of its latest version, the only one a guest is shown. */
+export async function getGuestStoryImages(guest: StoryGuestViewer, sources: string[]) {
+	const version = await storyQueries.getLatestVersionByStoryId(guest.storyId);
+	if (!version) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
+	}
+	return readClassicStoryImages({ id: guest.storyId, projectId: guest.projectId, code: version.code }, sources);
 }
 
 /** Images are checked against the saved rows the guest is served. */
