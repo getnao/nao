@@ -4,7 +4,7 @@ import { TRPCError } from '@trpc/server';
 
 import type { DBChatReview } from '../db/abstractSchema';
 import * as chatQueries from '../queries/chat.queries';
-import type { ChatReviewItem } from '../queries/chat-review.queries';
+import type { ChatReviewItem, ChatReviewWithChat } from '../queries/chat-review.queries';
 import * as chatReviewQueries from '../queries/chat-review.queries';
 import * as projectQueries from '../queries/project.queries';
 import { logger } from '../utils/logger';
@@ -96,12 +96,9 @@ export async function decideChatReviewRequest(params: {
 		throw new TRPCError({ code: 'CONFLICT', message: 'This review request was already reviewed or withdrawn.' });
 	}
 
-	await notifyChatReviewDecided({
-		projectId: review.projectId,
-		review: decided,
-		chatTitle: review.chatTitle,
-		reviewerName: params.reviewer.name,
-	}).catch((error) => logNotificationFailure(error, review.projectId));
+	await notifyVerdict(review, decided, params.reviewer.name).catch((error) =>
+		logNotificationFailure(error, review.projectId),
+	);
 	return decided;
 }
 
@@ -130,6 +127,16 @@ async function listReviewerIds(projectId: string, requesterId: string): Promise<
 		candidates.map((member) => resolveSeatedProjectRole(projectId, member.id, member.role)),
 	);
 	return candidates.filter((_, index) => isDataTeamRole(seatedRoles[index])).map((member) => member.id);
+}
+
+async function notifyVerdict(review: ChatReviewWithChat, decided: DBChatReview, reviewerName: string): Promise<void> {
+	await notifyChatReviewDecided({
+		projectId: review.projectId,
+		review: decided,
+		chatTitle: review.chatTitle,
+		reviewerName,
+		reviewerIds: await listReviewerIds(review.projectId, review.requesterId),
+	});
 }
 
 function logNotificationFailure(error: unknown, projectId: string): void {

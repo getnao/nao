@@ -141,6 +141,9 @@ describe('chat review service', () => {
 			decideChatReviewRequest({ reviewer: ADMIN, reviewId: review.id, verdict: 'approved', comment: null }),
 		).rejects.toMatchObject({ code: 'CONFLICT' });
 		expect(notifyChatReviewDecided).toHaveBeenCalledTimes(1);
+		expect([...vi.mocked(notifyChatReviewDecided).mock.calls[0][0].reviewerIds].sort()).toEqual(
+			[ADMIN.id, CONTEXT_ADMIN.id].sort(),
+		);
 	});
 
 	it.each([
