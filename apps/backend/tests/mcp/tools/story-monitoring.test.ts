@@ -121,6 +121,21 @@ describe('MCP story monitoring tools', () => {
 		});
 	});
 
+	it('turns off a public link in the name of the admin', async () => {
+		await db
+			.insert(s.storyPublicLink)
+			.values({ storyId: 'private-live', projectId: 'project-1', token: 'token-1', createdByUserId: 'owner-1' });
+
+		await admin.call('bulk_update_stories', { story_ids: ['private-live'], action: 'disable_public_link' });
+
+		expect(await db.select().from(s.storyPublicLink)).toEqual([]);
+		expect(
+			await db
+				.select({ userId: s.activity.userId, type: s.activity.type, storyId: s.activity.storyId })
+				.from(s.activity),
+		).toEqual([{ userId: 'user-1', type: 'story.public_link_disabled', storyId: 'private-live' }]);
+	});
+
 	it('shows the schedule of one story and refuses a story of another project', async () => {
 		const story = await admin.call('get_story_monitoring', { story_id: 'private-live' });
 		const foreign = await admin.call('get_story_monitoring', { story_id: 'elsewhere' });

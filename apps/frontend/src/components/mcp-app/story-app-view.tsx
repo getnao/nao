@@ -6,6 +6,7 @@ import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock } from '@nao/sh
 import type { StoryThemePair } from '@nao/shared/story-theme';
 import type { DownloadFormat } from '@nao/shared/types';
 
+import type { StoryLinkAccess } from '@/components/custom-story/story-data-options';
 import type { QueryDataMap } from '@/components/story-embeds';
 import { StoryChartEmbed, StoryMapEmbed, StoryTableEmbed } from '@/components/story-embeds';
 import { StoryTabbedContent } from '@/components/story-tabbed-content';
@@ -20,7 +21,8 @@ import {
 
 interface StoryAppViewProps {
 	storyId: string;
-	embedToken: string;
+	embedToken?: string;
+	linkAccess?: StoryLinkAccess;
 	title: string;
 	code: string;
 	queryData: QueryDataMap | null;
@@ -32,6 +34,7 @@ interface StoryAppViewProps {
 export function StoryAppView({
 	storyId,
 	embedToken,
+	linkAccess,
 	title,
 	code,
 	queryData,
@@ -47,7 +50,14 @@ export function StoryAppView({
 				{onDownload ? <StoryDownloadButton onDownload={onDownload} /> : null}
 				{naoUrl ? <OpenInNaoButton url={naoUrl} /> : null}
 			</McpAppHeader>
-			<StoryBody storyId={storyId} embedToken={embedToken} code={code} queryData={queryData} theme={storyTheme} />
+			<StoryBody
+				storyId={storyId}
+				embedToken={embedToken}
+				linkAccess={linkAccess}
+				code={code}
+				queryData={queryData}
+				theme={storyTheme}
+			/>
 		</div>
 	);
 }
@@ -55,12 +65,14 @@ export function StoryAppView({
 function StoryBody({
 	storyId,
 	embedToken,
+	linkAccess,
 	code,
 	queryData,
 	theme,
 }: {
 	storyId: string;
-	embedToken: string;
+	embedToken?: string;
+	linkAccess?: StoryLinkAccess;
 	code: string;
 	queryData: QueryDataMap | null;
 	theme: ReturnType<typeof useStoryThemeForCurrentMode>;
@@ -132,6 +144,7 @@ function StoryBody({
 			code={code}
 			storyId={storyId}
 			embedToken={embedToken}
+			linkAccess={linkAccess}
 			baselineQueryData={queryData}
 			theme={theme}
 			renderChart={renderChart}

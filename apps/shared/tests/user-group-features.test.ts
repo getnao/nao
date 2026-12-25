@@ -7,6 +7,7 @@ import {
 	DEFAULT_GROUP_SHARE_TARGETS,
 	DEFAULT_TOOL_CALL_DENSITY_POLICY,
 	DEFAULT_USER_GROUP_CONFIG,
+	DEFAULT_USER_GROUP_FEATURES,
 	parseStoredUserGroupConfig,
 	resolveGroupShareTargetIds,
 	resolvePreloadedSkills,
@@ -57,7 +58,12 @@ describe('user group configuration', () => {
 			'automationCreation',
 			'personalSkills',
 			'sqlEditor',
+			'storyGuestSharing',
 		]);
+	});
+
+	it('leaves the opt-in features out of what a new All Users group grants', () => {
+		expect(DEFAULT_USER_GROUP_FEATURES).toEqual(['storyCreation', 'customStoryCreation', 'automationCreation']);
 	});
 
 	it('serializes the project sharing permission', () => {

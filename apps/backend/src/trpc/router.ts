@@ -48,6 +48,7 @@ import { standaloneCustomStoryRoutes } from './standalone-custom-story.routes';
 import { storageRoutes } from './storage.routes';
 import { storyRoutes } from './story.routes';
 import { storyFolderRoutes } from './story-folder.routes';
+import { storyGuestRoutes } from './story-guest.routes';
 import { storyThemeRoutes } from './story-theme.routes';
 import { supportRoutes } from './support.routes';
 import { systemRoutes } from './system.routes';
@@ -92,6 +93,7 @@ export const trpcRouter = router({
 	projectSync: projectSyncRoutes,
 	storage: storageRoutes,
 	storyShare: sharedStoryRoutes,
+	storyGuest: storyGuestRoutes,
 	story: storyRoutes,
 	storyFolder: storyFolderRoutes,
 	storyTheme: storyThemeRoutes,

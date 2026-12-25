@@ -1608,6 +1608,28 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		pageLabel: 'Users & Groups',
 		section: 'Manage Groups',
 		search: { tab: 'groups' },
+		title: 'Guest sharing',
+		description:
+			'Choose whether group members can share stories by email with people who do not have a nao account.',
+		keywords: [
+			'guest',
+			'guests',
+			'external',
+			'outside',
+			'email invite',
+			'one-time code',
+			'share story',
+			'sharing',
+			'groups',
+		],
+		adminOnly: true,
+		licenseFeature: 'row-level-security',
+	},
+	{
+		page: '/settings/project/user-groups',
+		pageLabel: 'Users & Groups',
+		section: 'Manage Groups',
+		search: { tab: 'groups' },
 		title: 'Skills',
 		description:
 			'Choose which project skills a group can use, and which ones load in full at the start of every chat.',
@@ -1751,7 +1773,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		section: 'Stories',
 		title: 'Stories usage and cost',
 		description:
-			'Every story of the project with its readers, refresh failures and LLM cost per day, grouped by owner, status or schedule. Select stories to archive them or change their schedule and cost limit at once.',
+			'Every story of the project with its readers, refresh failures, LLM cost per day and public link, grouped by owner, status, schedule or public link. Select stories to archive them, change their schedule and cost limit, or turn their public links on or off at once.',
 		keywords: [
 			'monitoring',
 			'stories',
@@ -1766,6 +1788,9 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'restore',
 			'stop refresh',
 			'cost limit',
+			'public link',
+			'public stories',
+			'anyone with the link',
 		],
 		adminOnly: true,
 	},

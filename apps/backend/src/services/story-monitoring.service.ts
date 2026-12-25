@@ -3,6 +3,7 @@ import * as storyQueries from '../queries/story.queries';
 import * as storyDeliveryQueries from '../queries/story-delivery.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as monitoringQueries from '../queries/story-monitoring.queries';
+import * as storyPublicLinkQueries from '../queries/story-public-link.queries';
 import * as userPreferenceQueries from '../queries/user-preference.queries';
 import type {
 	StoriesMonitoring,
@@ -21,6 +22,8 @@ import { DEFAULT_STORY_DAILY_COST_LIMIT_USD } from '../types/story-monitoring';
 import { durationBetween, listUtcDays, percentile, ratio, startOfUtcDay } from '../utils/monitoring-stats';
 import { notifyStoryCostOverLimit } from './notification.service';
 import { nextCronTick } from './scheduler.service';
+import type { PublicLinkActor } from './story-public-link.service';
+import { setStoryPublicLink } from './story-public-link.service';
 import { syncStoryScheduledJobs, unscheduleStoryRefreshJob, updateStoryLiveSettings } from './story-refresh.service';
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -130,11 +133,15 @@ export async function setStoryDailyCostLimit(storyId: string, limitUsd: number |
 	await monitoringQueries.updateStoryDailyCostLimit(storyId, limitUsd);
 }
 
+/** MCP clients may turn public links off but never on, so they can't make stories public. */
+export type StoryAdminActor = PublicLinkActor & { canEnablePublicLinks: boolean };
+
 /** One admin change on several stories of the project; a story that refuses it does not stop the others. */
 export async function applyStoryAdminAction(
 	projectId: string,
 	storyIds: string[],
 	action: StoryAdminAction,
+	actor: StoryAdminActor,
 ): Promise<StoryAdminActionResult> {
 	const stories = new Map((await monitoringQueries.listProjectStories(projectId)).map((story) => [story.id, story]));
 	const result: StoryAdminActionResult = { updated: [], failed: [] };
@@ -144,7 +151,7 @@ export async function applyStoryAdminAction(
 			if (!story) {
 				throw new Error('Story not found.');
 			}
-			await applyActionToStory(projectId, story, action);
+			await applyActionToStory(projectId, story, action, actor);
 			result.updated.push(storyId);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
@@ -195,15 +202,18 @@ export async function alertStoriesOverCostLimit(now = new Date()): Promise<void>
 export async function getStoriesMonitoring(projectId: string, now = new Date()): Promise<StoriesMonitoring> {
 	const since = startOfUtcDay(now.getTime() - (PERIOD_DAYS - 1) * DAY_MS);
 	const previousSince = new Date(since.getTime() - PERIOD_DAYS * DAY_MS);
-	const [stories, refreshes, costs, readers, previousReaders, viewsByDay, lastViews] = await Promise.all([
-		monitoringQueries.listProjectStories(projectId),
-		monitoringQueries.countProjectRefreshes(projectId, previousSince),
-		monitoringQueries.listStoryCostByDay(projectId, previousSince),
-		monitoringQueries.countStoryViewsByReader(projectId, since),
-		monitoringQueries.countStoryViewsByReader(projectId, previousSince, since),
-		monitoringQueries.countStoryViewsByDay(projectId, previousSince),
-		monitoringQueries.getLastStoryViews(projectId),
-	]);
+	const [stories, refreshes, costs, readers, previousReaders, viewsByDay, lastViews, publicLinkStoryIds] =
+		await Promise.all([
+			monitoringQueries.listProjectStories(projectId),
+			monitoringQueries.countProjectRefreshes(projectId, previousSince),
+			monitoringQueries.listStoryCostByDay(projectId, previousSince),
+			monitoringQueries.countStoryViewsByReader(projectId, since),
+			monitoringQueries.countStoryViewsByReader(projectId, previousSince, since),
+			monitoringQueries.countStoryViewsByDay(projectId, previousSince),
+			monitoringQueries.getLastStoryViews(projectId),
+			storyPublicLinkQueries.listProjectPublicLinkStoryIds(projectId),
+		]);
+	const publicStoryIds = new Set(publicLinkStoryIds);
 	const days = listUtcDays(previousSince, now);
 	const currentDays = new Set(days.slice(PERIOD_DAYS));
 	const daily = days.map((day) => ({ day, views: 0, readers: 0, refreshes: 0, failedRefreshes: 0, costUsd: 0 }));
@@ -256,6 +266,7 @@ export async function getStoriesMonitoring(projectId: string, now = new Date()):
 				costs: costsByStory.get(story.id) ?? [],
 				readers: readersByStory.get(story.id) ?? [],
 				lastReadAt: lastViews.get(story.id) ?? null,
+				hasPublicLink: publicStoryIds.has(story.id),
 			}),
 		),
 	};
@@ -265,6 +276,7 @@ async function applyActionToStory(
 	projectId: string,
 	story: monitoringQueries.MonitoredStoryRow,
 	action: StoryAdminAction,
+	actor: StoryAdminActor,
 ): Promise<void> {
 	switch (action.type) {
 		case 'archive':
@@ -278,7 +290,18 @@ async function applyActionToStory(
 			return updateStoryLiveSettings(story.id, action.settings);
 		case 'set_cost_limit':
 			return monitoringQueries.updateStoryDailyCostLimit(story.id, action.limitUsd);
+		case 'enable_public_link':
+			return enablePublicLink(story, actor);
+		case 'disable_public_link':
+			return storyPublicLinkQueries.turnOffStoryPublicLinks([story.id], { userId: actor.id, projectId });
 	}
+}
+
+async function enablePublicLink(story: monitoringQueries.MonitoredStoryRow, actor: StoryAdminActor) {
+	if (!actor.canEnablePublicLinks) {
+		throw new Error('Public links can only be turned on from nao.');
+	}
+	await setStoryPublicLink(story, actor, true);
 }
 
 /** Unscheduling runs on an archived story too, so a retry finishes an archive that failed halfway. */
@@ -315,6 +338,7 @@ function buildStoryRow(
 		costs: monitoringQueries.StoryCostRow[];
 		readers: Awaited<ReturnType<typeof monitoringQueries.countStoryViewsByReader>>;
 		lastReadAt: Date | null;
+		hasPublicLink: boolean;
 	},
 ): StoryMonitoringRow {
 	const costByDay = new Map(usage.costs.map((row) => [row.day, row.costUsd]));
@@ -332,6 +356,7 @@ function buildStoryRow(
 		owner: story.ownerName ?? 'Unknown',
 		status,
 		schedule: status === 'live' ? (story.cacheScheduleDescription ?? story.cacheSchedule ?? 'Manual') : '—',
+		hasPublicLink: usage.hasPublicLink,
 		views: usage.readers.reduce((total, row) => total + Number(row.views), 0),
 		readers: usage.readers.filter((row) => row.readerId).length,
 		lastReadAt: usage.lastReadAt,

@@ -25,8 +25,16 @@ const mocks = vi.hoisted(() => ({
 	updateStoryLiveSettings: vi.fn(),
 	unscheduleStoryRefreshJob: vi.fn(),
 	syncStoryScheduledJobs: vi.fn(),
+	listProjectPublicLinkStoryIds: vi.fn(async (): Promise<string[]> => []),
+	turnOffStoryPublicLinks: vi.fn(),
+	setStoryPublicLink: vi.fn(),
 }));
 
+vi.mock('../../src/services/story-public-link.service', () => ({ setStoryPublicLink: mocks.setStoryPublicLink }));
+vi.mock('../../src/queries/story-public-link.queries', () => ({
+	listProjectPublicLinkStoryIds: mocks.listProjectPublicLinkStoryIds,
+	turnOffStoryPublicLinks: mocks.turnOffStoryPublicLinks,
+}));
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryById: mocks.getStoryById,
 	archiveByStoryId: mocks.archiveByStoryId,
@@ -242,6 +250,7 @@ describe('getStoriesMonitoring', () => {
 		);
 		mocks.countStoryViewsByDay.mockResolvedValue([{ day: '2026-11-27', views: 5, readers: 1 }]);
 		mocks.getLastStoryViews.mockResolvedValue(new Map([['read', NOW]]));
+		mocks.listProjectPublicLinkStoryIds.mockResolvedValueOnce(['read']);
 
 		const monitoring = await getStoriesMonitoring('project-id');
 
@@ -256,13 +265,22 @@ describe('getStoriesMonitoring', () => {
 				readers: 1,
 				failureRate: 0.25,
 				costPerDay: expect.closeTo(0.2),
+				hasPublicLink: true,
 			}),
-			expect.objectContaining({ id: 'unread', status: 'archived', views: 0, lastReadAt: null, schedule: '—' }),
+			expect.objectContaining({
+				id: 'unread',
+				status: 'archived',
+				views: 0,
+				lastReadAt: null,
+				schedule: '—',
+				hasPublicLink: false,
+			}),
 		]);
 	});
 });
 
 describe('applyStoryAdminAction', () => {
+	const admin = { id: 'admin-id', role: 'admin' as const, projectId: 'project-id', canEnablePublicLinks: true };
 	const goLive = {
 		isLive: true,
 		isLiveTextDynamic: false,
@@ -278,17 +296,45 @@ describe('applyStoryAdminAction', () => {
 	});
 
 	it('archives the stories still in use, and stops the refreshes of every story', async () => {
-		const result = await applyStoryAdminAction('project-id', ['live', 'archived'], { type: 'archive' });
+		const result = await applyStoryAdminAction('project-id', ['live', 'archived'], { type: 'archive' }, admin);
 
 		expect(result).toEqual({ updated: ['live', 'archived'], failed: [] });
 		expect(mocks.archiveByStoryId.mock.calls).toEqual([['live']]);
 		expect(mocks.unscheduleStoryRefreshJob.mock.calls).toEqual([['live'], ['archived']]);
 	});
 
+	it('turns off the public link of each story of the project, archived or not, as the acting admin', async () => {
+		const result = await applyStoryAdminAction(
+			'project-id',
+			['live', 'archived', 'other-project'],
+			{ type: 'disable_public_link' },
+			{ ...admin, canEnablePublicLinks: false },
+		);
+
+		expect(result.updated).toEqual(['live', 'archived']);
+		expect(mocks.turnOffStoryPublicLinks.mock.calls).toEqual([
+			[['live'], { userId: 'admin-id', projectId: 'project-id' }],
+			[['archived'], { userId: 'admin-id', projectId: 'project-id' }],
+		]);
+	});
+
+	it.each([
+		['the acting admin from Monitoring', admin, 1],
+		['an admin through an MCP client', { ...admin, canEnablePublicLinks: false }, 0],
+	])('turns on public links only for %s', async (_label, actor, calls) => {
+		const result = await applyStoryAdminAction('project-id', ['live'], { type: 'enable_public_link' }, actor);
+
+		expect(result.updated).toHaveLength(calls);
+		expect(mocks.setStoryPublicLink).toHaveBeenCalledTimes(calls);
+		if (calls) {
+			expect(mocks.setStoryPublicLink).toHaveBeenCalledWith(expect.objectContaining({ id: 'live' }), actor, true);
+		}
+	});
+
 	it('keeps a story archived when its restore fails halfway, so a retry starts again', async () => {
 		mocks.syncStoryScheduledJobs.mockRejectedValueOnce(new Error('The job could not be saved.'));
 
-		const result = await applyStoryAdminAction('project-id', ['archived'], { type: 'restore' });
+		const result = await applyStoryAdminAction('project-id', ['archived'], { type: 'restore' }, admin);
 
 		expect(result.failed).toEqual([
 			{ storyId: 'archived', title: 'Story archived', error: 'The job could not be saved.' },
@@ -297,7 +343,7 @@ describe('applyStoryAdminAction', () => {
 	});
 
 	it('restores an archived story to its owner and reschedules it, leaving the others in their folder', async () => {
-		await applyStoryAdminAction('project-id', ['live', 'archived'], { type: 'restore' });
+		await applyStoryAdminAction('project-id', ['live', 'archived'], { type: 'restore' }, admin);
 
 		expect(mocks.unarchiveByStoryId.mock.calls).toEqual([['archived']]);
 		expect(mocks.rehomeUnarchivedStory.mock.calls).toEqual([['other-owner-id', 'project-id', 'archived']]);
@@ -316,10 +362,12 @@ describe('applyStoryAdminAction', () => {
 			projectStory('archived', { archivedAt: NOW }),
 		]);
 
-		const result = await applyStoryAdminAction('project-id', ['live', 'frozen', 'archived', 'other-project'], {
-			type: 'set_schedule',
-			settings: goLive,
-		});
+		const result = await applyStoryAdminAction(
+			'project-id',
+			['live', 'frozen', 'archived', 'other-project'],
+			{ type: 'set_schedule', settings: goLive },
+			admin,
+		);
 
 		expect(result).toEqual({
 			updated: ['live'],
@@ -336,7 +384,7 @@ describe('applyStoryAdminAction', () => {
 	});
 
 	it('sets the same daily cost limit on every story', async () => {
-		await applyStoryAdminAction('project-id', ['live', 'archived'], { type: 'set_cost_limit', limitUsd: 5 });
+		await applyStoryAdminAction('project-id', ['live', 'archived'], { type: 'set_cost_limit', limitUsd: 5 }, admin);
 
 		expect(mocks.updateStoryDailyCostLimit.mock.calls).toEqual([
 			['live', 5],

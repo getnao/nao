@@ -4,6 +4,7 @@ import { splitCodeIntoSegments } from '@nao/shared/story-segments';
 import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock, Segment } from '@nao/shared/story-segments';
 import type { StoryTheme } from '@nao/shared/story-theme';
 
+import type { StoryLinkAccess } from '@/components/custom-story/story-data-options';
 import type { QueryDataMap } from '@/components/story-embeds';
 import type { StoryFilterApi } from '@/hooks/use-story-filters';
 import { StoryFilterBar } from '@/components/story-filter-bar';
@@ -43,6 +44,7 @@ interface StoryTabbedContentProps {
 	storyId: string | null;
 	isSharedStory?: boolean;
 	embedToken?: string;
+	linkAccess?: StoryLinkAccess;
 	storySlug?: string;
 }
 
@@ -58,6 +60,7 @@ export function StoryTabbedContent({
 	storyId,
 	isSharedStory = false,
 	embedToken,
+	linkAccess,
 	storySlug,
 }: StoryTabbedContentProps) {
 	const tabs = useMemo(() => parseStoryTabs(code), [code]);
@@ -158,6 +161,7 @@ export function StoryTabbedContent({
 							storyId={storyId}
 							isSharedStory={isSharedStory}
 							embedToken={embedToken}
+							linkAccess={linkAccess}
 							renderChart={renderChartBlock}
 							renderTable={renderTableBlock}
 							renderMap={renderMapBlock}

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { exportSPKI, generateKeyPair, SignJWT } from 'jose';
 import pg from 'pg';
 import superjson, { type SuperJSONResult } from 'superjson';
 import { afterAll, afterEach, beforeAll } from 'vitest';
@@ -49,10 +50,11 @@ export interface E2eStack {
 
 /**
  * Starts a fake LLM and a server for the file, on a fresh SQLite file, or on a fresh database of the Postgres server
- * named by `E2E_POSTGRES_URL` when it is set. With `mail`, the server sends its emails to a fake SMTP server.
+ * named by `E2E_POSTGRES_URL` when it is set. With `mail`, the server sends its emails to a fake SMTP server. With
+ * `license`, it runs with an Enterprise license granting every feature.
  */
 export function useE2eStack(
-	options: { env?: Record<string, string>; mail?: boolean; extraModelIds?: string[] } = {},
+	options: { env?: Record<string, string>; mail?: boolean; license?: boolean; extraModelIds?: string[] } = {},
 ): E2eStack {
 	const stack = { client: () => new E2eClient(stack.server.baseUrl) } as E2eStack;
 	let postgres: Awaited<ReturnType<typeof createPostgresDatabase>> | undefined;
@@ -68,7 +70,11 @@ export function useE2eStack(
 			llmBaseUrl: stack.llm.baseUrl,
 			extraModelIds: options.extraModelIds,
 			databaseUrl: postgres?.url,
-			env: { ...(stack.mail && smtpEnv(stack.mail.port)), ...options.env },
+			env: {
+				...(stack.mail && smtpEnv(stack.mail.port)),
+				...(options.license && (await enterpriseLicenseEnv())),
+				...options.env,
+			},
 		});
 	});
 
@@ -158,6 +164,19 @@ function smtpEnv(port: number): Record<string, string> {
 		SMTP_MAIL_FROM: 'nao@e2e.test',
 		SMTP_PASSWORD: 'e2e',
 	};
+}
+
+/** An offline license, so the server never calls the license server, signed by a key the server is told to trust. */
+async function enterpriseLicenseEnv(): Promise<Record<string, string>> {
+	const { privateKey, publicKey } = await generateKeyPair('EdDSA', { crv: 'Ed25519' });
+	const now = Math.floor(Date.now() / 1000);
+	const token = await new SignJWT({ subscriptionId: 'e2e', companyName: 'E2E', isOffline: true, features: ['*'] })
+		.setProtectedHeader({ alg: 'EdDSA' })
+		.setIssuer('getnao')
+		.setIssuedAt(now)
+		.setExpirationTime(now + 24 * 60 * 60)
+		.sign(privateKey);
+	return { NAO_LICENSE: token, NAO_LICENSE_PUBLIC_KEY: await exportSPKI(publicKey) };
 }
 
 async function runOnPostgres(serverUrl: string, statement: string): Promise<void> {

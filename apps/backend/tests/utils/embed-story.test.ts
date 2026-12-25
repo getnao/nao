@@ -43,7 +43,8 @@ vi.mock('../../src/services/user-group-context-access.service', () => ({
 vi.mock('../../src/services/custom-story', () => ({
 	getActiveThemeForProject: mocks.getActiveThemeForProject,
 }));
-vi.mock('../../src/utils/story-query-data', () => ({
+vi.mock('../../src/utils/story-query-data', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/utils/story-query-data')>()),
 	backfillMissingQueryDataForSandbox: mocks.backfillMissingQueryDataForSandbox,
 }));
 vi.mock('../../src/services/story-image', () => ({

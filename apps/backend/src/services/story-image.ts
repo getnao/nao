@@ -10,6 +10,7 @@ import {
 	findStoryImageSources,
 	findStoryImageTemplates,
 	isHostReadStoryImage,
+	isStoryImageFilledFromRows,
 	isStoryImageMediaType,
 	isStoryImageTemplateBlocked,
 	MAX_STORY_IMAGE_BYTES,
@@ -61,6 +62,24 @@ export async function readClassicStoryImages(
 	return readStoryImageBatch(sources, async (src) =>
 		shown.has(src) ? readStoryImage(story.id, src, readableSources) : { error: NOT_SHOWN_MESSAGE },
 	);
+}
+
+/**
+ * Someone outside the project only gets the images the story shows, not every image the project can read. Rows are
+ * only loaded when the code alone does not name every image asked for.
+ */
+export async function readStoryImagesShownByStory(
+	story: {
+		id: string;
+		projectId: string;
+		app: StoryApp | null;
+		loadQueries: () => Promise<Record<string, StoryQueryResult>>;
+	},
+	sources: string[],
+): Promise<Record<string, StoryImageResult>> {
+	const shown = story.app ? await findShownStoryImages(storyAppCode(story.app), story.loadQueries, sources) : [];
+	const images = shown.length > 0 ? await readStoryImages(story, shown) : {};
+	return Object.fromEntries(sources.map((src) => [src, images[src] ?? { error: NOT_SHOWN_MESSAGE }]));
 }
 
 /** The images a printed, emailed or thumbnailed story embeds, since that page cannot ask nao for them. */
@@ -174,6 +193,27 @@ function readImagesForExport(
 	return readEmbeddableStoryImages(sources, (batch) =>
 		readStoryImageBatch(batch, (src) => readStoryImage(storyId, src, readableSources)),
 	);
+}
+
+async function findShownStoryImages(
+	code: string[],
+	loadQueries: () => Promise<Record<string, StoryQueryResult>>,
+	sources: string[],
+): Promise<string[]> {
+	const requested = new Set(sources);
+	const isWanted = (src: string) => requested.has(src);
+	const attached = findStoryAttachmentIds(code).map(storyAttachmentSource).filter(isWanted);
+	const shownByCode = [...attached, ...findStoryImageSources(code, {}, { isWanted })];
+	if (shownByCode.length === requested.size) {
+		return shownByCode;
+	}
+	const queries = await loadQueries();
+	const shownByRows = new Set(findStoryImageSources(code, queries, { isWanted }));
+	const templates = findStoryImageTemplates(code);
+	const computed = [...requested].filter(
+		(src) => !shownByRows.has(src) && isStoryImageFilledFromRows(src, templates, queries),
+	);
+	return [...attached, ...shownByRows, ...computed];
 }
 
 /** A few images load at a time and the request stops once its budget is spent, so one call cannot fill the server's memory. */

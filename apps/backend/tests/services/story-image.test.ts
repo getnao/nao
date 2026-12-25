@@ -13,7 +13,12 @@ vi.mock('../../src/utils/safe-fetch', () => ({ safeFetchBytes: vi.fn() }));
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import * as projectQueries from '../../src/queries/project.queries';
-import { copyStoryAttachments, readClassicStoryImages, readStoryImages } from '../../src/services/story-image';
+import {
+	copyStoryAttachments,
+	readClassicStoryImages,
+	readStoryImages,
+	readStoryImagesShownByStory,
+} from '../../src/services/story-image';
 import * as safeFetchModule from '../../src/utils/safe-fetch';
 
 const PNG_BYTES = Buffer.from('png');
@@ -174,6 +179,49 @@ describe('readClassicStoryImages', () => {
 	});
 });
 
+describe('readStoryImagesShownByStory', () => {
+	beforeEach(() => {
+		allowSources('https://cdn.acme.com/brand');
+		servesImage('image/png');
+		vi.mocked(safeFetchModule.safeFetchBytes).mockClear();
+	});
+
+	const app = {
+		kind: 'react' as const,
+		bundle: '<Image src={row.photo} /><Image src="https://cdn.acme.com/brand/logo.png" />',
+	};
+
+	it('reads the images the story code and its rows show, and refuses any other readable image', async () => {
+		const story = {
+			...STORY,
+			app,
+			loadQueries: async () => ({
+				q_team: { columns: ['photo'], data: [{ photo: 'https://cdn.acme.com/brand/ada.png' }] },
+			}),
+		};
+		const results = await readStoryImagesShownByStory(story, [
+			'https://cdn.acme.com/brand/logo.png',
+			'https://cdn.acme.com/brand/ada.png',
+			'https://cdn.acme.com/brand/secret.png',
+		]);
+
+		expect(results['https://cdn.acme.com/brand/logo.png']).toHaveProperty('dataUri');
+		expect(results['https://cdn.acme.com/brand/ada.png']).toHaveProperty('dataUri');
+		expect(results['https://cdn.acme.com/brand/secret.png']).toEqual({
+			error: expect.stringContaining('does not show'),
+		});
+		expect(safeFetchModule.safeFetchBytes).toHaveBeenCalledTimes(2);
+	});
+
+	it('does not run the queries when the code names every image asked for', async () => {
+		const loadQueries = vi.fn(async () => ({}));
+
+		await readStoryImagesShownByStory({ ...STORY, app, loadQueries }, ['https://cdn.acme.com/brand/logo.png']);
+
+		expect(loadQueries).not.toHaveBeenCalled();
+	});
+});
+
 describe('attached images', () => {
 	beforeAll(async () => {
 		await db.insert(s.user).values({ id: 'user-1', name: 'User', email: 'user@example.com' });
@@ -207,6 +255,29 @@ describe('attached images', () => {
 				: { error: expect.stringContaining('not part of this story') },
 		);
 	});
+
+	it.each([
+		['the story it was added to', 'story-1', true],
+		['another story of the project', 'story-2', false],
+	])(
+		'lets an outside viewer read an attached image the code shows only through %s',
+		async (_case, storyId, isShown) => {
+			const src = `attachment://${SHOWN_IMAGE_ID}`;
+			const app = { kind: 'react' as const, bundle: `<Image src="${src}" />` };
+			const loadQueries = vi.fn(async () => ({}));
+
+			const results = await readStoryImagesShownByStory({ id: storyId, projectId: 'project', app, loadQueries }, [
+				src,
+			]);
+
+			expect(results[src]).toEqual(
+				isShown
+					? { dataUri: `data:image/png;base64,${PNG_BYTES.toString('base64')}` }
+					: { error: expect.stringContaining('not part of this story') },
+			);
+			expect(loadQueries).not.toHaveBeenCalled();
+		},
+	);
 
 	it('gives a copy only the attached images of the files it copies', async () => {
 		await copyStoryAttachments('story-1', 'story-copy', [`<Image src="attachment://${SHOWN_IMAGE_ID}" />`]);

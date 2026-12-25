@@ -16,13 +16,16 @@ import {
 	getSharedStoryInfoSqlite,
 	listAdminsSeeingSharedStory,
 	listAdminsSeeingSharedStorySqlite,
+	narrowProjectWideSharesWithGuests,
 	resetApprovedRowSecurityBypass,
 	resetApprovedRowSecurityBypassSqlite,
 	type ShareChangeActor,
 	sharedStoryGrantsUser,
+	sharedStoryHasActiveGuests,
 } from './shared-story.queries';
 import { getStoryOwnerId, getStoryOwnerIdSqlite } from './story.queries';
 import * as storyDeliveryQueries from './story-delivery.queries';
+import { turnOffStoryPublicLinksSteps } from './story-public-link.queries';
 import type { ReferenceableStoryFilters } from './story-reference.queries';
 import { listUserIdsInGroups, listUserIdsInGroupsSqlite } from './user-group.queries';
 
@@ -871,8 +874,8 @@ function insertStoryFolderItem(storyId: string, folderId: string, executor: DBEx
 }
 
 /**
- * A story losing its share also loses its delivery, which would otherwise reach every project member. A narrower
- * share keeps the delivery for the recipients it still reaches. A folder reaching new people sends a story shared
+ * A story losing its share also loses its delivery, which would otherwise reach every project member, and its public
+ * link, like one its owner stopped sharing. A narrower share keeps the delivery for the recipients it still reaches. A folder reaching new people sends a story shared
  * with its owner's row-level data rights back to the admins, like the share dialog, unless an admin moved it.
  */
 function* propagateShareChange(
@@ -926,9 +929,12 @@ function* propagateShareChange(
 			}
 		}
 	} else {
+		const narrowedToGuests = yield* narrowProjectWideSharesWithGuests(inArray(s.sharedStory.storyId, storyIds));
 		const unsharedProjectWide = yield* rows((executor) => deleteProjectWideShares(storyIds, executor));
 		const unsharedFromGroups = yield* revokeTeamGroups(storyIds, projectId, removedGroupIds);
-		const unsharedStoryIds = [...unsharedProjectWide.map((share) => share.storyId), ...unsharedFromGroups];
+		const deletedShareStoryIds = [...unsharedProjectWide.map((share) => share.storyId), ...unsharedFromGroups];
+		yield* turnOffStoryPublicLinksSteps(deletedShareStoryIds, { userId: actor.id, projectId });
+		const unsharedStoryIds = [...narrowedToGuests, ...deletedShareStoryIds];
 		yield* call({
 			sync: (transaction) => storyDeliveryQueries.disableAndResetRecipientsSqlite(unsharedStoryIds, transaction),
 			promise: (executor) => storyDeliveryQueries.disableAndResetRecipients(unsharedStoryIds, executor),
@@ -1106,7 +1112,7 @@ function* createSpecificShare(storyId: string, projectId: string, ownerId: strin
 	return share.id;
 }
 
-/** Leaving a team folder takes the story away from its groups, and unshares it when nobody else is left. */
+/** Leaving a team folder takes the story away from its groups, and unshares it when nobody else, guests included, is left. */
 function* revokeTeamGroups(storyIds: string[], projectId: string, removedGroupIds: string[]): Steps<string[]> {
 	if (removedGroupIds.length === 0) {
 		return [];
@@ -1140,6 +1146,7 @@ function* revokeTeamGroups(storyIds: string[], projectId: string, removedGroupId
 					eq(s.sharedStory.visibility, 'specific'),
 					sql`not exists (select 1 from ${s.sharedStoryAccess} where ${s.sharedStoryAccess.sharedStoryId} = ${s.sharedStory.id})`,
 					sql`not exists (select 1 from ${s.sharedStoryGroupAccess} where ${s.sharedStoryGroupAccess.sharedStoryId} = ${s.sharedStory.id})`,
+					not(sharedStoryHasActiveGuests),
 				),
 			)
 			.returning({ storyId: s.sharedStory.storyId }),

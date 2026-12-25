@@ -36,6 +36,7 @@ import {
 	valuesIn,
 } from '@/components/monitoring/monitoring-table-section';
 import { StatusPill } from '@/components/monitoring/status-label';
+import { PublicLinkSwitch } from '@/components/monitoring/story-admin-actions';
 import { SearchBar } from '@/components/search-bar';
 import { Bars } from '@/components/story-monitoring-kpis';
 import { StoryThumbnail } from '@/components/story-thumbnail';
@@ -48,8 +49,8 @@ import { formatInteger, formatUsd } from '@/lib/monitoring-format';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
-export type QuickFilter = 'over_limit' | 'unread' | 'failing';
-type GroupableColumn = 'owner' | 'status' | 'schedule';
+export type QuickFilter = 'over_limit' | 'unread' | 'failing' | 'public_link';
+type GroupableColumn = 'owner' | 'status' | 'schedule' | 'publicLink';
 
 export interface GridStory extends StoryMonitoringRow {
 	lastReadDays: number | null;
@@ -67,6 +68,7 @@ const QUICK_FILTERS: { id: QuickFilter; label: string; match: (story: GridStory)
 	{ id: 'over_limit', label: 'Over limit', match: (story) => story.costPerDay > story.limit },
 	{ id: 'unread', label: 'Live, no reader', match: (story) => story.status === 'live' && story.views === 0 },
 	{ id: 'failing', label: 'Failing', match: (story) => story.failureRate >= HIGH_ERROR_RATE },
+	{ id: 'public_link', label: 'Public link', match: (story) => story.hasPublicLink },
 ];
 
 const GROUP_OPTIONS: { value: GroupableColumn | 'none'; label: string }[] = [
@@ -74,7 +76,10 @@ const GROUP_OPTIONS: { value: GroupableColumn | 'none'; label: string }[] = [
 	{ value: 'owner', label: 'Owner' },
 	{ value: 'status', label: 'Status' },
 	{ value: 'schedule', label: 'Refresh schedule' },
+	{ value: 'publicLink', label: 'Public link' },
 ];
+
+const PUBLIC_LINK_LABELS = { on: 'Public link on', off: 'No public link' } as const;
 
 /** Spreadsheet-like list of every story: sort and filter any column, group by owner to get a leaderboard. */
 export function StoriesDataGrid({
@@ -335,6 +340,7 @@ const COLUMN_LABELS: Record<string, string> = {
 	owner: 'Owner',
 	status: 'Status',
 	schedule: 'Refresh',
+	publicLink: 'Public link',
 	views: 'Views',
 	lastReadDays: 'Last read',
 	failureRate: 'Failures',
@@ -416,6 +422,14 @@ function buildColumns(thumbnails: Map<string, ThumbnailSource>): ColumnDef<GridS
 			filterFn: valuesIn,
 			meta: { filterable: true },
 			cell: ({ row }) => <span className='whitespace-nowrap text-muted-foreground'>{row.original.schedule}</span>,
+		},
+		{
+			id: 'publicLink',
+			accessorFn: (story) => (story.hasPublicLink ? PUBLIC_LINK_LABELS.on : PUBLIC_LINK_LABELS.off),
+			filterFn: valuesIn,
+			meta: { filterable: true },
+			cell: ({ row }) => <PublicLinkSwitch story={row.original} />,
+			aggregatedCell: () => null,
 		},
 		{
 			accessorKey: 'views',
