@@ -38,6 +38,9 @@ const OLDER_NOTIFICATIONS: Array<Pick<NewNotification, 'id' | 'category' | 'payl
 	},
 	{ id: 'refreshed', category: 'story_refresh', payload: { status: 'refreshed' } },
 	{ id: 'shared', category: 'shared' },
+	{ id: 'pending-chat-review', category: 'request', payload: chatReview('answer') },
+	{ id: 'replaced-answer-review', category: 'request', payload: chatReview('replaced-answer') },
+	{ id: 'deleted-chat-review', category: 'request', payload: chatReview('deleted-chat-answer') },
 ];
 
 describe('listNotifications', () => {
@@ -50,6 +53,15 @@ describe('listNotifications', () => {
 		await db
 			.insert(s.story)
 			.values({ id: 'story-1', projectId: PROJECT_ID, userId: USER_ID, slug: 'sales', title: 'Sales' });
+		await db.insert(s.chat).values([
+			{ id: 'chat-1', projectId: PROJECT_ID, userId: USER_ID },
+			{ id: 'deleted-chat', projectId: PROJECT_ID, userId: USER_ID, deletedAt: new Date() },
+		]);
+		await db.insert(s.chatMessage).values([
+			{ id: 'answer', chatId: 'chat-1', role: 'assistant' },
+			{ id: 'replaced-answer', chatId: 'chat-1', role: 'assistant', supersededAt: new Date() },
+			{ id: 'deleted-chat-answer', chatId: 'deleted-chat', role: 'assistant' },
+		]);
 		await db
 			.insert(s.notification)
 			.values([
@@ -59,12 +71,13 @@ describe('listNotifications', () => {
 			]);
 	});
 
-	it('returns the newest notifications, then older ones still waiting for the user, except items about deleted stories', async () => {
+	it('returns the newest notifications, then older ones still waiting for the user, except items whose story or answer is gone', async () => {
 		const notifications = await listNotifications(USER_ID, PROJECT_ID, 2);
 
 		expect(notifications.map((notification) => notification.id)).toEqual([
 			'newer',
 			'newest',
+			'pending-chat-review',
 			'failed-refresh',
 			'unread-problem',
 			'read-pending-review',
@@ -96,4 +109,8 @@ function notificationAt(
 
 function review(role: 'approver' | 'requester', status: 'pending' | 'approved') {
 	return { kind: 'row_security_review', storyId: 'story-1', role, status };
+}
+
+function chatReview(messageId: string) {
+	return { kind: 'chat_review', messageId, role: 'approver', status: 'pending' };
 }
