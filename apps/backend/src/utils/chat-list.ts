@@ -179,6 +179,7 @@ function toGroupedItems(items: EnrichedChat[]): GroupedChatItem[] {
 			kind,
 			shareId,
 			ownerName,
+			reviewStatus,
 		}): GroupedChatItem => ({
 			id,
 			projectId,
@@ -190,6 +191,7 @@ function toGroupedItems(items: EnrichedChat[]): GroupedChatItem[] {
 			kind,
 			shareId,
 			ownerName,
+			reviewStatus,
 		}),
 	);
 }

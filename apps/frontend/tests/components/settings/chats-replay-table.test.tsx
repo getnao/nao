@@ -25,6 +25,7 @@ const chat: ProjectChatListItem = {
 	upvotes: 0,
 	toolErrorCount: 0,
 	toolAvailableCount: 0,
+	reviewStatus: null,
 };
 
 const columns: ColumnDef<ProjectChatListItem>[] = [{ accessorKey: 'title', header: 'Title' }];
