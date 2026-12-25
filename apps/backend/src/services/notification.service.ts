@@ -326,7 +326,8 @@ type ChatReviewNotice = { projectId: string; review: DBChatReview; chatTitle: st
 
 /**
  * The data team sees the request in the Inbox at once, and by email or Slack only while it still waits on a current
- * answer. A verdict given while the items were being created leaves them waiting, so they are removed.
+ * answer. A verdict given while the items were being created leaves them waiting, so they are removed. The requester's
+ * own item lands read, so only the verdict raises their unread count, which their open app watches.
  */
 export async function notifyChatReviewRequested(
 	params: ChatReviewNotice & { requesterName: string; reviewerIds: string[] },
@@ -353,6 +354,7 @@ export async function notifyChatReviewRequested(
 		ctaLabel: 'Open chat',
 		payload: toChatReviewPayload(review, chatTitle, requesterName, 'requester'),
 		channels: ['in_app'],
+		isRead: true,
 	});
 	if ((await chatReviewQueries.getChatReview(review.id))?.status === 'pending') {
 		await notifyUsers(reviewerIds, { ...reviewerItem, channels: ['email', 'slack'] });
@@ -1051,6 +1053,7 @@ async function deliverToRecipient(
 					ctaLabel: input.ctaLabel,
 					payload: input.payload,
 					projectId: input.projectId,
+					isRead: input.isRead,
 					emailAttachments: input.emailAttachments,
 					emailBodyHtml: input.emailBodyHtml,
 					table: input.table,

@@ -528,6 +528,10 @@ describe('chat review notifications', () => {
 			reviewerIds: ['admin-1'],
 		});
 
+		expect(mocks.deliver.mock.calls.map(([recipient, notice]) => [recipient.id, notice.isRead])).toEqual([
+			['admin-1', undefined],
+			['owner-1', true],
+		]);
 		expect(mocks.deliverEmail.mock.calls.map(([recipient]) => recipient.id)).toEqual(emailed);
 		if (deleted.length) {
 			expect(mocks.deleteNotifications).toHaveBeenCalledWith(deleted);

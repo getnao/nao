@@ -44,8 +44,11 @@ export function useDecideChatReview() {
 	);
 }
 
-/** Someone else's review action reaches this user as a new notification, which also changes their chat lists. */
-export function useRefreshReviewStatusesOnNotification(unreadCount: number | undefined) {
+/**
+ * Someone else's review action reaches this user as a new unread notification, so the unread count the app already
+ * polls tells when their reviews and chat lists changed, without polling them too.
+ */
+export function useRefreshReviewsOnNotification(unreadCount: number | undefined) {
 	const queryClient = useQueryClient();
 	const previousUnreadCount = useRef(unreadCount);
 
@@ -53,21 +56,21 @@ export function useRefreshReviewStatusesOnNotification(unreadCount: number | und
 		const previous = previousUnreadCount.current;
 		previousUnreadCount.current = unreadCount;
 		if (previous !== undefined && unreadCount !== undefined && unreadCount > previous) {
-			invalidateChatLists(queryClient);
+			invalidateReviewViews(queryClient);
 		}
 	}, [queryClient, unreadCount]);
 }
 
 export function invalidateChatReviewCaches(client: QueryClient) {
 	return Promise.all([
-		client.invalidateQueries({ queryKey: trpc.chatReview.pathKey() }),
-		invalidateChatLists(client),
+		invalidateReviewViews(client),
 		client.invalidateQueries({ queryKey: trpc.notification.pathKey() }),
 	]);
 }
 
-function invalidateChatLists(client: QueryClient) {
+function invalidateReviewViews(client: QueryClient) {
 	return Promise.all([
+		client.invalidateQueries({ queryKey: trpc.chatReview.pathKey() }),
 		client.invalidateQueries({ queryKey: trpc.chat.listGrouped.pathKey() }),
 		client.invalidateQueries({ queryKey: trpc.project.getProjectChats.pathKey() }),
 	]);
