@@ -1,10 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, ArchiveRestore, CopyPlus, BadgeCheck, Star, ThumbsDown, ThumbsUp, Upload } from 'lucide-react';
 import { useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { FeedbackVote } from '@/components/chat-messages/assistant-message-actions';
 
-import { FeedbackDialog } from '@/components/chat-messages/assistant-message-actions';
+import { FEEDBACK_VOTES, FeedbackDialog } from '@/components/chat-messages/assistant-message-actions';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -135,66 +135,113 @@ export function StoryFavoritedButton({ storyId }: { storyId: string }) {
 	);
 }
 
-export function StoryFeedbackButtons({ storyId }: { storyId: string }) {
-	const [dialogVote, setDialogVote] = useState<FeedbackVote>('down');
-	const [isDialogOpen, setIsDialogOpen] = useState(false);
-	const { data: feedback } = useQuery(trpc.feedback.getStoryFeedback.queryOptions({ storyId }));
-	const submitFeedback = useMutation(
-		trpc.feedback.submitStoryFeedback.mutationOptions({
-			onSuccess: (data, _, __, ctx) => {
-				ctx.client.setQueryData(trpc.feedback.getStoryFeedback.queryKey({ storyId }), data);
-			},
-		}),
+export function ShareMenuItem({ isShared, onShare }: { isShared: boolean; onShare: () => void }) {
+	return (
+		<DropdownMenuItem onSelect={onShare}>
+			<Upload className={cn(isShared && 'text-primary')} strokeWidth={2.25} />
+			<span>Share</span>
+		</DropdownMenuItem>
 	);
+}
 
-	const openDialog = (vote: FeedbackVote) => {
-		setDialogVote(vote);
-		setIsDialogOpen(true);
-	};
+export type StoryFeedback = ReturnType<typeof useStoryFeedback>;
 
-	const handleSubmit = (explanation: string | undefined, vote: FeedbackVote) => {
-		submitFeedback.mutate({ storyId, vote, explanation });
-		setIsDialogOpen(false);
-	};
+export function StoryFeedbackButtons({ storyId }: { storyId: string }) {
+	const feedback = useStoryFeedback(storyId);
 
 	return (
 		<>
-			<div className='flex items-center'>
-				<StoryFeedbackButton
-					Icon={ThumbsUp}
-					label='Good story'
-					isActive={feedback?.vote === 'up'}
-					activeClassName='text-primary'
-					disabled={submitFeedback.isPending}
-					onClick={() => openDialog('up')}
-				/>
-				<StoryFeedbackButton
-					Icon={ThumbsDown}
-					label='Bad story'
-					isActive={feedback?.vote === 'down'}
-					activeClassName='text-destructive'
-					disabled={submitFeedback.isPending}
-					onClick={() => openDialog('down')}
-				/>
-			</div>
-
-			<FeedbackDialog
-				open={isDialogOpen}
-				onOpenChange={setIsDialogOpen}
-				onSubmit={handleSubmit}
-				isPending={submitFeedback.isPending}
-				defaultVote={dialogVote}
-				subject='story'
-			/>
+			<StoryFeedbackVoteButtons feedback={feedback} />
+			<StoryFeedbackDialog feedback={feedback} />
 		</>
 	);
 }
 
-interface StoryFeedbackButtonProps {
+export function StoryFeedbackVoteButtons({ feedback }: { feedback: StoryFeedback }) {
+	return (
+		<div className='flex items-center'>
+			{FEEDBACK_VOTES.map((vote) => (
+				<StoryFeedbackButton
+					key={vote}
+					{...STORY_FEEDBACK_OPTIONS[vote]}
+					isActive={feedback.vote === vote}
+					disabled={feedback.isPending}
+					onClick={() => feedback.openDialog(vote)}
+				/>
+			))}
+		</div>
+	);
+}
+
+export function StoryFeedbackMenuItems({ feedback }: { feedback: StoryFeedback }) {
+	return FEEDBACK_VOTES.map((vote) => {
+		const { Icon, label, activeClassName } = STORY_FEEDBACK_OPTIONS[vote];
+		return (
+			<DropdownMenuItem key={vote} onSelect={() => feedback.openDialog(vote)} disabled={feedback.isPending}>
+				<Icon className={cn(feedback.vote === vote && activeClassName)} strokeWidth={2.25} />
+				<span>{label}</span>
+			</DropdownMenuItem>
+		);
+	});
+}
+
+export function StoryFeedbackDialog({ feedback }: { feedback: StoryFeedback }) {
+	return (
+		<FeedbackDialog
+			open={feedback.isDialogOpen}
+			onOpenChange={feedback.setIsDialogOpen}
+			onSubmit={feedback.submit}
+			isPending={feedback.isPending}
+			defaultVote={feedback.dialogVote}
+			subject='story'
+		/>
+	);
+}
+
+export function useStoryFeedback(storyId: string | null | undefined) {
+	const [dialogVote, setDialogVote] = useState<FeedbackVote>('down');
+	const [isDialogOpen, setIsDialogOpen] = useState(false);
+	const { data: feedback } = useQuery(trpc.feedback.getStoryFeedback.queryOptions(storyId ? { storyId } : skipToken));
+	const submitFeedback = useMutation(
+		trpc.feedback.submitStoryFeedback.mutationOptions({
+			onSuccess: (data, { storyId: votedStoryId }, __, ctx) => {
+				ctx.client.setQueryData(trpc.feedback.getStoryFeedback.queryKey({ storyId: votedStoryId }), data);
+			},
+		}),
+	);
+
+	return {
+		vote: feedback?.vote,
+		isPending: submitFeedback.isPending,
+		dialogVote,
+		isDialogOpen,
+		setIsDialogOpen,
+		openDialog: (vote: FeedbackVote) => {
+			setDialogVote(vote);
+			setIsDialogOpen(true);
+		},
+		submit: (explanation: string | undefined, vote: FeedbackVote) => {
+			if (storyId) {
+				submitFeedback.mutate({ storyId, vote, explanation });
+			}
+			setIsDialogOpen(false);
+		},
+	};
+}
+
+interface StoryFeedbackOption {
 	Icon: LucideIcon;
 	label: string;
-	isActive: boolean;
 	activeClassName: string;
+}
+
+const STORY_FEEDBACK_OPTIONS: Record<FeedbackVote, StoryFeedbackOption> = {
+	up: { Icon: ThumbsUp, label: 'Good story', activeClassName: 'text-primary' },
+	down: { Icon: ThumbsDown, label: 'Bad story', activeClassName: 'text-destructive' },
+};
+
+interface StoryFeedbackButtonProps extends StoryFeedbackOption {
+	isActive: boolean;
 	disabled: boolean;
 	onClick: () => void;
 }

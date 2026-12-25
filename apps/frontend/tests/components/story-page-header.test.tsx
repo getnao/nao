@@ -18,6 +18,7 @@ const {
 	archiveStory,
 	queryClient,
 	historyState,
+	viewport,
 } = vi.hoisted(() => ({
 	favoritesQuery: { data: undefined as { storyIds: string[] } | undefined },
 	resolvedStoryQuery: {
@@ -29,6 +30,7 @@ const {
 	archiveStory: vi.fn(),
 	queryClient: { invalidateQueries: vi.fn() },
 	historyState: { fromInbox: false },
+	viewport: { isMobile: false },
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -73,6 +75,10 @@ vi.mock('@/components/story-origin-label', () => ({
 vi.mock('@/components/story-download', () => ({
 	StoryDownloadMenu: () => null,
 	canDownloadStory: () => true,
+}));
+
+vi.mock('@/hooks/use-is-mobile', () => ({
+	useIsMobile: () => viewport.isMobile,
 }));
 
 vi.mock('@/hooks/use-movable-story', () => ({
@@ -340,6 +346,67 @@ describe('StoryPageHeader actions', () => {
 	});
 });
 
+describe('StoryPageHeader on mobile', () => {
+	beforeEach(() => {
+		viewport.isMobile = true;
+		submitStoryFeedback.mockClear();
+	});
+
+	afterEach(() => {
+		viewport.isMobile = false;
+	});
+
+	it.each([
+		['shares', 'Share', 'menuitem', (props: MobileHeaderProps) => expect(props.onShare).toHaveBeenCalledOnce()],
+		[
+			'opens the live settings of',
+			'Live story',
+			'menuitem',
+			(props: MobileHeaderProps) => expect(props.live.onOpenSettings).toHaveBeenCalledOnce(),
+		],
+		[
+			'refreshes',
+			'Refresh data',
+			'menuitem',
+			(props: MobileHeaderProps) => expect(props.live.onRefresh).toHaveBeenCalledOnce(),
+		],
+		[
+			'shows the code of',
+			'Code',
+			'menuitemradio',
+			(props: MobileHeaderProps) => expect(props.viewModeControls.onViewModeChange).toHaveBeenCalledWith('code'),
+		],
+		[
+			'selects an element of',
+			'Select an element to ask about',
+			'menuitem',
+			(props: MobileHeaderProps) => expect(props.elementSelection.onSelectingChange).toHaveBeenCalledWith(true),
+		],
+		[
+			'rates',
+			'Good story',
+			'menuitem',
+			() => {
+				fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+				expect(submitStoryFeedback).toHaveBeenCalledWith({
+					storyId: 'story-1',
+					vote: 'up',
+					explanation: undefined,
+				});
+			},
+		],
+	])('%s the story from the actions menu instead of the header', (_, name, itemRole, expectOutcome) => {
+		const props = createMobileHeaderProps();
+		renderPageHeader(props);
+		expect(screen.queryByRole('button', { name })).toBeNull();
+
+		openDropdownMenu('More actions');
+		fireEvent.click(screen.getByRole(itemRole, { name }));
+
+		expectOutcome(props);
+	});
+});
+
 describe('StoryPageHeader in a conversation', () => {
 	const viewer = { id: 'user-1', name: 'User', email: 'user@example.com' };
 	const storyChat = { storyId: 'story-1', isOwner: true, canChat: true };
@@ -497,6 +564,19 @@ describe('StoryPageHeader on an older version', () => {
 		expect(screen.getByRole('button', { name: /restore/i })).toBeTruthy();
 	});
 });
+
+type MobileHeaderProps = ReturnType<typeof createMobileHeaderProps>;
+
+function createMobileHeaderProps() {
+	return {
+		title: 'Revenue',
+		storyId: 'story-1',
+		onShare: vi.fn(),
+		live: { isLive: true, onOpenSettings: vi.fn(), onRefresh: vi.fn() },
+		viewModeControls: { viewMode: 'preview' as const, onViewModeChange: vi.fn() },
+		elementSelection: { isSelecting: false, onSelectingChange: vi.fn() },
+	};
+}
 
 function renderHeader(canRefresh: boolean, onRefresh: () => void) {
 	renderPageHeader({ title: 'Revenue', authorName: 'Test User', live: { isLive: true, canRefresh, onRefresh } });
