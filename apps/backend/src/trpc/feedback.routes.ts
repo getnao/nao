@@ -1,4 +1,5 @@
 import type { FeedbackNotificationPayload } from '@nao/shared/types';
+import { isDataTeamRole } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
@@ -198,7 +199,7 @@ async function notifyDataTeamOfFeedback(
 
 	const members = await projectQueries.listProjectMembersWithRoles(projectId);
 	const recipientIds = members
-		.filter((member) => member.role === 'admin' || member.role === 'context_admin')
+		.filter((member) => isDataTeamRole(member.role))
 		.map((member) => member.id)
 		.filter((id) => id !== submitter.id);
 

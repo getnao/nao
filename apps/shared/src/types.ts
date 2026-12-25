@@ -11,6 +11,11 @@ export const USER_ROLES = ['admin', 'user', 'viewer', 'context_admin'] as const 
 /** Project roles available when editing organization members (org roles never include context_admin). */
 export const ORG_MEMBER_ROLES = ['admin', 'user', 'viewer'] as const satisfies readonly UserRole[];
 
+/** The data team reads every chat in replay, gets its feedback and reviews the answers users ask about. */
+export function isDataTeamRole(role: UserRole | null | undefined): boolean {
+	return role === 'admin' || role === 'context_admin';
+}
+
 /** `invited` until the user replaces their temporary password on first sign-in. */
 export type MemberStatus = 'invited' | 'active';
 
@@ -70,7 +75,7 @@ export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<NotificationCategory, st
 	subscription: "When you're added to a story's scheduled delivery.",
 	test_run: 'When a scheduled run of the tests you scheduled fails.',
 	story_health: 'When a story you edit goes over its daily cost limit or fails to deliver.',
-	request: 'When someone asks you to approve sharing, or the decision on a request you sent.',
+	request: 'When someone asks you to approve sharing or review an answer, or the decision on a request you sent.',
 };
 
 export const NOTIFICATION_SETTING_KINDS = [
@@ -230,9 +235,9 @@ export type StoryTransferNotificationPayload = {
 	previousOwnerName: string | null;
 };
 
-export const ROW_SECURITY_REVIEW_ROLES = ['approver', 'requester'] as const;
-export const ROW_SECURITY_REVIEW_NOTE_MAX_LENGTH = 2000;
-export type RowSecurityReviewRole = (typeof ROW_SECURITY_REVIEW_ROLES)[number];
+export const REVIEW_ROLES = ['approver', 'requester'] as const;
+export const REVIEW_NOTE_MAX_LENGTH = 2000;
+export type ReviewRole = (typeof REVIEW_ROLES)[number];
 
 export type RowSecurityReviewNotificationPayload = {
 	kind: 'row_security_review';
@@ -243,11 +248,35 @@ export type RowSecurityReviewNotificationPayload = {
 	ownerName: string;
 	audienceLabel: string | null;
 	status: 'pending' | 'approved' | 'declined';
-	role: RowSecurityReviewRole;
+	role: ReviewRole;
 	decidedByName?: string;
 	decidedById?: string;
 	note?: string | null;
 };
+
+export const CHAT_REVIEW_VERDICTS = ['approved', 'needs_changes'] as const;
+export const CHAT_REVIEW_STATUSES = ['pending', ...CHAT_REVIEW_VERDICTS] as const;
+export type ChatReviewStatus = (typeof CHAT_REVIEW_STATUSES)[number];
+export type ChatReviewVerdict = (typeof CHAT_REVIEW_VERDICTS)[number];
+
+/** A chat owner asks the data team to check an answer before acting on it. */
+export type ChatReviewNotificationPayload = {
+	kind: 'chat_review';
+	reviewId: string;
+	chatId: string;
+	messageId: string;
+	chatTitle: string;
+	requesterId: string;
+	requesterName: string;
+	requestNote: string | null;
+	status: ChatReviewStatus;
+	role: ReviewRole;
+	decidedByName?: string;
+	decidedById?: string;
+	note?: string | null;
+};
+
+export type ReviewNotificationPayload = RowSecurityReviewNotificationPayload | ChatReviewNotificationPayload;
 
 /** Problems with the user's own work, which always stay in the Inbox whatever the user mutes. */
 export function isProblemNotification(notification: { category: NotificationCategory; payload?: unknown }): boolean {
@@ -275,14 +304,24 @@ export function isWaitingNotification(notification: {
 	);
 }
 
-export function isPendingApproverReview(payload: unknown): payload is RowSecurityReviewNotificationPayload {
-	return isRowSecurityReviewPayload(payload) && payload.role === 'approver' && payload.status === 'pending';
+export function isPendingApproverReview(payload: unknown): payload is ReviewNotificationPayload {
+	return isReviewPayload(payload) && payload.role === 'approver' && payload.status === 'pending';
+}
+
+export function isReviewPayload(payload: unknown): payload is ReviewNotificationPayload {
+	return isRowSecurityReviewPayload(payload) || isChatReviewPayload(payload);
 }
 
 export function isRowSecurityReviewPayload(payload: unknown): payload is RowSecurityReviewNotificationPayload {
-	return (
-		typeof payload === 'object' && payload !== null && 'kind' in payload && payload.kind === 'row_security_review'
-	);
+	return hasPayloadKind(payload, 'row_security_review');
+}
+
+export function isChatReviewPayload(payload: unknown): payload is ChatReviewNotificationPayload {
+	return hasPayloadKind(payload, 'chat_review');
+}
+
+function hasPayloadKind(payload: unknown, kind: string): boolean {
+	return typeof payload === 'object' && payload !== null && 'kind' in payload && payload.kind === kind;
 }
 
 export const MAX_PRELOADED_SKILLS = 50;
@@ -740,6 +779,7 @@ export type ProjectChatListItem = {
 	upvotes: number;
 	toolErrorCount: number;
 	toolAvailableCount: number;
+	reviewStatus: ChatReviewStatus | null;
 };
 
 export type DownloadFormat = 'pdf' | 'html';
@@ -834,6 +874,8 @@ export interface GroupedChatItem {
 	kind: 'own' | 'shared';
 	shareId?: string;
 	ownerName: string;
+	/** Status of the chat's latest data team review, on the owner's own chats. */
+	reviewStatus?: ChatReviewStatus | null;
 }
 
 export interface ChatGroup {

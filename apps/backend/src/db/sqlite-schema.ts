@@ -36,6 +36,7 @@ import {
 	ANALYTICS_ASSET_TYPES,
 	ANALYTICS_EVENT_TYPES,
 	BUDGET_PERIODS,
+	CHAT_REVIEW_STATUSES,
 	FOLDER_SYSTEM_TYPE,
 	FOLDER_VISIBILITY,
 	LLM_ACCESS_MODES,
@@ -774,6 +775,38 @@ export const messageFeedback = sqliteTable('message_feedback', {
 		.$onUpdate(() => new Date())
 		.notNull(),
 });
+
+export const chatReview = sqliteTable(
+	'chat_review',
+	{
+		id: text('id')
+			.$defaultFn(() => crypto.randomUUID())
+			.primaryKey(),
+		chatId: text('chat_id')
+			.notNull()
+			.references(() => chat.id, { onDelete: 'cascade' }),
+		messageId: text('message_id')
+			.notNull()
+			.references(() => chatMessage.id, { onDelete: 'cascade' }),
+		requesterId: text('requester_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		requestNote: text('request_note'),
+		status: text('status', { enum: CHAT_REVIEW_STATUSES }).notNull().default('pending'),
+		reviewerId: text('reviewer_id').references(() => user.id, { onDelete: 'set null' }),
+		comment: text('comment'),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		reviewedAt: integer('reviewed_at', { mode: 'timestamp_ms' }),
+	},
+	(t) => [
+		index('chat_review_chatId_idx').on(t.chatId),
+		uniqueIndex('chat_review_pending_message_idx')
+			.on(t.messageId)
+			.where(sql`${t.status} = 'pending'`),
+	],
+);
 
 export const projectMember = sqliteTable(
 	'project_member',

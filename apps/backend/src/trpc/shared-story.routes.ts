@@ -2,7 +2,7 @@ import { extractQueryIds } from '@nao/shared/story-segments';
 import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restrictions';
 import {
 	DOWNLOAD_FORMATS,
-	ROW_SECURITY_REVIEW_NOTE_MAX_LENGTH,
+	REVIEW_NOTE_MAX_LENGTH,
 	type RowSecurityBypassStatus,
 	SHARE_ROLES,
 	SHARE_VISIBILITY,
@@ -633,7 +633,7 @@ export const sharedStoryRoutes = {
 			z.object({
 				storyId: z.string(),
 				isApproved: z.boolean(),
-				note: z.string().trim().max(ROW_SECURITY_REVIEW_NOTE_MAX_LENGTH).optional(),
+				note: z.string().trim().max(REVIEW_NOTE_MAX_LENGTH).optional(),
 				audienceLabel: z.string().max(100).optional(),
 			}),
 		)
