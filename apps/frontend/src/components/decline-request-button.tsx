@@ -1,4 +1,4 @@
-import { ROW_SECURITY_REVIEW_NOTE_MAX_LENGTH } from '@nao/shared/types';
+import { REVIEW_NOTE_MAX_LENGTH } from '@nao/shared/types';
 import { X } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
@@ -86,7 +86,7 @@ export function DeclineRequestButton({
 							value={note}
 							onChange={(event) => setNote(event.target.value)}
 							placeholder='Note to the requester'
-							maxLength={ROW_SECURITY_REVIEW_NOTE_MAX_LENGTH}
+							maxLength={REVIEW_NOTE_MAX_LENGTH}
 							rows={3}
 						/>
 						<DialogFooter>

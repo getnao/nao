@@ -27,6 +27,9 @@ export type NewMessagePart = typeof sqliteSchema.messagePart.$inferInsert;
 export type MessageFeedback = typeof sqliteSchema.messageFeedback.$inferSelect;
 export type NewMessageFeedback = typeof sqliteSchema.messageFeedback.$inferInsert;
 
+export type DBChatReview = typeof sqliteSchema.chatReview.$inferSelect;
+export type NewChatReview = typeof sqliteSchema.chatReview.$inferInsert;
+
 export type DBProject = typeof sqliteSchema.project.$inferSelect;
 export type NewProject = typeof sqliteSchema.project.$inferInsert;
 
