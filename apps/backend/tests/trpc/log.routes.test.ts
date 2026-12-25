@@ -55,6 +55,19 @@ describe('log routes tenant scoping', () => {
 			});
 		},
 	);
+
+	it('forwards level and 24-hour range filters to listLogs', async () => {
+		mocks.isCloud = false;
+		const from = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+		await caller.listLogs({ level: 'error', from, limit: 200 });
+
+		expect(mocks.listLogs).toHaveBeenCalledWith(
+			'project-id',
+			{ level: 'error', from, limit: 200 },
+			{ includeProjectlessLogs: true },
+		);
+	});
 });
 
 describe('log.exportLogs', () => {

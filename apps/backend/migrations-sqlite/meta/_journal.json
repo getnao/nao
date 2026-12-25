@@ -953,6 +953,13 @@
       "when": 1797944843668,
       "tag": "0135_add_story_image",
       "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "6",
+      "when": 1798181786263,
+      "tag": "0136_log_composite_indexes",
+      "breakpoints": true
     }
   ]
 }

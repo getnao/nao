@@ -2313,6 +2313,9 @@ export const log = pgTable(
 		index('log_createdAt_idx').on(t.createdAt),
 		index('log_level_idx').on(t.level),
 		index('log_projectId_idx').on(t.projectId),
+		index('log_level_createdAt_idx').on(t.level, t.createdAt),
+		index('log_projectId_createdAt_idx').on(t.projectId, t.createdAt),
+		index('log_projectId_level_createdAt_idx').on(t.projectId, t.level, t.createdAt),
 	],
 );
 
