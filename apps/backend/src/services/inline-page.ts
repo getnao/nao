@@ -14,6 +14,7 @@ import { getQueryResultByQueryId, getShownPage, listShownPages, updateShownPage 
 import * as storyQueries from '../queries/story.queries';
 import type { ToolContext } from '../types/tools';
 import { themeFontStylesheets } from '../utils/story-headless-page';
+import { listKitVisuals } from '../utils/story-kit-jsx';
 import { generateStorySlug, isValidStorySlug } from '../utils/story-mount';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import {
@@ -50,6 +51,7 @@ type InlinePageApp = Extract<StoryApp, { kind: 'react' }>;
 export interface PreviewedPage {
 	app: InlinePageApp;
 	code: string;
+	charts: pageRender.PageChart[];
 	heights?: InlinePageHeights;
 }
 
@@ -85,6 +87,7 @@ export async function previewInlinePage(
 		runId: context.usageRunId ?? context.chatId,
 		app: build.app,
 		code,
+		charts: listPageCharts(code),
 	};
 	keepPreviewedPage(previewId, page);
 	try {
@@ -115,7 +118,9 @@ export async function previewInlinePage(
 /** A page previewed in this chat; another chat cannot show it, even with its id. */
 export function findPreviewedPage(chatId: string, previewId: string): PreviewedPage | null {
 	const page = previewedPages.get(previewId);
-	return page?.chatId === chatId ? { app: page.app, code: page.code, heights: page.heights } : null;
+	return page?.chatId === chatId
+		? { app: page.app, code: page.code, charts: page.charts, heights: page.heights }
+		: null;
 }
 
 /** The code of a page previewed in this chat: from its message, which has the user's edits, or from memory until saved. */
@@ -154,6 +159,7 @@ export async function editInlinePageBlock(edit: {
 	const output: pageRender.Output = {
 		...page.data,
 		...edited,
+		charts: listPageCharts(file.content),
 		heights: (await measureShownPage(edit, edited)) ?? page.data.heights,
 		revision: (page.data.revision ?? 0) + 1,
 	};
@@ -258,6 +264,10 @@ function readShownPage(part: { toolInput: unknown; toolOutput: unknown }): { pre
 		return null;
 	}
 	return { previewId: input.data.preview_id, code: output.data.code };
+}
+
+function listPageCharts(code: string): pageRender.PageChart[] {
+	return listKitVisuals(pageRender.PAGE_ENTRY_PATH, code);
 }
 
 function keepPreviewedPage(previewId: string, page: KeptPage): void {

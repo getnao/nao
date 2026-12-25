@@ -15,6 +15,11 @@ export const InputSchema = z.object({
 	preview_id: z.string().describe('The preview_id page_preview returned for the page.'),
 });
 
+export const PageChartSchema = z.object({
+	title: z.string().optional(),
+	kind: z.string().describe('The chart type, or `table` or `map`.'),
+});
+
 export const OutputSchema = z.object({
 	_version: z.literal('1'),
 	errors: z.array(z.string()),
@@ -27,8 +32,13 @@ export const OutputSchema = z.object({
 		.optional()
 		.describe('Height of the page at a few widths, so the chat reserves its space before it loads.'),
 	code: z.string().optional().describe('The source of the page, kept so it can be saved as a story.'),
+	charts: z
+		.array(PageChartSchema)
+		.optional()
+		.describe('The charts, KPIs, tables and maps of the page, in order, listed in the overview of the chat.'),
 	revision: z.number().int().optional().describe('Goes up each time the user edits a block of the shown page.'),
 });
 
 export type Input = z.infer<typeof InputSchema>;
 export type Output = z.infer<typeof OutputSchema>;
+export type PageChart = z.infer<typeof PageChartSchema>;
