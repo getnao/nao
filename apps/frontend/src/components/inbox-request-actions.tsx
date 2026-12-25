@@ -1,12 +1,20 @@
 import { ArrowUpRight, Check } from 'lucide-react';
+import type { ReviewNotificationPayload } from '@nao/shared/types';
 
 import type { NotificationFeedItem } from '@/components/automations-feed';
-import type { RequestButtonSize } from '@/components/decline-request-button';
+import type { DeclineRequestCopy, RequestButtonSize } from '@/components/decline-request-button';
 import { DeclineRequestButton, getRequestButtonClassName } from '@/components/decline-request-button';
 import { Button } from '@/components/ui/button';
 import { SimpleTooltip } from '@/components/ui/tooltip';
-import { getRowSecurityReview } from '@/lib/inbox-actions';
+import { getReview } from '@/lib/inbox-actions';
 import { cn } from '@/lib/utils';
+
+export const CHAT_REVIEW_DECLINE_COPY: DeclineRequestCopy = {
+	label: 'Needs changes',
+	title: 'What needs to change?',
+	description: 'The requester is told and can keep chatting. A comment is optional.',
+	placeholder: 'Comment for the requester',
+};
 
 export function InboxRequestRowActions({
 	item,
@@ -21,7 +29,12 @@ export function InboxRequestRowActions({
 }) {
 	return (
 		<div className='flex items-center gap-2' onClick={(event) => event.stopPropagation()}>
-			<DeclineRequestButton disabled={disabled} iconOnly onDecline={(note) => onDecline(item, note)} />
+			<DeclineRequestButton
+				disabled={disabled}
+				iconOnly
+				copy={getDeclineCopy(getReview(item))}
+				onDecline={(note) => onDecline(item, note)}
+			/>
 			<SimpleTooltip content='Open to approve'>
 				<Button
 					variant='ghost'
@@ -43,15 +56,15 @@ export function InboxRequestDetailActions({
 	disabled,
 	layout = 'pane',
 	onReview,
-	onOpenStory,
+	onOpen,
 }: {
 	item: NotificationFeedItem;
 	disabled?: boolean;
 	layout?: 'pane' | 'review';
 	onReview: (item: NotificationFeedItem, isApproved: boolean, note?: string) => void;
-	onOpenStory?: () => void;
+	onOpen?: () => void;
 }) {
-	const review = getRowSecurityReview(item);
+	const review = getReview(item);
 	if (!review || review.role !== 'approver' || review.status !== 'pending') {
 		return null;
 	}
@@ -59,7 +72,12 @@ export function InboxRequestDetailActions({
 	const size = 'default';
 	const decide = (
 		<div className='flex items-center gap-2'>
-			<DeclineRequestButton disabled={disabled} size={size} onDecline={(note) => onReview(item, false, note)} />
+			<DeclineRequestButton
+				disabled={disabled}
+				size={size}
+				copy={getDeclineCopy(review)}
+				onDecline={(note) => onReview(item, false, note)}
+			/>
 			<Button
 				size={size}
 				className={getRequestButtonClassName(size)}
@@ -71,12 +89,14 @@ export function InboxRequestDetailActions({
 		</div>
 	);
 
-	const openStory = onOpenStory && <InboxOpenButton size={size} onClick={onOpenStory} />;
+	const openSubject = onOpen && (
+		<InboxOpenButton label={review.kind === 'chat_review' ? 'Open chat' : undefined} size={size} onClick={onOpen} />
+	);
 
 	if (layout === 'review') {
 		return (
 			<div className='flex flex-wrap items-center gap-2 pt-1'>
-				{openStory}
+				{openSubject}
 				<div className='ml-auto flex items-center gap-2'>{decide}</div>
 			</div>
 		);
@@ -84,7 +104,7 @@ export function InboxRequestDetailActions({
 
 	return (
 		<div className='flex flex-wrap items-center gap-2'>
-			{openStory}
+			{openSubject}
 			<div className='ml-auto'>{decide}</div>
 		</div>
 	);
@@ -112,4 +132,8 @@ export function InboxOpenButton({
 			<ArrowUpRight />
 		</Button>
 	);
+}
+
+function getDeclineCopy(review: ReviewNotificationPayload | null): DeclineRequestCopy | undefined {
+	return review?.kind === 'chat_review' ? CHAT_REVIEW_DECLINE_COPY : undefined;
 }

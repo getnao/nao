@@ -15,13 +15,13 @@ function SubagentReplayRoute() {
 	const { chatId, toolCallId } = Route.useParams();
 	const usageSearch = Route.useSearch();
 	const navigate = useNavigate();
-	const origin = useReplayOrigin(usageSearch);
+	const originCrumbs = useReplayOrigin(usageSearch);
 
 	return (
 		<SubagentReplayPanel
 			chatId={chatId}
 			toolCallId={toolCallId}
-			origin={{ label: origin.label, onClick: origin.goBack }}
+			originCrumbs={originCrumbs}
 			onBackToChat={() => {
 				navigate({
 					to: '/settings/usage/replay/$chatId',

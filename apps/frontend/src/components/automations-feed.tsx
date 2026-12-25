@@ -34,8 +34,10 @@ import { NOTIFICATION_CATEGORY_LABELS } from '@nao/shared/types';
 import type { displayChart } from '@nao/shared/tools';
 import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock } from '@nao/shared/story-segments';
 import type {
+	ChatReviewNotificationPayload,
 	FeedbackNotificationPayload,
 	NotificationCategory,
+	ReviewNotificationPayload,
 	SharedNotificationPayload,
 	ShareRole,
 	StoryHealthNotificationPayload,
@@ -63,11 +65,7 @@ import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 import { markdownLinkSafety } from '@/components/external-link-dialog';
 import { InboxRequestDetailActions, InboxRequestRowActions, InboxOpenButton } from '@/components/inbox-request-actions';
-import {
-	getRowSecurityReview,
-	getRowSecurityReviewFromNotification,
-	isPendingApproverRequest,
-} from '@/lib/inbox-actions';
+import { getReview, getReviewFromNotification, isPendingApproverRequest } from '@/lib/inbox-actions';
 
 export type AutomationFeedRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -732,7 +730,7 @@ function NotificationDetail({
 }) {
 	const { notification } = item;
 	const open = () => onOpen?.(notification.id, notification.linkUrl);
-	const review = getRowSecurityReview(item);
+	const review = getReview(item);
 	if (review) {
 		return (
 			<RequestReadingPane
@@ -786,7 +784,7 @@ function RequestReadingPane({
 	layout,
 }: {
 	item: NotificationFeedItem;
-	payload: RowSecurityReviewNotificationPayload;
+	payload: ReviewNotificationPayload;
 	hideHeader: boolean;
 	readToggle: ReactNode;
 	onOpen?: () => void;
@@ -797,6 +795,8 @@ function RequestReadingPane({
 }) {
 	const pending = payload.role === 'approver' && payload.status === 'pending';
 	const startedAt = new Date(item.startedAt);
+	const requestNote = payload.kind === 'chat_review' ? payload.requestNote : null;
+	const sentenceClassName = cn('text-muted-foreground', layout === 'review' ? 'text-base' : 'text-sm');
 
 	return (
 		<article className='flex flex-col gap-6'>
@@ -810,7 +810,7 @@ function RequestReadingPane({
 								layout === 'review' ? 'text-xl font-semibold' : 'text-lg leading-7 font-semibold',
 							)}
 						>
-							{payload.storyTitle}
+							{getReviewSubjectTitle(payload)}
 						</h2>
 						<p className={cn('text-muted-foreground', layout === 'review' ? 'text-sm' : 'text-xs')}>
 							{formatRequestWhen(startedAt)}
@@ -819,10 +819,17 @@ function RequestReadingPane({
 					{layout !== 'review' && readToggle}
 				</header>
 			)}
-			<p className={cn('text-muted-foreground', layout === 'review' ? 'text-base' : 'text-sm')}>
-				<RequestPaneSentence payload={payload} />
-			</p>
-			{payload.audienceLabel && (
+			<div className='flex flex-col gap-2'>
+				<p className={sentenceClassName}>
+					{payload.kind === 'chat_review' ? (
+						<ChatReviewPaneSentence payload={payload} />
+					) : (
+						<RequestPaneSentence payload={payload} />
+					)}
+				</p>
+				{requestNote && <ReviewComment text={requestNote} />}
+			</div>
+			{payload.kind === 'row_security_review' && payload.audienceLabel && (
 				<div className='flex items-center gap-2 rounded-lg border px-4 py-3 text-sm'>
 					<Users className='size-4 text-muted-foreground' />
 					{payload.audienceLabel}
@@ -834,20 +841,23 @@ function RequestReadingPane({
 					disabled={reviewing}
 					layout={layout}
 					onReview={onReviewRequest}
-					onOpenStory={onOpen}
+					onOpen={onOpen}
 				/>
 			)}
 			{reviewError && <p className='text-xs text-destructive'>{reviewError}</p>}
 			{!pending && payload.decidedByName && (
-				<p className='text-sm'>
-					{payload.status === 'approved' ? 'Approved' : 'Declined'} by{' '}
-					<span className='font-medium text-foreground'>{payload.decidedByName}</span>
-					{payload.note ? <>: “{payload.note}”</> : '.'}
-				</p>
+				<div className='flex flex-col gap-2'>
+					<p className={sentenceClassName}>
+						{REVIEW_STATUS_LABELS[payload.status]} by{' '}
+						<span className='font-medium text-foreground'>{payload.decidedByName}</span>
+						{commentIntroEnding(payload.note)}
+					</p>
+					{payload.note && <ReviewComment text={payload.note} />}
+				</div>
 			)}
 			{!pending && item.notification.linkUrl && onOpen && (
 				<InboxOpenButton
-					label={payload.role === 'requester' ? 'Edit sharing' : getOpenLabel(item.notification.linkUrl)}
+					label={getDecidedRequestOpenLabel(payload, item.notification.linkUrl)}
 					size='default'
 					className='self-start'
 					onClick={onOpen}
@@ -855,6 +865,33 @@ function RequestReadingPane({
 			)}
 		</article>
 	);
+}
+
+function ReviewComment({ text }: { text: string }) {
+	return (
+		<div className='flex items-start gap-2 rounded-lg border px-4 py-3 text-sm'>
+			<MessageSquare className='mt-0.5 size-4 shrink-0 text-muted-foreground' />
+			<span className='whitespace-pre-wrap'>{text}</span>
+		</div>
+	);
+}
+
+const REVIEW_STATUS_LABELS: Record<ReviewNotificationPayload['status'], string> = {
+	pending: 'Waiting',
+	approved: 'Approved',
+	declined: 'Declined',
+	needs_changes: 'Needs changes',
+};
+
+function getReviewSubjectTitle(payload: ReviewNotificationPayload): string {
+	return payload.kind === 'chat_review' ? payload.chatTitle : payload.storyTitle;
+}
+
+function getDecidedRequestOpenLabel(payload: ReviewNotificationPayload, linkUrl: string): string {
+	if (payload.kind === 'chat_review') {
+		return 'Open chat';
+	}
+	return payload.role === 'requester' ? 'Edit sharing' : getOpenLabel(linkUrl);
 }
 
 function formatRequestWhen(startedAt: Date): string {
@@ -1265,12 +1302,17 @@ function getNotificationPresentation(
 		}
 	}
 
-	const review = getRowSecurityReviewFromNotification(notification);
+	const review = getReviewFromNotification(notification);
 	if (review) {
 		return {
 			Icon: Hand,
-			title: review.storyTitle,
-			description: <RequestSentence payload={review} />,
+			title: getReviewSubjectTitle(review),
+			description:
+				review.kind === 'chat_review' ? (
+					<ChatReviewSentence payload={review} />
+				) : (
+					<RequestSentence payload={review} />
+				),
 			preview: undefined,
 		};
 	}
@@ -1367,6 +1409,58 @@ function dataRightsPossessive(payload: RowSecurityReviewNotificationPayload): st
 
 function isRequesterTheOwner(payload: RowSecurityReviewNotificationPayload): boolean {
 	return payload.ownerName === payload.requesterName;
+}
+
+function ChatReviewSentence({ payload }: { payload: ChatReviewNotificationPayload }) {
+	const reviewer = <span className='font-medium text-foreground'>{payload.decidedByName}</span>;
+	if (payload.status === 'approved' && payload.decidedByName) {
+		return (
+			<p>
+				Approved by {reviewer}
+				{payload.note ? <>: “{payload.note}”</> : '.'}
+			</p>
+		);
+	}
+	if (payload.status === 'needs_changes' && payload.decidedByName) {
+		return (
+			<p>
+				{reviewer} says it needs changes{payload.note ? <>: “{payload.note}”</> : '.'}
+			</p>
+		);
+	}
+	if (payload.role === 'requester') {
+		return <p>Waiting for the data team to review your answer.</p>;
+	}
+	return (
+		<p>
+			<span className='font-medium text-foreground'>{payload.requesterName}</span> asks the data team to review an
+			answer.
+		</p>
+	);
+}
+
+function ChatReviewPaneSentence({ payload }: { payload: ChatReviewNotificationPayload }) {
+	const ending = commentIntroEnding(payload.requestNote);
+	if (payload.role === 'requester' && payload.status === 'pending') {
+		return <>Waiting for the data team to review an answer of this chat. You can keep chatting meanwhile{ending}</>;
+	}
+	const requester = <span className='font-medium text-foreground'>{payload.requesterName}</span>;
+	if (payload.role === 'requester') {
+		return <>You asked the data team to review an answer of this chat{ending}</>;
+	}
+	return payload.status === 'pending' ? (
+		<>
+			{requester} asks the data team to check an answer of this chat before acting on it{ending}
+		</>
+	) : (
+		<>
+			{requester} asked the data team to review an answer of this chat{ending}
+		</>
+	);
+}
+
+function commentIntroEnding(comment: string | null | undefined): string {
+	return comment ? ':' : '.';
 }
 
 function StoryTransferSentence({ payload }: { payload: StoryTransferNotificationPayload }) {

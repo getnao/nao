@@ -58,6 +58,7 @@ import { convertDBPartToUIPart, mapUIPartsToDBParts } from '../utils/chat-messag
 import { toContainsLikePattern } from '../utils/like-pattern';
 import { listKitVisuals } from '../utils/story-kit-jsx';
 import { getErrorMessage } from '../utils/utils';
+import { chatReviewStatusExpr } from './chat-review.queries';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIdsOfMember } from './locked-user-groups';
 import { canEnterSharedChatProject, sharedChatGrantsUser } from './shared-chat.queries';
@@ -138,6 +139,7 @@ async function listOwnChats(userId: string): Promise<EnrichedChat[]> {
 			isSharedByMe: sql<boolean>`exists(select 1 from ${s.sharedChat} where ${s.sharedChat.chatId} = ${s.chat.id})`,
 			ownerName: s.user.name,
 			sourcePlatform: sourcePlatformExpr,
+			reviewStatus: chatReviewStatusExpr,
 		})
 		.from(s.chat)
 		.innerJoin(s.project, eq(s.project.id, s.chat.projectId))

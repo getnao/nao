@@ -11,6 +11,7 @@ import { chartRoutes } from './chart.routes';
 import { chartPluginRoutes } from './chart-plugin.routes';
 import { chatRoutes } from './chat.routes';
 import { chatForkRoutes } from './chat-fork.routes';
+import { chatReviewRoutes } from './chat-review.routes';
 import { citationRoutes } from './citation.routes';
 import { contextExplorerRoutes } from './context-explorer.routes';
 import { contextRecommendationRoutes } from './context-recommendation.routes';
@@ -78,6 +79,7 @@ export const trpcRouter = router({
 	automation: automationRoutes,
 	monitoring: monitoringRoutes,
 	chatFork: chatForkRoutes,
+	chatReview: chatReviewRoutes,
 	citation: citationRoutes,
 	contextExplorer: contextExplorerRoutes,
 	contextRecommendation: contextRecommendationRoutes,

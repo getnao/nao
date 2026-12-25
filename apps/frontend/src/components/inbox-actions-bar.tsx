@@ -33,6 +33,7 @@ export function InboxReviewHeader({
 	index,
 	total,
 	canDecide,
+	declineLabel = 'Decline',
 	onApprove,
 	onDecline,
 	onPrevious,
@@ -42,6 +43,7 @@ export function InboxReviewHeader({
 	index: number;
 	total: number;
 	canDecide?: boolean;
+	declineLabel?: string;
 	onApprove?: () => void;
 	onDecline?: () => void;
 	onPrevious?: () => void;
@@ -76,7 +78,7 @@ export function InboxReviewHeader({
 						Approve
 					</ShortcutKey>
 					<ShortcutKey label='D' disabled={!canDecide} onClick={onDecline}>
-						Decline
+						{declineLabel}
 					</ShortcutKey>
 					<ShortcutKey label='→' onClick={onSkip}>
 						Next

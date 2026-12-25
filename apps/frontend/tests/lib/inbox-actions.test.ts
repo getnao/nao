@@ -14,6 +14,10 @@ describe('waitingActionItems', () => {
 			),
 			rowSecurityRequestItem('pending-mine', { role: 'requester', status: 'pending' }),
 			rowSecurityRequestItem('approved', { role: 'approver', status: 'approved' }),
+			notificationFeedItem('pending-chat-review', {
+				category: 'request',
+				payload: { kind: 'chat_review', role: 'approver', status: 'pending' },
+			}),
 			notificationFeedItem('problem', { category: 'story_health' }),
 			notificationFeedItem('read-problem', { category: 'story_health', readAt: new Date() }),
 			notificationFeedItem('failed-refresh', { category: 'story_refresh', payload: { status: 'failed' } }),
@@ -24,12 +28,14 @@ describe('waitingActionItems', () => {
 		expect(waitingActionItems(items).map((item) => item.id)).toEqual([
 			'pending-admin',
 			'pending-admin-read',
+			'pending-chat-review',
 			'problem',
 			'failed-refresh',
 		]);
 		expect(items.filter(isPendingApproverRequest).map((item) => item.id)).toEqual([
 			'pending-admin',
 			'pending-admin-read',
+			'pending-chat-review',
 		]);
 	});
 });

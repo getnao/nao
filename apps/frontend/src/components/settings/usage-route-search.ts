@@ -14,7 +14,7 @@ export type UsageTab = 'usage';
 
 export type ReplayHighlight = 'tool-error' | 'feedback';
 
-export type ReplayOrigin = 'recommendations' | 'tests' | 'monitoring' | 'stories';
+export type ReplayOrigin = 'recommendations' | 'tests' | 'monitoring' | 'stories' | 'inbox';
 
 export type UsageRouteSearch = {
 	tab: UsageTab | undefined;
@@ -38,6 +38,7 @@ export type UsageRouteSearch = {
 	recoTab: RecommendationTab | undefined;
 	testRunId: string | undefined;
 	monitoringRange: MonitoringRange | undefined;
+	inboxReview: string | undefined;
 };
 
 export const DEFAULT_USAGE_SEARCH: UsageRouteSearch = {
@@ -62,6 +63,7 @@ export const DEFAULT_USAGE_SEARCH: UsageRouteSearch = {
 	recoTab: undefined,
 	testRunId: undefined,
 	monitoringRange: undefined,
+	inboxReview: undefined,
 };
 
 const tokenViews = ['tokens', 'dollars'] as const satisfies readonly TokenChartDisplayMode[];
@@ -132,7 +134,13 @@ export function clearStoredUsagePeriodSelection(projectId: string): void {
 }
 
 const replayHighlights = ['tool-error', 'feedback'] as const satisfies readonly ReplayHighlight[];
-const replayOrigins = ['recommendations', 'tests', 'monitoring', 'stories'] as const satisfies readonly ReplayOrigin[];
+const replayOrigins = [
+	'recommendations',
+	'tests',
+	'monitoring',
+	'stories',
+	'inbox',
+] as const satisfies readonly ReplayOrigin[];
 
 export function validateUsageSearch(search: Record<string, unknown>): UsageRouteSearch {
 	const period = parsePeriodSearch(search);
@@ -160,6 +168,8 @@ export function validateUsageSearch(search: Record<string, unknown>): UsageRoute
 		recoTab: parseOneOf(search.recoTab, RECOMMENDATION_TABS),
 		testRunId: typeof search.testRunId === 'string' && search.testRunId.length > 0 ? search.testRunId : undefined,
 		monitoringRange: parseOneOf(search.monitoringRange, MONITORING_RANGES),
+		inboxReview:
+			typeof search.inboxReview === 'string' && search.inboxReview.length > 0 ? search.inboxReview : undefined,
 	};
 }
 
