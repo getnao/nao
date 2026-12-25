@@ -15,6 +15,7 @@ import {
 	Save,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import type { LucideIcon } from 'lucide-react';
 
 import type { StoryViewMode } from '@/components/side-panel/story-viewer.types';
 import type { StoryDownloadOptions } from '@/components/story-download';
@@ -23,11 +24,14 @@ import type {
 	CustomStoryViewModeControls,
 } from '@/components/custom-story/custom-story-view-mode';
 import type { StoryChatControls } from '@/components/story-chat-button';
+import type { StoryFeedback } from '@/components/story-header-actions';
 import type { StoryVersionEntry } from '@/components/story-version-nav';
 import { FixInChatButton } from '@/components/fix-in-chat-button';
 import {
+	CUSTOM_STORY_VIEW_MODES,
 	CustomStoryUnsavedFilesBar,
 	CustomStoryViewModeToggle,
+	ElementSelectionMenuItem,
 	ElementSelectionToggle,
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
@@ -38,12 +42,16 @@ import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
 import {
 	ShareButton,
+	ShareMenuItem,
 	StoryArchiveMenuItem,
 	StoryCertifyMenuItem,
 	StoryDuplicateMenuItem,
 	StoryFavoriteMenuItem,
 	StoryFavoritedButton,
-	StoryFeedbackButtons,
+	StoryFeedbackDialog,
+	StoryFeedbackMenuItems,
+	StoryFeedbackVoteButtons,
+	useStoryFeedback,
 } from '@/components/story-header-actions';
 import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
@@ -54,10 +62,14 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuRadioGroup,
+	DropdownMenuRadioItem,
+	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { SwitchIndicator } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useMovableStory } from '@/hooks/use-movable-story';
 import { useTimeAgo } from '@/hooks/use-time-ago';
 import { useMcpAppHost } from '@/lib/mcp-app-session';
@@ -165,10 +177,15 @@ function StoryPageHeaderContent({
 }: StoryPageHeaderProps & { isInConversation?: boolean }) {
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
 	const [isRenaming, setIsRenaming] = useState(false);
+	const isMobile = useIsMobile();
 	const movableStory = useMovableStory(storyId);
-	const liveMenu = live?.isLive && live.isInActionsMenu ? live : undefined;
+	const feedback = useStoryFeedback(storyId);
+	const isLiveInMenu = isMobile || !!live?.isInActionsMenu;
+	const liveMenu = live && isLiveInMenu && (live.isLive || live.onOpenSettings) ? live : undefined;
 	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
-	const showActionsMenu = (download && canDownloadStory(download)) || !!storyId || !!onOpenAnalytics || !!liveMenu;
+	const hasMobileMenuItems = isMobile && (!!viewModeControls || !!onShare || !!elementSelection);
+	const showActionsMenu =
+		(download && canDownloadStory(download)) || !!storyId || !!onOpenAnalytics || !!liveMenu || hasMobileMenuItems;
 
 	return (
 		<div className='shrink-0'>
@@ -191,20 +208,26 @@ function StoryPageHeaderContent({
 							onOpenQuickQuestion={storyChat?.canChat ? (chatId) => requestAsk({ chatId }) : undefined}
 						/>
 					)}
-					{viewModeControls && <ViewModeToggle controls={viewModeControls} />}
+					{viewModeControls && !isMobile && <ViewModeToggle controls={viewModeControls} />}
 
 					{storyChat && <StoryChatButton {...storyChat} />}
 
-					{live && !live.isInActionsMenu && <LiveStoryControls live={live} />}
-					{liveMenu?.cachedAt && <LiveStoryTimestamp cachedAt={liveMenu.cachedAt} />}
+					{!isMobile && (
+						<>
+							{live && !isLiveInMenu && <LiveStoryControls live={live} />}
+							{liveMenu?.isLive && liveMenu.cachedAt && (
+								<LiveStoryTimestamp cachedAt={liveMenu.cachedAt} />
+							)}
 
-					{storyId && <StoryFeedbackButtons storyId={storyId} />}
+							{storyId && <StoryFeedbackVoteButtons feedback={feedback} />}
 
-					{storyId && <StoryFavoritedButton storyId={storyId} />}
+							{storyId && <StoryFavoritedButton storyId={storyId} />}
 
-					{onShare && <ShareButton isShared={isShared} onShare={onShare} />}
+							{onShare && <ShareButton isShared={isShared} onShare={onShare} />}
 
-					{elementSelection && <ElementSelectionToggle {...elementSelection} />}
+							{elementSelection && <ElementSelectionToggle {...elementSelection} />}
+						</>
+					)}
 
 					{showActionsMenu && (
 						<DropdownMenu>
@@ -219,6 +242,14 @@ function StoryPageHeaderContent({
 								</Button>
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align='end' className='w-auto min-w-20'>
+								{isMobile && (
+									<MobileHeaderMenuItems
+										viewModeControls={viewModeControls}
+										elementSelection={elementSelection}
+										share={onShare && { isShared, onShare }}
+										feedback={storyId ? feedback : undefined}
+									/>
+								)}
 								{download && <StoryDownloadMenu {...download} />}
 								{storyId && !isInConversation && <StoryCertifyMenuItem storyId={storyId} />}
 								{storyId && <StoryFavoriteMenuItem storyId={storyId} />}
@@ -229,6 +260,7 @@ function StoryPageHeaderContent({
 								{onOpenAnalytics && (
 									<StoryMonitoringMenuItem storyId={storyId} onSelect={onOpenAnalytics} />
 								)}
+								{liveMenu && isMobile && <LiveStoryStatusMenuItem live={liveMenu} />}
 								{liveMenu && <LiveStoryMenuItems live={liveMenu} />}
 								{canDuplicate && storyId && (
 									<StoryDuplicateMenuItem storyId={storyId} versionNumber={viewedVersionNumber} />
@@ -255,8 +287,97 @@ function StoryPageHeaderContent({
 			{storyId && isRenaming && (
 				<StoryRenameDialog storyId={storyId} title={title} onClose={() => setIsRenaming(false)} />
 			)}
+			{storyId && <StoryFeedbackDialog feedback={feedback} />}
 		</div>
 	);
+}
+
+/** Phones have no room for the header controls, so the actions menu offers them instead. */
+function MobileHeaderMenuItems({
+	viewModeControls,
+	elementSelection,
+	share,
+	feedback,
+}: {
+	viewModeControls?: ViewModeControls;
+	elementSelection?: CustomStoryElementSelection;
+	share?: { isShared: boolean; onShare: () => void };
+	feedback?: StoryFeedback;
+}) {
+	return (
+		<>
+			{viewModeControls && (
+				<>
+					<ViewModeMenuItems controls={viewModeControls} />
+					<DropdownMenuSeparator />
+				</>
+			)}
+			{elementSelection && <ElementSelectionMenuItem {...elementSelection} />}
+			{share && <ShareMenuItem {...share} />}
+			{feedback && <StoryFeedbackMenuItems feedback={feedback} />}
+		</>
+	);
+}
+
+function ViewModeMenuItems({ controls }: { controls: ViewModeControls }) {
+	const options = listViewModeOptions(controls);
+
+	return (
+		<DropdownMenuRadioGroup
+			value={controls.viewMode}
+			onValueChange={(mode) => options.find((option) => option.value === mode)?.select()}
+		>
+			{options.map(({ value, label, icon: Icon, disabled }) => (
+				<DropdownMenuRadioItem key={value} value={value} indicator='check' disabled={disabled}>
+					{Icon && <Icon strokeWidth={2.25} />}
+					<span>{label}</span>
+				</DropdownMenuRadioItem>
+			))}
+		</DropdownMenuRadioGroup>
+	);
+}
+
+interface ViewModeOption {
+	value: string;
+	label: string;
+	icon?: LucideIcon;
+	disabled?: boolean;
+	select: () => void;
+}
+
+function listViewModeOptions(controls: ViewModeControls): ViewModeOption[] {
+	if (isCustomStoryViewModeControls(controls)) {
+		return CUSTOM_STORY_VIEW_MODES.map((mode) => ({
+			...mode,
+			select: () => controls.onViewModeChange(mode.value),
+		}));
+	}
+
+	const {
+		onViewModeChange,
+		canEdit = false,
+		isAgentRunning = false,
+		isSaving = false,
+		isEditLocked = false,
+	} = controls;
+	const options: ViewModeOption[] = [
+		{
+			value: 'preview',
+			label: 'Preview',
+			icon: Eye,
+			disabled: isSaving,
+			select: () => onViewModeChange('preview'),
+		},
+		{
+			value: 'edit',
+			label: 'Edit',
+			icon: Pencil,
+			disabled: isAgentRunning || isSaving || isEditLocked,
+			select: () => onViewModeChange('edit'),
+		},
+		{ value: 'code', label: 'Code', icon: Code, disabled: isSaving, select: () => onViewModeChange('code') },
+	];
+	return canEdit ? options : options.filter((option) => option.value !== 'edit');
 }
 
 /**
@@ -576,7 +697,13 @@ function LiveStoryControls({ live }: { live: LiveControls }) {
 }
 
 function LiveStoryMenuItems({ live }: { live: LiveControls }) {
-	const { isRefreshing = false, canRefresh = Boolean(live.onRefresh), onRefresh, onManageNotifications } = live;
+	const {
+		isLive,
+		isRefreshing = false,
+		canRefresh = Boolean(live.onRefresh),
+		onRefresh,
+		onManageNotifications,
+	} = live;
 
 	return (
 		<>
@@ -586,7 +713,7 @@ function LiveStoryMenuItems({ live }: { live: LiveControls }) {
 					<span>Notifications</span>
 				</DropdownMenuItem>
 			)}
-			{canRefresh && onRefresh && (
+			{isLive && canRefresh && onRefresh && (
 				<DropdownMenuItem onSelect={onRefresh} disabled={isRefreshing}>
 					{isRefreshing ? (
 						<Loader2 className='animate-spin' strokeWidth={2.25} />
@@ -598,6 +725,31 @@ function LiveStoryMenuItems({ live }: { live: LiveControls }) {
 			)}
 		</>
 	);
+}
+
+/** Stands in for the header's live badge and update time on phones; only owners can open the live settings from it. */
+function LiveStoryStatusMenuItem({ live }: { live: LiveControls }) {
+	const { isLive, cachedAt, isUpdating = false, onOpenSettings } = live;
+
+	return (
+		<DropdownMenuItem onSelect={onOpenSettings} disabled={isUpdating}>
+			<Activity strokeWidth={2.25} />
+			<span className='flex min-w-0 flex-col items-start! gap-0.5!'>
+				<span>Live story</span>
+				{isLive && cachedAt && <LiveStoryUpdatedAt cachedAt={cachedAt} />}
+			</span>
+			{isUpdating ? (
+				<Loader2 className='ml-auto animate-spin' strokeWidth={2.25} />
+			) : (
+				<SwitchIndicator checked={isLive} className='ml-auto' />
+			)}
+		</DropdownMenuItem>
+	);
+}
+
+function LiveStoryUpdatedAt({ cachedAt }: { cachedAt: string | Date }) {
+	const timeAgo = useTimeAgo(new Date(cachedAt).getTime());
+	return <span className='font-normal text-muted-foreground'>Updated {timeAgo.humanReadable.toLowerCase()}</span>;
 }
 
 /** Stays hoverable while refreshing (no `disabled`) so its tooltip can say the refresh is in progress. */
