@@ -29,6 +29,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { SaveAsTestDialog } from '@/components/chat-messages/save-as-test-dialog';
+import { AskReviewButton } from '@/components/chat-messages/chat-review';
 import { usePermissions } from '@/hooks/use-permissions';
 import { canSaveAsTest, getTestDraft } from '@/lib/test-draft';
 import {
@@ -60,7 +61,7 @@ export const AssistantMessageActions = memo(function AssistantMessageActions({
 	const [testDraft, setTestDraft] = useState<TestDraft | null>(null);
 	const { isCopied, copy } = useCopyToClipboard();
 	const getAgentMessages = useAgentMessagesGetter();
-	const { canManageTests } = usePermissions();
+	const { canManageTests, canSendMessages } = usePermissions();
 	const isSaveAsTestAvailable = canManageTests && canSaveAsTest(message);
 	const { data: chat } = useChatQuery({ chatId, select: selectChatExportMetadata });
 
@@ -148,6 +149,8 @@ export const AssistantMessageActions = memo(function AssistantMessageActions({
 				>
 					{isCopied ? <Check className='size-4' /> : <Copy className='size-4' />}
 				</Button>
+
+				<AskReviewButton chatId={chatId} messageId={message.id} canRequest={canSendMessages} />
 
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>

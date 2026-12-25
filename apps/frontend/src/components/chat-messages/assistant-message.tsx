@@ -25,6 +25,7 @@ import { AssistantCompaction } from '@/components/chat-messages/assistant-compac
 import { AssistantTextWithCitation } from '@/components/chat-messages/citation-text';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { AssistantMessageActions } from '@/components/chat-messages/assistant-message-actions';
+import { ChatReviewThread } from '@/components/chat-messages/chat-review';
 import { cn, isLast } from '@/lib/utils';
 import { useChatId } from '@/hooks/use-chat-id';
 import { useIsCancellingMessage } from '@/hooks/use-is-cancelling-message-store';
@@ -97,6 +98,8 @@ export const AssistantMessage = memo(
 							)}
 						/>
 					)}
+
+					{chatId && isSettled && <ChatReviewThread chatId={chatId} messageId={message.id} />}
 				</div>
 			</AssistantMessageProvider>
 		);

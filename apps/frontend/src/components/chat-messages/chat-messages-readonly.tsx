@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { ThumbsDown, ThumbsUp } from 'lucide-react';
 import { filterSupersededExecuteSqlParts } from '@nao/shared/execute-sql-parts';
 import { UserMessageBubble } from './user-message';
+import type { ReactNode } from 'react';
 import type { StickToBottomContext } from 'use-stick-to-bottom';
 import type { ForkMetadata, MessageModel, UIMessage } from '@nao/backend/chat';
 import type { CitationData } from '@nao/shared/types';
@@ -28,6 +29,7 @@ import { recommendationTabForStatus } from '@/components/settings/recommendation
 
 export type FeedbackRecommendationMap = Record<string, { id: string; title: string; status: string }>;
 export type MessageModelMap = Record<string, MessageModel>;
+export type RenderAssistantFooter = (message: UIMessage) => ReactNode;
 
 export function ChatMessagesReadonly({
 	messages,
@@ -37,6 +39,7 @@ export function ChatMessagesReadonly({
 	conversationContextRef,
 	feedbackRecommendations,
 	messageModels,
+	renderAssistantFooter,
 	showTimestamps = false,
 	renderAllMessages = false,
 }: {
@@ -47,6 +50,7 @@ export function ChatMessagesReadonly({
 	conversationContextRef?: React.Ref<StickToBottomContext>;
 	feedbackRecommendations?: FeedbackRecommendationMap;
 	messageModels?: MessageModelMap;
+	renderAssistantFooter?: RenderAssistantFooter;
 	showTimestamps?: boolean;
 	/** Mounts every turn up front, for views that look up their elements across the whole chat. */
 	renderAllMessages?: boolean;
@@ -85,6 +89,7 @@ export function ChatMessagesReadonly({
 							citation={citation}
 							feedbackRecommendations={feedbackRecommendations}
 							messageModels={messageModels}
+							renderAssistantFooter={renderAssistantFooter}
 							showTimestamps={showTimestamps}
 						/>
 					)}
@@ -106,6 +111,7 @@ const MessageGroupsReadonly = ({
 	citation: ForkCitation | null;
 	feedbackRecommendations?: FeedbackRecommendationMap;
 	messageModels?: MessageModelMap;
+	renderAssistantFooter?: RenderAssistantFooter;
 	showTimestamps: boolean;
 }) => {
 	const { shownGroups, hasOlderGroups, olderGroupsSentinelRef } = useRecentMessageGroups(groups, !renderAllMessages);
@@ -132,6 +138,7 @@ const MessageGroupReadonly = ({
 	citation,
 	feedbackRecommendations,
 	messageModels,
+	renderAssistantFooter,
 	showTimestamps,
 }: {
 	userMessage: UIMessage | null;
@@ -139,6 +146,7 @@ const MessageGroupReadonly = ({
 	citation: ForkCitation | null;
 	feedbackRecommendations?: FeedbackRecommendationMap;
 	messageModels?: MessageModelMap;
+	renderAssistantFooter?: RenderAssistantFooter;
 	showTimestamps: boolean;
 }) => {
 	const messages = userMessage ? [userMessage, ...assistantMessages] : assistantMessages;
@@ -152,6 +160,7 @@ const MessageGroupReadonly = ({
 					citation={citation}
 					feedbackRecommendations={feedbackRecommendations}
 					messageModels={messageModels}
+					renderAssistantFooter={renderAssistantFooter}
 					showTimestamps={showTimestamps}
 				/>
 			))}
@@ -165,6 +174,7 @@ const MessageBlockReadonly = ({
 	citation,
 	feedbackRecommendations,
 	messageModels,
+	renderAssistantFooter,
 	showTimestamps,
 }: {
 	message: UIMessage;
@@ -172,6 +182,7 @@ const MessageBlockReadonly = ({
 	citation: ForkCitation | null;
 	feedbackRecommendations?: FeedbackRecommendationMap;
 	messageModels?: MessageModelMap;
+	renderAssistantFooter?: RenderAssistantFooter;
 	showTimestamps: boolean;
 }) => {
 	if (message.isForked && citation?.id === message.id) {
@@ -193,6 +204,7 @@ const MessageBlockReadonly = ({
 				previousMessage && hasOriginalTimestamp(previousMessage) ? previousMessage.createdAt : undefined
 			}
 			showTimestamp={showTimestamp}
+			renderFooter={renderAssistantFooter}
 		/>
 	);
 };
@@ -220,12 +232,14 @@ const AssistantMessageReadonly = memo(
 		model,
 		answerStartedAt,
 		showTimestamp,
+		renderFooter,
 	}: {
 		message: UIMessage;
 		linkedRecommendation?: { id: string; title: string; status: string };
 		model?: MessageModel;
 		answerStartedAt: number | undefined;
 		showTimestamp: boolean;
+		renderFooter?: RenderAssistantFooter;
 	}) => {
 		const [toolCallDensity] = useToolCallDensity();
 		const messageParts = useMemo(
@@ -292,6 +306,8 @@ const AssistantMessageReadonly = memo(
 					{!hasContent && <div className='text-muted-foreground italic text-sm'>No response</div>}
 
 					{isCompacting && <AssistantCompaction />}
+
+					{renderFooter?.(message)}
 				</div>
 			</AssistantMessageProvider>
 		);
