@@ -14,6 +14,7 @@ import { SidePanel } from '@/components/side-panel/side-panel';
 import { Avatar } from '@/components/ui/avatar';
 import { Spinner } from '@/components/ui/spinner';
 import { ChatMessagesReadonly } from '@/components/chat-messages/chat-messages-readonly';
+import { ChatReviewThread } from '@/components/chat-messages/chat-review';
 import { ChatStoryShortcut } from '@/components/chat-story-shortcut';
 import { StoryOpenButton } from '@/components/story-open-button';
 import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
@@ -33,14 +34,20 @@ import { revealToolCall } from '@/lib/tool-call-reveal';
 
 type ChatsReplayPanelProps = {
 	chatId: string;
-	origin: ReplayCrumb;
+	originCrumbs: ReplayCrumb[];
 	highlightOnLoad?: ReplayHighlight;
 	targetId?: string;
 	/** Opened in the side panel once the chat loads. */
 	storySlug?: string;
 };
 
-export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, storySlug }: ChatsReplayPanelProps) {
+export function ChatsReplayPanel({
+	chatId,
+	originCrumbs,
+	highlightOnLoad,
+	targetId,
+	storySlug,
+}: ChatsReplayPanelProps) {
 	const scrollContainerRef = useRef<HTMLDivElement>(null);
 	const chatReplayQuery = useQuery(
 		trpc.project.getChatReplay.queryOptions(
@@ -127,13 +134,24 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, st
 	});
 	const { data: session } = useSession();
 	const replay = chatReplayQuery.data;
-	const isOwner = session?.user?.id === replay?.chatOwnerId;
+	const userId = session?.user?.id;
+	const isOwner = userId === replay?.chatOwnerId;
 	const title = replay?.title ?? 'Chat replay';
 	const updatedAt = replay?.updatedAt;
 	const messages = replay?.messages ?? NO_MESSAGES;
 	const latestStorySlug = findStories(messages).at(-1)?.id;
 	const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
 	useOpenStoryOnLoad({ chatId, storySlug, contentReady, open: sidePanel.open });
+	const renderReviewThread = useCallback(
+		(message: UIMessage) => (
+			<ChatReviewThread
+				chatId={chatId}
+				messageId={message.id}
+				canDecide={(review) => review.requesterId !== userId}
+			/>
+		),
+		[chatId, userId],
+	);
 
 	return (
 		<ChatViewProvider expandOnError={true} toolCallDensity='compact'>
@@ -153,7 +171,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, st
 					>
 						<ChatStoryShortcut chatId={chatId} latestStorySlug={latestStorySlug} />
 						<div className='flex flex-col h-full flex-1 min-w-0 overflow-hidden bg-background'>
-							<ReplayHeader crumbs={[origin, { label: title }]}>
+							<ReplayHeader crumbs={[...originCrumbs, { label: title }]}>
 								{replay && (
 									<>
 										<InlineStatusBar
@@ -212,6 +230,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, st
 												conversationContextRef={stickContextRef}
 												feedbackRecommendations={replay.feedbackRecommendations}
 												messageModels={replay.messageModels}
+												renderAssistantFooter={renderReviewThread}
 												showTimestamps
 												renderAllMessages
 											/>

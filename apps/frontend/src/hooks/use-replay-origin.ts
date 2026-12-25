@@ -1,5 +1,6 @@
 import { useNavigate } from '@tanstack/react-router';
 
+import type { ReplayCrumb } from '@/components/settings/replay-breadcrumb';
 import type { UsageRouteSearch } from '@/components/settings/usage-route-search';
 
 const ORIGIN_LABELS = {
@@ -7,10 +8,11 @@ const ORIGIN_LABELS = {
 	tests: 'File Explorer',
 	monitoring: 'Monitoring',
 	stories: 'Stories',
+	inbox: 'Inbox',
 } as const;
 
 /** The page a replay was opened from, so the breadcrumb can name it and lead back to it. */
-export function useReplayOrigin(usageSearch: UsageRouteSearch) {
+export function useReplayOrigin(usageSearch: UsageRouteSearch): ReplayCrumb[] {
 	const navigate = useNavigate();
 
 	const goBack = () => {
@@ -38,6 +40,10 @@ export function useReplayOrigin(usageSearch: UsageRouteSearch) {
 			navigate({ to: '/settings/monitoring/stories', replace: true });
 			return;
 		}
+		if (usageSearch.origin === 'inbox') {
+			navigate({ to: '/inbox', search: { review: usageSearch.inboxReview }, replace: true });
+			return;
+		}
 		navigate({
 			to: '/settings/usage',
 			search: usageSearch,
@@ -45,5 +51,11 @@ export function useReplayOrigin(usageSearch: UsageRouteSearch) {
 		});
 	};
 
-	return { label: usageSearch.origin ? ORIGIN_LABELS[usageSearch.origin] : 'Usage & Costs', goBack };
+	if (usageSearch.origin === 'inbox' && usageSearch.inboxReview) {
+		return [
+			{ label: ORIGIN_LABELS.inbox, onClick: () => navigate({ to: '/inbox', replace: true }) },
+			{ label: 'Review', onClick: goBack },
+		];
+	}
+	return [{ label: usageSearch.origin ? ORIGIN_LABELS[usageSearch.origin] : 'Usage & Costs', onClick: goBack }];
 }

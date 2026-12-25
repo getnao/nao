@@ -15,12 +15,12 @@ import { trpc } from '@/main';
 type SubagentReplayPanelProps = {
 	chatId: string;
 	toolCallId: string;
-	origin: ReplayCrumb;
+	originCrumbs: ReplayCrumb[];
 	onBackToChat: () => void;
 };
 
 /** A subagent run replayed on its own, with the parent chat replay one step back. */
-export function SubagentReplayPanel({ chatId, toolCallId, origin, onBackToChat }: SubagentReplayPanelProps) {
+export function SubagentReplayPanel({ chatId, toolCallId, originCrumbs, onBackToChat }: SubagentReplayPanelProps) {
 	const chatReplayQuery = useQuery(
 		trpc.project.getChatReplay.queryOptions({ chatId }, { enabled: !!chatId, refetchOnWindowFocus: 'always' }),
 	);
@@ -31,7 +31,7 @@ export function SubagentReplayPanel({ chatId, toolCallId, origin, onBackToChat }
 
 	return (
 		<div className='flex flex-col h-full flex-1 min-w-0 overflow-hidden bg-background'>
-			<ReplayHeader crumbs={[origin, { label: chatTitle, onClick: onBackToChat }, { label: title }]}>
+			<ReplayHeader crumbs={[...originCrumbs, { label: chatTitle, onClick: onBackToChat }, { label: title }]}>
 				<CopyReplayLinkButton />
 				<Button variant='ghost' size='sm' onClick={onBackToChat}>
 					<ArrowLeft />
