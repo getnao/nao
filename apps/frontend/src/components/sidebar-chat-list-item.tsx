@@ -17,6 +17,7 @@ import type { ComponentProps } from 'react';
 
 import type { GroupedChatItem } from '@nao/shared/types';
 import { Button } from '@/components/ui/button';
+import { ChatReviewStatusIcon } from '@/components/chat-messages/chat-review';
 import { getOnboardingChatIdStorage } from '@/hooks/use-agent';
 import { useChatActivity } from '@/hooks/use-chat-activity';
 import { useTimeAgo } from '@/hooks/use-time-ago';
@@ -150,6 +151,7 @@ export function ChatListItem({ chat, needsAttention = false, resumeOnboarding = 
 						<div className='truncate text-sm mr-auto'>
 							{chat.isOnboarding ? 'Project setup' : chat.title}
 						</div>
+						{chat.reviewStatus && <ChatReviewStatusIcon status={chat.reviewStatus} />}
 						{needsAttention ? (
 							<div className='whitespace-nowrap text-xs font-medium text-violet'>Almost there!</div>
 						) : activity.running ? (
