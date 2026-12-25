@@ -46,7 +46,7 @@ export const PageRenderToolCall = ({ toolPart }: ToolCallComponentProps<'page_re
 		);
 	}
 	if (!app || !chatId) {
-		return isSettled ? null : <VisualizationSkeleton label='Rendering page' />;
+		return isSettled ? null : <VisualizationSkeleton label='Rendering page' revealTargetId={toolPart.toolCallId} />;
 	}
 
 	const expand = () => sidePanel.open(<InlinePagePanel app={app} chatId={chatId} title={title} />);
@@ -56,7 +56,7 @@ export const PageRenderToolCall = ({ toolPart }: ToolCallComponentProps<'page_re
 	const canSave = Boolean(code && conversationChatId && !sidePanel.isReadonlyMode);
 
 	return (
-		<div className='group/page relative -mx-3 my-2'>
+		<div className='group/page relative -mx-3 my-2' data-replay-target-id={toolPart.toolCallId}>
 			<div className='absolute right-3 bottom-full z-10 flex gap-1 rounded-full bg-background opacity-0 transition-opacity duration-150 group-hover/page:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100'>
 				{canSave && <SaveAsStoryButton chatId={chatId} title={title} code={code!} />}
 				<SimpleTooltip content='Open in side panel'>

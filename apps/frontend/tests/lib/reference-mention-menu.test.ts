@@ -98,8 +98,9 @@ describe('buildReferenceMentionMenu', () => {
 			...sources(),
 			chatArtifacts: {
 				charts: [
-					{ toolCallId: 'call_chart', title: 'Revenue', kind: 'bar' },
-					{ toolCallId: 'call_map', kind: 'map' },
+					{ id: 'call_chart', toolCallId: 'call_chart', title: 'Revenue', kind: 'bar', isInPage: false },
+					{ id: 'call_page:0', toolCallId: 'call_page', title: 'In a page', kind: 'line', isInPage: true },
+					{ id: 'call_map', toolCallId: 'call_map', kind: 'map', isInPage: false },
 				],
 				queries: [
 					{ id: 'query_a', title: 'Monthly revenue', columns: ['month'], rowCount: 12, toolCallId: 'call_q' },
