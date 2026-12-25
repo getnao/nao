@@ -14,7 +14,7 @@ import { FilterMenu, FilterMenuSection, toggleFilterValue } from '@/components/f
 import { Button } from '@/components/ui/button';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import { getActiveProjectId } from '@/lib/active-project';
-import { getRowSecurityReview } from '@/lib/inbox-actions';
+import { getReview } from '@/lib/inbox-actions';
 import { feedEvents, isFeedItemUnread } from '@/lib/inbox-folds';
 
 export type FeedTypeKey = 'automation' | 'my_request' | 'problem' | NotificationCategory;
@@ -160,7 +160,7 @@ function getFeedItemTypeKey(item: AutomationFeedItem): FeedTypeKey {
 	if (item.kind === 'automation') {
 		return 'automation';
 	}
-	const review = getRowSecurityReview(item);
+	const review = getReview(item);
 	if (review) {
 		return review.role === 'requester' ? 'my_request' : 'request';
 	}
@@ -178,7 +178,7 @@ export function getFeedItemActor(item: AutomationFeedItem, currentUserName?: str
 	if (category === 'feedback') {
 		return (payload as FeedbackNotificationPayload | null)?.submitterName ?? null;
 	}
-	const review = getRowSecurityReview(item);
+	const review = getReview(item);
 	if (review) {
 		const actorName = review.status === 'pending' ? review.requesterName : review.decidedByName;
 		return actorName || review.requesterName || null;

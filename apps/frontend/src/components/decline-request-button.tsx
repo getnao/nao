@@ -18,6 +18,20 @@ import { cn } from '@/lib/utils';
 
 export type RequestButtonSize = 'pill' | 'default';
 
+export type DeclineRequestCopy = {
+	label: string;
+	title: string;
+	description: string;
+	placeholder: string;
+};
+
+const DEFAULT_DECLINE_COPY: DeclineRequestCopy = {
+	label: 'Decline',
+	title: 'Decline this request?',
+	description: 'The requester is told. A note is optional.',
+	placeholder: 'Note to the requester',
+};
+
 export function getRequestButtonClassName(size: RequestButtonSize): string {
 	return size === 'pill' ? 'text-sm' : 'rounded-full px-4';
 }
@@ -26,11 +40,13 @@ export function DeclineRequestButton({
 	disabled,
 	size = 'pill',
 	iconOnly,
+	copy = DEFAULT_DECLINE_COPY,
 	onDecline,
 }: {
 	disabled?: boolean;
 	size?: RequestButtonSize;
 	iconOnly?: boolean;
+	copy?: DeclineRequestCopy;
 	onDecline: (note?: string) => void;
 }) {
 	const [open, setOpen] = useState(false);
@@ -52,11 +68,11 @@ export function DeclineRequestButton({
 	return (
 		<>
 			{iconOnly ? (
-				<SimpleTooltip content='Decline'>
+				<SimpleTooltip content={copy.label}>
 					<Button
 						variant='ghost'
 						size='icon-xs'
-						aria-label='Decline'
+						aria-label={copy.label}
 						className='h-4 font-medium text-muted-foreground hover:bg-transparent hover:text-foreground'
 						disabled={disabled}
 						onClick={() => setOpen(true)}
@@ -72,20 +88,20 @@ export function DeclineRequestButton({
 					disabled={disabled}
 					onClick={() => setOpen(true)}
 				>
-					Decline
+					{copy.label}
 				</Button>
 			)}
 			<Dialog open={open} onOpenChange={handleOpenChange}>
 				<DialogContent>
 					<form onSubmit={submit} className='flex flex-col gap-4'>
 						<DialogHeader>
-							<DialogTitle>Decline this request?</DialogTitle>
-							<DialogDescription>The requester is told. A note is optional.</DialogDescription>
+							<DialogTitle>{copy.title}</DialogTitle>
+							<DialogDescription>{copy.description}</DialogDescription>
 						</DialogHeader>
 						<Textarea
 							value={note}
 							onChange={(event) => setNote(event.target.value)}
-							placeholder='Note to the requester'
+							placeholder={copy.placeholder}
 							maxLength={REVIEW_NOTE_MAX_LENGTH}
 							rows={3}
 						/>
@@ -99,7 +115,7 @@ export function DeclineRequestButton({
 								Cancel
 							</Button>
 							<Button type='submit' className='rounded-full'>
-								Decline
+								{copy.label}
 							</Button>
 						</DialogFooter>
 					</form>
