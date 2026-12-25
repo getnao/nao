@@ -32,7 +32,7 @@ const listNewestNotifications = (userId: string, projectId: string, limit: numbe
 			and(
 				eq(s.notification.userId, userId),
 				eq(s.notification.projectId, projectId),
-				isNotRequestOfDeletedStory(),
+				isNotRequestOfDeletedSubject(),
 			),
 		)
 		.orderBy(desc(s.notification.createdAt))
@@ -48,11 +48,10 @@ const listWaitingNotifications = (userId: string, projectId: string) =>
 			and(
 				eq(s.notification.userId, userId),
 				eq(s.notification.projectId, projectId),
-				isNotRequestOfDeletedStory(),
+				isNotRequestOfDeletedSubject(),
 				or(
 					and(
 						eq(s.notification.category, 'request'),
-						eq(payloadField('kind'), 'row_security_review'),
 						eq(payloadField('role'), 'approver'),
 						eq(payloadField('status'), 'pending'),
 					),
@@ -77,7 +76,7 @@ export const countUnread = async (userId: string, projectId: string): Promise<nu
 				eq(s.notification.userId, userId),
 				eq(s.notification.projectId, projectId),
 				isNull(s.notification.readAt),
-				isNotRequestOfDeletedStory(),
+				isNotRequestOfDeletedSubject(),
 			),
 		)
 		.execute();
@@ -158,20 +157,42 @@ export const hasStoryHealthAlert = async (
 	});
 };
 
-/** A request only makes sense with its story, which can be deleted by many paths without withdrawing it. */
-function isNotRequestOfDeletedStory() {
+/**
+ * A request only makes sense with its story or answer, which can be deleted, or replaced by an edit, by many paths
+ * without withdrawing it.
+ */
+function isNotRequestOfDeletedSubject() {
 	return or(
 		ne(s.notification.category, 'request'),
-		exists(
-			db
-				.select({ id: s.story.id })
-				.from(s.story)
-				.where(eq(s.story.id, payloadField('storyId'))),
+		and(
+			eq(payloadField('kind'), 'row_security_review'),
+			exists(
+				db
+					.select({ id: s.story.id })
+					.from(s.story)
+					.where(eq(s.story.id, payloadField('storyId'))),
+			),
+		),
+		and(
+			eq(payloadField('kind'), 'chat_review'),
+			exists(
+				db
+					.select({ id: s.chatMessage.id })
+					.from(s.chatMessage)
+					.innerJoin(s.chat, eq(s.chat.id, s.chatMessage.chatId))
+					.where(
+						and(
+							eq(s.chatMessage.id, payloadField('messageId')),
+							isNull(s.chatMessage.supersededAt),
+							isNull(s.chat.deletedAt),
+						),
+					),
+			),
 		),
 	);
 }
 
-function payloadField(field: 'kind' | 'role' | 'status' | 'storyId') {
+function payloadField(field: 'kind' | 'role' | 'status' | 'storyId' | 'messageId') {
 	return dbConfig.dialect === Dialect.Postgres
 		? sql<string | null>`${s.notification.payload}->>${field}`
 		: sql<string | null>`json_extract(${s.notification.payload}, ${`$.${field}`})`;

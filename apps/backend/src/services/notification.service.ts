@@ -1,4 +1,7 @@
 import type {
+	ChatReviewNotificationPayload,
+	ReviewNotificationPayload,
+	ReviewRole,
 	RowSecurityReviewNotificationPayload,
 	SharedItemLabel,
 	SharedNotificationPayload,
@@ -9,10 +12,11 @@ import type {
 	StoryTransferNotificationPayload,
 	Visibility,
 } from '@nao/shared/types';
-import { isRowSecurityReviewPayload } from '@nao/shared/types';
+import { isChatReviewPayload, isRowSecurityReviewPayload } from '@nao/shared/types';
 
-import type { DBNotification, DBTestRun, DBTestRunResult } from '../db/abstractSchema';
+import type { DBChatReview, DBNotification, DBTestRun, DBTestRunResult } from '../db/abstractSchema';
 import { env } from '../env';
+import * as chatReviewQueries from '../queries/chat-review.queries';
 import * as notificationQueries from '../queries/notification.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as sharedChatQueries from '../queries/shared-chat.queries';
@@ -316,6 +320,121 @@ export async function withdrawRowSecurityReviews(projectId: string, storyIds: st
 			projectId,
 		});
 	}
+}
+
+type ChatReviewNotice = { projectId: string; review: DBChatReview; chatTitle: string };
+
+/**
+ * The data team sees the request in the Inbox at once, and by email or Slack only while it still waits. A verdict
+ * given while the items were being created leaves them waiting, so they are removed.
+ */
+export async function notifyChatReviewRequested(
+	params: ChatReviewNotice & { requesterName: string; reviewerIds: string[] },
+): Promise<void> {
+	const { projectId, review, chatTitle, requesterName, reviewerIds } = params;
+	const body = review.requestNote ? `“${review.requestNote}”` : `In “${chatTitle}”.`;
+	const reviewerItem: Omit<NotifyInput, 'userId'> = {
+		category: 'request',
+		title: `${requesterName} asks the data team to review an answer`,
+		body,
+		linkUrl: chatReviewReplayPath(review),
+		ctaLabel: 'Review the answer',
+		projectId,
+		payload: toChatReviewPayload(review, chatTitle, requesterName, 'approver'),
+	};
+	await notifyUsers(reviewerIds, { ...reviewerItem, channels: ['in_app'] });
+	await notify({
+		userId: review.requesterId,
+		projectId,
+		category: 'request',
+		title: `Waiting for the data team · ${chatTitle}`,
+		body,
+		linkUrl: `/${review.chatId}`,
+		ctaLabel: 'Open chat',
+		payload: toChatReviewPayload(review, chatTitle, requesterName, 'requester'),
+		channels: ['in_app'],
+	});
+	if (await chatReviewQueries.isChatReviewPending(review.id)) {
+		await notifyUsers(reviewerIds, { ...reviewerItem, channels: ['email', 'slack'] });
+		return;
+	}
+	await withdrawChatReview(projectId, review.id);
+}
+
+/** A request that stops waiting without a verdict leaves every inbox, the requester's included. */
+export async function withdrawChatReview(projectId: string, reviewId: string): Promise<void> {
+	const notices = await listChatReviewNotifications(projectId, reviewId);
+	await notificationQueries.deleteNotifications(
+		notices.filter((notice) => notice.payload.status === 'pending').map((notice) => notice.id),
+	);
+}
+
+/**
+ * The data team's items turn into the verdict where they are; the requester gets it as a new unread item, unless they
+ * left the project.
+ */
+export async function notifyChatReviewDecided(params: ChatReviewNotice & { reviewerName: string }): Promise<void> {
+	const { projectId, review, chatTitle, reviewerName } = params;
+	const notices = await listChatReviewNotifications(projectId, review.id);
+	const isApproved = review.status === 'approved';
+	const decision = {
+		status: review.status,
+		decidedByName: reviewerName,
+		decidedById: review.reviewerId ?? undefined,
+		note: review.comment,
+	};
+
+	for (const notice of notices.filter((candidate) => candidate.payload.role === 'approver')) {
+		await notificationQueries.updateNotification(notice.id, {
+			title: `${isApproved ? 'Approved' : 'Needs changes'} · ${reviewerName}`,
+			body: review.comment ? `“${review.comment}”` : `In “${chatTitle}”.`,
+			payload: { ...notice.payload, ...decision },
+		});
+	}
+	await notificationQueries.deleteNotifications(
+		notices.filter((notice) => notice.payload.role === 'requester').map((notice) => notice.id),
+	);
+	if (!(await projectQueries.getUserRoleInProject(projectId, review.requesterId))) {
+		return;
+	}
+
+	const requesterName = notices[0]?.payload.requesterName ?? (await resolveOwnerName(review.requesterId)) ?? '';
+	await notify({
+		userId: review.requesterId,
+		projectId,
+		category: 'request',
+		title: isApproved
+			? `${reviewerName} approved an answer in ${chatTitle}`
+			: `${reviewerName} says an answer in ${chatTitle} needs changes`,
+		body: review.comment ? `“${review.comment}”` : undefined,
+		linkUrl: `/${review.chatId}`,
+		ctaLabel: 'Open chat',
+		payload: { ...toChatReviewPayload(review, chatTitle, requesterName, 'requester'), ...decision },
+	});
+}
+
+function toChatReviewPayload(
+	review: DBChatReview,
+	chatTitle: string,
+	requesterName: string,
+	role: ReviewRole,
+): ChatReviewNotificationPayload {
+	return {
+		kind: 'chat_review',
+		reviewId: review.id,
+		chatId: review.chatId,
+		messageId: review.messageId,
+		chatTitle,
+		requesterId: review.requesterId,
+		requesterName,
+		requestNote: review.requestNote,
+		status: review.status,
+		role,
+	};
+}
+
+function chatReviewReplayPath(review: DBChatReview): string {
+	return `/settings/usage/replay/${review.chatId}?targetId=${encodeURIComponent(review.messageId)}`;
 }
 
 export async function notifyStoryRefreshFailed(params: {
@@ -799,14 +918,34 @@ async function isWaitingForRowSecurityReview(projectId: string, storyId: string)
 	return share?.rowSecurityBypass === 'pending';
 }
 
-type RowSecurityReview = DBNotification & { payload: RowSecurityReviewNotificationPayload };
+type ReviewNotification<T extends ReviewNotificationPayload> = DBNotification & { payload: T };
+type RowSecurityReview = ReviewNotification<RowSecurityReviewNotificationPayload>;
 
-async function listRowSecurityReviews(projectId: string, storyIds: string[]): Promise<RowSecurityReview[]> {
-	const requests = await notificationQueries.listByProjectAndCategory(projectId, 'request');
-	return requests.filter(
-		(notification): notification is RowSecurityReview =>
-			isRowSecurityReviewPayload(notification.payload) && storyIds.includes(notification.payload.storyId),
+function listRowSecurityReviews(projectId: string, storyIds: string[]): Promise<RowSecurityReview[]> {
+	return listReviewNotifications(
+		projectId,
+		(payload): payload is RowSecurityReviewNotificationPayload =>
+			isRowSecurityReviewPayload(payload) && storyIds.includes(payload.storyId),
 	);
+}
+
+function listChatReviewNotifications(
+	projectId: string,
+	reviewId: string,
+): Promise<ReviewNotification<ChatReviewNotificationPayload>[]> {
+	return listReviewNotifications(
+		projectId,
+		(payload): payload is ChatReviewNotificationPayload =>
+			isChatReviewPayload(payload) && payload.reviewId === reviewId,
+	);
+}
+
+async function listReviewNotifications<T extends ReviewNotificationPayload>(
+	projectId: string,
+	isMatch: (payload: unknown) => payload is T,
+): Promise<ReviewNotification<T>[]> {
+	const requests = await notificationQueries.listByProjectAndCategory(projectId, 'request');
+	return requests.filter((notification): notification is ReviewNotification<T> => isMatch(notification.payload));
 }
 
 export async function describeStoryAudience(projectId: string, storyId: string): Promise<string | null> {
