@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import StoryIcon from '@/components/ui/story-icon';
 import { useOpenStoryInSidePanel } from '@/components/side-panel/open-story-in-side-panel';
-import { useSidePanelActions } from '@/contexts/side-panel';
+import { isStoryOpen, useSidePanelActions } from '@/contexts/side-panel';
 import { useAddChatChartToStory, useAddChatImageToStory } from '@/hooks/use-append-custom-story-block';
 import { useChatId } from '@/hooks/use-chat-id';
 import { useOpenMentionedStory } from '@/hooks/use-mentioned-stories';
@@ -76,10 +76,7 @@ function AddToStoryMenu({ label, stories, addToStory, onAdded, children }: AddTo
 			return;
 		}
 		const sidePanel = getSidePanelState();
-		const isOpenBeside =
-			sidePanel.isVisible &&
-			sidePanel.currentStorySlug === story.slug &&
-			(sidePanel.currentStoryChatId ?? sidePanel.chatId) === story.chatId;
+		const isOpenBeside = isStoryOpen(sidePanel, story);
 		add(
 			{ chatId, storyId: story.storyId, tabIndex: isOpenBeside ? sidePanel.currentStoryTabIndex : undefined },
 			{

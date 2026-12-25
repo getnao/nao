@@ -79,9 +79,28 @@ describe('useOpenCitation', () => {
 		expect(mocks.openMentionedStory).not.toHaveBeenCalled();
 		expect(request.result.current).toMatchObject({ storySlug: 'overview', filePath: 'app.jsx', lines });
 	});
+
+	it('opens the quoted story beside a story of another chat that has the same slug', () => {
+		const open = vi.fn();
+		const openCitation = renderPill(<p>The answer.</p>, {
+			sidePanelChatId: 'question-chat',
+			openedStory: { slug: 'overview', chatId: 'other-chat' },
+			open,
+		});
+
+		act(() => openCitation({ start: 0, end: 6, text: 'Sales', storySlug: 'overview', storyChatId: 'story-chat' }));
+
+		expect(open).toHaveBeenCalledWith(expect.anything(), { slug: 'overview', chatId: 'story-chat' });
+	});
 });
 
-function renderPill(page: ReactNode, { sidePanelChatId }: { sidePanelChatId?: string } = {}) {
+interface PillOptions {
+	sidePanelChatId?: string;
+	openedStory?: { slug: string; chatId: string };
+	open?: () => void;
+}
+
+function renderPill(page: ReactNode, { sidePanelChatId, openedStory, open = () => {} }: PillOptions = {}) {
 	let openCitation: (citation: CitationData) => void = () => {};
 	const Pill = () => {
 		openCitation = useOpenCitation();
@@ -99,14 +118,14 @@ function renderPill(page: ReactNode, { sidePanelChatId }: { sidePanelChatId?: st
 	render(
 		sidePanelChatId ? (
 			<SidePanelProvider
-				isVisible={false}
-				currentStorySlug={null}
-				currentStoryChatId={null}
+				isVisible={openedStory !== undefined}
+				currentStorySlug={openedStory?.slug ?? null}
+				currentStoryChatId={openedStory?.chatId ?? null}
 				setCurrentStorySlug={() => {}}
 				currentStoryTabIndex={0}
 				setCurrentStoryTabIndex={() => {}}
 				chatId={sidePanelChatId}
-				open={() => {}}
+				open={open}
 				close={() => {}}
 			>
 				{content}

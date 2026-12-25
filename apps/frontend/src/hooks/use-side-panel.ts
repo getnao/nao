@@ -1,6 +1,7 @@
 import { createElement, Fragment, useCallback, useEffect, useRef, useState } from 'react';
 
 import { useParams } from '@tanstack/react-router';
+import type { OpenedStory } from '@/contexts/side-panel';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useSidebar } from '@/contexts/sidebar';
 import {
@@ -128,12 +129,12 @@ export const useSidePanel = ({
 	}, [isVisible, isMobile, animateSidePanel, containerRef, sidePanelRef, defaultWidthRatio, shouldCollapseSidebar]);
 
 	const open = useCallback(
-		(newContent: React.ReactNode, storySlug?: string, storyChatId?: string) => {
+		(newContent: React.ReactNode, story?: OpenedStory) => {
 			contentEpochRef.current += 1;
 			setIsVisible(true);
 			setContent(createElement(Fragment, { key: contentEpochRef.current }, newContent));
-			setCurrentStorySlug(storySlug ?? null);
-			setCurrentStoryChatId(storyChatId ?? null);
+			setCurrentStorySlug(story?.slug ?? null);
+			setCurrentStoryChatId(story?.chatId ?? null);
 			setCurrentStoryTabIndex(0);
 			const widthRatio = resolveWidthRatio(defaultWidthRatio);
 			const isTooNarrow = !hasRoomForSidePanel(containerRef.current, widthRatio);

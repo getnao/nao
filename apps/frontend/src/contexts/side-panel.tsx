@@ -4,15 +4,20 @@ import type { ShareSource } from '@nao/shared/types';
 interface SidePanelState {
 	isVisible: boolean;
 	currentStorySlug: string | null;
-	/** The chat of the open story when its opener knows it, as slugs are only unique within a chat. */
 	currentStoryChatId: string | null;
 	currentStoryTabIndex: number;
 	chatId: string | null;
 	isReplay: boolean;
 }
 
+/** Slugs are only unique within a chat, so a story is named by both. */
+export interface OpenedStory {
+	slug: string;
+	chatId: string;
+}
+
 interface SidePanelActions {
-	open: (content: React.ReactNode, storySlug?: string, storyChatId?: string) => void;
+	open: (content: React.ReactNode, story?: OpenedStory) => void;
 	close: () => void;
 	setCurrentStorySlug: (slug: string | null) => void;
 	setCurrentStoryTabIndex: (index: number) => void;
@@ -57,6 +62,18 @@ export const useSidePanel = () => {
 	return useContext(SidePanelContext) ?? noopSidePanel;
 };
 
+export function isStoryOpen(
+	sidePanel: Pick<SidePanelState, 'isVisible' | 'currentStorySlug' | 'currentStoryChatId'>,
+	story: { slug: string; chatId: string | null },
+): boolean {
+	return (
+		sidePanel.isVisible &&
+		sidePanel.currentStoryChatId !== null &&
+		sidePanel.currentStoryChatId === story.chatId &&
+		sidePanel.currentStorySlug === story.slug
+	);
+}
+
 /** Stable across panel state changes, for components that only act on the panel or read its state in handlers. */
 export const useSidePanelActions = (): SidePanelActions => {
 	return useContext(SidePanelActionsContext) ?? noopSidePanel;
@@ -88,7 +105,7 @@ export const SidePanelProvider = ({
 	shareSource?: ShareSource | null;
 	isReadonlyMode?: boolean;
 	isReplay?: boolean;
-	open: (content: React.ReactNode, storySlug?: string, storyChatId?: string) => void;
+	open: (content: React.ReactNode, story?: OpenedStory) => void;
 	close: () => void;
 }) => {
 	const latestRef = useRef({
@@ -132,8 +149,7 @@ export const SidePanelProvider = ({
 			change();
 		};
 		return {
-			open: (content, storySlug, storyChatId) =>
-				runGuarded(() => latestRef.current.open(content, storySlug, storyChatId)),
+			open: (content, story) => runGuarded(() => latestRef.current.open(content, story)),
 			close: () => runGuarded(() => latestRef.current.close()),
 			setCurrentStorySlug,
 			setCurrentStoryTabIndex,

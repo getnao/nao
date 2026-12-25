@@ -8,6 +8,7 @@ import type { UIMessage } from '@nao/backend/chat';
 
 import type { ReplayCrumb } from '@/components/settings/replay-breadcrumb';
 import type { ReplayHighlight } from '@/components/settings/usage-route-search';
+import type { OpenedStory } from '@/contexts/side-panel';
 import { ChatMonitoringDialog } from '@/components/chat-monitoring-dialog';
 import { SidePanelProvider } from '@/contexts/side-panel';
 import { SidePanel } from '@/components/side-panel/side-panel';
@@ -261,14 +262,14 @@ function useOpenStoryOnLoad({
 	chatId: string;
 	storySlug: string | undefined;
 	contentReady: boolean;
-	open: (content: ReactNode, storySlug?: string) => void;
+	open: (content: ReactNode, story?: OpenedStory) => void;
 }) {
 	const openedStory = useRef<string | undefined>(undefined);
 	useEffect(() => {
 		const story = `${chatId}/${storySlug}`;
 		if (contentReady && storySlug && openedStory.current !== story) {
 			openedStory.current = story;
-			open(<LazyStoryViewer chatId={chatId} storySlug={storySlug} />, storySlug);
+			open(<LazyStoryViewer chatId={chatId} storySlug={storySlug} />, { slug: storySlug, chatId });
 		}
 	}, [chatId, storySlug, contentReady, open]);
 }

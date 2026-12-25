@@ -251,7 +251,7 @@ describe('ChatArtifactsMenu', () => {
 		expect((await screen.findByRole('tooltip')).textContent).toBe('query_a12 rows, 2 columns');
 
 		fireEvent.click(screen.getByText('Revenue'));
-		expect(mocks.openSidePanel).toHaveBeenCalledWith(expect.anything(), 'revenue');
+		expect(mocks.openSidePanel).toHaveBeenCalledWith(expect.anything(), { slug: 'revenue', chatId: 'chat-1' });
 		expect(screen.queryByText('Stories')).toBeNull();
 	});
 

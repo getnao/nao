@@ -45,7 +45,7 @@ export function ReadonlyCustomStoryViewer({ chatId, storySlug, access }: Readonl
 		(nextStorySlug: string) => <StoryViewer chatId={chatId} storySlug={nextStorySlug} />,
 		[chatId],
 	);
-	const { switchStory } = useStoryViewerSwitchStory({ renderStoryViewer });
+	const { switchStory } = useStoryViewerSwitchStory({ chatId, renderStoryViewer });
 	const renderExport = useCallback(
 		(format: DownloadFormat, html: string) =>
 			trpcClient.customStoryViewer.download.mutate({ access, storySlug, format, html, versionNumber }),
