@@ -202,7 +202,8 @@ async function findShownStoryImages(
 ): Promise<string[]> {
 	const requested = new Set(sources);
 	const isWanted = (src: string) => requested.has(src);
-	const shownByCode = findStoryImageSources(code, {}, { isWanted });
+	const attached = findStoryAttachmentIds(code).map(storyAttachmentSource).filter(isWanted);
+	const shownByCode = [...attached, ...findStoryImageSources(code, {}, { isWanted })];
 	if (shownByCode.length === requested.size) {
 		return shownByCode;
 	}
@@ -212,7 +213,7 @@ async function findShownStoryImages(
 	const computed = [...requested].filter(
 		(src) => !shownByRows.has(src) && isStoryImageFilledFromRows(src, templates, queries),
 	);
-	return [...shownByRows, ...computed];
+	return [...attached, ...shownByRows, ...computed];
 }
 
 /** A few images load at a time and the request stops once its budget is spent, so one call cannot fill the server's memory. */

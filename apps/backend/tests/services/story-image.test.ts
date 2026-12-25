@@ -256,6 +256,29 @@ describe('attached images', () => {
 		);
 	});
 
+	it.each([
+		['the story it was added to', 'story-1', true],
+		['another story of the project', 'story-2', false],
+	])(
+		'lets an outside viewer read an attached image the code shows only through %s',
+		async (_case, storyId, isShown) => {
+			const src = `attachment://${SHOWN_IMAGE_ID}`;
+			const app = { kind: 'react' as const, bundle: `<Image src="${src}" />` };
+			const loadQueries = vi.fn(async () => ({}));
+
+			const results = await readStoryImagesShownByStory({ id: storyId, projectId: 'project', app, loadQueries }, [
+				src,
+			]);
+
+			expect(results[src]).toEqual(
+				isShown
+					? { dataUri: `data:image/png;base64,${PNG_BYTES.toString('base64')}` }
+					: { error: expect.stringContaining('not part of this story') },
+			);
+			expect(loadQueries).not.toHaveBeenCalled();
+		},
+	);
+
 	it('gives a copy only the attached images of the files it copies', async () => {
 		await copyStoryAttachments('story-1', 'story-copy', [`<Image src="attachment://${SHOWN_IMAGE_ID}" />`]);
 
