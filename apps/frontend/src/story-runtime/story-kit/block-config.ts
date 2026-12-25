@@ -80,23 +80,6 @@ export function toSeriesConfigs(series: SeriesSpec[], options: FormatOptions): d
 	);
 }
 
-export function barChartType(stacked: boolean, horizontal: boolean, percent: boolean): ChartType {
-	if (horizontal) {
-		return percent ? 'horizontal_bar_100' : 'horizontal_bar';
-	}
-	if (stacked) {
-		return percent ? 'stacked_bar_100' : 'stacked_bar';
-	}
-	return 'bar';
-}
-
-export function lineChartType(area: boolean, stacked: boolean, percent: boolean): ChartType {
-	if (stacked) {
-		return percent ? 'stacked_area_100' : 'stacked_area';
-	}
-	return area ? 'area' : 'line';
-}
-
 export function chartBlockConfig(
 	chartType: ChartType,
 	queryId: string | undefined,

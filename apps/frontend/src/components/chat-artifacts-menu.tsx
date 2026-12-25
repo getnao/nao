@@ -463,7 +463,7 @@ function ChartsSection({
 		<ArtifactSection section='charts' title='Charts' count={charts.length}>
 			{charts.map((chart) => (
 				<ArtifactItem
-					key={chart.toolCallId}
+					key={chart.id}
 					icon={<ChartKindIcon kind={chart.kind} />}
 					label={labelChart(chart)}
 					onClick={() => onRevealChart(chart)}

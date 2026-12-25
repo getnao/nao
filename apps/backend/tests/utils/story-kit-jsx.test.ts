@@ -5,6 +5,7 @@ import {
 	applyKitBlockChange,
 	findLayoutFile,
 	injectDataTableFormats,
+	listKitVisuals,
 	matchesKitBlock,
 	parseKitSource,
 	StoryKitJsxEditError,
@@ -262,5 +263,57 @@ describe('injectDataTableFormats', () => {
 		const source = appWith(table);
 
 		expect(injectDataTableFormats('app.jsx', source, FORMATS)).toBe(source);
+	});
+});
+
+describe('listKitVisuals', () => {
+	it('lists the visuals of the page in order, with their kind and literal title', () => {
+		const source = `import { Block, BarChart, DataTable, KpiCard, LineChart, PointMap } from '@nao/story-kit';
+import * as Kit from '@nao/story-kit';
+import { BarChart as RechartsBar } from 'recharts';
+
+export default function Page({ label }) {
+	return (
+		<>
+			<KpiCard queryId="q" title="Revenue" valueKey="revenue" />
+			<BarChart queryId="q" title="By region" horizontal />
+			<LineChart queryId="q" title={label} area stacked />
+			<Kit.Chart queryId="q" title="Share" type="donut" />
+			<DataTable queryId="q" title="Orders" />
+			<PointMap queryId="q" title="Stores" />
+			<Block kind="funnel" queryId="q" title="Signup funnel">
+				<RechartsBar data={[]} />
+			</Block>
+			<Block kind="heatmap" queryId="q" title="Orders by hour" />
+			<Block kind="kpi" queryId="q" title="Active users">
+				<KpiCard queryId="q" title="Inside the block" valueKey="users" />
+			</Block>
+			<p>Not a visual</p>
+		</>
+	);
+}`;
+
+		expect(listKitVisuals('app.jsx', source)).toEqual([
+			{ title: 'Revenue', kind: 'kpi_card' },
+			{ title: 'By region', kind: 'horizontal_bar' },
+			{ kind: 'stacked_area' },
+			{ title: 'Share', kind: 'donut' },
+			{ title: 'Orders', kind: 'table' },
+			{ title: 'Stores', kind: 'map' },
+			{ title: 'Signup funnel', kind: 'chart' },
+			{ title: 'Orders by hour', kind: 'chart' },
+			{ title: 'Active users', kind: 'kpi_card' },
+		]);
+	});
+
+	it.each([
+		{
+			code: `import { BarChart } from 'recharts';\nexport default () => <BarChart data={[]} />;`,
+			reason: 'Recharts',
+		},
+		{ code: 'export default () => <Chart type="bar" />;', reason: 'a component of the page itself' },
+		{ code: 'export default () => <Chart', reason: 'code that does not parse' },
+	])('ignores $reason', ({ code }) => {
+		expect(listKitVisuals('app.jsx', code)).toEqual([]);
 	});
 });
