@@ -147,7 +147,7 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 		setIsExpanded((value) => !value);
 	};
 	const openStory = (story: StorySummary) => {
-		openSidePanel(<LazyStoryViewer chatId={chatId} storySlug={story.id} />, story.id);
+		openSidePanel(<LazyStoryViewer chatId={chatId} storySlug={story.id} />, { slug: story.id, chatId });
 		setIsExpanded(false);
 	};
 	const openMentioned = (story: ResolvedStory) => {

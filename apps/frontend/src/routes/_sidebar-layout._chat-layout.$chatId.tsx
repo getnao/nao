@@ -157,7 +157,7 @@ function ChatPage() {
 			return;
 		}
 
-		sidePanel.open(<LazyStoryViewer chatId={chatId} storySlug={openStorySlug} />, openStorySlug);
+		sidePanel.open(<LazyStoryViewer chatId={chatId} storySlug={openStorySlug} />, { slug: openStorySlug, chatId });
 
 		const timer = setTimeout(() => {
 			router.history.replace(router.state.location.href, {
@@ -178,6 +178,7 @@ function ChatPage() {
 		<SidePanelProvider
 			isVisible={sidePanel.isVisible}
 			currentStorySlug={sidePanel.currentStorySlug}
+			currentStoryChatId={sidePanel.currentStoryChatId}
 			setCurrentStorySlug={sidePanel.setCurrentStorySlug}
 			currentStoryTabIndex={sidePanel.currentStoryTabIndex}
 			setCurrentStoryTabIndex={sidePanel.setCurrentStoryTabIndex}

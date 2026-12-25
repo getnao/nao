@@ -101,7 +101,10 @@ function SaveAsStoryButton({ chatId, title, code }: { chatId: string; title: str
 			onSuccess: ({ storySlug }) => {
 				invalidateStoriesCaches(queryClient);
 				void queryClient.invalidateQueries({ queryKey: trpc.story.listStories.queryKey() });
-				sidePanel.open(<StoryViewer chatId={chatId} storySlug={storySlug} isReadonlyMode={false} />, storySlug);
+				sidePanel.open(<StoryViewer chatId={chatId} storySlug={storySlug} isReadonlyMode={false} />, {
+					slug: storySlug,
+					chatId,
+				});
 			},
 		}),
 	);

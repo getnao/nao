@@ -4,13 +4,20 @@ import type { ShareSource } from '@nao/shared/types';
 interface SidePanelState {
 	isVisible: boolean;
 	currentStorySlug: string | null;
+	currentStoryChatId: string | null;
 	currentStoryTabIndex: number;
 	chatId: string | null;
 	isReplay: boolean;
 }
 
+/** Slugs are only unique within a chat, so a story is named by both. */
+export interface OpenedStory {
+	slug: string;
+	chatId: string;
+}
+
 interface SidePanelActions {
-	open: (content: React.ReactNode, storySlug?: string) => void;
+	open: (content: React.ReactNode, story?: OpenedStory) => void;
 	close: () => void;
 	setCurrentStorySlug: (slug: string | null) => void;
 	setCurrentStoryTabIndex: (index: number) => void;
@@ -31,6 +38,7 @@ const SidePanelActionsContext = createContext<SidePanelActions | null>(null);
 const closedSidePanelState: SidePanelState = {
 	isVisible: false,
 	currentStorySlug: null,
+	currentStoryChatId: null,
 	currentStoryTabIndex: 0,
 	chatId: null,
 	isReplay: false,
@@ -54,6 +62,18 @@ export const useSidePanel = () => {
 	return useContext(SidePanelContext) ?? noopSidePanel;
 };
 
+export function isStoryOpen(
+	sidePanel: Pick<SidePanelState, 'isVisible' | 'currentStorySlug' | 'currentStoryChatId'>,
+	story: { slug: string; chatId: string | null },
+): boolean {
+	return (
+		sidePanel.isVisible &&
+		sidePanel.currentStoryChatId !== null &&
+		sidePanel.currentStoryChatId === story.chatId &&
+		sidePanel.currentStorySlug === story.slug
+	);
+}
+
 /** Stable across panel state changes, for components that only act on the panel or read its state in handlers. */
 export const useSidePanelActions = (): SidePanelActions => {
 	return useContext(SidePanelActionsContext) ?? noopSidePanel;
@@ -64,6 +84,7 @@ export const SidePanelProvider = ({
 	isVisible,
 	currentStorySlug,
 	setCurrentStorySlug,
+	currentStoryChatId,
 	currentStoryTabIndex,
 	setCurrentStoryTabIndex,
 	chatId,
@@ -77,18 +98,37 @@ export const SidePanelProvider = ({
 	isVisible: boolean;
 	currentStorySlug: string | null;
 	setCurrentStorySlug: (slug: string | null) => void;
+	currentStoryChatId: string | null;
 	currentStoryTabIndex: number;
 	setCurrentStoryTabIndex: (index: number) => void;
 	chatId: string | null;
 	shareSource?: ShareSource | null;
 	isReadonlyMode?: boolean;
 	isReplay?: boolean;
-	open: (content: React.ReactNode, storySlug?: string) => void;
+	open: (content: React.ReactNode, story?: OpenedStory) => void;
 	close: () => void;
 }) => {
-	const latestRef = useRef({ isVisible, currentStorySlug, currentStoryTabIndex, chatId, isReplay, open, close });
+	const latestRef = useRef({
+		isVisible,
+		currentStorySlug,
+		currentStoryChatId,
+		currentStoryTabIndex,
+		chatId,
+		isReplay,
+		open,
+		close,
+	});
 	useLayoutEffect(() => {
-		latestRef.current = { isVisible, currentStorySlug, currentStoryTabIndex, chatId, isReplay, open, close };
+		latestRef.current = {
+			isVisible,
+			currentStorySlug,
+			currentStoryChatId,
+			currentStoryTabIndex,
+			chatId,
+			isReplay,
+			open,
+			close,
+		};
 	});
 	const beforeChangeRef = useRef<((continueChange: () => void) => void) | null>(null);
 	const registerBeforeChange = useCallback((guard: (continueChange: () => void) => void) => {
@@ -109,7 +149,7 @@ export const SidePanelProvider = ({
 			change();
 		};
 		return {
-			open: (content, storySlug) => runGuarded(() => latestRef.current.open(content, storySlug)),
+			open: (content, story) => runGuarded(() => latestRef.current.open(content, story)),
 			close: () => runGuarded(() => latestRef.current.close()),
 			setCurrentStorySlug,
 			setCurrentStoryTabIndex,
@@ -122,13 +162,24 @@ export const SidePanelProvider = ({
 			...actions,
 			isVisible,
 			currentStorySlug,
+			currentStoryChatId,
 			currentStoryTabIndex,
 			chatId,
 			shareSource,
 			isReadonlyMode,
 			isReplay,
 		}),
-		[actions, isVisible, currentStorySlug, currentStoryTabIndex, chatId, shareSource, isReadonlyMode, isReplay],
+		[
+			actions,
+			isVisible,
+			currentStorySlug,
+			currentStoryChatId,
+			currentStoryTabIndex,
+			chatId,
+			shareSource,
+			isReadonlyMode,
+			isReplay,
+		],
 	);
 	return (
 		<SidePanelActionsContext.Provider value={actions}>

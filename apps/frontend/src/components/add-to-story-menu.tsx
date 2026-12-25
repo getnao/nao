@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import StoryIcon from '@/components/ui/story-icon';
 import { useOpenStoryInSidePanel } from '@/components/side-panel/open-story-in-side-panel';
-import { useSidePanelActions } from '@/contexts/side-panel';
+import { isStoryOpen, useSidePanelActions } from '@/contexts/side-panel';
 import { useAddChatChartToStory, useAddChatImageToStory } from '@/hooks/use-append-custom-story-block';
 import { useChatId } from '@/hooks/use-chat-id';
 import { useOpenMentionedStory } from '@/hooks/use-mentioned-stories';
@@ -54,8 +54,7 @@ export function AddChartToStoryMenu({
 
 /**
  * Adds something of the conversation at the end of one of its stories, then opens that story.
- * A story of the conversation already open beside it gets it in the tab the user is looking at;
- * slugs are only unique within a conversation, so a mentioned story is opened again instead.
+ * A story already open beside the conversation gets it in the tab the user is looking at.
  */
 function AddToStoryMenu({ label, stories, addToStory, onAdded, children }: AddToStoryMenuProps) {
 	const chatId = useChatId();
@@ -77,8 +76,7 @@ function AddToStoryMenu({ label, stories, addToStory, onAdded, children }: AddTo
 			return;
 		}
 		const sidePanel = getSidePanelState();
-		const isOpenBeside =
-			sidePanel.isVisible && sidePanel.currentStorySlug === story.slug && sidePanel.chatId === story.chatId;
+		const isOpenBeside = isStoryOpen(sidePanel, story);
 		add(
 			{ chatId, storyId: story.storyId, tabIndex: isOpenBeside ? sidePanel.currentStoryTabIndex : undefined },
 			{

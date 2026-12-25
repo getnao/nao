@@ -14,7 +14,10 @@ export function ChatStoryShortcut({ chatId, latestStorySlug }: { chatId: string;
 		if (!latestStorySlug) {
 			return;
 		}
-		sidePanel.open(<LazyStoryViewer chatId={chatId} storySlug={latestStorySlug} />, latestStorySlug);
+		sidePanel.open(<LazyStoryViewer chatId={chatId} storySlug={latestStorySlug} />, {
+			slug: latestStorySlug,
+			chatId,
+		});
 	}, [chatId, latestStorySlug, sidePanel]);
 
 	useKeyboardShortcuts({

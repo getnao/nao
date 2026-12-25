@@ -107,7 +107,7 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 		(nextStorySlug: string) => <StoryViewer chatId={chatId} storySlug={nextStorySlug} />,
 		[chatId],
 	);
-	const { switchStory } = useStoryViewerSwitchStory({ renderStoryViewer });
+	const { switchStory } = useStoryViewerSwitchStory({ chatId, renderStoryViewer });
 	const agent = useOptionalAgentContext();
 
 	const versionNumber = content?.version.number;

@@ -233,6 +233,16 @@ describe('findLayoutFile', () => {
 
 		expect(findLayoutFile(files, files[0]).path).toBe(expected);
 	});
+
+	it.each([
+		['./report', ['report.js', 'report.jsx', 'report/index.jsx'], 'report.jsx'],
+		['./report/index.jsx', ['report.jsx', 'report/index.jsx'], 'report/index.jsx'],
+	])('follows %s to the file the story builder renders', (module, paths, expected) => {
+		const entry = { path: 'app.jsx', content: rendering('<Report />', `import Report from '${module}';`) };
+		const files = [entry, ...paths.map((path) => ({ path, content: rendering('<main></main>', '') }))];
+
+		expect(findLayoutFile(files, entry).path).toBe(expected);
+	});
 });
 
 describe('injectDataTableFormats', () => {

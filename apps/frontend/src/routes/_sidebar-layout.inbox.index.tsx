@@ -287,6 +287,7 @@ function InboxPage() {
 				<SidePanelProvider
 					isVisible={storyPanel.isVisible}
 					currentStorySlug={storyPanel.currentStorySlug}
+					currentStoryChatId={storyPanel.currentStoryChatId}
 					setCurrentStorySlug={storyPanel.setCurrentStorySlug}
 					currentStoryTabIndex={storyPanel.currentStoryTabIndex}
 					setCurrentStoryTabIndex={storyPanel.setCurrentStoryTabIndex}

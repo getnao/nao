@@ -244,7 +244,7 @@ function fillParameterMarkers(src: string, parameters: ParsedParameterBlock[]): 
 				.flatMap((source) =>
 					source.includes(value) || source.includes(label)
 						? parameter.options.map((option) =>
-								source.replaceAll(value, option.value).replaceAll(label, option.label),
+								source.replaceAll(value, () => option.value).replaceAll(label, () => option.label),
 							)
 						: [source],
 				)

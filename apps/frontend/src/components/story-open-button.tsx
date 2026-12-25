@@ -20,7 +20,7 @@ export function StoryOpenButton({ variant = 'outline' }: { variant?: 'outline' |
 	}
 
 	const openStory = (storySlug: string) => {
-		openSidePanel(<LazyStoryViewer chatId={chatId} storySlug={storySlug} />, storySlug);
+		openSidePanel(<LazyStoryViewer chatId={chatId} storySlug={storySlug} />, { slug: storySlug, chatId });
 	};
 
 	if (stories.length === 1) {

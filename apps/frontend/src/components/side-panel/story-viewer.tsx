@@ -92,7 +92,7 @@ export function StoryViewer(props: StoryViewerProps) {
 	);
 	const openStoryInSidePanel = useCallback(
 		(story: { chatId: string; slug: string }) => {
-			open(<StoryViewer chatId={story.chatId} storySlug={story.slug} />, story.slug);
+			open(<StoryViewer chatId={story.chatId} storySlug={story.slug} />, story);
 		},
 		[open],
 	);
@@ -436,7 +436,7 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 		),
 		[chatId, readonlyProp],
 	);
-	const { switchStory } = useStoryViewerSwitchStory({ renderStoryViewer });
+	const { switchStory } = useStoryViewerSwitchStory({ chatId, renderStoryViewer });
 	const handleSelectVersion = useCallback(
 		(versionNumber: number) => exitGuard.requestExit(() => goToVersion(versionNumber)),
 		[exitGuard, goToVersion],

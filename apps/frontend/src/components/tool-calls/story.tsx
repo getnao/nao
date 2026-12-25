@@ -16,7 +16,7 @@ import { StoryMoveToFolderButton } from '@/components/story-move-to-folder';
 import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAgentMessagesSelector, useOptionalAgentContext } from '@/contexts/agent.provider';
-import { useSidePanel } from '@/contexts/side-panel';
+import { isStoryOpen, useSidePanel } from '@/contexts/side-panel';
 import { useActiveStoryTheme } from '@/hooks/use-active-story-theme';
 import { useChatId } from '@/hooks/use-chat-id';
 import { useIsLiveStoryHintDone } from '@/hooks/use-live-story-hint';
@@ -40,6 +40,7 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 		open: openSidePanel,
 		isVisible,
 		currentStorySlug,
+		currentStoryChatId,
 		chatId: sidePanelChatId,
 		isReadonlyMode,
 	} = useSidePanel();
@@ -83,8 +84,9 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 			return;
 		}
 
+		const story = { slug: finalStorySlug, chatId };
 		// Do not re-open if the same story is already visible.
-		if (isVisible && currentStorySlug === finalStorySlug) {
+		if (isStoryOpen({ isVisible, currentStorySlug, currentStoryChatId }, story)) {
 			hasAutoOpenedRef.current = true;
 			return;
 		}
@@ -95,7 +97,7 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 				storySlug={finalStorySlug}
 				isReadonlyMode={isInInteractiveContext ? false : undefined}
 			/>,
-			finalStorySlug,
+			story,
 		);
 		hasAutoOpenedRef.current = true;
 	}, [
@@ -107,6 +109,7 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 		finalStorySlug,
 		isVisible,
 		currentStorySlug,
+		currentStoryChatId,
 		openSidePanel,
 		isInInteractiveContext,
 	]);
@@ -154,7 +157,7 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 				storySlug={finalStorySlug}
 				isReadonlyMode={isInInteractiveContext ? false : undefined}
 			/>,
-			finalStorySlug,
+			{ slug: finalStorySlug, chatId },
 		);
 	};
 
