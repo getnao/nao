@@ -260,6 +260,7 @@ function StoryPageHeaderContent({
 								{onOpenAnalytics && (
 									<StoryMonitoringMenuItem storyId={storyId} onSelect={onOpenAnalytics} />
 								)}
+								{liveMenu && isMobile && <LiveStoryStatusMenuItem live={liveMenu} />}
 								{liveMenu && <LiveStoryMenuItems live={liveMenu} />}
 								{canDuplicate && storyId && (
 									<StoryDuplicateMenuItem storyId={storyId} versionNumber={viewedVersionNumber} />
@@ -700,25 +701,12 @@ function LiveStoryMenuItems({ live }: { live: LiveControls }) {
 		isLive,
 		isRefreshing = false,
 		canRefresh = Boolean(live.onRefresh),
-		isUpdating = false,
 		onRefresh,
-		onOpenSettings,
 		onManageNotifications,
 	} = live;
 
 	return (
 		<>
-			{onOpenSettings && (
-				<DropdownMenuItem onSelect={onOpenSettings} disabled={isUpdating}>
-					<Activity strokeWidth={2.25} />
-					<span>Live story</span>
-					{isUpdating ? (
-						<Loader2 className='ml-auto animate-spin' strokeWidth={2.25} />
-					) : (
-						<SwitchIndicator checked={isLive} className='ml-auto' />
-					)}
-				</DropdownMenuItem>
-			)}
 			{onManageNotifications && (
 				<DropdownMenuItem onSelect={onManageNotifications}>
 					<Mail strokeWidth={2.25} />
@@ -737,6 +725,31 @@ function LiveStoryMenuItems({ live }: { live: LiveControls }) {
 			)}
 		</>
 	);
+}
+
+/** Stands in for the header's live badge and update time on phones; only owners can open the live settings from it. */
+function LiveStoryStatusMenuItem({ live }: { live: LiveControls }) {
+	const { isLive, cachedAt, isUpdating = false, onOpenSettings } = live;
+
+	return (
+		<DropdownMenuItem onSelect={onOpenSettings} disabled={isUpdating}>
+			<Activity strokeWidth={2.25} />
+			<span className='flex min-w-0 flex-col items-start! gap-0.5!'>
+				<span>Live story</span>
+				{isLive && cachedAt && <LiveStoryUpdatedAt cachedAt={cachedAt} />}
+			</span>
+			{isUpdating ? (
+				<Loader2 className='ml-auto animate-spin' strokeWidth={2.25} />
+			) : (
+				<SwitchIndicator checked={isLive} className='ml-auto' />
+			)}
+		</DropdownMenuItem>
+	);
+}
+
+function LiveStoryUpdatedAt({ cachedAt }: { cachedAt: string | Date }) {
+	const timeAgo = useTimeAgo(new Date(cachedAt).getTime());
+	return <span className='font-normal text-muted-foreground'>Updated {timeAgo.humanReadable.toLowerCase()}</span>;
 }
 
 /** Stays hoverable while refreshing (no `disabled`) so its tooltip can say the refresh is in progress. */

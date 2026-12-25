@@ -405,6 +405,18 @@ describe('StoryPageHeader on mobile', () => {
 
 		expectOutcome(props);
 	});
+
+	it('tells viewers without live settings when the live story was updated', () => {
+		renderPageHeader({
+			title: 'Revenue',
+			live: { isLive: true, isInActionsMenu: true, cachedAt: new Date(Date.now() - 5 * 60_000) },
+		});
+		expect(screen.queryByText('5m ago')).toBeNull();
+
+		openDropdownMenu('More actions');
+
+		expect(screen.getByRole('menuitem', { name: /^Live story.*Updated 5m ago$/ })).toBeTruthy();
+	});
 });
 
 describe('StoryPageHeader in a conversation', () => {
