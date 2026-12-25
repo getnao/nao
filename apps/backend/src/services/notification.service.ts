@@ -325,8 +325,8 @@ export async function withdrawRowSecurityReviews(projectId: string, storyIds: st
 type ChatReviewNotice = { projectId: string; review: DBChatReview; chatTitle: string };
 
 /**
- * The data team sees the request in the Inbox at once, and by email or Slack only while it still waits. A verdict
- * given while the items were being created leaves them waiting, so they are removed.
+ * The data team sees the request in the Inbox at once, and by email or Slack only while it still waits on a current
+ * answer. A verdict given while the items were being created leaves them waiting, so they are removed.
  */
 export async function notifyChatReviewRequested(
 	params: ChatReviewNotice & { requesterName: string; reviewerIds: string[] },
@@ -354,11 +354,13 @@ export async function notifyChatReviewRequested(
 		payload: toChatReviewPayload(review, chatTitle, requesterName, 'requester'),
 		channels: ['in_app'],
 	});
-	if (await chatReviewQueries.isChatReviewPending(review.id)) {
+	if ((await chatReviewQueries.getChatReview(review.id))?.status === 'pending') {
 		await notifyUsers(reviewerIds, { ...reviewerItem, channels: ['email', 'slack'] });
 		return;
 	}
-	await withdrawChatReview(projectId, review.id);
+	if (!(await chatReviewQueries.isChatReviewPending(review.id))) {
+		await withdrawChatReview(projectId, review.id);
+	}
 }
 
 /** A request that stops waiting without a verdict leaves every inbox, the requester's included. */
@@ -370,11 +372,13 @@ export async function withdrawChatReview(projectId: string, reviewId: string): P
 }
 
 /**
- * The data team's items turn into the verdict where they are; the requester gets it as a new unread item, unless they
- * left the project.
+ * The current data team's items turn into the verdict where they are, and those of members who left it are removed;
+ * the requester gets the verdict as a new unread item, unless they left the project.
  */
-export async function notifyChatReviewDecided(params: ChatReviewNotice & { reviewerName: string }): Promise<void> {
-	const { projectId, review, chatTitle, reviewerName } = params;
+export async function notifyChatReviewDecided(
+	params: ChatReviewNotice & { reviewerName: string; reviewerIds: string[] },
+): Promise<void> {
+	const { projectId, review, chatTitle, reviewerName, reviewerIds } = params;
 	const notices = await listChatReviewNotifications(projectId, review.id);
 	const isApproved = review.status === 'approved';
 	const decision = {
@@ -384,7 +388,10 @@ export async function notifyChatReviewDecided(params: ChatReviewNotice & { revie
 		note: review.comment,
 	};
 
-	for (const notice of notices.filter((candidate) => candidate.payload.role === 'approver')) {
+	const isCurrentReviewerCopy = (notice: (typeof notices)[number]) =>
+		notice.payload.role === 'approver' && reviewerIds.includes(notice.userId);
+
+	for (const notice of notices.filter(isCurrentReviewerCopy)) {
 		await notificationQueries.updateNotification(notice.id, {
 			title: `${isApproved ? 'Approved' : 'Needs changes'} · ${reviewerName}`,
 			body: review.comment ? `“${review.comment}”` : `In “${chatTitle}”.`,
@@ -392,7 +399,7 @@ export async function notifyChatReviewDecided(params: ChatReviewNotice & { revie
 		});
 	}
 	await notificationQueries.deleteNotifications(
-		notices.filter((notice) => notice.payload.role === 'requester').map((notice) => notice.id),
+		notices.filter((notice) => !isCurrentReviewerCopy(notice)).map((notice) => notice.id),
 	);
 	if (!(await projectQueries.getUserRoleInProject(projectId, review.requesterId))) {
 		return;

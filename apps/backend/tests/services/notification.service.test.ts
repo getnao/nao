@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	getUserName: vi.fn(),
 	getUsersByIds: vi.fn(),
 	getUserRoleInProject: vi.fn(),
+	getChatReview: vi.fn(),
 	isChatReviewPending: vi.fn(),
 	listByProjectAndCategory: vi.fn(),
 	listUsersWithProjectAccess: vi.fn(),
@@ -27,7 +28,10 @@ vi.mock('../../src/queries/project.queries', () => ({
 	getUserRoleInProject: mocks.getUserRoleInProject,
 	listUsersWithProjectAccess: mocks.listUsersWithProjectAccess,
 }));
-vi.mock('../../src/queries/chat-review.queries', () => ({ isChatReviewPending: mocks.isChatReviewPending }));
+vi.mock('../../src/queries/chat-review.queries', () => ({
+	getChatReview: mocks.getChatReview,
+	isChatReviewPending: mocks.isChatReviewPending,
+}));
 vi.mock('../../src/queries/shared-chat.queries', () => ({}));
 vi.mock('../../src/queries/shared-story.queries', () => ({
 	getSharedStoryInfo: mocks.getSharedStoryInfo,
@@ -486,14 +490,29 @@ describe('chat review notifications', () => {
 	});
 
 	it.each([
-		{ case: 'emails the data team while the request waits', isPending: true, emailed: ['admin-1'], deleted: [] },
+		{
+			case: 'emails the data team while the request waits',
+			currentStatus: 'pending',
+			isPending: true,
+			emailed: ['admin-1'],
+			deleted: [],
+		},
 		{
 			case: 'removes the Inbox copies instead of emailing a request decided while they were written',
+			currentStatus: 'approved',
 			isPending: false,
 			emailed: [],
 			deleted: ['pending-admin'],
 		},
-	])('$case', async ({ isPending, emailed, deleted }) => {
+		{
+			case: 'keeps the Inbox copies but emails nobody once an edit replaced the answer',
+			currentStatus: null,
+			isPending: true,
+			emailed: [],
+			deleted: [],
+		},
+	])('$case', async ({ currentStatus, isPending, emailed, deleted }) => {
+		mocks.getChatReview.mockResolvedValue(currentStatus && { ...CHAT_REVIEW, status: currentStatus });
 		mocks.isChatReviewPending.mockResolvedValue(isPending);
 		mocks.listByProjectAndCategory.mockResolvedValue([
 			chatReviewItem('pending-admin', 'admin-1', { role: 'approver', status: 'pending' }),
@@ -520,27 +539,34 @@ describe('chat review notifications', () => {
 	it.each([
 		{ case: 'tells the requester as a new unread item', requesterRole: 'user', toldRequester: true },
 		{ case: 'stays silent for a requester who left the project', requesterRole: null, toldRequester: false },
-	])("turns the data team's items into the verdict and $case", async ({ requesterRole, toldRequester }) => {
-		mocks.getUserRoleInProject.mockResolvedValue(requesterRole);
-		mocks.listByProjectAndCategory.mockResolvedValue([
-			chatReviewItem('reviewer-item', 'admin-1', { role: 'approver', status: 'pending' }),
-			chatReviewItem('requester-item', 'owner-1', { role: 'requester', status: 'pending' }),
-		]);
+	])(
+		"turns the current data team's items into the verdict, removes the others, and $case",
+		async ({ requesterRole, toldRequester }) => {
+			mocks.getUserRoleInProject.mockResolvedValue(requesterRole);
+			mocks.listByProjectAndCategory.mockResolvedValue([
+				chatReviewItem('reviewer-item', 'admin-1', { role: 'approver', status: 'pending' }),
+				chatReviewItem('requester-item', 'owner-1', { role: 'requester', status: 'pending' }),
+				chatReviewItem('former-reviewer-item', 'former-admin', { role: 'approver', status: 'pending' }),
+			]);
 
-		await notifyChatReviewDecided({
-			projectId: 'project-1',
-			review: { ...CHAT_REVIEW, status: 'needs_changes', reviewerId: 'admin-1', comment: 'Use net revenue' },
-			chatTitle: 'Revenue',
-			reviewerName: 'Bob',
-		});
+			await notifyChatReviewDecided({
+				projectId: 'project-1',
+				review: { ...CHAT_REVIEW, status: 'needs_changes', reviewerId: 'admin-1', comment: 'Use net revenue' },
+				chatTitle: 'Revenue',
+				reviewerName: 'Bob',
+				reviewerIds: ['admin-1'],
+			});
 
-		expect(mocks.updateNotification).toHaveBeenCalledExactlyOnceWith(
-			'reviewer-item',
-			expect.objectContaining({ title: 'Needs changes · Bob' }),
-		);
-		expect(mocks.deleteNotifications).toHaveBeenCalledWith(['requester-item']);
-		expect(mocks.deliver.mock.calls.map(([recipient]) => recipient.id)).toEqual(toldRequester ? ['owner-1'] : []);
-	});
+			expect(mocks.updateNotification).toHaveBeenCalledExactlyOnceWith(
+				'reviewer-item',
+				expect.objectContaining({ title: 'Needs changes · Bob' }),
+			);
+			expect(mocks.deleteNotifications).toHaveBeenCalledWith(['requester-item', 'former-reviewer-item']);
+			expect(mocks.deliver.mock.calls.map(([recipient]) => recipient.id)).toEqual(
+				toldRequester ? ['owner-1'] : [],
+			);
+		},
+	);
 
 	it("removes only the cancelled review's pending items, the requester's included", async () => {
 		mocks.listByProjectAndCategory.mockResolvedValue([
