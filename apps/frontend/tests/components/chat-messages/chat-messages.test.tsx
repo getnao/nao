@@ -64,6 +64,7 @@ vi.mock('@/hooks/use-scroll-to-bottom-on-new-user-message', () => ({ useScrollTo
 vi.mock('@/components/chat-messages/user-message', () => ({ UserMessage: () => <p>Question</p> }));
 vi.mock('@/components/chat-messages/chat-error', () => ({ ChatError: () => null }));
 vi.mock('@/components/chat-messages/assistant-message-actions', () => ({ AssistantMessageActions: () => null }));
+vi.mock('@/components/chat-messages/chat-review', () => ({ ChatReviewThread: () => null }));
 vi.mock('@/components/chat-messages/citation-text', () => ({
 	AssistantTextWithCitation: ({ text }: { text: string }) => <p>{text}</p>,
 }));
