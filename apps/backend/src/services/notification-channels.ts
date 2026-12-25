@@ -25,6 +25,7 @@ export interface DeliverableNotification {
 	ctaLabel?: string;
 	payload?: Record<string, unknown>;
 	projectId: string;
+	isRead?: boolean;
 	emailAttachments?: EmailAttachment[];
 	emailBodyHtml?: string;
 	table?: NotificationTable;
@@ -61,6 +62,7 @@ const inAppChannel: NotificationChannelHandler = {
 			body: notification.body ?? null,
 			linkUrl: notification.linkUrl ?? null,
 			payload: notification.payload ?? null,
+			readAt: notification.isRead ? new Date() : null,
 		});
 	},
 };
