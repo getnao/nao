@@ -2,6 +2,7 @@
 
 import re
 import shutil
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -20,9 +21,18 @@ README_FILENAME = "README.md"
 # Cultures hold translations and Q&A linguistic metadata: large, and no help to write SQL.
 SKIPPED_FOLDERS = {"cultures"}
 
-# A measure, or a column defined by a DAX expression: `measure 'Net Revenue' = ...`, `column Band = ...`.
-DAX_OBJECT = re.compile(r"(measure|column)\s+('(?:[^']|'')*'|[^\s=]+)\s*=")
+# An object line, with `=` when a DAX or M expression defines it: `measure 'Net Revenue' = ...`, `column amount`.
+TMDL_OBJECT = re.compile(r"(measure|column|partition|hierarchy|relationship)\s+('(?:[^']|'')*'|[^\s=]+)\s*(=)?")
 DAX_OBJECT_KINDS = {"measure": "measure", "column": "calculated column"}
+
+
+@dataclass(frozen=True)
+class TmdlObject:
+    kind: str
+    name: str
+    description: str
+    calculated: bool
+    text: str
 
 
 class PowerBISyncProvider(SyncProvider):
@@ -41,7 +51,7 @@ class PowerBISyncProvider(SyncProvider):
         return "semantics/powerbi"
 
     def get_items(self, config: NaoConfig) -> list[PowerBIConfig]:
-        return [config.powerbi] if config.powerbi else []
+        return [config.powerbi] if config.powerbi and config.powerbi.semantic_models else []
 
     def sync(
         self,
@@ -143,18 +153,49 @@ def render_dax_index(output_path: Path, models: list[PowerBISemanticModel]) -> s
 
 def dax_objects(tmdl: str) -> list[tuple[str, str, str]]:
     """The measures and calculated columns of a TMDL table as (kind, name, description from its `///` lines)."""
+    return [
+        (DAX_OBJECT_KINDS[item.kind], item.name, item.description)
+        for item in tmdl_objects(tmdl)
+        if item.kind in DAX_OBJECT_KINDS and item.calculated
+    ]
+
+
+def tmdl_objects(tmdl: str) -> list[TmdlObject]:
+    """Each measure, column, partition, hierarchy and relationship of a TMDL file, with the lines indented under it."""
+    lines = tmdl.splitlines()
     objects = []
     description: list[str] = []
-    for line in tmdl.splitlines():
-        stripped = line.strip()
+    index = 0
+    while index < len(lines):
+        stripped = lines[index].strip()
         if stripped.startswith("///"):
             description.append(stripped.removeprefix("///").strip())
+            index += 1
             continue
-        if match := DAX_OBJECT.match(stripped):
-            kind, name = match.groups()
-            objects.append((DAX_OBJECT_KINDS[kind], unquote_name(name), " ".join(description)))
+        match = TMDL_OBJECT.match(stripped)
+        if not match:
+            description = []
+            index += 1
+            continue
+        end = block_end(lines, index)
+        kind, name, equals = match.groups()
+        text = "\n".join(lines[index:end]).rstrip()
+        objects.append(TmdlObject(kind, unquote_name(name), " ".join(description), equals is not None, text))
         description = []
+        index = end
     return objects
+
+
+def block_end(lines: list[str], start: int) -> int:
+    indent = indentation(lines[start])
+    end = start + 1
+    while end < len(lines) and (not lines[end].strip() or indentation(lines[end]) > indent):
+        end += 1
+    return end
+
+
+def indentation(line: str) -> int:
+    return len(line) - len(line.lstrip())
 
 
 def unquote_name(name: str) -> str:

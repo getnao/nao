@@ -372,7 +372,8 @@ databases:
 1. In Microsoft Entra ID, register an app and create a client secret.
 2. In the Fabric admin portal, under developer settings, enable the tenant setting that lets service principals call Fabric public APIs, for that app or a security group containing it.
 3. Add the service principal to each workspace as **Contributor** or higher. Reading a definition needs read and write permission on the semantic model.
-4. Copy the workspace and semantic model IDs from the model's URL: `app.powerbi.com/groups/<workspace_id>/datasets/<semantic_model_id>/...`.
+4. Run `nao migrate powerbi configure` from the project folder. It saves the tenant ID, client ID and client secret in `.env` and references them under `powerbi` in `nao_config.yaml`, as below.
+5. Copy the workspace and semantic model IDs from the model's URL: `app.powerbi.com/groups/<workspace_id>/datasets/<semantic_model_id>/...`, and add them under `semantic_models`.
 
 ```yaml
 powerbi:
