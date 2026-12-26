@@ -24,6 +24,12 @@ export function storyChatUrl(story: { chatId: string | null }): string | null {
 	return story.chatId ? chatUrl(story.chatId) : null;
 }
 
+/** The page where the user connects their own account to an MCP server configured in the project. */
+export function mcpConnectUrl(server: string, projectId: string): string {
+	const query = new URLSearchParams({ server, projectId });
+	return appUrl(`/api/mcp-oauth/connect?${query.toString()}`);
+}
+
 export function automationUrl(automationId: string): string {
 	return appUrl(`/automations/${automationId}`);
 }
