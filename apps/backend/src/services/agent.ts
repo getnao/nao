@@ -449,7 +449,7 @@ export class AgentService {
 				? Promise.resolve()
 				: assertProjectUserHasSeat(knownProject ?? chat.projectId, chat.userId),
 		]);
-		await this._disposeAgent(chat.id);
+		await this.dispose(chat.id);
 		const resolvedLlmSelectedModel =
 			options.resolvedModel ??
 			(await this._getResolvedLlmSelectedModel(chat.projectId, modelSelection, chat.userId, knownProject));
@@ -539,7 +539,7 @@ export class AgentService {
 		return buildToolContext(opts);
 	}
 
-	private async _disposeAgent(chatId: string): Promise<void> {
+	async dispose(chatId: string): Promise<void> {
 		const agent = this._agents.get(chatId);
 		if (!agent) {
 			return;

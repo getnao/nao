@@ -1,13 +1,17 @@
 import { LlmSelectedModel } from '@nao/shared/types';
 import { readUIMessageStream, UIMessage } from 'ai';
-import { and, desc, eq } from 'drizzle-orm';
 
 import { contextRecommendationsAgent } from '../agents/profiles/context-recommendations';
 import { ContextFixCollector, createContextFixCollector } from '../agents/tools/propose-context-fix';
 import { createQueryAppDbTool } from '../agents/tools/query-app-db';
 import { createRecommendationCollector } from '../agents/tools/record-recommendation';
 import { renderContextRecommendationsPrompt, renderContextRecommendationsSystemPrompt } from '../components/ai';
-import s, { DBContextRecommendation, NewContextRecommendation } from '../db/abstractSchema';
+import {
+	DBContextRecommendation,
+	DBContextRecommendationConfig,
+	DBContextRecommendationRun,
+	NewContextRecommendation,
+} from '../db/abstractSchema';
 import { db, type DBExecutor } from '../db/db';
 import * as chatQueries from '../queries/chat.queries';
 import * as crQueries from '../queries/context-recommendation.queries';
@@ -15,7 +19,7 @@ import * as projectQueries from '../queries/project.queries';
 import type { UIMessage as ChatUIMessage } from '../types/chat';
 import { DEFAULT_MAX_AUTO_PRS_PER_RUN, RecommendationInsight } from '../types/context-recommendation';
 import { resolveDefaultModelSelection } from '../utils/llm';
-import { logger } from '../utils/logger';
+import { describeError, logger } from '../utils/logger';
 import { readProjectContext } from '../utils/nao-config';
 import { type AgentManager, agentService } from './agent';
 import { triggerRecommendationRunAutomations } from './automation-event-triggers.service';
@@ -34,10 +38,9 @@ import {
 } from './context-recommendations.reconcile';
 import { resolveUserBackgroundModelSelection } from './user-group-llm-access.service';
 
-const DEFAULT_LOOKBACK_DAYS = 90;
 const IMPACT_FLOOR = 5;
 
-export async function runContextRecommendations(
+export async function startContextRecommendations(
 	projectId: string,
 	options?: {
 		billingAccessVerifiedProjectId?: string;
@@ -45,18 +48,17 @@ export async function runContextRecommendations(
 		triggeredByUserId?: string;
 		period?: { start?: Date; end?: Date };
 	},
-): Promise<{ runId: string }> {
+): Promise<(() => Promise<void>) | null> {
 	const period = options?.period;
-	const now = new Date();
-	const periodEnd = period?.end ?? now;
-	const periodStart = period?.start ?? (await resolvePeriodStart(projectId, periodEnd));
+	const periodEnd = period?.end ?? new Date();
+	const periodStart = period?.start ?? (await crQueries.getAnalysisPeriod(projectId, periodEnd)).start;
 
 	const userId = options?.triggeredByUserId ?? (await crQueries.getFirstProjectAdminUserId(projectId));
 	const config = await crQueries.getConfig(projectId);
 	const configuredModel = await resolveDefaultModelSelection(projectId, 'context_recommendation');
 	const model = await resolveUserBackgroundModelSelection(projectId, userId, configuredModel);
 
-	const run = await crQueries.createRun({
+	const run = await crQueries.tryCreateRun({
 		projectId,
 		trigger: options?.trigger ?? 'schedule',
 		windowStart: periodStart,
@@ -65,8 +67,47 @@ export async function runContextRecommendations(
 		llmModelId: model.modelId,
 		llmConfigId: model.llmConfigId,
 	});
+	if (!run) {
+		return null;
+	}
 
+	return () =>
+		executeContextRecommendations({
+			projectId,
+			userId,
+			run,
+			periodStart,
+			periodEnd,
+			config,
+			model,
+			billingAccessVerifiedProjectId: options?.billingAccessVerifiedProjectId,
+		});
+}
+
+async function executeContextRecommendations({
+	projectId,
+	userId,
+	run,
+	periodStart,
+	periodEnd,
+	config,
+	model,
+	billingAccessVerifiedProjectId,
+}: {
+	projectId: string;
+	userId: string;
+	run: DBContextRecommendationRun;
+	periodStart: Date;
+	periodEnd: Date;
+	config: DBContextRecommendationConfig | null;
+	model: LlmSelectedModel;
+	billingAccessVerifiedProjectId?: string;
+}): Promise<void> {
+	let publicationFailureRecorded = false;
 	try {
+		if (!(await isRunActive(run))) {
+			return;
+		}
 		const project = await projectQueries.getProjectById(projectId);
 		const projectContext = project?.path ? readProjectContext(project.path) : undefined;
 		const linkedRepos = projectContext?.repos ?? [];
@@ -102,7 +143,10 @@ export async function runContextRecommendations(
 				source: 'contextRecommendations',
 			},
 		);
-		await crQueries.setRunChat(run.id, chat.id);
+		if (!(await crQueries.setRunChat(run.id, chat.id))) {
+			await chatQueries.deleteChat(chat.id);
+			return;
+		}
 
 		const [uiChat] = await chatQueries.getChat(chat.id);
 		if (!uiChat) {
@@ -127,12 +171,19 @@ export async function runContextRecommendations(
 				propose_manual_fix: fixCollector.manualFixTool,
 			}),
 		};
+		if (!(await isRunActive(run))) {
+			return;
+		}
 		const agent = await agentService.create(
 			{ ...uiChat, id: chat.id, projectId, userId },
 			model,
 			contextRecommendationsAgent(systemPrompt, recommendationTools),
-			{ billingAccessVerifiedProjectId: options?.billingAccessVerifiedProjectId },
+			{ billingAccessVerifiedProjectId },
 		);
+		if (!(await isRunActive(run))) {
+			await agentService.dispose(chat.id);
+			return;
+		}
 
 		await drainAgentStream(agent, uiChat.messages ?? []);
 
@@ -147,44 +198,62 @@ export async function runContextRecommendations(
 			impactFloor: IMPACT_FLOOR,
 		});
 
-		const tokens = await crQueries.getChatTokenTotals(chat.id);
-		await db.transaction(async (tx) => {
-			await applyActions({ projectId, runId: run.id, model, actions, existing, fixCollector }, tx);
-		});
+		const publish = async () => {
+			if (!(await isRunActive(run))) {
+				return false;
+			}
+			const tokens = await crQueries.getChatTokenTotals(chat.id);
+			await db.transaction(async (tx) => {
+				await applyActions({ projectId, runId: run.id, model, actions, existing, fixCollector }, tx);
+			});
 
-		await ensureFeedbackCoverage(projectId, run.id, model, {
-			existing: existing.map(toExistingRec),
-			dismissedFingerprints,
-			userId,
-		});
-
-		await normalizeFeedbackLinks(projectId);
-
-		// YOLO mode: open PRs for the top recommendations before the run is marked
-		// completed, so the UI refresh at completion already shows them as applied.
-		if (proposeFixes && config?.autoCreatePrs) {
-			await autoCreateRecommendationPullRequests(
-				projectId,
+			await ensureFeedbackCoverage(projectId, run.id, model, {
+				existing: existing.map(toExistingRec),
+				dismissedFingerprints,
 				userId,
-				config.maxAutoPrsPerRun ?? DEFAULT_MAX_AUTO_PRS_PER_RUN,
-			);
-		}
+			});
 
-		await crQueries.completeRun(run.id, {
-			...tokens,
-			llmProvider: model.provider,
-			llmModelId: model.modelId,
-			llmConfigId: model.llmConfigId,
-		});
-		await triggerRecommendationRunAutomations(projectId, run.id, countResolved(actions));
-		return { runId: run.id };
+			await normalizeFeedbackLinks(projectId);
+
+			// YOLO mode: open PRs for the top recommendations before the run is marked
+			// completed, so the UI refresh at completion already shows them as applied.
+			if (proposeFixes && config?.autoCreatePrs) {
+				await autoCreateRecommendationPullRequests(
+					projectId,
+					userId,
+					config.maxAutoPrsPerRun ?? DEFAULT_MAX_AUTO_PRS_PER_RUN,
+				);
+			}
+
+			return crQueries.completeRun(run.id, {
+				...tokens,
+				llmProvider: model.provider,
+				llmModelId: model.modelId,
+				llmConfigId: model.llmConfigId,
+			});
+		};
+		const completed = await crQueries.withRecommendationRunLock(projectId, run.id, () =>
+			publish().catch(async (err) => {
+				publicationFailureRecorded = await crQueries.failRun(run.id, describeError(err));
+				throw err;
+			}),
+		);
+		if (completed) {
+			await triggerRecommendationRunAutomations(projectId, run.id, countResolved(actions));
+		}
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = describeError(err);
+		if (!publicationFailureRecorded && !(await crQueries.failRun(run.id, message))) {
+			return;
+		}
 		logger.error(`Context recommendations run failed: ${message}`, { source: 'agent' });
-		await crQueries.failRun(run.id, message);
 		await triggerRecommendationRunAutomations(projectId, run.id, 0);
 		throw err;
 	}
+}
+
+async function isRunActive(run: DBContextRecommendationRun): Promise<boolean> {
+	return (await crQueries.getRunById(run.projectId, run.id))?.status === 'running';
 }
 
 /**
@@ -218,25 +287,6 @@ export async function repairRecommendationTriggerRefs<T extends { insights: Reco
 		crQueries.filterExistingProjectChatIds(projectId, chatIds),
 	]);
 	return repairTriggerRefs(items, resolvedByTarget, validChatIds);
-}
-
-async function resolvePeriodStart(projectId: string, end: Date): Promise<Date> {
-	const [last] = await db
-		.select({ completedAt: s.contextRecommendationRun.completedAt })
-		.from(s.contextRecommendationRun)
-		.where(
-			and(
-				eq(s.contextRecommendationRun.projectId, projectId),
-				eq(s.contextRecommendationRun.status, 'completed'),
-			),
-		)
-		.orderBy(desc(s.contextRecommendationRun.completedAt))
-		.limit(1)
-		.execute();
-	if (last?.completedAt) {
-		return last.completedAt;
-	}
-	return new Date(end.getTime() - DEFAULT_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
 }
 
 /** Resolves the fix persisted with a proposed finding. */
