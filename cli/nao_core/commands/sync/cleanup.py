@@ -3,6 +3,7 @@
 import re
 import shutil
 from collections import Counter, defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List
@@ -45,6 +46,9 @@ class DatabaseSyncState:
 
     render_errors: int = 0
     """Count of context files whose template failed to render"""
+
+    tables_access_denied: int = 0
+    """Count of discovered tables skipped because query access was denied"""
 
     def add_table(self, schema: str, table: str, columns: list[dict[str, Any]] | None = None) -> None:
         """Record that a table was synced.
@@ -153,6 +157,27 @@ def cleanup_stale_paths(state: DatabaseSyncState, verbose: bool = False) -> int:
                 shutil.rmtree(table_path)
                 removed_count += 1
 
+    return removed_count
+
+
+def cleanup_inaccessible_tables(
+    db_path: Path,
+    tables: Collection[tuple[str, str]],
+    verbose: bool = False,
+) -> int:
+    """Remove context paths for tables the configured identity can no longer query."""
+    removed_count = 0
+    for schema, table in sorted(tables):
+        schema_path = db_path / f"schema={schema}"
+        table_path = schema_path / f"table={table}"
+        if not table_path.is_dir():
+            continue
+        if verbose:
+            console.print(f"  [dim red]removing inaccessible table:[/dim red] {schema}.{table}")
+        shutil.rmtree(table_path)
+        removed_count += 1
+        if schema_path.is_dir() and not any(schema_path.iterdir()):
+            schema_path.rmdir()
     return removed_count
 
 

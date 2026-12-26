@@ -70,6 +70,21 @@ def _single_error_line(mock_console) -> str:
 class TestSyncDatabaseErrorLogging:
     """Test suite for error logging during database sync operations."""
 
+    def test_partial_query_access_warning_names_each_skipped_table(self, tmp_path, mock_progress):
+        db_config = create_mock_db_config(tables=["events", "orders", "users"])
+        db_config.get_table_query_access_errors.return_value = {
+            ("test_schema", "orders"): "Access denied; check bigquery.tables.getData for this table",
+            ("test_schema", "users"): "Access denied; check bigquery.tables.getData for this table",
+        }
+        engine = create_mock_engine(templates=[], render_behavior=None)
+
+        _, mock_console = run_sync_with_mocks(db_config, engine, tmp_path, mock_progress)
+
+        output = [str(call.args[0]) for call in mock_console.print.call_args_list if call.args]
+        assert any("2 of 3 discovered tables" in line for line in output)
+        assert any("test_schema.orders" in line and "bigquery.tables.getData" in line for line in output)
+        assert any("test_schema.users" in line and "bigquery.tables.getData" in line for line in output)
+
     def test_sync_database_logs_template_errors_to_console(self, tmp_path, mock_progress):
         """Test that template rendering errors are logged to CLI console."""
         db_config = create_mock_db_config()

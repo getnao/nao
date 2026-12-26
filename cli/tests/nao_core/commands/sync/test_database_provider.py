@@ -127,6 +127,23 @@ class TestDatabaseSyncProvider:
         assert result.details == {"datasets": 2, "tables": 2, "removed": 0}
         assert mock_sync_database.call_count == 2
 
+    @patch(f"{PROVIDER_MODULE}.cleanup_stale_paths", return_value=0)
+    @patch(f"{PROVIDER_MODULE}.sync_database")
+    def test_partial_query_access_is_reported_in_successful_summary(
+        self, mock_sync_database, _mock_cleanup_stale_paths, tmp_path: Path
+    ):
+        state = DatabaseSyncState(db_path=tmp_path / "warehouse")
+        state.add_schema("analytics")
+        state.add_table("analytics", "events")
+        state.tables_access_denied = 2
+        mock_sync_database.return_value = state
+
+        result = DatabaseSyncProvider().sync([_duckdb_database("warehouse")], tmp_path)
+
+        assert result.success is True
+        assert result.summary is not None
+        assert "2 skipped (access denied)" in result.summary
+
     @patch(f"{PROVIDER_MODULE}.get_database_folder_names", return_value=["database=dev"])
     @patch(f"{PROVIDER_MODULE}.sync_database")
     def test_sync_escapes_missing_dependency_error_markup(
