@@ -12,6 +12,7 @@ import { SqlOutput, StreamState, ToolCallEntry } from '../types/messaging-provid
 import { BudgetExceededError } from './error';
 import { logger } from './logger';
 import { resolveSqlOutput } from './markdown-messaging';
+import { stringifyCell } from './markdown-messaging';
 
 export const EXCLUDED_TOOLS = [
 	'tool-suggest_follow_ups',
@@ -175,6 +176,48 @@ export const createSlackTableRenderState = (): SlackTableRenderState => ({
 	hasNativeTable: false,
 	tableNumber: 0,
 });
+
+export function createSlackDataTable(
+	title: string,
+	rows: Record<string, unknown>[],
+	chatUrl: string,
+	appName = DEFAULT_APP_NAME,
+): CardChild[] {
+	const columns = Object.keys(rows[0] ?? {});
+	if (columns.length === 0) {
+		return createTextBlocks(`**${title}**\n\n_No tabular data returned._`);
+	}
+
+	const visibleColumns = columns.slice(0, SLACK_TABLE_MAX_COLUMNS);
+	const visibleRows = rows.slice(0, SLACK_TABLE_MAX_DATA_ROWS);
+
+	const fitted = fitTableToSlackLimits(
+		visibleColumns,
+		visibleRows.map((row) => visibleColumns.map((column) => stringifyCell(row[column]))),
+		SLACK_TABLE_MAX_TOTAL_CHARS,
+	);
+
+	const children: CardChild[] = [
+		...createTextBlocks(`**${title}**`),
+		Table({
+			headers: fitted.headers,
+			rows: fitted.rows,
+			pageSize: Math.max(fitted.rows.length, 1),
+		}),
+	];
+
+	const notice = createTableTruncationNotice(
+		{ kind: 'link', url: chatUrl },
+		columns.length - fitted.headers.length,
+		rows.length - fitted.rows.length,
+		appName,
+	);
+	if (notice) {
+		children.push(notice);
+	}
+
+	return children;
+}
 
 type CreateTextBlocksOptions = {
 	balanceIncompleteCodeFence?: boolean;

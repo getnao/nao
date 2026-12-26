@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as WrappedRouteImport } from './routes/wrapped'
+import { Route as SlackStoryPreviewImageRouteImport } from './routes/slack-story-preview-image'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as LoginRouteImport } from './routes/login'
@@ -101,6 +102,11 @@ import { Route as SidebarLayoutSettingsUsageReplayChatIdSubagentToolCallIdRouteI
 const WrappedRoute = WrappedRouteImport.update({
   id: '/wrapped',
   path: '/wrapped',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SlackStoryPreviewImageRoute = SlackStoryPreviewImageRouteImport.update({
+  id: '/slack-story-preview-image',
+  path: '/slack-story-preview-image',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignupRoute = SignupRouteImport.update({
@@ -614,6 +620,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/slack-story-preview-image': typeof SlackStoryPreviewImageRoute
   '/wrapped': typeof WrappedRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
@@ -702,6 +709,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/slack-story-preview-image': typeof SlackStoryPreviewImageRoute
   '/wrapped': typeof WrappedRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
@@ -785,6 +793,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/slack-story-preview-image': typeof SlackStoryPreviewImageRoute
   '/wrapped': typeof WrappedRoute
   '/_sidebar-layout/_chat-layout': typeof SidebarLayoutChatLayoutRouteWithChildren
   '/_sidebar-layout/context-hub': typeof SidebarLayoutContextHubRoute
@@ -877,6 +886,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/reset-password'
     | '/signup'
+    | '/slack-story-preview-image'
     | '/wrapped'
     | '/context-hub'
     | '/onboarding'
@@ -965,6 +975,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/reset-password'
     | '/signup'
+    | '/slack-story-preview-image'
     | '/wrapped'
     | '/context-hub'
     | '/onboarding'
@@ -1047,6 +1058,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/reset-password'
     | '/signup'
+    | '/slack-story-preview-image'
     | '/wrapped'
     | '/_sidebar-layout/_chat-layout'
     | '/_sidebar-layout/context-hub'
@@ -1138,6 +1150,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignupRoute: typeof SignupRoute
+  SlackStoryPreviewImageRoute: typeof SlackStoryPreviewImageRoute
   WrappedRoute: typeof WrappedRoute
 }
 
@@ -1148,6 +1161,13 @@ declare module '@tanstack/react-router' {
       path: '/wrapped'
       fullPath: '/wrapped'
       preLoaderRoute: typeof WrappedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/slack-story-preview-image': {
+      id: '/slack-story-preview-image'
+      path: '/slack-story-preview-image'
+      fullPath: '/slack-story-preview-image'
+      preLoaderRoute: typeof SlackStoryPreviewImageRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/signup': {
@@ -2090,6 +2110,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SignupRoute: SignupRoute,
+  SlackStoryPreviewImageRoute: SlackStoryPreviewImageRoute,
   WrappedRoute: WrappedRoute,
 }
 export const routeTree = rootRouteImport
