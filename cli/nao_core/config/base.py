@@ -25,6 +25,7 @@ from .mcp import McpConfig
 from .metabase import MetabaseConfig
 from .notion import NotionConfig
 from .obsidian import ObsidianConfig
+from .powerbi import PowerBIConfig
 from .query_tag import QueryTagConfig
 from .repos import RepoConfig, find_overlapping_targets
 from .secrets import process_secrets
@@ -60,6 +61,7 @@ OPTIONAL_SECTIONS = (
     "test",
     "semantic_layer",
     "tableau",
+    "powerbi",
     "query_tag",
 )
 
@@ -87,6 +89,9 @@ class NaoConfig(BaseModel):
         default=None, description="The semantic layer (dbt MetricFlow) the agent can query"
     )
     tableau: TableauConfig | None = Field(default=None, description="The Tableau connection")
+    powerbi: PowerBIConfig | None = Field(
+        default=None, description="The Power BI semantic models synced as business definitions"
+    )
     query_tag: QueryTagConfig | None = Field(
         default=None, description="The comment added to every SQL query sent to a warehouse"
     )

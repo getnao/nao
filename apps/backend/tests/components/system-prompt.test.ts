@@ -217,6 +217,7 @@ describe('SystemPrompt context structure', () => {
 				contextPresence: {
 					rules: true,
 					semantics: true,
+					powerbiSemantics: true,
 					docs: true,
 					notionDocs: true,
 					databases: true,
@@ -245,6 +246,8 @@ describe('SystemPrompt context structure', () => {
 		expect(present).toContain('`RULES.md`');
 		expect(docsWithoutNotion).toContain('`docs/` —');
 		expect(docsWithoutNotion).not.toContain('`docs/notion/`');
+		expect(present).toContain('`semantics/powerbi/` holds Power BI semantic models');
+		expect(renderToMarkdown(SystemPrompt({ internalSkills: [] }))).not.toContain('`semantics/powerbi/`');
 	});
 
 	it('names configured repositories', () => {
