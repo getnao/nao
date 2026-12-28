@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Download, Loader2 } from 'lucide-react';
+import { AtSign, Download, Loader2 } from 'lucide-react';
 import { Streamdown } from 'streamdown';
 import type { AttachmentPreview, AttachmentSheet } from '@/lib/attachment-preview';
 import { AttachmentFileIcon } from '@/components/attachment-file-icon';
@@ -12,11 +12,13 @@ import { Spinner } from '@/components/ui/spinner';
 import { TabBar } from '@/components/ui/tab-bar';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import { useAgentMessagesSelector } from '@/contexts/agent.provider';
+import { useSidePanel } from '@/contexts/side-panel';
 import { useAttachmentDownload } from '@/hooks/use-attachment-download';
 import { loadAttachmentPreview, MAX_PREVIEW_ROWS, MAX_TABULAR_PREVIEW_SIZE_MB } from '@/lib/attachment-preview';
 import { findLatestFileEditId } from '@/lib/chat-artifacts';
 import { markdownPlugins } from '@/lib/markdown';
 import { markdownLinkSafety } from '@/components/external-link-dialog';
+import { attachToChatInput, useCanAttachToChatInput } from '@/stores/chat-input-attachments';
 
 const TextFilePreview = lazy(() =>
 	import('@/components/text-file-preview').then((module) => ({ default: module.TextFilePreview })),
@@ -40,6 +42,9 @@ export function AttachmentViewer({ path, fileName }: AttachmentViewerProps) {
 		retry: false,
 	});
 	const download = useAttachmentDownload(path);
+	const { isReadonlyMode } = useSidePanel();
+	const canAttachToChatInput = useCanAttachToChatInput();
+	const canAskAboutFile = !isReadonlyMode && canAttachToChatInput && !preview.error;
 
 	return (
 		<div className='flex h-full min-h-0 flex-col bg-background'>
@@ -47,18 +52,19 @@ export function AttachmentViewer({ path, fileName }: AttachmentViewerProps) {
 				title={fileName}
 				label={path}
 				actions={
-					<SimpleTooltip content='Download'>
-						<Button
-							variant='ghost-muted'
-							size='icon-sm'
-							className='hover:rounded-full'
-							aria-label='Download'
-							disabled={download.isPending}
-							onClick={() => download.mutate()}
-						>
+					<>
+						{canAskAboutFile && (
+							<HeaderAction
+								label='Ask about it'
+								onClick={() => attachToChatInput([{ path, filename: fileName }])}
+							>
+								<AtSign />
+							</HeaderAction>
+						)}
+						<HeaderAction label='Download' disabled={download.isPending} onClick={() => download.mutate()}>
 							{download.isPending ? <Loader2 className='animate-spin' /> : <Download />}
-						</Button>
-					</SimpleTooltip>
+						</HeaderAction>
+					</>
 				}
 			/>
 
@@ -74,6 +80,33 @@ export function AttachmentViewer({ path, fileName }: AttachmentViewerProps) {
 				<PreviewBody preview={preview.data} fileName={fileName} />
 			)}
 		</div>
+	);
+}
+
+function HeaderAction({
+	label,
+	disabled,
+	onClick,
+	children,
+}: {
+	label: string;
+	disabled?: boolean;
+	onClick: () => void;
+	children: React.ReactNode;
+}) {
+	return (
+		<SimpleTooltip content={label}>
+			<Button
+				variant='ghost-muted'
+				size='icon-sm'
+				className='hover:rounded-full'
+				aria-label={label}
+				disabled={disabled}
+				onClick={onClick}
+			>
+				{children}
+			</Button>
+		</SimpleTooltip>
 	);
 }
 

@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../src/env', async (importOriginal) => {
 	const actual = await importOriginal<typeof EnvModule>();
-	return { ...actual, env: { ...actual.env, BETA_AUTOMATIONS_ENABLED: true } };
+	return { ...actual, env: { ...actual.env, AUTOMATIONS_ENABLED: true } };
 });
 vi.mock('../../src/queries/project.queries', () => ({ getUserRoleInProject: mocks.getUserRoleInProject }));
 vi.mock('../../src/services/cloud-billing-access.service', () => ({

@@ -79,8 +79,8 @@ export function Sidebar() {
 	const canUseSqlEditor = useCanUseSqlEditor();
 	const showContextHub = isAdmin || isContextAdmin || canManagePersonalSkills;
 	const isCloud = useIsCloud();
-	const betaAutomationsEnabled = config.data?.betaAutomationsEnabled === true;
-	const showAutomations = project.data != null && !isViewer && betaAutomationsEnabled;
+	const automationsEnabled = config.data?.automationsEnabled === true;
+	const showAutomations = project.data != null && !isViewer && automationsEnabled;
 	const unreadCount = useUnreadCount(project.data?.id).data ?? 0;
 	const unreadAutomationRunCount = useUnreadAutomationRunCount(showAutomations, project.data?.id).data ?? 0;
 	const hasInboxActivity = unreadCount > 0 || unreadAutomationRunCount > 0;
@@ -262,7 +262,7 @@ export function Sidebar() {
 					isCollapsed={effectiveIsCollapsed}
 					canSeeAdvancedSettings={canSeeAdvancedSettings}
 					isAdmin={isAdmin}
-					isAutomationsEnabled={betaAutomationsEnabled}
+					isAutomationsEnabled={automationsEnabled}
 					isContextAdmin={isContextAdmin}
 					isViewer={isViewer}
 					isCloud={isCloud}

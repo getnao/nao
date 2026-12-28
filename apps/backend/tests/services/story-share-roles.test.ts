@@ -1,11 +1,13 @@
 import '../../src/env';
 
+import { TRPCError } from '@trpc/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import {
 	getSharedStoryByStoryId,
+	getSharedStoryGuest,
 	getSharedStoryInfo,
 	getStoryShareRole,
 	updateSharedStoryGeneralAccess,
@@ -13,22 +15,37 @@ import {
 import { getStoryById } from '../../src/queries/story.queries';
 import { getByStoryId } from '../../src/queries/story-delivery.queries';
 import { setStoryFolder } from '../../src/queries/story-folder.queries';
+import { getStoryPublicLinkToken } from '../../src/queries/story-public-link.queries';
 import { getReferenceableStory } from '../../src/queries/story-reference.queries';
 import { ensureStoryChat } from '../../src/services/editable-story';
-import { notifySharedItem } from '../../src/services/notification.service';
+import {
+	askAdminsToReviewRowSecurity,
+	notifyRowSecurityBypassDecided,
+	notifyRowSecurityBypassRequested,
+	notifySharedItem,
+	withdrawRowSecurityReviews,
+} from '../../src/services/notification.service';
 import { assertCanShareWith } from '../../src/services/project-sharing.service';
+import { teardownStoryDelivery } from '../../src/services/story-delivery.service';
 import {
 	assertCanManageStoryShare,
 	getStoryShareSettings,
+	reviewRowSecurityBypass,
 	saveStoryShareSettings,
 	type ShareActor,
 	type StoryShareChange,
 } from '../../src/services/story-share-settings.service';
+import { hasProjectRowPolicies } from '../../src/services/user-group-context-access.service';
 
 const mocks = vi.hoisted(() => ({
 	attachChatToStandaloneStory: vi.fn(),
 	storyFolderId: null as string | null,
 	assertStoryNotBeingEdited: vi.fn(),
+	assertCanInviteStoryGuests: vi.fn(),
+	assertProjectAllowsStoryGuests: vi.fn(),
+	canInviteStoryGuests: vi.fn(async () => true),
+	projectAllowsStoryGuests: vi.fn(async () => true),
+	sendStoryGuestInvites: vi.fn(async () => []),
 }));
 
 vi.mock('../../src/db/db', async () => {
@@ -36,7 +53,18 @@ vi.mock('../../src/db/db', async () => {
 	return { db: createInMemoryDbWithInlineTransactions() };
 });
 vi.mock('../../src/services/activity', () => ({ logActivity: vi.fn() }));
-vi.mock('../../src/services/notification.service', () => ({ notifySharedItem: vi.fn(async () => undefined) }));
+vi.mock('../../src/services/notification.service', () => ({
+	notifySharedItem: vi.fn(async () => undefined),
+	askAdminsToReviewRowSecurity: vi.fn(),
+	describeStoryAudience: vi.fn(async () => '1 person'),
+	notifyRowSecurityBypassDecided: vi.fn(async () => undefined),
+	notifyRowSecurityBypassRequested: vi.fn(async () => undefined),
+	withdrawRowSecurityReviews: vi.fn(async () => undefined),
+}));
+vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
+	hasProjectRowPolicies: vi.fn(async () => true),
+}));
 vi.mock('../../src/services/project-sharing.service', () => ({
 	assertCanShareToProject: vi.fn(),
 	assertCanShareWith: vi.fn(),
@@ -64,6 +92,13 @@ vi.mock('../../src/services/story-folder-access.service', () => ({
 	assertStoryNotBeingEdited: mocks.assertStoryNotBeingEdited,
 }));
 vi.mock('../../src/services/story-delivery.service', () => ({ teardownStoryDelivery: vi.fn() }));
+vi.mock('../../src/services/story-guest.service', () => ({
+	sendStoryGuestInvites: mocks.sendStoryGuestInvites,
+	assertCanInviteStoryGuests: mocks.assertCanInviteStoryGuests,
+	assertProjectAllowsStoryGuests: mocks.assertProjectAllowsStoryGuests,
+	canInviteStoryGuests: mocks.canInviteStoryGuests,
+	projectAllowsStoryGuests: mocks.projectAllowsStoryGuests,
+}));
 vi.mock('../../src/services/standalone-story', () => ({
 	attachChatToStandaloneStory: mocks.attachChatToStandaloneStory,
 }));
@@ -77,10 +112,12 @@ const OUTSIDER_ID = 'roles-outsider';
 const PROJECT_VIEWER_ID = 'roles-project-viewer';
 const GROUP_ID = 'roles-group';
 const STORY_ID = 'roles-story';
+const OTHER_STORY_ID = 'roles-other-story';
 const PRIVATE_FOLDER_ID = 'roles-private-folder';
 const TEAM_FOLDER_ID = 'roles-team-folder';
 
 const OWNER: ShareActor = { id: OWNER_ID, name: 'Owner', role: 'user', projectId: PROJECT_ID };
+const ADMIN: ShareActor = { id: OUTSIDER_ID, name: 'Admin', role: 'admin', projectId: PROJECT_ID };
 
 describe('story edit rights shared through roles', () => {
 	beforeAll(seed);
@@ -88,8 +125,14 @@ describe('story edit rights shared through roles', () => {
 	beforeEach(async () => {
 		await db.delete(s.sharedStory);
 		await db.delete(s.storyDelivery);
+		await db.delete(s.storyPublicLink);
 		vi.clearAllMocks();
 		mocks.assertStoryNotBeingEdited.mockReset();
+		mocks.assertCanInviteStoryGuests.mockReset();
+		mocks.assertProjectAllowsStoryGuests.mockReset();
+		mocks.sendStoryGuestInvites.mockReset();
+		mocks.sendStoryGuestInvites.mockResolvedValue([]);
+		mocks.canInviteStoryGuests.mockResolvedValue(true);
 		mocks.storyFolderId = PRIVATE_FOLDER_ID;
 	});
 
@@ -378,11 +421,302 @@ describe('story edit rights shared through roles', () => {
 		expect(await getByStoryId(STORY_ID)).toMatchObject({ enabled: true, recipientUserIds: [GROUP_MEMBER_ID] });
 	});
 
-	it('unshares the story when it is limited to nobody', async () => {
-		await save({ visibility: 'project' });
+	it.each([
+		['the whole project', { visibility: 'project' as const }],
+		['guests', { guests: ['client@example.com'] }],
+	])('unshares the story and turns off its public link when it goes from %s to nobody', async (_label, shared) => {
+		await save(shared);
+		await db
+			.insert(s.storyPublicLink)
+			.values({ storyId: STORY_ID, projectId: PROJECT_ID, token: 'public-token', createdByUserId: OUTSIDER_ID });
 
 		await save({});
 
+		expect(await getSharedStoryInfo(STORY_ID, PROJECT_ID)).toBeNull();
+		expect(await getStoryPublicLinkToken(STORY_ID)).toBeNull();
+		expect(teardownStoryDelivery).toHaveBeenCalledWith(STORY_ID);
+	});
+
+	it("waits for an admin's review before viewers get the owner's row-level data rights", async () => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+
+		expect(await rowSecurityBypass()).toBe('pending');
+		expect(askAdminsToReviewRowSecurity).toHaveBeenCalledWith({
+			projectId: PROJECT_ID,
+			requesterId: OWNER_ID,
+			storyIds: [STORY_ID],
+		});
+
+		await save({ users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity: true }, ADMIN);
+		expect(await rowSecurityBypass()).toBe('pending');
+		expect(askAdminsToReviewRowSecurity).toHaveBeenLastCalledWith({
+			projectId: PROJECT_ID,
+			requesterId: ADMIN.id,
+			storyIds: [STORY_ID],
+		});
+	});
+
+	it('refuses an approval made on an audience that changed since, and shows the request again', async () => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+
+		await expect(
+			reviewRowSecurityBypass(await story(), ADMIN, true, null, 'Everyone in the project'),
+		).rejects.toMatchObject({ code: 'CONFLICT' });
+
+		expect(await rowSecurityBypass()).toBe('pending');
+		expect(notifyRowSecurityBypassRequested).toHaveBeenCalledWith({
+			projectId: PROJECT_ID,
+			requesterId: OWNER_ID,
+			storyIds: [STORY_ID],
+		});
+		await reviewRowSecurityBypass(await story(), ADMIN, true, null, '1 person');
+		expect(await rowSecurityBypass()).toBe('approved');
+	});
+
+	it("approves the owner's row-level data rights at once when an admin turns them on, and tells the owner", async () => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true }, ADMIN);
+
+		expect(await rowSecurityBypass()).toBe('approved');
+		expect(askAdminsToReviewRowSecurity).not.toHaveBeenCalled();
+		expect(notifyRowSecurityBypassDecided).toHaveBeenCalledWith(
+			expect.objectContaining({ ownerId: OWNER_ID, isApproved: true }),
+		);
+	});
+
+	it.each([
+		{
+			name: 'keeps a pending request when an admin saves without deciding',
+			bypassRowSecurity: true,
+			expected: 'pending',
+			decisions: [],
+		},
+		{
+			name: 'declines a pending request an admin turns off, and tells the owner',
+			bypassRowSecurity: false,
+			expected: null,
+			decisions: [false],
+		},
+	])('$name', async ({ bypassRowSecurity, expected, decisions }) => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+
+		await save({ users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity }, ADMIN);
+
+		expect(await rowSecurityBypass()).toBe(expected);
+		expect(vi.mocked(notifyRowSecurityBypassDecided).mock.calls.map(([decision]) => decision.isApproved)).toEqual(
+			decisions,
+		);
+	});
+
+	it.each([
+		{ name: 'turns the option off', change: { users: [viewer(VIEWER_ID)], bypassRowSecurity: false } },
+		{ name: 'makes the story private', change: {} },
+	])("withdraws a pending request from admins' inboxes when the owner $name", async ({ change }) => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+		expect(withdrawRowSecurityReviews).not.toHaveBeenCalled();
+
+		await save(change);
+
+		expect(withdrawRowSecurityReviews).toHaveBeenCalledWith(PROJECT_ID, [STORY_ID]);
+		expect(notifyRowSecurityBypassDecided).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ name: 'keeps it when the save leaves the option out', change: {}, expected: 'approved' },
+		{ name: 'keeps it for the same people', change: { bypassRowSecurity: true }, expected: 'approved' },
+		{
+			name: 'asks again for new people',
+			change: { users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity: true },
+			expected: 'pending',
+		},
+		{
+			name: 'asks again for the whole project',
+			change: { visibility: 'project' as const, bypassRowSecurity: true },
+			expected: 'pending',
+		},
+		{
+			name: 'keeps it when an admin shares with new people',
+			change: { users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity: true },
+			actor: ADMIN,
+			expected: 'approved',
+		},
+		{
+			name: 'keeps it when the owner narrows a project-wide share to members who already had it',
+			approvedShare: { visibility: 'project' as const },
+			change: { users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity: true },
+			expected: 'approved',
+		},
+		{ name: 'drops it once turned off', change: { bypassRowSecurity: false }, expected: null },
+	])(
+		"$name after an admin approved the owner's row-level data rights",
+		async ({ approvedShare, change, actor, expected }) => {
+			await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true, ...approvedShare }, ADMIN);
+
+			await save({ users: [viewer(VIEWER_ID)], ...change }, actor);
+
+			expect(await rowSecurityBypass()).toBe(expected);
+		},
+	);
+
+	it('lets an admin review a pending request only once, and tells the owner', async () => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+
+		await reviewRowSecurityBypass(await story(), ADMIN, true);
+
+		expect(await rowSecurityBypass()).toBe('approved');
+		expect(notifyRowSecurityBypassDecided).toHaveBeenCalledWith(
+			expect.objectContaining({ ownerId: OWNER_ID, isApproved: true }),
+		);
+		await expect(reviewRowSecurityBypass(await story(), ADMIN, false)).rejects.toMatchObject({ code: 'CONFLICT' });
+		await expect(reviewRowSecurityBypass(await story(), OWNER, true)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		expect(await rowSecurityBypass()).toBe('approved');
+	});
+
+	it('refuses a save made over a review an admin made meanwhile, without undoing it', async () => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+		vi.mocked(assertCanShareWith).mockImplementationOnce(async () => {
+			await db.update(s.sharedStory).set({ rowSecurityBypass: null });
+		});
+
+		await expect(
+			save({ users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity: true }),
+		).rejects.toMatchObject({ code: 'CONFLICT' });
+
+		expect(await rowSecurityBypass()).toBeNull();
+		expect(await getStoryShareRole(STORY_ID, EDITOR_ID)).toBeNull();
+	});
+
+	it('refuses to approve a pending request once the project has no row-level security policies', async () => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+		vi.mocked(hasProjectRowPolicies).mockResolvedValueOnce(false);
+
+		await expect(reviewRowSecurityBypass(await story(), ADMIN, true)).rejects.toMatchObject({
+			code: 'BAD_REQUEST',
+		});
+
+		expect(await rowSecurityBypass()).toBe('pending');
+	});
+
+	it("refuses the owner's row-level data rights in a project without row-level security policies", async () => {
+		vi.mocked(hasProjectRowPolicies).mockResolvedValueOnce(false);
+
+		await expect(save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true })).rejects.toMatchObject({
+			code: 'BAD_REQUEST',
+		});
+	});
+
+	it('keeps an invited email after they are removed so they can be invited again', async () => {
+		await save({ guests: ['client@example.com', 'partner@example.com'] });
+		const { guests } = await getStoryShareSettings(await story(), OWNER);
+		const removed = guests.find((guest) => guest.email === 'client@example.com');
+
+		await save({ guests: ['partner@example.com'] });
+
+		expect(await getStoryShareSettings(await story(), OWNER)).toMatchObject({
+			guests: [expect.objectContaining({ email: 'partner@example.com' })],
+			knownGuestEmails: ['client@example.com', 'partner@example.com'],
+		});
+		expect(await getSharedStoryGuest(removed!.id)).toBeNull();
+	});
+
+	it('keeps a guest off the share when the invite email fails, so saving again can retry', async () => {
+		mocks.sendStoryGuestInvites.mockImplementationOnce(
+			async (guests: Array<{ id: string; email: string }>) => guests,
+		);
+
+		await expect(save({ guests: ['client@example.com'] })).rejects.toMatchObject({
+			code: 'INTERNAL_SERVER_ERROR',
+		});
+		expect(await getStoryShareSettings(await story(), OWNER)).toMatchObject({
+			guests: [],
+			knownGuestEmails: ['client@example.com'],
+		});
+	});
+
+	it('does not persist a guest when the project restricts warehouse rows', async () => {
+		mocks.assertProjectAllowsStoryGuests.mockRejectedValueOnce(
+			new TRPCError({
+				code: 'PRECONDITION_FAILED',
+				message: 'This project restricts warehouse rows, so stories cannot be shared with people outside nao.',
+			}),
+		);
+
+		await expect(save({ guests: ['client@example.com'] })).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+		expect(await getSharedStoryInfo(STORY_ID, PROJECT_ID)).toBeNull();
+	});
+
+	it('suggests guests I invited on my other stories, not guests other people invited', async () => {
+		await save({ users: [editor(EDITOR_ID)], guests: ['client@example.com'] });
+
+		const other = await getStoryById(OTHER_STORY_ID);
+		if (!other) {
+			throw new Error('The other seeded story is missing.');
+		}
+		expect((await getStoryShareSettings(other, OWNER)).knownGuestEmails).toEqual(['client@example.com']);
+		expect(
+			(
+				await getStoryShareSettings(await story(), {
+					id: EDITOR_ID,
+					name: 'Editor',
+					role: 'user',
+					projectId: PROJECT_ID,
+				})
+			).knownGuestEmails,
+		).toEqual([]);
+	});
+
+	it('neither offers guest invites nor suggests past guests when the project cannot invite them', async () => {
+		await save({ guests: ['client@example.com'] });
+		mocks.canInviteStoryGuests.mockResolvedValue(false);
+
+		expect(await getStoryShareSettings(await story(), OWNER)).toMatchObject({
+			canInviteGuests: false,
+			knownGuestEmails: [],
+			guests: [expect.objectContaining({ email: 'client@example.com' })],
+		});
+	});
+
+	it('keeps the share when only an external email is invited', async () => {
+		await save({ guests: ['client@example.com'] });
+
+		const settings = await getStoryShareSettings(await story(), OWNER);
+		expect(settings.guests).toEqual([expect.objectContaining({ email: 'client@example.com' })]);
+		expect(await getSharedStoryInfo(STORY_ID, PROJECT_ID)).not.toBeNull();
+		expect(mocks.assertCanInviteStoryGuests).toHaveBeenCalledWith(
+			expect.objectContaining({ id: OWNER_ID, projectId: PROJECT_ID }),
+		);
+	});
+
+	it('lets the owner keep or remove invited guests after their group loses guest sharing', async () => {
+		await save({ guests: ['client@example.com', 'other@example.com'] });
+		mocks.assertCanInviteStoryGuests.mockRejectedValue(new TRPCError({ code: 'FORBIDDEN', message: 'Blocked.' }));
+
+		await save({ guests: ['client@example.com'] });
+
+		expect((await getStoryShareSettings(await story(), OWNER)).guests).toEqual([
+			expect.objectContaining({ email: 'client@example.com' }),
+		]);
+		await expect(save({ guests: ['client@example.com', 'new@example.com'] })).rejects.toMatchObject({
+			code: 'FORBIDDEN',
+		});
+	});
+
+	it('keeps external invites when the story is shared with the whole project', async () => {
+		await save({ visibility: 'project', guests: ['client@example.com'] });
+
+		const settings = await getStoryShareSettings(await story(), OWNER);
+		expect(settings.visibility).toBe('project');
+		expect(settings.guests).toEqual([expect.objectContaining({ email: 'client@example.com' })]);
+	});
+
+	it('does not persist a guest when email is not set up', async () => {
+		mocks.assertCanInviteStoryGuests.mockImplementation(() => {
+			throw new TRPCError({
+				code: 'PRECONDITION_FAILED',
+				message: 'Set up email before sharing a story with people outside nao.',
+			});
+		});
+
+		await expect(save({ guests: ['client@example.com'] })).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
 		expect(await getSharedStoryInfo(STORY_ID, PROJECT_ID)).toBeNull();
 	});
 
@@ -419,6 +753,10 @@ function editor(id: string) {
 
 function viewer(id: string) {
 	return { id, role: 'viewer' as const };
+}
+
+async function rowSecurityBypass() {
+	return (await getSharedStoryInfo(STORY_ID, PROJECT_ID))?.rowSecurityBypass;
 }
 
 async function shareId(): Promise<string> {
@@ -466,4 +804,14 @@ async function seed() {
 	await db
 		.insert(s.storyVersion)
 		.values({ storyId: STORY_ID, version: 1, code: '# Revenue', action: 'create', source: 'assistant' });
+	await db.insert(s.story).values({
+		id: OTHER_STORY_ID,
+		slug: OTHER_STORY_ID,
+		projectId: PROJECT_ID,
+		userId: OWNER_ID,
+		title: 'Other board',
+	});
+	await db
+		.insert(s.storyVersion)
+		.values({ storyId: OTHER_STORY_ID, version: 1, code: '# Other', action: 'create', source: 'assistant' });
 }

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	getSqlQueriesByIds: vi.fn(),
 	listVersionFiles: vi.fn(),
 	listDraftFiles: vi.fn(),
+	listStoryVersions: vi.fn(),
 	getChatOwnerId: vi.fn(),
 	loadStorySqlQueries: vi.fn(),
 	compileSemanticQuery: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('../../src/queries/story.queries', async (importOriginal) => ({
 	getLatestVersionByChatAndSlug: mocks.getLatestVersionByChatAndSlug,
 	getVersionByNumber: mocks.getVersionByNumber,
 	getSqlQueriesByIds: mocks.getSqlQueriesByIds,
+	listStoryVersions: mocks.listStoryVersions,
 }));
 vi.mock('../../src/queries/story-file.queries', () => ({
 	listVersionFiles: mocks.listVersionFiles,
@@ -40,6 +42,7 @@ import { isStoryVersionUniqueViolation } from '../../src/queries/story.queries';
 import { getEditorCustomStoryQuerySql } from '../../src/services/custom-story';
 import {
 	assertWriterAddsNoChatQueries,
+	assertWriterAddsNoMarkdownChatQueries,
 	CustomStoryQueryNotAllowedError,
 } from '../../src/services/custom-story-query-access';
 
@@ -112,6 +115,7 @@ describe('sources written by someone other than the chat owner', () => {
 		mocks.getLatestVersionByChatAndSlug.mockResolvedValue({ id: 'version-1' });
 		mocks.listVersionFiles.mockResolvedValue([{ content: 'useQuery("query_published")' }]);
 		mocks.listDraftFiles.mockResolvedValue([]);
+		mocks.listStoryVersions.mockResolvedValue([{ code: '<table query_id="query_published" />' }]);
 		mocks.getSqlQueriesByIds.mockImplementation(async (_chatId: string, queryIds: Set<string>) =>
 			queryIds.has('query_private') ? { query_private: { sqlQuery: 'select secret' } } : {},
 		);
@@ -136,6 +140,31 @@ describe('sources written by someone other than the chat owner', () => {
 			assertWriterAddsNoChatQueries(STORY, 'owner', [{ content: 'useQuery("query_private")' }]),
 		).resolves.toBeUndefined();
 		expect(mocks.getSqlQueriesByIds).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{
+			format: 'custom',
+			write: () =>
+				assertWriterAddsNoChatQueries(STORY, 'owner', [{ content: 'useQuery("query_private")' }], {
+					fromMcpApp: true,
+				}),
+		},
+		{
+			format: 'markdown',
+			write: () =>
+				assertWriterAddsNoMarkdownChatQueries(
+					STORY.chatId,
+					STORY.slug,
+					'owner',
+					'<table query_id="query_private" />',
+					{
+						fromMcpApp: true,
+					},
+				),
+		},
+	])('refuses the chat owner citing a new query of their chat from the MCP app view ($format)', async ({ write }) => {
+		await expect(write()).rejects.toBeInstanceOf(CustomStoryQueryNotAllowedError);
 	});
 });
 

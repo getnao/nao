@@ -27,10 +27,31 @@ def _declares_encoding(call: ast.Call) -> bool:
     return any(keyword.arg == "encoding" and _constant(keyword.value) is not None for keyword in call.keywords)
 
 
+def _zipfile_instances(tree: ast.AST) -> set[str]:
+    instances = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.withitem) or not isinstance(node.optional_vars, ast.Name):
+            continue
+        context = node.context_expr
+        if not isinstance(context, ast.Call):
+            continue
+        constructor = context.func
+        if (isinstance(constructor, ast.Name) and constructor.id == "ZipFile") or (
+            isinstance(constructor, ast.Attribute)
+            and isinstance(constructor.value, ast.Name)
+            and constructor.value.id == "zipfile"
+            and constructor.attr == "ZipFile"
+        ):
+            instances.add(node.optional_vars.id)
+    return instances
+
+
 def _unsafe_text_io(source: str) -> list[int]:
     """Line numbers of text file reads/writes that rely on the locale encoding."""
+    tree = ast.parse(source)
+    zipfile_instances = _zipfile_instances(tree)
     lines = []
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or _declares_encoding(node):
             continue
         func = node.func
@@ -40,7 +61,7 @@ def _unsafe_text_io(source: str) -> list[int]:
             lines.append(node.lineno)
         elif isinstance(func, ast.Attribute) and func.attr == "open":
             receiver = func.value
-            if isinstance(receiver, ast.Name) and receiver.id in NON_FILE_OPENERS:
+            if isinstance(receiver, ast.Name) and (receiver.id in NON_FILE_OPENERS or receiver.id in zipfile_instances):
                 continue
             if not _is_binary_mode(node, mode_index=0):
                 lines.append(node.lineno)
@@ -70,6 +91,7 @@ def test_nao_core_never_relies_on_the_locale_encoding():
         ('path.write_text(content, encoding="utf-8")', False),
         ("webbrowser.open(url)", False),
         ("tarfile.open(archive)", False),
+        ('with ZipFile(path) as archive:\n    archive.open("member")', False),
     ],
 )
 def test_guard_flags_locale_encoded_text_io(source: str, unsafe: bool):

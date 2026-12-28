@@ -24,6 +24,7 @@ export function TablePaginationCompact({
 	onPageChange,
 	onPageSizeChange,
 }: TablePaginationCompactProps) {
+	const sizeOptions = [...new Set([...pageSizeOptions, pageSize])].sort((a, b) => a - b);
 	const canPrevious = pageIndex > 0;
 	const canNext = pageIndex < pageCount - 1;
 
@@ -39,7 +40,7 @@ export function TablePaginationCompact({
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent align='end' className='bg-background'>
-							{pageSizeOptions.map((size) => (
+							{sizeOptions.map((size) => (
 								<SelectItem key={size} value={`${size}`} className='text-xs'>
 									{size}
 								</SelectItem>

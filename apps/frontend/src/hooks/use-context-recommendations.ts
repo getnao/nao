@@ -10,7 +10,7 @@ export type ContextRecommendation = inferRouterOutputs<TrpcRouter>['contextRecom
 
 export function useContextRecommendationsEnabled(): boolean {
 	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
-	return config.data?.betaContextRecommendationsEnabled === true;
+	return config.data?.contextRecommendationsEnabled === true;
 }
 
 /** The open recommendations proposing a change to a context file, by file, when recommendations are enabled. */

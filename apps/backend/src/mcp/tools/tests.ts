@@ -13,7 +13,7 @@ import { MAX_TEST_RUN_ATTEMPTS, TEST_RUN_STATUSES, TEST_RUN_TRIGGERS } from '../
 import { compareContextVariants, listOneSidedTests } from '../../utils/test-comparison';
 import { countAttemptsByTest, toAttemptCounts } from '../../utils/test-run-totals';
 import type { McpContext } from '../logging';
-import { errorMessageOf, jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, mcpErrorMessage, NAO_DATA_READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
 
 const TEST_RUN_MODES = ['production', 'changes', 'compare'] as const satisfies readonly TestRunMode[];
 
@@ -30,7 +30,7 @@ const RUN_TESTS_DESCRIPTION =
 	'repository synced into the context, or else your File Explorer changes in nao. Tests the changes add only run ' +
 	'with the changes.\n' +
 	'The run waits in the project queue while other runs use the threads `test.max_concurrent_threads` allows, then ' +
-	'goes on in the background: poll `get_test_run` with the returned `runId`.';
+	'continues in the background. `get_test_run` accepts the returned `runId` and reports its status and progress.';
 
 const LIST_TEST_RUNS_DESCRIPTION =
 	'List the latest test runs of this nao project, newest first, with how many tests passed on each side ' +
@@ -76,7 +76,7 @@ export function registerTestTools(server: McpServer, ctx: McpContext): void {
 function registerListTests(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'list_tests',
-		annotations: READ_ONLY_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'List Tests',
 		description: LIST_TESTS_DESCRIPTION,
 		inputSchema: {},
@@ -131,6 +131,12 @@ function registerRunTests(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'run_tests',
 		title: 'Run Tests',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: false,
+			openWorldHint: true,
+		},
 		description: RUN_TESTS_DESCRIPTION,
 		inputSchema: {
 			mode: z.enum(TEST_RUN_MODES).default('production'),
@@ -172,7 +178,7 @@ function registerRunTests(server: McpServer, ctx: McpContext): void {
 function registerListTestRuns(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'list_test_runs',
-		annotations: READ_ONLY_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'List Test Runs',
 		description: LIST_TEST_RUNS_DESCRIPTION,
 		inputSchema: {},
@@ -211,7 +217,7 @@ function registerListTestRuns(server: McpServer, ctx: McpContext): void {
 function registerGetTestRun(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'get_test_run',
-		annotations: READ_ONLY_TOOL,
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'Get Test Run',
 		description: GET_TEST_RUN_DESCRIPTION,
 		inputSchema: { run_id: RUN_ID_INPUT },
@@ -257,6 +263,12 @@ function registerCancelTestRun(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'cancel_test_run',
 		title: 'Cancel Test Run',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: true,
+			openWorldHint: true,
+		},
 		description: CANCEL_TEST_RUN_DESCRIPTION,
 		inputSchema: { run_id: RUN_ID_INPUT },
 		outputSchema: { cancelled: z.boolean().describe('False when the run had already finished.') },
@@ -338,4 +350,14 @@ async function requireUser(ctx: McpContext): Promise<{ id: string; name: string;
 		throw new Error('Your nao account could not be found.');
 	}
 	return { id: user.id, name: user.name, email: user.email };
+}
+
+/** The errors of the tests are written for the user, such as a selection matching no test. */
+function errorMessageOf(toolName: string): (error: unknown) => string {
+	return (error) =>
+		mcpErrorMessage(
+			toolName,
+			error instanceof Error ? error.message : undefined,
+			'Check the test paths, tags, run ID, and project test configuration, then try again.',
+		);
 }

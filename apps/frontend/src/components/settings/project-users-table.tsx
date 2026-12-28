@@ -273,7 +273,7 @@ function ManagedProjectUsersTable({
 		memberActions: {
 			onEdit: setEditMember,
 			onTransferStories: setTransferStoriesMember,
-			onTransferAutomations: config.data?.betaAutomationsEnabled ? setTransferAutomationsMember : undefined,
+			onTransferAutomations: config.data?.automationsEnabled ? setTransferAutomationsMember : undefined,
 			onRemove: setRemoveMember,
 			onResetPassword: isCloud ? undefined : setResetPasswordMember,
 		},

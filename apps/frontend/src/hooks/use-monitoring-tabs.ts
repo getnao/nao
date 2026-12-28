@@ -7,6 +7,6 @@ import { trpc } from '@/main';
 export function useMonitoringTabs() {
 	const { role } = usePermissions();
 	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
-	const isAutomationsEnabled = config.data?.betaAutomationsEnabled === true;
+	const isAutomationsEnabled = config.data?.automationsEnabled === true;
 	return useMemo(() => getVisibleMonitoringTabs({ role, isAutomationsEnabled }), [role, isAutomationsEnabled]);
 }

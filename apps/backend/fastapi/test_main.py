@@ -1139,6 +1139,8 @@ def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatc
             "active": [True, False],
             "payload": [b"raw", None],
             "duration": [pd.Timedelta(hours=1), pd.Timedelta(minutes=30)],
+            "array": [main.np.array([1.25, float("inf")]), None],
+            "nested": [{"value": [float("-inf")]}, None],
         }
     )
 
@@ -1180,6 +1182,8 @@ def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatc
                 "active": True,
                 "payload": "raw",
                 "duration": "PT1H",
+                "array": [1.25, None],
+                "nested": {"value": [None]},
             },
             {
                 "id": None,
@@ -1191,6 +1195,8 @@ def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatc
                 "active": False,
                 "payload": None,
                 "duration": "PT30M",
+                "array": None,
+                "nested": None,
             },
         ],
     )

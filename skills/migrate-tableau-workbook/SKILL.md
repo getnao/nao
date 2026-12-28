@@ -55,62 +55,83 @@ The CLI returns workbook composition, worksheet visualization metadata, filter d
 nao migrate tableau "<workbook-name>" --output "<temporary-migration-json-path>"
 ```
 
-The CLI writes assets to `<temporary-migration-json-stem>-assets` beside the JSON file by default. Pass `--assets-dir "<temporary-assets-path>"` to override that location.
+The CLI writes assets to `<temporary-migration-json-stem>-assets` beside the JSON file by default. Pass `--assets-dir "<temporary-assets-path>"` to override that location. Hidden worksheets are exported automatically through a temporary visible copy in the authenticated Tableau user's Personal Space.
 
-2. If the CLI reports duplicate workbook names, rerun it with the exact Tableau project:
+If the result has `error_code: "original_project_confirmation_required"`, stop and use its `confirmation` fields to tell the user:
+
+> Tableau Personal Space is unavailable. To export the hidden worksheets accurately, nao can publish a temporary visible copy in the workbook's original Tableau project. People who can access that project may briefly see or export the copy. The original workbook will not be changed or overwritten. nao will delete the copy after export and report its name and ID if cleanup fails. Do you want to continue?
+
+Only after the user explicitly agrees, rerun the exact same command. Preserve `--project`, `--dashboard`, `--assets-dir`, and every other existing flag; add `--yes` and replace only the `--output` value with a new unique temporary JSON path. For example, if the original command included project and dashboard selection, rerun:
 
 ```sh
-nao migrate tableau "<workbook-name>" --project "<project-name>" --output "<temporary-migration-json-path>"
+nao migrate tableau "<workbook-name>" \
+  --project "<same-project-name>" \
+  --dashboard "<same-dashboard-name>" \
+  --yes \
+  --output "<new-temporary-migration-json-path>"
+```
+
+Never add `--yes` before receiving approval, and never reuse an existing output path.
+
+If the result has `error_code: "personal_space_unavailable"`, no standard original project is available. Stop, report the exact error, and ask the user to unhide and republish the worksheets.
+
+2. If the CLI reports duplicate workbook names, choose a new unique temporary JSON path and rerun it with the exact Tableau project:
+
+```sh
+nao migrate tableau "<workbook-name>" --project "<project-name>" --output "<new-temporary-migration-json-path>"
 ```
 
 3. If the user requested one dashboard, add `--dashboard "<dashboard-name>"`. The CLI then exports assets, controls, and mappings only for that dashboard.
-4. Read the generated JSON file. Require `version` to be `"1"` and `success` to be `true`; otherwise stop and report its `errors`. Use `workbook.dashboards` for dashboard composition, `workbook.worksheet_visualizations` for parsed visualization metadata including Tableau marks, shelves, encodings, colors, and formatting, `interactions.controls` for normalized visible controls, `interactions.worksheet_mappings` for each worksheet's explicit `effective_filter_ids` and control mappings, and `worksheet_assets` for exported CSV and image paths.
-5. Require each migrated worksheet asset to have `success: true`, `data_path`, and `image_path`. Skip a failed worksheet and report its exact `errors`; do not fall back to Tableau MCP or guessed metadata.
+4. Read the generated JSON file. Require `version` to be `"1"` and `success` to be `true`; otherwise stop and report its `errors`. Use `workbook.dashboards` for dashboard composition, `workbook.worksheet_visualizations` for parsed visualization metadata including Tableau marks, shelves, encodings, colors, and formatting, `workbook.calculated_fields` for extracted calculated-field captions and raw Tableau formulas, `workbook.custom_sql` for extracted custom SQL text, `interactions.filters` for every worksheet's visible and hidden filter metadata, `interactions.parameters` for parameter domains, defaults, allowed values or ranges, and target worksheets, `interactions.controls` for normalized visible controls, `interactions.worksheet_mappings` for each worksheet's explicit `effective_filter_ids` and control mappings, and `worksheet_assets` for exported CSV, image, and `filter_state_path` paths.
+5. Require each visible worksheet asset to have `success: true`, `data_path`, `image_path`, and `filter_state_path`; skip a failed visible worksheet and report its exact `errors`. For a worksheet named in `workbook.hidden_worksheets`, prefer successful assets, but if they are unavailable, reconstruct the worksheet only from its exact `workbook.worksheet_visualizations` definition and mark it unvalidated as described below. Never fall back to Tableau MCP or guessed metadata.
 6. Keep the migration JSON and `assets_directory` until validation is complete, then delete both. They are temporary derived artifacts, not user deliverables.
 
-| Tableau                           | nao                                                           |
-| --------------------------------- | ------------------------------------------------------------- |
-| Workbook                          | One story                                                     |
-| Dashboard                         | Story tab                                                     |
-| Worksheet not used by a dashboard | Story tab                                                     |
-| One requested worksheet or view   | Matching chart directly in chat                               |
-| Worksheet inside a story          | Matching chart; table only for a source text table/crosstab   |
-| Published or embedded data source | Query against the verified shared database                    |
-| Visible dashboard filter control  | Story filter when supported by the parser                     |
-| Hidden worksheet filter           | Query constraint only; never a story control                  |
-| Parameter with allowed values     | Single-select control when its query behavior is reproducible |
-| Free-form or range parameter      | Unsupported without a matching native story control           |
-| Calculated field                  | SQL expression or documented metric                           |
-| Marks card                        | Chart type and series encoding                                |
-| Set, group, or bin                | SQL expression or lookup                                      |
+| Tableau                           | nao                                                                        |
+| --------------------------------- | -------------------------------------------------------------------------- |
+| Workbook                          | One story                                                                  |
+| Dashboard                         | Story tab                                                                  |
+| Worksheet not used by a dashboard | Story tab                                                                  |
+| One requested worksheet or view   | Matching chart directly in chat                                            |
+| Worksheet inside a story          | Matching chart; table only for a source text table/crosstab                |
+| Published or embedded data source | Query against the verified shared database                                 |
+| Visible dashboard filter control  | Story filter when supported by the parser                                  |
+| Hidden worksheet filter           | Query constraint only; never a story control                               |
+| Parameter with allowed values     | Single-select control when its query behavior is reproducible              |
+| Free-form or range parameter      | Unsupported without a matching native story control                        |
+| Calculated field                  | Verified SQL expression or documented metric; raw formula is metadata only |
+| Marks card                        | Chart type and series encoding                                             |
+| Set, group, or bin                | SQL expression or lookup                                                   |
 
-Use only the `dashboards[].worksheets` lists the workbook parser returns for dashboard membership. During a whole-workbook migration, treat `skipped_worksheets` as standalone worksheet tabs; when there are no dashboards, this includes every worksheet. Do not put those worksheets inside a dashboard tab. If an unplaced worksheet has no successful `worksheet_assets` entry, skip it and report the exact asset error instead of guessing or substituting another view. For a request scoped to one dashboard, ignore `skipped_worksheets`. The parser extracts explicit categorical filters and parameter definitions, but a control is reproducible only when the available data can implement its Tableau behavior.
+Use only the `dashboards[].worksheets` lists the workbook parser returns for dashboard membership. During a whole-workbook migration, treat `skipped_worksheets` as standalone worksheet tabs; when there are no dashboards, this includes every worksheet. Do not put those worksheets inside a dashboard tab. If an unplaced visible worksheet has no successful `worksheet_assets` entry, skip it and report the exact asset error instead of guessing or substituting another view. If it is named in `workbook.hidden_worksheets`, use the definition-only fallback instead. For a request scoped to one dashboard, ignore `skipped_worksheets`. The parser preserves every worksheet filter as metadata and normalizes categorical filters when possible, but a filter or control is reproducible only when the available data can implement its Tableau behavior.
 
 ### 4. Prepare each selected worksheet
 
 Prepare the requested worksheet for chart delivery, or each unique worksheet selected for story delivery:
 
-- Match each worksheet to its exact `worksheet_assets` entry.
-- Before creating any nao file, query, chart, or story, read every selected worksheet's `image_path`. Complete this visual preflight for the whole migration first.
-- Require a successful, readable image for every worksheet that will be migrated. If an image is unavailable, skip that worksheet and report its exact asset error; never infer its rendered presentation from its name, CSV columns, values, dashboard image, or another worksheet.
-- From each worksheet image, record the rendered presentation: chart or table, exact chart type, orientation, stacking or grouping, axes, measures, dimensions, color series, and visible labels. If nao has no exact equivalent, record the closest supported type and the specific approximation.
-- Match that rendered presentation against the worksheet's parsed visualization metadata in `workbook.worksheet_visualizations`. Use its Tableau mark type, rows, columns, encoding channels, stacking mode, explicit color assignments, and formatting as machine-readable evidence; if the metadata and image disagree, treat the image as authoritative and report the discrepancy.
+- Match each worksheet to its exact `worksheet_assets` entry when one exists. A selected worksheet named in `workbook.hidden_worksheets` with missing or failed assets is a definition-only hidden worksheet.
+- Before creating any nao file, query, chart, or story, read every available selected worksheet `image_path`. Complete this visual preflight for the whole migration first.
+- Require a successful, readable image for every visible worksheet that will be migrated. If a visible image is unavailable, skip that worksheet and report its exact asset error; never infer its rendered presentation from its name, CSV columns, values, dashboard image, or another worksheet.
+- For an asset-backed worksheet, record the rendered presentation from its image: chart or table, exact chart type, orientation, stacking or grouping, axes, measures, dimensions, color series, and visible labels. If nao has no exact equivalent, record the closest supported type and the specific approximation.
+- Match an asset-backed presentation against the worksheet's parsed visualization metadata in `workbook.worksheet_visualizations`. Use its Tableau mark type, rows, columns, encoding channels, stacking mode, explicit color assignments, and formatting as machine-readable evidence; if the metadata and image disagree, treat the image as authoritative and report the discrepancy.
+- For a definition-only hidden worksheet, require exactly one matching `workbook.worksheet_visualizations` entry and build its presentation from that entry's mark type, shelves, encodings, colors, and formatting. Do not infer presentation details absent from that definition. Add the worksheet by name to `Migration notes` as reconstructed from definitions and unvalidated against a Tableau CSV or image.
 - Treat an encoding with `channel: "lod"` as Tableau Detail: it identifies individual marks even when it is not drawn on an axis. Preserve every Detail field in the chart-ready query and use it as the point identity or tooltip label when nao supports that encoding. Never replace a Detail value with the numeric X-axis value.
 - Treat a categorical `channel: "color"` field as a per-mark grouping dimension. Preserve its original values and colors. For scatter plots, keep Detail, Color, X, and Y fields in long-form rows; do not pivot the Color values into separate measure columns when that would discard the Detail field or remove Color from each point.
 - `display_chart` does not currently accept chart `tooltip_label_key` or `tooltip_keys` inputs. Keep Tableau Detail, Color, and tooltip fields in the query output, but report that they cannot be exposed in the scatter tooltip. Do not pass unsupported attributes or claim that the interaction matches Tableau.
-- After completing the visual preflight, read each worksheet's exported CSV from `data_path` and require non-empty data. Use it as the Tableau result to match when validating database queries.
+- After completing the visual preflight, read each asset-backed worksheet's exported CSV from `data_path` and require non-empty data. Read its `filter_state_path` sidecar too; require `version: "1"`, the matching worksheet name, `source: "saved_workbook_state"`, and filter and parameter lists. An empty list explicitly means the parser detected no saved state of that kind. Use the CSV as the Tableau result to match when validating database queries. A definition-only hidden worksheet has no Tableau result or sidecar to compare and must remain unvalidated.
 - Require a configured nao database that contains the same source data Tableau used. Query that database directly with its real `database_id` for both chart and story delivery. A CLI temporary file is not available in nao storage merely by assigning it a `/home` path.
+- If the exact Tableau source table is missing from nao context, skip every affected worksheet and continue with unaffected worksheets. Name the missing table and tell the user to add its database to `nao_config.yaml` or adjust its include/exclude filters, run `nao sync` from the project root, and refresh the deployed context when applicable before retrying. For an extract-only source, ask the user to expose the same data through a queryable table or view and sync it. If the user requested one worksheet or no selected worksheets remain, stop without creating a chart or story. Never substitute another table or the exported Tableau CSV.
 - Alias every chart-ready SQL output column to a machine-safe lowercase snake-case identifier. Use human-readable labels in chart configuration instead of spaces or punctuation in `data_key`; unsafe keys can break series colors.
 - Preserve explicit Tableau palette assignments from `workbook.worksheet_visualizations[].colors` whenever nao supports per-series colors. Never replace a readable Tableau color with black merely because a color could not be resolved.
-- Build each query and chart from the recorded rendered presentation, not from an inference based on the exported data. Preserve a Tableau chart as a chart; use a table only when the verified source worksheet is a text table/crosstab or the user explicitly requested a table.
+- Build each asset-backed query and chart from the recorded rendered presentation, not from an inference based on the exported data. Build a definition-only hidden worksheet strictly from its parsed visualization definition. Preserve a Tableau chart as a chart; use a table only when the image or definition identifies a text table/crosstab or the user explicitly requested a table.
+- Use each asset-backed worksheet's sidecar as the saved filter and default-parameter state for its exported CSV. For a definition-only hidden worksheet, instead read every `interactions.filters` entry whose `worksheet` matches and every `interactions.parameters` entry whose `target_worksheets` contains that worksheet. Treat a filter without a corresponding visible control mapping as fixed or hidden. Preserve a filter or parameter as a query constraint only when its field, value, expression, and source behavior can be mapped and verified against the configured database; otherwise name the omitted constraint and report why it is unsupported or ambiguous in `Migration notes`.
 
-Before delivery, compare each database query with the corresponding Tableau CSV using the same fixed and default filter state. If tables, joins, columns, totals, or dimensions cannot be matched, skip the affected worksheet or control and report the mismatch instead of substituting unrelated project data.
+Before delivery, validate each asset-backed worksheet's unfiltered database query separately to establish its source tables, joins, calculations, and full result domain. Then apply every verified saved filter and default parameter from its sidecar and compare that result with the corresponding Tableau CSV. If a sidecar state cannot be reproduced exactly, report that state as unsupported or ambiguous instead of claiming a data mismatch. If the verified filtered query still differs, skip the affected worksheet or control and report the mismatch instead of substituting unrelated project data. Do not claim CSV validation for a definition-only hidden worksheet.
 
-Until richer Tableau definition extractors exist, do not claim that calculated fields, context filters, LOD expressions, sets, groups, bins, marks, or formatting were reproduced from XML. Claim a parameter was reproduced only when its extracted definition, allowed values, target worksheets, and query behavior are all preserved. Preserve what can be verified from exported data and images, and list the rest as unsupported or approximated.
+Calculated-field formulas, custom SQL, and parameter definitions are extracted as source metadata only. Never execute extracted custom SQL or translate a Tableau formula into SQL automatically. Claim a calculated field was reproduced only when an equivalent database expression or documented metric is independently verified against the Tableau export. Claim a parameter was reproduced only when its extracted definition, allowed values or range, default, target worksheets, and query behavior are all preserved. Do not claim that context filters, LOD expressions, sets, groups, bins, marks, or formatting were reproduced from XML. Preserve what can be verified from exported data and images, and list the rest as unsupported or approximated.
 
 ### 5. Deliver one worksheet
 
-For chart delivery, call `display_chart` with the requested worksheet's chart-ready query ID. Build it from the verified image and parsed visualization metadata. Return the chart directly in chat; do not call `create_story`.
+For chart delivery, call `display_chart` with the requested worksheet's chart-ready query ID. Build an asset-backed worksheet from the verified image and parsed visualization metadata; build a definition-only hidden worksheet only from parsed visualization metadata and report it as unvalidated. Return the chart directly in chat; do not call `create_story`.
 
 Automatically preserve every verified fixed worksheet filter in SQL. A chart displayed directly in chat cannot expose story-style interactive controls; report that limitation instead of silently dropping the source filter state. Apply additional ad hoc filters only when the user requests them. After the chart, add a concise `Migration notes` summary covering each requested feature that was skipped, approximated, or could not be verified.
 
@@ -121,10 +142,11 @@ After validating the chart, delete the CLI migration JSON and its `assets_direct
 Do this for every dashboard story migration:
 
 1. Treat `interactions.controls` as the complete allowlist of visible controls. Use each control's `dashboard`, `id`, and `mappings`; use `mode` for filters and `allowed_values` for parameters. Never infer additional controls from images, CSV columns, names, or common dashboard patterns.
-2. Resolve every mapping's `source_field` to an exact column in the configured source database. Verify its table and required joins through nao context. Apply the control only to the mapping's worksheet.
-3. Build and validate each worksheet's source query against the shared database. Compare its unfiltered result with the Tableau CSV before adding filters.
-4. Obtain categorical options with `SELECT DISTINCT` from the mapped database column. Parser values may represent only Tableau's current selection, not the complete domain.
-5. Add the control and its template predicate during initial story creation. If any mapping or result is ambiguous, skip that control and report why.
+2. For each worksheet, compare its `interactions.filters` entries with the visible control mappings. Filters without a matching control are fixed constraints, not additional story controls.
+3. Resolve every mapping's `source_field` to an exact column in the configured source database. Verify its table and required joins through nao context. Apply the control only to the mapping's worksheet.
+4. Build and validate each worksheet's unfiltered source query separately to establish its tables, joins, calculations, and full result domain. Then apply every verified fixed and default filter before comparing the result with the Tableau CSV; never compare an unfiltered query directly with an export that includes Tableau's active filter state.
+5. Obtain categorical options with `SELECT DISTINCT` from the mapped database column. Parser values may represent only Tableau's current selection, not the complete domain.
+6. Add the control and its template predicate during initial story creation. If any mapping or result is ambiguous, skip that control and report why.
 
 Apply filters before aggregation:
 
@@ -145,10 +167,10 @@ GROUP BY product
 - Fixed or hidden worksheet filter → an ordinary always-on SQL predicate, never an interactive story control
 - Date, search, context, and parameter controls → migrate only when their exact database expression and Tableau behavior can be verified
 
-Use `type="multi_select"` for categorical controls because the parser does not distinguish single-value and multiple-value Tableau controls. Keep SQL valid without a selection because nao removes the whole filter block. Use unique lowercase snake-case filter IDs.
+Use `type="select"` when a categorical control has `selection_mode: "single"` and `type="multi_select"` when it has `selection_mode: "multiple"`. Skip controls with a missing or unsupported selection mode instead of guessing from their values. Keep SQL valid without a selection because nao removes the whole filter block. When a parser warning reports an All rollup alongside explicit members, never add `All` as a literal filter value or assume that an empty selection should return all rows. Skip the control unless its intended selection is independently verified, and record the ambiguity in `Migration notes`. Use unique lowercase snake-case filter IDs.
 
 ```html
-<filter id="region" label="Region" type="multi_select" options='["East","West"]' />
+<filter id="region" label="Region" type="select" options='["East","West"]' />
 ```
 
 When at least one interactive control is migrated, have the nao agent generate and execute the final SQL templates inside `ask_nao` so the owning chat persists the SQL and query IDs required by filter refresh and “See query.” Provide exact SQL only for calculations or query behavior that cannot be described unambiguously.
@@ -197,7 +219,7 @@ Create exactly one story through the selected path. Do not create a chat-linked 
 ### 8. Validate and iterate
 
 1. Compare totals, row counts, filters, and date ranges with Tableau.
-2. Compare every chart or table with its required Tableau worksheet image and parsed visualization metadata. Correct chart type, orientation, stacking or grouping, axes, series, labels, and colors before finishing.
+2. For every asset-backed worksheet, compare its chart or table with the Tableau worksheet image and parsed visualization metadata. For a definition-only hidden worksheet, compare only with its parsed definition and keep it marked unvalidated; never claim visual equivalence.
 3. For story delivery, select every migrated filter and confirm that only its targeted charts change. Treat unchanged charts, failed query refreshes, and “Chart data unavailable” as migration failures. Do not claim that making a story chat-linked fixed its filters without this verification.
 4. Resolve every `template_warnings` result before finishing.
 5. Fix data discrepancies before styling.
@@ -215,6 +237,7 @@ Distinguish the cause precisely:
 - **Not supported by nao:** Tableau interactions or presentation behavior that nao cannot represent.
 - **Not supported by this migration workflow:** Tableau story points are not parsed or migrated; mention this capability limit for whole-workbook migrations without claiming that the source contains story points.
 - **Unavailable from Tableau export:** inaccessible worksheets, incomplete filter domains, or fields absent from exported data.
+- **Unvalidated hidden worksheet:** reconstructed from its parsed workbook definition without a Tableau CSV or image; name every affected worksheet.
 - **Could not be mapped exactly:** ambiguous filter fields, calculations, parameters, actions, colors, or source tables.
 - **Approximated:** chart type, layout, formatting, or interaction replaced with the nearest verified nao equivalent.
 

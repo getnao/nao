@@ -136,9 +136,10 @@ interface ChartConfigEditDialogProps extends Omit<
 	sourceQuery?: SourceQuery | null;
 	initialView?: ChartEditorView;
 	previewTheme?: StoryTheme;
+	isKitBlock?: boolean;
 }
 
-export type ChartEditorView = 'chart' | 'query';
+export type ChartEditorView = 'chart' | 'data' | 'query';
 
 type QueryEditorState = 'unopened' | 'open' | 'hidden';
 
@@ -170,6 +171,7 @@ export function ChartConfigEditDialog({
 	sourceQuery,
 	initialView = 'chart',
 	previewTheme,
+	isKitBlock,
 	...form
 }: ChartConfigEditDialogProps) {
 	const formId = useId();
@@ -288,6 +290,8 @@ export function ChartConfigEditDialog({
 											columns={columns}
 											summary={summary}
 											palette={form.palette}
+											isKitBlock={isKitBlock}
+											initialMode={initialView === 'data' ? 'table' : 'chart'}
 										/>
 									</ThemedPreview>
 								</ResizablePanel>

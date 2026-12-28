@@ -7,6 +7,10 @@ tell an absent database from a lost one.
 """
 
 import re
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -81,6 +85,121 @@ class DatabaseRows:
     unmatched_columns: list[str] | None = None
 
 
+def _normalise_cache_id(raw: str) -> str:
+    return raw.replace("-", "").lower()
+
+
+class NotionSyncSession:
+    """Per-sync shared Notion client and response cache across discovery and export."""
+
+    def __init__(self, api_key: str, client_factory: Callable[[str], Any]):
+        self._api_key = api_key
+        self._client_factory = client_factory
+        self._client: Any | None = None
+        self._lock = threading.Lock()
+        self.pages: dict[str, dict[str, Any] | None] = {}
+        self.databases: dict[str, dict[str, Any]] = {}
+        self.database_rows: dict[tuple[str, str | None], DatabaseRows] = {}
+        self.blocks: dict[str, list[dict[str, Any]]] = {}
+
+    def get_client(self) -> Any:
+        with self._lock:
+            if self._client is None:
+                self._client = self._client_factory(self._api_key)
+            return self._client
+
+    def get_or_fetch_page(
+        self,
+        client: Any,
+        object_id: str,
+        fetcher: Callable[[Any, str], dict[str, Any] | None],
+    ) -> dict[str, Any] | None:
+        key = _normalise_cache_id(object_id)
+        with self._lock:
+            if key in self.pages:
+                return self.pages[key]
+        page = fetcher(client, object_id)
+        with self._lock:
+            self.pages[key] = page
+        return page
+
+    def get_or_fetch_database(self, client: Any, database_id: str) -> dict[str, Any]:
+        key = _normalise_cache_id(database_id)
+        with self._lock:
+            cached = self.databases.get(key)
+            if cached is not None:
+                return cached
+        database = cast(dict[str, Any], client.databases.retrieve(database_id=database_id))
+        with self._lock:
+            self.databases[key] = database
+        return database
+
+    def get_or_fetch_database_rows(
+        self,
+        client: Any,
+        database: dict[str, Any],
+        view_id: str | None,
+        fetcher: Callable[[Any, dict[str, Any], str | None], DatabaseRows],
+    ) -> DatabaseRows:
+        db_id = _normalise_cache_id(str(database.get("id", "")))
+        view_key = _normalise_cache_id(view_id) if view_id else None
+        cache_key = (db_id, view_key)
+        if db_id:
+            with self._lock:
+                cached = self.database_rows.get(cache_key)
+                if cached is not None:
+                    return cached
+        rows = fetcher(client, database, view_id)
+        if db_id:
+            with self._lock:
+                self.database_rows[cache_key] = rows
+        return rows
+
+    def get_or_fetch_blocks(
+        self,
+        client: Any,
+        block_id: str,
+        fetcher: Callable[[Any, str], list[dict[str, Any]]],
+    ) -> list[dict[str, Any]]:
+        key = _normalise_cache_id(block_id)
+        with self._lock:
+            cached = self.blocks.get(key)
+            if cached is not None:
+                return cached
+        blocks = fetcher(client, block_id)
+        with self._lock:
+            self.blocks[key] = blocks
+        return blocks
+
+    def close(self) -> None:
+        with self._lock:
+            client = self._client
+            self._client = None
+        if client is not None and callable(getattr(client, "close", None)):
+            try:
+                client.close()
+            except Exception:  # noqa: BLE001 - best-effort cleanup
+                pass
+
+
+_current_session: ContextVar[NotionSyncSession | None] = ContextVar("notion_sync_session", default=None)
+
+
+def current_session() -> NotionSyncSession | None:
+    return _current_session.get()
+
+
+@contextmanager
+def notion_sync_session(api_key: str, client_factory: Callable[[str], Any]) -> Iterator[NotionSyncSession]:
+    session = NotionSyncSession(api_key, client_factory)
+    token = _current_session.set(session)
+    try:
+        yield session
+    finally:
+        _current_session.reset(token)
+        session.close()
+
+
 def get_database_as_markdown(
     client: Any,
     database_id: str,
@@ -96,13 +215,23 @@ def get_database_as_markdown(
     Returns:
         Tuple of (title, markdown_table)
     """
-    database = cast(dict[str, Any], client.databases.retrieve(database_id=database_id))
+    session = current_session()
+    database = (
+        session.get_or_fetch_database(client, database_id)
+        if session is not None
+        else cast(dict[str, Any], client.databases.retrieve(database_id=database_id))
+    )
     title = join_rich_text(database.get("title", [])) or database_id
 
     if view_id is None and use_default_view:
         view_id = find_default_view_id(client, database_id)
 
-    return title, render_table(fetch_rows(client, database, view_id))
+    rows = (
+        session.get_or_fetch_database_rows(client, database, view_id, fetch_rows)
+        if session is not None
+        else fetch_rows(client, database, view_id)
+    )
+    return title, render_table(rows)
 
 
 def inject_child_databases(client: Any, page_id: str, markdown: str) -> str:
@@ -177,12 +306,7 @@ def find_child_database_ids(client: Any, block_id: str) -> list[str]:
 SKIPPED_CONTAINERS = frozenset({"child_page", "table"})
 
 
-def list_children(client: Any, block_id: str) -> list[dict[str, Any]]:
-    """List the child blocks of a block, following pagination.
-
-    Bounded so a cursor that never advances cannot hang a sync. Stopping short loses database
-    markers, which fails the page rather than writing it without its tables.
-    """
+def _fetch_block_children(client: Any, block_id: str) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = []
     cursor: str | None = None
 
@@ -194,6 +318,14 @@ def list_children(client: Any, block_id: str) -> list[dict[str, Any]]:
             break
 
     return blocks
+
+
+def list_children(client: Any, block_id: str, *, session: NotionSyncSession | None = None) -> list[dict[str, Any]]:
+    """List the child blocks of a block, following pagination and reusing the active session cache."""
+    active = session or current_session()
+    if active is not None:
+        return active.get_or_fetch_blocks(client, block_id, _fetch_block_children)
+    return _fetch_block_children(client, block_id)
 
 
 def fetch_rows(client: Any, database: dict[str, Any], view_id: str | None) -> DatabaseRows:

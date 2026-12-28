@@ -722,16 +722,19 @@ export const useSyncMessages = ({ agent }: { agent: AgentState }) => {
 	const chatDataRef = useRef(chat.data);
 	chatDataRef.current = chat.data;
 
-	const wasRunningRef = useRef(false);
+	const previousRunRef = useRef({ chatId, isRunning: false });
 	useEffect(() => {
-		if (wasRunningRef.current && !agent.isRunning) {
+		const previousRun = previousRunRef.current;
+		previousRunRef.current = { chatId, isRunning: agent.isRunning };
+
+		const runEnded = previousRun.isRunning && !agent.isRunning;
+		if (runEnded && previousRun.chatId === chatId) {
 			const base = chatDataRef.current;
 			setChat({ chatId }, (prev) => {
 				const src = prev ?? base;
 				return src ? { ...src, messages: agentMessagesRef.current } : prev;
 			});
 		}
-		wasRunningRef.current = agent.isRunning;
 	}, [agent.isRunning, setChat, chatId]);
 
 	const committedRunRef = useRef({ chatId, messages: agent.messages, isRunning: agent.isRunning });

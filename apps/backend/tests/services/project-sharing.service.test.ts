@@ -14,6 +14,11 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { deleteProjectWideAutomationShares } from '../../src/queries/automation-share.queries';
 import {
+	getSharedStoryGuest,
+	getStoryShareAccess,
+	replaceSharedStoryGuests,
+} from '../../src/queries/shared-story.queries';
+import {
 	assertCanShareToProject,
 	assertCanShareWith,
 	getShareAudience,
@@ -26,8 +31,8 @@ import {
 const mocks = vi.hoisted(() => ({ ensureStoryPrivate: vi.fn(), teardownStoryDelivery: vi.fn() }));
 
 vi.mock('../../src/db/db', async () => {
-	const { createInMemoryDb } = await import('../helpers/in-memory-db');
-	return { db: createInMemoryDb() };
+	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
+	return { db: createInMemoryDbWithInlineTransactions() };
 });
 vi.mock('../../src/services/license.service', () => ({
 	hasFeature: vi.fn(async () => true),
@@ -87,6 +92,7 @@ describe('project sharing permission', () => {
 	beforeEach(async () => {
 		vi.clearAllMocks();
 		await db.delete(s.sharedChat);
+		await db.delete(s.storyPublicLink);
 		await db.delete(s.sharedStory);
 		await db.delete(s.automation);
 		await setProjectSharing(ALL_USERS_ID, 'inherit');
@@ -207,6 +213,7 @@ describe('project sharing permission', () => {
 		await shareStory('admin-story', ADMIN_ID);
 		await shareAutomationWithProject('alice-automation', ALICE_ID);
 		await shareAutomationWithProject('admin-automation', ADMIN_ID);
+		await turnOnPublicLinks(['alice-story', 'admin-story']);
 
 		expect(await previewProjectWideShareRevocation(PROJECT_ID, CLIENT_A_ID, 'blocked')).toEqual({
 			chatCount: 1,
@@ -227,6 +234,7 @@ describe('project sharing permission', () => {
 			projectId: PROJECT_ID,
 		});
 		expect(mocks.teardownStoryDelivery).toHaveBeenCalledWith('alice-story');
+		expect(await listPublicLinkStoryIds()).toEqual(['admin-story']);
 	});
 
 	it('keeps the specific shares an automation got after the revocation was planned', async () => {
@@ -260,6 +268,21 @@ describe('project sharing permission', () => {
 
 		expect(await listSharedStoryIds()).toEqual(['alice-story']);
 		expect(mocks.ensureStoryPrivate).not.toHaveBeenCalled();
+	});
+
+	it('narrows a revoked project-wide story share to the guests it holds', async () => {
+		await shareStory('alice-story', ALICE_ID);
+		const [share] = await db.select().from(s.sharedStory).where(eq(s.sharedStory.storyId, 'alice-story'));
+		const [guest] = await replaceSharedStoryGuests(share.id, ['client@example.com'], ALICE_ID);
+		await turnOnPublicLinks(['alice-story']);
+		await setProjectSharing(CLIENT_A_ID, 'blocked');
+
+		await revokeUnauthorizedProjectWideShares(PROJECT_ID);
+
+		expect(await getStoryShareAccess('alice-story', PROJECT_ID)).toMatchObject({ visibility: 'specific' });
+		expect(await getSharedStoryGuest(guest.id)).toMatchObject({ email: 'client@example.com' });
+		expect(mocks.ensureStoryPrivate).toHaveBeenCalledOnce();
+		expect(await listPublicLinkStoryIds()).toEqual(['alice-story']);
 	});
 });
 
@@ -303,6 +326,16 @@ async function listSharedChatIds() {
 
 async function listSharedStoryIds() {
 	return (await db.select({ storyId: s.sharedStory.storyId }).from(s.sharedStory)).map((row) => row.storyId);
+}
+
+async function turnOnPublicLinks(storyIds: string[]) {
+	await db
+		.insert(s.storyPublicLink)
+		.values(storyIds.map((storyId) => ({ storyId, projectId: PROJECT_ID, token: `${storyId}-token` })));
+}
+
+async function listPublicLinkStoryIds() {
+	return (await db.select({ storyId: s.storyPublicLink.storyId }).from(s.storyPublicLink)).map((row) => row.storyId);
 }
 
 async function shareAutomationWithProject(id: string, ownerId: string): Promise<void> {

@@ -40,6 +40,19 @@ export function listSqlFunctionCalls(sql: string): SqlFunctionCall[] | null {
 	return calls;
 }
 
+export interface SqlIdentifier {
+	name: string;
+	isQuoted: boolean;
+}
+
+/** Lists the words and quoted identifiers of a query, or null for syntax the lexer does not model exactly. */
+export function listSqlIdentifiers(sql: string): SqlIdentifier[] | null {
+	const tokens = tokenize(sql);
+	return (
+		tokens && tokens.filter(isIdentifier).map(({ kind, value }) => ({ name: value, isQuoted: kind === 'quoted' }))
+	);
+}
+
 /**
  * Matches `name(col, …) AS [NOT] [MATERIALIZED] (SELECT…` — a CTE declared with a column list, which
  * is the only place `name(` is not a call. A column-definition list such as `f(x) AS (a int)` does

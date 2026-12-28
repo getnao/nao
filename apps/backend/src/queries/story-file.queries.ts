@@ -280,6 +280,15 @@ export async function getVersionBundle(storyVersionId: string): Promise<StoryBun
 	return row ?? null;
 }
 
+export async function getVersionAppKind(storyVersionId: string): Promise<StoryApp['kind'] | null> {
+	const [row] = await db
+		.select({ kind: s.storyBundle.kind })
+		.from(s.storyBundle)
+		.where(eq(s.storyBundle.storyVersionId, storyVersionId))
+		.execute();
+	return row?.kind ?? null;
+}
+
 export async function setVersionBundle(
 	storyVersionId: string,
 	app: StoryApp,

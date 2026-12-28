@@ -94,7 +94,7 @@ export function canRoleReceiveContextEvents(role: UserRole | null): boolean {
 
 /** The event is recorded whatever happens here: a failing trigger is logged, never thrown at its caller. */
 export async function runWhenAutomationsEnabled(eventType: NaoEventType, trigger: () => Promise<void>): Promise<void> {
-	if (!env.BETA_AUTOMATIONS_ENABLED) {
+	if (!env.AUTOMATIONS_ENABLED) {
 		return;
 	}
 	try {

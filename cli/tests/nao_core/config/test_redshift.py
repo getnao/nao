@@ -200,6 +200,30 @@ class TestRedshiftDatashareColumns:
 
         assert ctx.description() == "Payments shared by finance"
 
+    def test_prepare_sync_metadata_preloads_schema_in_bulk(self):
+        conn = _catalog_backend(
+            {
+                "pg_catalog.pg_description": [
+                    ("payments", 0, None, "Payments table"),
+                    ("payments", 1, "id", "Payment ID"),
+                ],
+                "FROM pg_attribute": [("payments", "created_at")],
+                "information_schema.columns": [("payments", "id", "integer", "NO", None, 32, 0)],
+            }
+        )
+        config = _redshift_config()
+
+        config.prepare_sync_metadata(conn, {"marts": ["payments"]})
+        calls_after_preload = conn.raw_sql.call_count
+        ctx = config.create_context(conn, "marts", "payments")
+
+        assert ctx.description() == "Payments table"
+        assert ctx.clustering_columns() == ["created_at"]
+        assert ctx.columns() == [
+            {"name": "id", "type": "int32 NOT NULL", "nullable": False, "description": "Payment ID"}
+        ]
+        assert conn.raw_sql.call_count == calls_after_preload
+
 
 def _catalog_backend(rows_by_source: dict[str, list[tuple]]) -> MagicMock:
     conn = MagicMock()

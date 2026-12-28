@@ -118,6 +118,8 @@ function featureLabel(feature: UserGroupFeature): string {
 			return 'Personal skills';
 		case 'sqlEditor':
 			return 'The SQL editor';
+		case 'storyGuestSharing':
+			return 'Guest sharing';
 	}
 }
 
@@ -189,7 +191,7 @@ const AGENT_FEATURE_POLICIES: Record<UserGroupFeature, AgentFeaturePolicy> = {
 	},
 	customStoryCreation: {
 		requiredTool: 'story',
-		isOffered: () => env.BETA_CUSTOM_STORIES_ENABLED,
+		isOffered: () => env.CUSTOM_STORIES_ENABLED,
 		restrictionMessage:
 			'Custom story creation is unavailable for this user in this project. Never create a story with format "custom" and do not suggest Custom story mode; build classic stories only. If asked, explain that their group does not grant custom stories.',
 	},
@@ -200,6 +202,10 @@ const AGENT_FEATURE_POLICIES: Record<UserGroupFeature, AgentFeaturePolicy> = {
 	sqlEditor: {
 		isOffered: () => false,
 		restrictionMessage: 'The SQL editor is unavailable for this user in this project.',
+	},
+	storyGuestSharing: {
+		isOffered: () => false,
+		restrictionMessage: 'Guest sharing is unavailable for this user in this project.',
 	},
 	automationCreation: {
 		restrictionMessage:

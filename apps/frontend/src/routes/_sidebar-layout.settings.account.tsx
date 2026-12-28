@@ -130,7 +130,7 @@ function GeneralPage() {
 							isLoading={toolCallDensityState.isLoading}
 						/>
 						<SettingsControlRow
-							label='Chat overview'
+							label='Chat details'
 							description='What the panel beside a conversation shows.'
 							control={<ChatPanelSectionsSelector />}
 						/>

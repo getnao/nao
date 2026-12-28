@@ -9,7 +9,6 @@ import {
 } from '@nao/shared/story-segments';
 import { displayMap, QueryIdSchema } from '@nao/shared/tools';
 
-import { env } from '../env';
 import * as executeSqlQueries from '../queries/execute-sql.queries';
 import * as storyQueries from '../queries/story.queries';
 import type { QueryResult } from '../types/tools';
@@ -69,15 +68,13 @@ async function collectStoryTemplateWarnings(
 	warnings.push(...getMissingQueryWarnings(wellFormedIds, sqlQueries, options));
 	warnings.push(...getIncompleteMapWarnings(code));
 
-	if (env.BETA_STORY_FILTERS_ENABLED) {
-		warnings.push(...getFilterWarnings(code, sqlQueries));
-		warnings.push(
-			...(await getSemanticStoryWarnings(code, collectSemanticQueries(sqlQueries), {
-				loadCatalog: options.loadCatalog,
-				sqlFilterIds: collectSqlFilterIds(sqlQueries),
-			})),
-		);
-	}
+	warnings.push(...getFilterWarnings(code, sqlQueries));
+	warnings.push(
+		...(await getSemanticStoryWarnings(code, collectSemanticQueries(sqlQueries), {
+			loadCatalog: options.loadCatalog,
+			sqlFilterIds: collectSqlFilterIds(sqlQueries),
+		})),
+	);
 
 	return warnings;
 }

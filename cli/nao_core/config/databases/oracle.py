@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 
 class OracleDatabaseContext(DatabaseContext):
-    def preview(self, limit: int = 10) -> list[dict[str, Any]]:
+    def _fetch_preview(self, limit: int = 10) -> list[dict[str, Any]]:
         columns = [col["name"] for col in self.columns()]
         if not columns:
             return []

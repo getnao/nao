@@ -10,7 +10,12 @@ import type {
 	TestModelStats,
 	TestRunResultDetails,
 } from '../types/test-run';
-import { isSameTestModel, testModelColorIndex, testResultModel } from '../types/test-run';
+import {
+	DEFAULT_TEST_COMPARISON_TOLERANCES,
+	isSameTestModel,
+	testModelColorIndex,
+	testResultModel,
+} from '../types/test-run';
 import { compareContextVariants, listOneSidedTests } from '../utils/test-comparison';
 import { buildTestDataDiff } from '../utils/test-data-comparison';
 import { type SummarizedTestResult, summarizeModels } from '../utils/test-model-summary';
@@ -133,8 +138,9 @@ export async function getTestHistory(
 		runs.map((run) => run.id),
 		testPath,
 	);
+	const tolerancesByRun = new Map(runs.map((run) => [run.id, run.plan?.tolerances ?? tolerances]));
 	const resultsByRun = new Map<string, TestRunResultWithDiff[]>();
-	for (const result of withDataDiffs(results, tolerances)) {
+	for (const result of withDataDiffs(results, tolerancesByRun)) {
 		resultsByRun.set(result.runId, [...(resultsByRun.get(result.runId) ?? []), result]);
 	}
 	return runs.map((run) => {
@@ -167,14 +173,20 @@ async function listShownRunsOfTest(projectId: string, testPath: string, included
 
 /**
  * Adds to each result the cell by cell diff of its stored rows with the reference ones, and on the attempts with the
- * user's changes, with the rows of the same attempt on production.
+ * user's changes, with the rows of the same attempt on production, compared with the tolerances of its run.
  */
-function withDataDiffs(results: DBTestRunResult[], tolerances: TestComparisonTolerances): TestRunResultWithDiff[] {
-	return results.map((result) => ({
-		...result,
-		dataDiff: buildResultDataDiff(result.details, tolerances),
-		variantDiff: buildVariantDataDiff(result, findProductionAttempt(results, result), tolerances),
-	}));
+function withDataDiffs(
+	results: DBTestRunResult[],
+	tolerancesByRun: Map<string, TestComparisonTolerances>,
+): TestRunResultWithDiff[] {
+	return results.map((result) => {
+		const tolerances = tolerancesByRun.get(result.runId) ?? DEFAULT_TEST_COMPARISON_TOLERANCES;
+		return {
+			...result,
+			dataDiff: buildResultDataDiff(result.details, tolerances),
+			variantDiff: buildVariantDataDiff(result, findProductionAttempt(results, result), tolerances),
+		};
+	});
 }
 
 function buildResultDataDiff(

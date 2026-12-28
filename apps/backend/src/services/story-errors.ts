@@ -2,7 +2,7 @@ import { chartTypeSupportsBreakdown } from '@nao/shared/chart-series';
 import { chartTypeSupportsComboSeries, isBuiltinChartType } from '@nao/shared/chart-types';
 import { resolveColumnName } from '@nao/shared/map';
 import { redactSecrets } from '@nao/shared/secret-redaction';
-import { STORY_OFFLINE_QUERY_MESSAGE, type StoryQueryResult } from '@nao/shared/story-app';
+import { STORY_OFFLINE_QUERY_MESSAGE, STORY_SLIDE_SIZE, type StoryQueryResult } from '@nao/shared/story-app';
 import {
 	type ParsedChartBlock,
 	type ParsedMapBlock,
@@ -13,7 +13,7 @@ import {
 import * as activityQueries from '../queries/activity.queries';
 import { describeError } from '../utils/logger';
 import { themeFontStylesheets } from '../utils/story-headless-page';
-import { renderStoryScreenshot } from '../utils/story-screenshot';
+import { type DeckSlide, renderStoryScreenshot, type SlideFrame } from '../utils/story-screenshot';
 import { getLatestCustomStoryVersionByStoryId } from './custom-story';
 import { buildCustomStoryDocumentByStoryId } from './custom-story-export';
 import { getStoryReaderQueryData, type StoryDataSource, type StoryQueryData } from './live-story';
@@ -22,6 +22,8 @@ type DataBlock = { label: string; queryId: string; columns: string[]; configErro
 
 const STORY_CHECK_VIEWPORT = { width: 1280, height: 980 };
 const MAX_BLOCK_ERROR_LENGTH = 200;
+const MAX_DECK_ERRORS = 10;
+const MAX_CUT_OFF_TEXT_LENGTH = 80;
 
 export async function checkCustomStoryRender(
 	storyId: string,
@@ -30,10 +32,11 @@ export async function checkCustomStoryRender(
 	try {
 		const version = await getLatestCustomStoryVersionByStoryId(storyId);
 		const html = await buildCustomStoryDocumentByStoryId(storyId, version, queryData, 'light');
-		const { ready, blank, runtimeErrors, blockErrors } = await renderStoryScreenshot(
+		const { ready, blank, runtimeErrors, blockErrors, deck } = await renderStoryScreenshot(
 			html,
 			STORY_CHECK_VIEWPORT,
 			themeFontStylesheets(version.theme),
+			{ inspectDeck: true },
 		);
 		return [
 			...(!ready ? ['The story did not finish loading.'] : []),
@@ -42,6 +45,7 @@ export async function checkCustomStoryRender(
 			...blockErrors
 				.filter(isStoryError)
 				.map((error) => `Data block error: ${redactSecrets(error).slice(0, MAX_BLOCK_ERROR_LENGTH)}`),
+			...findDeckErrors(deck).slice(0, MAX_DECK_ERRORS),
 		].map(redactSecrets);
 	} catch (error) {
 		const message = describeError(error);
@@ -83,6 +87,31 @@ export async function getStoryRefreshErrors(storyId: string): Promise<string[]> 
 			step.status === 'failed' ? [`${step.kind} "${step.id}": ${step.error ?? 'failed'}`] : [],
 		) ?? [];
 	return [failure.errorMessage, ...failedSteps].map(redactSecrets).filter(unique);
+}
+
+function findDeckErrors(deck: DeckSlide[]): string[] {
+	return deck.flatMap(({ frames }, index) => {
+		const position = `Slide ${index + 1} of the deck`;
+		if (frames.length === 0) {
+			return [
+				`${position} is not a <Slide>: make each direct child of <Slides> a <Slide>, or a component that renders exactly one.`,
+			];
+		}
+		return [
+			...(frames.length > 1
+				? [
+						`${position} holds ${frames.length} <Slide> elements, so they show as one slide and the deck cannot page through them: put each <Slide> directly inside <Slides>, one component per slide.`,
+					]
+				: []),
+			...frames.flatMap((frame) => (frame.cutOffPx > 0 ? [describeCutOffSlide(position, frame)] : [])),
+		];
+	});
+}
+
+function describeCutOffSlide(position: string, { title, cutOffPx, cutOffText }: SlideFrame): string {
+	const slide = title ? `${position} ("${title}")` : position;
+	const example = cutOffText ? ` such as "${redactSecrets(cutOffText).slice(0, MAX_CUT_OFF_TEXT_LENGTH)}"` : '';
+	return `${slide} has content that does not fit${example}: it reaches ${cutOffPx}px past the slide or past its block's card, where it is cut off or spills over what follows. A slide is ${STORY_SLIDE_SIZE.width}×${STORY_SLIDE_SIZE.height} and never scrolls: put fewer blocks on it, cap its tables with maxRows, shorten its text or split it into more slides.`;
 }
 
 function findStoryDataErrors(code: string, queryData: StoryQueryData): string[] {

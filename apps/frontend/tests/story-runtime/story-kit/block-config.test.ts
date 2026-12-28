@@ -1,11 +1,7 @@
+import { kitBlockFromConfig } from '@nao/shared/story-kit-block';
 import { describe, expect, it } from 'vitest';
 
-import {
-	chartBlockConfig,
-	kitBlockFromConfig,
-	resolveChart,
-	resolveShowLegend,
-} from '@/story-runtime/story-kit/block-config';
+import { chartBlockConfig, resolveChart, resolveShowLegend } from '@/story-runtime/story-kit/block-config';
 import { diffKitBlock } from '@/lib/story-kit-block-edit';
 
 const RESOLVED = { xAxisKey: 'month', series: [{ key: 'inspections' }] };
