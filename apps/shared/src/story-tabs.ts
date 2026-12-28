@@ -1,5 +1,8 @@
 import { parseChartAttributes, TAG_ATTRS } from './story-segments';
 
+/** The tab that receives the content of a story when it is split into tabs. */
+export const FIRST_STORY_TAB_TITLE = 'Overview';
+
 export interface StoryTab {
 	title: string;
 	innerCode: string;
@@ -68,8 +71,7 @@ export function renameStoryTab(code: string, index: number, title: string): stri
 	if (!block) {
 		return code;
 	}
-	const openingTag = `<tab title="${escapeAttribute(title)}">`;
-	return code.slice(0, block.start) + openingTag + code.slice(block.openingEnd);
+	return code.slice(0, block.start) + storyTabOpeningTag(title) + code.slice(block.openingEnd);
 }
 
 export function replaceStoryTabInner(code: string, index: number, innerCode: string): string {
@@ -126,12 +128,14 @@ export function moveStoryTab(code: string, fromIndex: number, toIndex: number): 
 	return code.slice(0, firstBlock.start) + blocks.join('\n\n') + code.slice(lastBlock.end);
 }
 
+/** Appends an empty tab. A story without tabs first moves its whole content into a first tab. */
 export function addStoryTab(code: string, title = 'New tab'): string {
+	const newBlock = `${storyTabOpeningTag(title)}\n\n</tab>`;
 	const lastBlock = findStoryTabBlocks(code).at(-1);
 	if (!lastBlock) {
-		return code;
+		const content = stripStoryTabsMarkup(code).trim();
+		return `${storyTabOpeningTag(FIRST_STORY_TAB_TITLE)}\n${content}\n</tab>\n\n${newBlock}`;
 	}
-	const newBlock = `<tab title="${escapeAttribute(title)}">\n\n</tab>`;
 	return code.slice(0, lastBlock.end) + `\n\n${newBlock}` + code.slice(lastBlock.end);
 }
 
@@ -159,6 +163,10 @@ const PENDING_BLOCK_START_REGEX = /<(?:chart|table|map|grid)\b/;
 
 function hasVisibleContent(innerCode: string): boolean {
 	return PENDING_BLOCK_START_REGEX.test(innerCode) || innerCode.replace(/<[^>]*$/, '').trim().length > 0;
+}
+
+function storyTabOpeningTag(title: string): string {
+	return `<tab title="${escapeAttribute(title)}">`;
 }
 
 function escapeAttribute(value: string): string {

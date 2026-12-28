@@ -179,11 +179,16 @@ describe('story tabs', () => {
 		expect(validateStoryCode(moved)).toEqual([]);
 	});
 
-	it('appends a titled empty tab', () => {
-		const added = addStoryTab(storyCode);
+	it.each([
+		['a tabbed story', storyCode, ['Overview', 'Details', 'Notes', 'New tab']],
+		['a story without tabs, moving its content into a first tab', '# Story\n\nContent\n', ['Overview', 'New tab']],
+	])('appends a titled empty tab to %s', (_label, code, titles) => {
+		const added = addStoryTab(code);
 		const tabs = parseStoryTabs(added);
 
-		expect(tabs?.at(-1)).toEqual({ title: 'New tab', innerCode: '\n\n' });
+		expect(tabs?.map((tab) => tab.title)).toEqual(titles);
+		expect(tabs?.[0].innerCode.trim()).toBe((parseStoryTabs(code)?.[0].innerCode ?? code).trim());
+		expect(tabs?.at(-1)?.innerCode).toBe('\n\n');
 		expect(validateStoryCode(added)).toEqual([]);
 	});
 
