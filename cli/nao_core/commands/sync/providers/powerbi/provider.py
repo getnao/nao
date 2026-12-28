@@ -96,13 +96,25 @@ def sync_semantic_model(client: PowerBIClient, model: PowerBISemanticModel, targ
             "opens in Power BI and that the service principal is Contributor on its workspace."
         )
 
-    if target.exists():
-        shutil.rmtree(target)
-    for relative, content in files.items():
-        file_path = target / relative
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-        file_path.write_text(render_definition(file_path.stem, content), encoding="utf-8")
+    replace_model_folder(target, files)
     return len(files)
+
+
+def replace_model_folder(target: Path, files: dict[Path, str]) -> None:
+    """Write the files to a temporary folder and swap it in once complete, so a failed write keeps the previous ones."""
+    staging = target.with_name(f"{target.name}.tmp")
+    if staging.exists():
+        shutil.rmtree(staging)
+    try:
+        for relative, content in files.items():
+            file_path = staging / relative
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_text(render_definition(file_path.stem, content), encoding="utf-8")
+        if target.exists():
+            shutil.rmtree(target)
+        staging.rename(target)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def render_definition(title: str, tmdl: str) -> str:

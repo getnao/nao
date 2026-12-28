@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import time
 from collections.abc import Callable
+from typing import Any
 
 import httpx
 
@@ -55,7 +56,8 @@ class PowerBIClient:
 
     def get_definition(self, workspace_id: str, semantic_model_id: str) -> dict[str, str]:
         """Return the decoded definition files of a semantic model, keyed by their path in the definition."""
-        response = self._client.post(
+        response = self._request(
+            "POST",
             f"{FABRIC_API}/workspaces/{workspace_id}/semanticModels/{semantic_model_id}/getDefinition",
             params={"format": "TMDL"},
         )
@@ -70,8 +72,16 @@ class PowerBIClient:
             if part.get("payloadType") == "InlineBase64" and part.get("path") and part.get("payload")
         }
 
+    def _request(self, method: str, url: str, **options: Any) -> httpx.Response:
+        try:
+            return self._client.request(method, url, **options)
+        except httpx.RequestError as error:
+            reason = str(error) or type(error).__name__
+            raise PowerBIError(f"Request to {httpx.URL(url).host} failed: {reason}") from error
+
     def _fetch_token(self, config: PowerBIConfig) -> str:
-        response = self._client.post(
+        response = self._request(
+            "POST",
             TOKEN_URL.format(tenant_id=config.tenant_id),
             data={
                 "grant_type": "client_credentials",
@@ -92,11 +102,11 @@ class PowerBIClient:
         retry_after = accepted.headers.get("Retry-After")
         for _ in range(MAX_POLLS):
             self._sleep(_seconds(retry_after))
-            state = self._client.get(f"{FABRIC_API}/operations/{operation_id}")
+            state = self._request("GET", f"{FABRIC_API}/operations/{operation_id}")
             _raise_for_error(state)
             status = state.json().get("status")
             if status == "Succeeded":
-                result = self._client.get(f"{FABRIC_API}/operations/{operation_id}/result")
+                result = self._request("GET", f"{FABRIC_API}/operations/{operation_id}/result")
                 _raise_for_error(result)
                 return result
             if status == "Failed":

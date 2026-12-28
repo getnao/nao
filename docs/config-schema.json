@@ -2861,7 +2861,7 @@
 			"description": "A Power BI semantic model whose definition is synced as agent context.",
 			"properties": {
 				"name": {
-					"description": "Folder name of the model under semantics/powerbi/ (letters, digits, '_' and '-')",
+					"description": "Folder name of the model under semantics/powerbi/, unique regardless of case (letters, digits, '_' and '-')",
 					"pattern": "^[A-Za-z0-9_-]+$",
 					"title": "Name",
 					"type": "string"
