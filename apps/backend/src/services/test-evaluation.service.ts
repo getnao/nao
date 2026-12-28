@@ -1,4 +1,5 @@
 import type { SemanticLayerMode } from '@nao/shared/types';
+import { z } from 'zod/v4';
 
 import { executeQuery } from '../agents/tools/execute-sql';
 import { getAgentSettings, getUserRoleInProject, retrieveProjectById } from '../queries/project.queries';
@@ -23,6 +24,9 @@ import { buildRunSqlQueryTag } from './sql-query-tag.service';
 import { TestAgentService, testAgentService, type ToolCallResult, type VerificationResult } from './test-agent.service';
 import { resolveProjectContextAccess } from './user-group-context-access.service';
 import { getWarehouseAccessTokenForUser } from './warehouse-access-token.service';
+import { WarehouseSqlError } from './warehouse-sql.service';
+
+const availableDatabasesSchema = z.object({ available_databases: z.array(z.string()).min(1) });
 
 interface TestAttemptInput {
 	prompt: string;
@@ -35,33 +39,36 @@ interface TestAttemptInput {
 }
 
 export interface TestAttemptEvaluation {
+	result: AgentRunResult;
 	toolCalls: ToolCallResult[];
 	verification: (TestVerification & Pick<VerificationResult, 'sql' | 'sourceQueries'>) | undefined;
 	verdict: TestVerdict;
 }
 
-/** Checks an agent run against its test: tool call assertions, then the data against the reference SQL. */
-export async function evaluateTestAttempt(input: {
+/**
+ * Runs the agent and checks it against its test: tool call assertions, then the data against the reference SQL.
+ * The reference SQL runs first, so a test that cannot be checked fails before paying for the agent.
+ */
+export async function runTestAttempt(input: {
 	projectId: string;
 	userId: string;
 	test: TestAttemptInput;
-	result: AgentRunResult;
+	runAgent: () => Promise<AgentRunResult>;
 	/** Writes the query that checks the answer, at its reasoning effort when it has one. */
 	verificationModel?: TestModel;
 	/** Prices the judges when the project does not know the verification model's prices. */
 	costs?: ModelCosts;
 }): Promise<TestAttemptEvaluation> {
-	const { projectId, userId, test, result, verificationModel, costs } = input;
+	const { projectId, userId, test, runAgent, verificationModel, costs } = input;
+	const expected = test.sql
+		? await runReferenceQuery(projectId, userId, test.sql, test.databaseId ?? undefined)
+		: null;
+	const result = await runAgent();
 	const toolCalls = TestAgentService.extractToolCalls(result);
 
 	let verification: TestAttemptEvaluation['verification'];
-	if (test.sql) {
-		const { data: expectedData, columns: expectedColumns } = await runReferenceQuery(
-			projectId,
-			userId,
-			test.sql,
-			test.databaseId ?? undefined,
-		);
+	if (expected) {
+		const { data: expectedData, columns: expectedColumns } = expected;
 		const verified = await testAgentService.runVerification(
 			projectId,
 			userId,
@@ -91,7 +98,7 @@ export async function evaluateTestAttempt(input: {
 		verificationModel,
 		costs,
 	});
-	return { toolCalls, verification, verdict: judgedVerdict };
+	return { result, toolCalls, verification, verdict: judgedVerdict };
 }
 
 async function evaluateJudges(input: {
@@ -227,7 +234,26 @@ export async function runReferenceQuery(
 	databaseId: string | undefined,
 ) {
 	const toolContext = await buildVerificationToolContext(projectId, userId);
-	return executeQuery({ sql_query: sql, database_id: databaseId }, toolContext);
+	try {
+		return await executeQuery({ sql_query: sql, database_id: databaseId }, toolContext);
+	} catch (error) {
+		throw describeTestDatabaseError(error, databaseId) ?? error;
+	}
+}
+
+/** The warehouse lists the configured databases when it cannot tell which one the reference SQL runs on. */
+function describeTestDatabaseError(error: unknown, databaseId: string | undefined): Error | null {
+	const parsed = availableDatabasesSchema.safeParse(error instanceof WarehouseSqlError ? error.detail : null);
+	if (!parsed.success) {
+		return null;
+	}
+	const databases = parsed.data.available_databases;
+	const choices = databases.join(', ');
+	return new Error(
+		databaseId
+			? `The database '${databaseId}' of this test is not configured. Set its \`database\` to one of: ${choices}.`
+			: `This test needs a database, because several are configured. Add \`database: ${databases[0]}\` next to its \`sql\`, using one of: ${choices}.`,
+	);
 }
 
 async function buildVerificationToolContext(projectId: string, userId: string): Promise<ToolContext> {

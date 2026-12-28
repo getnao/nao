@@ -47,7 +47,7 @@ import { mcpService } from './mcp';
 import { notifyScheduledTestsFailed } from './notification.service';
 import { skillService } from './skill';
 import { testAgentService } from './test-agent.service';
-import { evaluateTestAttempt, type TestAttemptEvaluation } from './test-evaluation.service';
+import { runTestAttempt, type TestAttemptEvaluation } from './test-evaluation.service';
 import { discoverTests, filterTests } from './test-suite.service';
 import { createUpstreamContextSnapshot, type UpstreamBranchRef } from './upstream-context.service';
 import {
@@ -667,24 +667,27 @@ async function runAttempt(
 			throw new Error(`Test chat not found after creation: ${chat.id}`);
 		}
 
-		const agentResult = await testAgentService.runTestInChat(
-			{ ...uiChat, userId, projectId: run.projectId },
-			uiChat.messages,
-			model,
-			{
-				billingAccessVerifiedProjectId: run.projectId,
-				abortSignal,
-				...(variant === 'draft' && plan.draftFolder && { contextFolder: plan.draftFolder }),
-			},
-		);
-		abortSignal.throwIfAborted();
-		const evaluation = await evaluateTestAttempt({
+		const evaluation = await runTestAttempt({
 			projectId: run.projectId,
 			userId,
 			test: { ...test, tolerances: plan.tolerances },
-			result: agentResult,
+			runAgent: async () => {
+				const agentResult = await testAgentService.runTestInChat(
+					{ ...uiChat, userId, projectId: run.projectId },
+					uiChat.messages,
+					model,
+					{
+						billingAccessVerifiedProjectId: run.projectId,
+						abortSignal,
+						...(variant === 'draft' && plan.draftFolder && { contextFolder: plan.draftFolder }),
+					},
+				);
+				abortSignal.throwIfAborted();
+				return agentResult;
+			},
 			verificationModel: plan.verificationModel ?? model,
 		});
+		const agentResult = evaluation.result;
 
 		return {
 			...baseResult,
