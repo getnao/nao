@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as SignupRouteImport } from './routes/signup'
+import { Route as SharedStoryRouteImport } from './routes/shared-story'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
@@ -22,6 +23,7 @@ import { Route as CliLoginRouteImport } from './routes/cli-login'
 import { Route as AppViewRouteImport } from './routes/app-view'
 import { Route as AnalysedRouteImport } from './routes/analysed'
 import { Route as SidebarLayoutRouteImport } from './routes/_sidebar-layout'
+import { Route as SharedStoryGuestIdRouteImport } from './routes/shared-story.$guestId'
 import { Route as SidebarLayoutSqlEditorRouteImport } from './routes/_sidebar-layout.sql-editor'
 import { Route as SidebarLayoutSettingsRouteImport } from './routes/_sidebar-layout.settings'
 import { Route as SidebarLayoutOnboardingRouteImport } from './routes/_sidebar-layout.onboarding'
@@ -33,6 +35,7 @@ import { Route as SidebarLayoutInboxIndexRouteImport } from './routes/_sidebar-l
 import { Route as SidebarLayoutFeedIndexRouteImport } from './routes/_sidebar-layout.feed.index'
 import { Route as SidebarLayoutAutomationsIndexRouteImport } from './routes/_sidebar-layout.automations.index'
 import { Route as SidebarLayoutChatLayoutIndexRouteImport } from './routes/_sidebar-layout._chat-layout.index'
+import { Route as SharedStoryPublicTokenRouteImport } from './routes/shared-story.public.$token'
 import { Route as EmbedStoryStoryIdRouteImport } from './routes/embed.story.$storyId'
 import { Route as EmbedMapMapEmbedIdRouteImport } from './routes/embed.map.$mapEmbedId'
 import { Route as EmbedChartChartEmbedIdRouteImport } from './routes/embed.chart.$chartEmbedId'
@@ -108,6 +111,11 @@ const SignupRoute = SignupRouteImport.update({
   path: '/signup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SharedStoryRoute = SharedStoryRouteImport.update({
+  id: '/shared-story',
+  path: '/shared-story',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
@@ -161,6 +169,11 @@ const AnalysedRoute = AnalysedRouteImport.update({
 const SidebarLayoutRoute = SidebarLayoutRouteImport.update({
   id: '/_sidebar-layout',
   getParentRoute: () => rootRouteImport,
+} as any)
+const SharedStoryGuestIdRoute = SharedStoryGuestIdRouteImport.update({
+  id: '/$guestId',
+  path: '/$guestId',
+  getParentRoute: () => SharedStoryRoute,
 } as any)
 const SidebarLayoutSqlEditorRoute = SidebarLayoutSqlEditorRouteImport.update({
   id: '/sql-editor',
@@ -220,6 +233,11 @@ const SidebarLayoutChatLayoutIndexRoute =
     path: '/',
     getParentRoute: () => SidebarLayoutChatLayoutRoute,
   } as any)
+const SharedStoryPublicTokenRoute = SharedStoryPublicTokenRouteImport.update({
+  id: '/public/$token',
+  path: '/public/$token',
+  getParentRoute: () => SharedStoryRoute,
+} as any)
 const EmbedStoryStoryIdRoute = EmbedStoryStoryIdRouteImport.update({
   id: '/story/$storyId',
   path: '/story/$storyId',
@@ -613,12 +631,14 @@ export interface FileRoutesByFullPath {
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/shared-story': typeof SharedStoryRouteWithChildren
   '/signup': typeof SignupRoute
   '/wrapped': typeof WrappedRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/settings': typeof SidebarLayoutSettingsRouteWithChildren
   '/sql-editor': typeof SidebarLayoutSqlEditorRoute
+  '/shared-story/$guestId': typeof SharedStoryGuestIdRoute
   '/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
   '/automations/new': typeof SidebarLayoutAutomationsNewRoute
@@ -646,6 +666,7 @@ export interface FileRoutesByFullPath {
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
+  '/shared-story/public/$token': typeof SharedStoryPublicTokenRoute
   '/automations/': typeof SidebarLayoutAutomationsIndexRoute
   '/feed/': typeof SidebarLayoutFeedIndexRoute
   '/inbox/': typeof SidebarLayoutInboxIndexRoute
@@ -701,11 +722,13 @@ export interface FileRoutesByTo {
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/shared-story': typeof SharedStoryRouteWithChildren
   '/signup': typeof SignupRoute
   '/wrapped': typeof WrappedRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/sql-editor': typeof SidebarLayoutSqlEditorRoute
+  '/shared-story/$guestId': typeof SharedStoryGuestIdRoute
   '/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
   '/automations/new': typeof SidebarLayoutAutomationsNewRoute
@@ -730,6 +753,7 @@ export interface FileRoutesByTo {
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
+  '/shared-story/public/$token': typeof SharedStoryPublicTokenRoute
   '/automations': typeof SidebarLayoutAutomationsIndexRoute
   '/feed': typeof SidebarLayoutFeedIndexRoute
   '/inbox': typeof SidebarLayoutInboxIndexRoute
@@ -784,6 +808,7 @@ export interface FileRoutesById {
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/shared-story': typeof SharedStoryRouteWithChildren
   '/signup': typeof SignupRoute
   '/wrapped': typeof WrappedRoute
   '/_sidebar-layout/_chat-layout': typeof SidebarLayoutChatLayoutRouteWithChildren
@@ -791,6 +816,7 @@ export interface FileRoutesById {
   '/_sidebar-layout/onboarding': typeof SidebarLayoutOnboardingRoute
   '/_sidebar-layout/settings': typeof SidebarLayoutSettingsRouteWithChildren
   '/_sidebar-layout/sql-editor': typeof SidebarLayoutSqlEditorRoute
+  '/shared-story/$guestId': typeof SharedStoryGuestIdRoute
   '/_sidebar-layout/_chat-layout/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/_sidebar-layout/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
   '/_sidebar-layout/automations/new': typeof SidebarLayoutAutomationsNewRoute
@@ -818,6 +844,7 @@ export interface FileRoutesById {
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
+  '/shared-story/public/$token': typeof SharedStoryPublicTokenRoute
   '/_sidebar-layout/_chat-layout/': typeof SidebarLayoutChatLayoutIndexRoute
   '/_sidebar-layout/automations/': typeof SidebarLayoutAutomationsIndexRoute
   '/_sidebar-layout/feed/': typeof SidebarLayoutFeedIndexRoute
@@ -876,12 +903,14 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/login'
     | '/reset-password'
+    | '/shared-story'
     | '/signup'
     | '/wrapped'
     | '/context-hub'
     | '/onboarding'
     | '/settings'
     | '/sql-editor'
+    | '/shared-story/$guestId'
     | '/$chatId'
     | '/automations/$automationId'
     | '/automations/new'
@@ -909,6 +938,7 @@ export interface FileRouteTypes {
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
+    | '/shared-story/public/$token'
     | '/automations/'
     | '/feed/'
     | '/inbox/'
@@ -964,11 +994,13 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/login'
     | '/reset-password'
+    | '/shared-story'
     | '/signup'
     | '/wrapped'
     | '/context-hub'
     | '/onboarding'
     | '/sql-editor'
+    | '/shared-story/$guestId'
     | '/$chatId'
     | '/automations/$automationId'
     | '/automations/new'
@@ -993,6 +1025,7 @@ export interface FileRouteTypes {
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
+    | '/shared-story/public/$token'
     | '/automations'
     | '/feed'
     | '/inbox'
@@ -1046,6 +1079,7 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/login'
     | '/reset-password'
+    | '/shared-story'
     | '/signup'
     | '/wrapped'
     | '/_sidebar-layout/_chat-layout'
@@ -1053,6 +1087,7 @@ export interface FileRouteTypes {
     | '/_sidebar-layout/onboarding'
     | '/_sidebar-layout/settings'
     | '/_sidebar-layout/sql-editor'
+    | '/shared-story/$guestId'
     | '/_sidebar-layout/_chat-layout/$chatId'
     | '/_sidebar-layout/automations/$automationId'
     | '/_sidebar-layout/automations/new'
@@ -1080,6 +1115,7 @@ export interface FileRouteTypes {
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
+    | '/shared-story/public/$token'
     | '/_sidebar-layout/_chat-layout/'
     | '/_sidebar-layout/automations/'
     | '/_sidebar-layout/feed/'
@@ -1137,6 +1173,7 @@ export interface RootRouteChildren {
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   LoginRoute: typeof LoginRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  SharedStoryRoute: typeof SharedStoryRouteWithChildren
   SignupRoute: typeof SignupRoute
   WrappedRoute: typeof WrappedRoute
 }
@@ -1155,6 +1192,13 @@ declare module '@tanstack/react-router' {
       path: '/signup'
       fullPath: '/signup'
       preLoaderRoute: typeof SignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/shared-story': {
+      id: '/shared-story'
+      path: '/shared-story'
+      fullPath: '/shared-story'
+      preLoaderRoute: typeof SharedStoryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password': {
@@ -1234,6 +1278,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SidebarLayoutRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/shared-story/$guestId': {
+      id: '/shared-story/$guestId'
+      path: '/$guestId'
+      fullPath: '/shared-story/$guestId'
+      preLoaderRoute: typeof SharedStoryGuestIdRouteImport
+      parentRoute: typeof SharedStoryRoute
+    }
     '/_sidebar-layout/sql-editor': {
       id: '/_sidebar-layout/sql-editor'
       path: '/sql-editor'
@@ -1310,6 +1361,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof SidebarLayoutChatLayoutIndexRouteImport
       parentRoute: typeof SidebarLayoutChatLayoutRoute
+    }
+    '/shared-story/public/$token': {
+      id: '/shared-story/public/$token'
+      path: '/public/$token'
+      fullPath: '/shared-story/public/$token'
+      preLoaderRoute: typeof SharedStoryPublicTokenRouteImport
+      parentRoute: typeof SharedStoryRoute
     }
     '/embed/story/$storyId': {
       id: '/embed/story/$storyId'
@@ -2077,6 +2135,20 @@ const EmbedRouteChildren: EmbedRouteChildren = {
 
 const EmbedRouteWithChildren = EmbedRoute._addFileChildren(EmbedRouteChildren)
 
+interface SharedStoryRouteChildren {
+  SharedStoryGuestIdRoute: typeof SharedStoryGuestIdRoute
+  SharedStoryPublicTokenRoute: typeof SharedStoryPublicTokenRoute
+}
+
+const SharedStoryRouteChildren: SharedStoryRouteChildren = {
+  SharedStoryGuestIdRoute: SharedStoryGuestIdRoute,
+  SharedStoryPublicTokenRoute: SharedStoryPublicTokenRoute,
+}
+
+const SharedStoryRouteWithChildren = SharedStoryRoute._addFileChildren(
+  SharedStoryRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   SidebarLayoutRoute: SidebarLayoutRouteWithChildren,
   AnalysedRoute: AnalysedRoute,
@@ -2089,6 +2161,7 @@ const rootRouteChildren: RootRouteChildren = {
   ForgotPasswordRoute: ForgotPasswordRoute,
   LoginRoute: LoginRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  SharedStoryRoute: SharedStoryRouteWithChildren,
   SignupRoute: SignupRoute,
   WrappedRoute: WrappedRoute,
 }

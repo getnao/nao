@@ -39,8 +39,8 @@ const GET_STORY_MONITORING_DESCRIPTION =
 
 const BULK_UPDATE_STORIES_DESCRIPTION =
 	'Apply one change to several stories of the project at once, whoever owns them (admins only): `archive` them, ' +
-	'`restore` archived ones, `set_live` to change or stop their refresh schedule, or `set_cost_limit` to change ' +
-	'the daily cost that alerts their owner.\n\n' +
+	'`restore` archived ones, `set_live` to change or stop their refresh schedule, `set_cost_limit` to change ' +
+	'the daily cost that alerts their owner, or `disable_public_link` to stop their public links working.\n\n' +
 	'USE WHEN: the user has explicitly confirmed the exact stories and changes. Archiving also stops the refreshes ' +
 	'and the scheduled sends of a story.\n' +
 	'A story that refuses the change is listed in `failed` and does not stop the others.';
@@ -49,10 +49,11 @@ const STORY_FILTERS = {
 	over_limit: (story) => story.costPerDay > story.limit,
 	unread: (story) => story.status === 'live' && story.views === 0,
 	failing: (story) => story.failureRate >= 0.05,
+	public_link: (story) => story.hasPublicLink,
 } satisfies Record<string, (story: StoryMonitoringRow) => boolean>;
 
 const STORY_STATUSES = ['live', 'not_live', 'archived'] as const;
-const BULK_ACTIONS = ['archive', 'restore', 'set_live', 'set_cost_limit'] as const;
+const BULK_ACTIONS = ['archive', 'restore', 'set_live', 'set_cost_limit', 'disable_public_link'] as const;
 
 const STORY_ID_INPUT = z.string().describe('Story UUID, from `get_stories_monitoring.stories[].id`. Not the slug.');
 const PERIOD_VALUE_SCHEMA = z.object({ current: z.number(), previous: z.number() });
@@ -78,11 +79,12 @@ export function registerStoryMonitoringTools(server: McpServer, ctx: McpContext)
 		description: GET_STORIES_MONITORING_DESCRIPTION,
 		inputSchema: {
 			only: z
-				.enum(['over_limit', 'unread', 'failing'])
+				.enum(['over_limit', 'unread', 'failing', 'public_link'])
 				.optional()
 				.describe(
 					'`over_limit`: cost per day above the story limit. `unread`: live with no view in 14 days. ' +
-						'`failing`: at least 5% of the refreshes failed.',
+						'`failing`: at least 5% of the refreshes failed. `public_link`: anyone with its link can ' +
+						'open it without signing in.',
 				),
 			status: z.enum(STORY_STATUSES).optional(),
 			limit: z.number().int().min(1).max(MAX_STORY_LIMIT).default(DEFAULT_STORY_LIMIT),
@@ -105,6 +107,7 @@ export function registerStoryMonitoringTools(server: McpServer, ctx: McpContext)
 					owner: z.string(),
 					status: z.enum(STORY_STATUSES),
 					schedule: z.string().describe('Refresh schedule in plain words, or `—` when not live.'),
+					hasPublicLink: z.boolean().describe('Anyone with its public link can open it without signing in.'),
 					views: z.number(),
 					readers: z.number().describe('Distinct people who opened the story.'),
 					lastReadAt: ISO_DATE_SCHEMA,
@@ -227,7 +230,12 @@ export function registerStoryMonitoringTools(server: McpServer, ctx: McpContext)
 				'Check the story IDs, action-specific settings, and project permissions, then try again.',
 			),
 		handler: async (input: BulkUpdateInput) => {
-			const result = await applyStoryAdminAction(ctx.projectId, input.story_ids, toAdminAction(input));
+			const result = await applyStoryAdminAction(ctx.projectId, input.story_ids, toAdminAction(input), {
+				id: ctx.userId,
+				role: ctx.role,
+				projectId: ctx.projectId,
+				canEnablePublicLinks: false,
+			});
 			return jsonToolResult({ ...result });
 		},
 	});
@@ -237,6 +245,7 @@ function toAdminAction(input: BulkUpdateInput): StoryAdminAction {
 	switch (input.action) {
 		case 'archive':
 		case 'restore':
+		case 'disable_public_link':
 			return { type: input.action };
 		case 'set_live':
 			if (!input.live) {
@@ -258,6 +267,7 @@ function toStoryOutput(story: StoryMonitoringRow) {
 		owner: story.owner,
 		status: story.status,
 		schedule: story.schedule,
+		hasPublicLink: story.hasPublicLink,
 		views: story.views,
 		readers: story.readers,
 		lastReadAt: toIso(story.lastReadAt),

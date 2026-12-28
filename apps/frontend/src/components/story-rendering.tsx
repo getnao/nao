@@ -6,6 +6,7 @@ import { defaultRehypePlugins, defaultUrlTransform, Streamdown } from 'streamdow
 import type { CustomStoryViewerAccess } from '@nao/shared/story-app';
 import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock, Segment } from '@nao/shared/story-segments';
 import type { StreamdownProps, UrlTransform } from 'streamdown';
+import type { StoryLinkAccess } from '@/components/custom-story/story-data-options';
 
 import { MarkdownTable } from '@/components/chat-messages/markdown-table';
 import { StoryTableFrame } from '@/components/story-block';
@@ -37,13 +38,15 @@ const storyImageMarkdown = {
 };
 
 /**
- * A story opened through its share or its embed reads its images through that share or embed token,
- * which a viewer outside the project holds. A read-only chat reads them through the chat's share or replay.
+ * A story opened through its share, its embed, a guest invite or a public link reads its images through that share,
+ * token or link, which a viewer outside the project holds. A read-only chat reads them through the chat's share or
+ * replay.
  */
 interface StoryImagesSource {
 	storyId: string | null;
 	isSharedStory: boolean;
 	embedToken?: string;
+	linkAccess?: StoryLinkAccess;
 	viewer?: { access: CustomStoryViewerAccess; storySlug: string };
 }
 
@@ -52,6 +55,7 @@ interface SegmentRendererProps {
 	storyId?: string | null;
 	isSharedStory?: boolean;
 	embedToken?: string;
+	linkAccess?: StoryLinkAccess;
 	viewerAccess?: CustomStoryViewerAccess | null;
 	storySlug?: string;
 	versionKey?: string | number;
@@ -66,6 +70,7 @@ export const SegmentList = memo(function SegmentList({
 	storyId = null,
 	isSharedStory = false,
 	embedToken,
+	linkAccess,
 	viewerAccess,
 	storySlug,
 	versionKey,
@@ -80,9 +85,10 @@ export const SegmentList = memo(function SegmentList({
 			storyId,
 			isSharedStory,
 			embedToken,
+			linkAccess,
 			viewer: viewerAccess && storySlug ? { access: viewerAccess, storySlug } : undefined,
 		}),
-		[storyId, isSharedStory, embedToken, viewerAccess, storySlug],
+		[storyId, isSharedStory, embedToken, linkAccess, viewerAccess, storySlug],
 	);
 
 	return (
@@ -182,9 +188,15 @@ function StoryMarkdownImage({ src, alt }: React.ComponentProps<'img'>) {
 	);
 }
 
-function storyImageOptions({ storyId, isSharedStory, embedToken, viewer }: StoryImagesSource, source: string) {
+function storyImageOptions(
+	{ storyId, isSharedStory, embedToken, linkAccess, viewer }: StoryImagesSource,
+	source: string,
+) {
 	if (viewer) {
 		return trpc.customStoryViewer.getImages.queryOptions({ ...viewer, sources: [source] });
+	}
+	if (linkAccess) {
+		return trpc.storyGuest.getStoryImages.queryOptions({ ...linkAccess, sources: [source] });
 	}
 	const input = { storyId: storyId ?? '', sources: [source] };
 	if (embedToken) {
