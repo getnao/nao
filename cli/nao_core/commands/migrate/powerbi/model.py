@@ -84,7 +84,8 @@ def describe_model(model_files: dict[str, str], report: dict[str, Any]) -> Model
     context = ModelContext(hierarchy_columns=hierarchy_columns(tables))
     used_tables: set[str] = set()
     pending = [
-        (item["kind"], item["table"], item["name"]) for item in field_references([report["filters"], report["pages"]])
+        (item["kind"], item["table"], item["name"])
+        for item in field_references([report["filters"], report["pages"]], context.hierarchy_columns)
     ]
     seen: set[tuple[str, str]] = set()
     while pending:
@@ -130,20 +131,22 @@ def read_tables(model_files: dict[str, str]) -> dict[str, list[TmdlObject]]:
     return tables
 
 
-def field_references(node: Any) -> Iterator[dict[str, Any]]:
-    """Every field a report part points at, wherever it sits: visual buckets, sorts, filters or slicer selections."""
+def field_references(node: Any, level_columns: HierarchyColumns) -> Iterator[dict[str, Any]]:
+    """Every field a report part points at, wherever it sits: visual buckets, sorts, filters or slicer selections.
+
+    A hierarchy level is given as the column behind it, and a level of an automatic date hierarchy as its date column.
+    """
     if isinstance(node, dict):
         if node.get("kind") in FIELD_KINDS and node.get("name"):
-            yield {
-                "kind": "measure" if node["kind"] == "measure" else "column",
-                "table": node.get("table"),
-                "name": node.get("date_column") or node["name"],
-            }
+            table, name = node.get("table"), node.get("date_column") or node["name"]
+            if node["kind"] == "hierarchy_level" and not node.get("date_column"):
+                table, name = level_columns.get((table, None, node["hierarchy"], name), (table, name))
+            yield {"kind": "measure" if node["kind"] == "measure" else "column", "table": table, "name": name}
         for value in node.values():
-            yield from field_references(value)
+            yield from field_references(value, level_columns)
     elif isinstance(node, list):
         for value in node:
-            yield from field_references(value)
+            yield from field_references(value, level_columns)
 
 
 def references(

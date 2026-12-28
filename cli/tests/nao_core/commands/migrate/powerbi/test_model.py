@@ -70,6 +70,22 @@ def test_describe_model_follows_what_a_measure_references(
     assert names(context.tables) == {"Metrics"} | tables
 
 
+def test_describe_model_exports_the_calculated_column_behind_a_hierarchy_level():
+    context = describe(
+        [{"kind": "hierarchy_level", "table": "Dates", "hierarchy": "Calendar", "name": "Month"}],
+        Dates="""table Dates
+\tcolumn 'Month Name' = FORMAT([Month Start], "mmm")
+\tcolumn 'Month Start' = EOMONTH([Date], -1) + 1
+\tcolumn Date
+\thierarchy Calendar
+\t\tlevel Month
+\t\t\tcolumn: 'Month Name'
+""",
+    )
+
+    assert names(context.calculated_columns) == {"Month Name", "Month Start"}
+
+
 @pytest.mark.parametrize(
     "used, tables, relationships",
     [
