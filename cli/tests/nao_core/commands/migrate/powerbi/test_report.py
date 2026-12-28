@@ -33,6 +33,10 @@ def field(name: str) -> dict:
             {"operator": ">=", "field": field("amount"), "values": [12]},
         ),
         (
+            {"In": {"Expressions": [AMOUNT], "Values": [[literal("9007199254740993L")]]}},
+            {"operator": "in", "field": field("amount"), "values": [9007199254740993]},
+        ),
+        (
             {"Not": {"Expression": {"Comparison": {"ComparisonKind": 0, "Left": AMOUNT, "Right": literal("1.5D")}}}},
             {"operator": "!=", "field": field("amount"), "values": [1.5]},
         ),

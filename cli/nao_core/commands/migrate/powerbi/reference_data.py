@@ -9,6 +9,7 @@ from typing import Any
 from nao_core.commands.sync.providers.powerbi.client import PowerBIClient, PowerBIError
 
 from .model import HierarchyColumns
+from .report import DateTimeLiteral
 
 # ponytail: one DAX query per visual, capped at ROW_LIMIT rows; a visual needing more is flagged as truncated.
 ROW_LIMIT = 5000
@@ -215,7 +216,7 @@ def dax_literal(value: Any) -> str:
     if isinstance(value, (int, float)):
         return repr(value)
     if isinstance(value, str):
-        if match := ISO_DATETIME.match(value):
+        if isinstance(value, DateTimeLiteral) and (match := ISO_DATETIME.match(value)):
             year, month, day, hour, minute, second = (int(part) for part in match.groups())
             return f"DATE({year}, {month}, {day}) + TIME({hour}, {minute}, {second})"
         return dax_string(value)

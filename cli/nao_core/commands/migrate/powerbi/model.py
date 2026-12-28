@@ -1,20 +1,39 @@
 """Collect what a report needs from its semantic model: measures, calculated columns, table sources and joins."""
 
 import re
+from collections import defaultdict, deque
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from itertools import takewhile
 from pathlib import PurePosixPath
 from typing import Any
 
-from nao_core.commands.sync.providers.powerbi.provider import TmdlObject, tmdl_objects, unquote_name
+from nao_core.commands.sync.providers.powerbi.provider import (
+    TMDL_OBJECT,
+    TmdlObject,
+    indentation,
+    tmdl_objects,
+    unquote_name,
+)
 
 FIELD_KINDS = {"column", "measure", "aggregation", "hierarchy_level"}
 # ponytail: import partitions embed their data or long M scripts; past this size the source is truncated.
 PARTITION_CHARACTERS = 4000
 TABLE_LINE = re.compile(r"^table\s+('(?:[^']|'')*'|\S+)", re.MULTILINE)
-# `'Sales Territory'[Region]`, `orders[amount]` or a bare `[Net Revenue]`.
-DAX_REFERENCE = re.compile(r"(?:'((?:[^']|'')+)'|([A-Za-z_][\w.]*))?\[((?:[^\]]|\]\])+)\]")
+# `'Sales Territory'[Region]`, `orders[amount]`, a bare `[Net Revenue]`, or a table on its own as in `COUNTROWS(orders)`.
+# Strings and comments match first, so the names inside them are skipped; a word before `(` is a function.
+DAX_REFERENCE = re.compile(
+    r"""
+    "(?:[^"]|"")*" | (?://|--)[^\n]* | /\*.*?\*/
+    | (?:'(?P<quoted_owner>(?:[^']|'')+)'|(?P<owner>[^\W\d][\w.]*))?\[(?P<name>(?:[^\]]|\]\])+)\]
+    | '(?P<quoted_table>(?:[^']|'')+)'
+    | (?P<table>[^\W\d][\w.]*)\b(?!\s*\()
+    """,
+    re.VERBOSE | re.DOTALL,
+)
 RELATIONSHIP_END = re.compile(r"^\s*(fromColumn|toColumn):\s*('(?:[^']|'')*'|[^.\s]+)\.", re.MULTILINE)
+INACTIVE = re.compile(r"^\s*isActive:\s*false", re.MULTILINE)
+BOTH_DIRECTIONS = re.compile(r"^\s*crossFilteringBehavior:\s*bothDirections", re.MULTILINE)
 HIERARCHY_LEVEL = re.compile(
     r"^\s*level\s+('(?:[^']|'')*'|\S+)\s*\n(?:(?!\s*level\s).*\n)*?\s*column:\s*('(?:[^']|'')*'|\S+)", re.MULTILINE
 )
@@ -23,6 +42,13 @@ DATE_HIERARCHY = re.compile(r"^\s*defaultHierarchy:\s*('(?:[^']|'')*'|[^.\s]+)\.
 
 # The (table, column) behind a level, by (table, date column of an automatic date hierarchy, hierarchy, level).
 HierarchyColumns = dict[tuple[str, str | None, str, str], tuple[str, str]]
+
+
+@dataclass(frozen=True)
+class Relationship:
+    many_table: str
+    one_table: str
+    text: str
 
 
 @dataclass
@@ -65,29 +91,33 @@ def describe_model(model_files: dict[str, str], report: dict[str, Any]) -> Model
         kind, table, name = pending.pop(0)
         if table:
             used_tables.add(table)
+        if kind == "table":
+            continue
         key = ("measure", name) if kind == "measure" else ("column", f"{table}[{name}]")
         if key in seen:
             continue
         seen.add(key)
 
-        definition = None
         if kind == "measure" and name in report_measures:
             context.measures.append(report_measures[name])
-            definition = report_measures[name]["definition"]
+            home, dax = report_measures[name]["table"], report_measures[name]["definition"]
         elif kind == "measure" and name in measures:
             home, item = measures[name]
             used_tables.add(home)
             context.measures.append(definition_entry(home, item, "model"))
-            definition = item.text
+            dax = dax_expression(item)
         elif kind != "measure" and (table, name) in calculated:
             item = calculated[(table, name)]
             context.calculated_columns.append(definition_entry(table, item, "model"))
-            definition = item.text
-        if definition:
-            pending.extend(references(definition, measures.keys() | report_measures.keys()))
+            home, dax = table, dax_expression(item)
+        else:
+            continue
+        pending.extend(references(dax, home, tables, measures.keys() | report_measures.keys()))
 
-    context.tables = [table_entry(name, tables[name]) for name in sorted(used_tables) if name in tables]
-    context.relationships = related(model_files, used_tables)
+    relationships = read_relationships(model_files)
+    joined_tables = with_tables_between(used_tables, relationships)
+    context.tables = [table_entry(name, tables[name]) for name in sorted(joined_tables) if name in tables]
+    context.relationships = [item.text for item in relationships if {item.many_table, item.one_table} <= joined_tables]
     return context
 
 
@@ -116,16 +146,48 @@ def field_references(node: Any) -> Iterator[dict[str, Any]]:
             yield from field_references(value)
 
 
-def references(dax: str, measure_names: set[str]) -> list[tuple[str, str | None, str]]:
+def references(
+    dax: str, home: str, tables: dict[str, list[TmdlObject]], measure_names: set[str]
+) -> list[tuple[str, str | None, str]]:
+    """The measures, columns and tables a DAX expression of the `home` table uses, as (kind, table, name)."""
     found: list[tuple[str, str | None, str]] = []
-    for quoted_table, table, name in DAX_REFERENCE.findall(dax):
-        table_name = quoted_table.replace("''", "'") or table or None
-        name = name.replace("]]", "]")
-        if table_name:
-            found.append(("column", table_name, name))
-        elif name in measure_names:
+    row_tables = {home}
+    bare_columns: list[str] = []
+    for match in DAX_REFERENCE.finditer(dax):
+        table = (match["quoted_owner"] or match["quoted_table"] or "").replace("''", "'")
+        table = table or match["owner"] or match["table"]
+        if table in tables:
+            row_tables.add(table)
+        if match["name"] is None:
+            if table in tables:
+                found.append(("table", table, ""))
+            continue
+        name = match["name"].replace("]]", "]")
+        if name in measure_names and not (table and has_column(tables, table, name)):
             found.append(("measure", None, name))
+        elif table:
+            found.append(("column", table, name))
+        else:
+            bare_columns.append(name)
+    found.extend(
+        ("column", table, name)
+        for name in bare_columns
+        for table in sorted(row_tables)
+        if has_column(tables, table, name)
+    )
     return found
+
+
+def has_column(tables: dict[str, list[TmdlObject]], table: str, name: str) -> bool:
+    return any(item.kind == "column" and item.name == name for item in tables.get(table, []))
+
+
+def dax_expression(item: TmdlObject) -> str:
+    """The DAX of a measure or calculated column, without its declaration and the properties indented one level under it."""
+    declaration, *lines = item.text.splitlines()
+    property_indentation = indentation(declaration) + 1
+    expression = takewhile(lambda line: not line.strip() or indentation(line) > property_indentation, lines)
+    return "\n".join([TMDL_OBJECT.sub("", declaration, count=1), *expression])
 
 
 def definition_entry(table: str, item: TmdlObject, source: str) -> dict[str, Any]:
@@ -146,17 +208,48 @@ def table_entry(name: str, objects: list[TmdlObject]) -> dict[str, Any]:
     return {"name": name, "source": source or None}
 
 
-def related(model_files: dict[str, str], tables: set[str]) -> list[str]:
-    relationships = [
-        item.text
-        for path, tmdl in model_files.items()
-        if path.endswith("relationships.tmdl")
-        for item in tmdl_objects(tmdl)
-        if item.kind == "relationship"
-    ]
-    return [
-        text for text in relationships if all(unquote_name(end) in tables for _, end in RELATIONSHIP_END.findall(text))
-    ]
+def read_relationships(model_files: dict[str, str]) -> list[Relationship]:
+    relationships = []
+    for path, tmdl in model_files.items():
+        if path.endswith("relationships.tmdl"):
+            for item in tmdl_objects(tmdl):
+                ends = {end: unquote_name(table) for end, table in RELATIONSHIP_END.findall(item.text)}
+                if item.kind == "relationship" and len(ends) == 2:
+                    relationships.append(Relationship(ends["fromColumn"], ends["toColumn"], item.text))
+    return relationships
+
+
+def with_tables_between(used_tables: set[str], relationships: list[Relationship]) -> set[str]:
+    """Adds the tables a filter crosses to get from one used table to another: `Customer` between `Country` and `Sales`.
+
+    Filters follow active relationships from the one side to the many side, so two fact tables that only share a
+    dimension are not connected through it.
+    """
+    filtered_by: dict[str, list[str]] = defaultdict(list)
+    for item in relationships:
+        if not INACTIVE.search(item.text):
+            filtered_by[item.one_table].append(item.many_table)
+            if BOTH_DIRECTIONS.search(item.text):
+                filtered_by[item.many_table].append(item.one_table)
+
+    joined = set(used_tables)
+    for start in used_tables:
+        paths = shortest_paths(start, filtered_by)
+        for end in used_tables & paths.keys():
+            joined.update(paths[end])
+    return joined
+
+
+def shortest_paths(start: str, neighbors: dict[str, list[str]]) -> dict[str, list[str]]:
+    paths = {start: [start]}
+    queue = deque([start])
+    while queue:
+        table = queue.popleft()
+        for neighbor in neighbors.get(table, []):
+            if neighbor not in paths:
+                paths[neighbor] = [*paths[table], neighbor]
+                queue.append(neighbor)
+    return paths
 
 
 def hierarchy_columns(tables: dict[str, list[TmdlObject]]) -> HierarchyColumns:
