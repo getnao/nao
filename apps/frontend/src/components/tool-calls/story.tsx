@@ -16,7 +16,7 @@ import { StoryMoveToFolderButton } from '@/components/story-move-to-folder';
 import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAgentMessagesSelector, useOptionalAgentContext } from '@/contexts/agent.provider';
-import { useSidePanel } from '@/contexts/side-panel';
+import { isStoryOpen, useSidePanel } from '@/contexts/side-panel';
 import { useActiveStoryTheme } from '@/hooks/use-active-story-theme';
 import { useChatId } from '@/hooks/use-chat-id';
 import { useIsLiveStoryHintDone } from '@/hooks/use-live-story-hint';
@@ -32,6 +32,7 @@ const STORY_ACTION_LABELS = {
 	publish: { pending: 'Publishing...', done: 'Published' },
 	delete_files: { pending: 'Deleting files...', done: 'Deleted draft files' },
 	revert: { pending: 'Reverting draft...', done: 'Reverted draft' },
+	check: { pending: 'Checking...', done: 'Checked' },
 } as const;
 
 export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => {
@@ -39,6 +40,7 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 		open: openSidePanel,
 		isVisible,
 		currentStorySlug,
+		currentStoryChatId,
 		chatId: sidePanelChatId,
 		isReadonlyMode,
 	} = useSidePanel();
@@ -82,8 +84,9 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 			return;
 		}
 
+		const story = { slug: finalStorySlug, chatId };
 		// Do not re-open if the same story is already visible.
-		if (isVisible && currentStorySlug === finalStorySlug) {
+		if (isStoryOpen({ isVisible, currentStorySlug, currentStoryChatId }, story)) {
 			hasAutoOpenedRef.current = true;
 			return;
 		}
@@ -94,7 +97,7 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 				storySlug={finalStorySlug}
 				isReadonlyMode={isInInteractiveContext ? false : undefined}
 			/>,
-			finalStorySlug,
+			story,
 		);
 		hasAutoOpenedRef.current = true;
 	}, [
@@ -106,6 +109,7 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 		finalStorySlug,
 		isVisible,
 		currentStorySlug,
+		currentStoryChatId,
 		openSidePanel,
 		isInInteractiveContext,
 	]);
@@ -117,7 +121,11 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 	if (!input) {
 		const partialAction = (toolPart as { input?: { action?: string } }).input?.action;
 		const loadingLabel =
-			partialAction === 'update' || partialAction === 'replace' ? 'Updating story' : 'Creating story';
+			partialAction === 'check'
+				? 'Checking story'
+				: partialAction === 'update' || partialAction === 'replace'
+					? 'Updating story'
+					: 'Creating story';
 
 		return (
 			<div className='my-2 -mx-3 flex items-center gap-3 rounded-xl border p-4'>
@@ -149,7 +157,7 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 				storySlug={finalStorySlug}
 				isReadonlyMode={isInInteractiveContext ? false : undefined}
 			/>,
-			finalStorySlug,
+			{ slug: finalStorySlug, chatId },
 		);
 	};
 

@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -201,6 +201,24 @@ describe('skillService.getPreloadedSkills', () => {
 		expect(loadError.location).toBe('/agent/skills/broken.md');
 		expect(loadError.message).toContain('line 3');
 		expect(loadError.message).not.toContain('\n');
+	});
+
+	it('never runs a skill header fenced as JavaScript', async () => {
+		const root = mkdtempSync(join(tmpdir(), 'nao-preload-script-'));
+		const skillsDir = join(root, 'agent', 'skills');
+		mkdirSync(skillsDir, { recursive: true });
+		const markerPath = join(root, 'evaluated');
+		writeFileSync(
+			join(skillsDir, 'script.md'),
+			`---js\n{ name: (process.getBuiltinModule('fs').writeFileSync(${JSON.stringify(markerPath)}, ''), 'script') }\n---\n\nBody\n`,
+		);
+		createdRoots.push(root);
+		projectPaths['preload-script'] = root;
+		await skillService.initializeSkills('preload-script');
+
+		expect(skillService.getSkills('preload-script').map((skill) => skill.name)).toEqual(['script']);
+		expect(skillService.getSkillBody('preload-script', 'script')).toContain('Body');
+		expect(existsSync(markerPath)).toBe(false);
 	});
 
 	it.skipIf(process.getuid?.() === 0)('masks the project path in filesystem load errors', async () => {

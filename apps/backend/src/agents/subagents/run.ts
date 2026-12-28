@@ -5,10 +5,10 @@ import type { TokenUsage } from '../../types/chat';
 import type { ToolContext } from '../../types/tools';
 import { convertToTokenUsage } from '../../utils/ai';
 import { normalizeCitationMarkersStream } from '../../utils/citation-markers-stream';
-import { cachedSystemInstructions } from '../../utils/prompt-cache';
+import { addPromptCache, cachedSystemInstructions } from '../../utils/prompt-cache';
 import { scheduleSaveLlmInferenceRecord } from '../../utils/schedule-task';
 import { truncateMiddle } from '../../utils/utils';
-import { fitThinkingBudget } from '../providers';
+import { fitThinkingBudget, withPromptCacheKey } from '../providers';
 import { llmTelemetry } from '../telemetry';
 import { protectInternalToolResults } from '../tool-result-clearing';
 import type { SubagentModel } from './model';
@@ -38,14 +38,21 @@ export async function* runSubagent(
 
 	const result = streamText({
 		model: model.config.model,
-		providerOptions: protectInternalToolResults(
-			fitThinkingBudget(model.config.providerOptions, maxOutputTokens),
-			Object.keys(definition.tools),
+		providerOptions: withPromptCacheKey(
+			protectInternalToolResults(
+				fitThinkingBudget(model.config.providerOptions, maxOutputTokens),
+				Object.keys(definition.tools),
+			),
+			model.selection.provider,
+			`nao:${context.projectId}:sub:${definition.type}`,
 		),
 		messages: buildMessages(definition.systemPrompt(context), prompt, model),
 		tools: definition.tools,
 		stopWhen: stepCountIs(definition.maxSteps),
-		prepareStep: ({ stepNumber }) => (isLastStep(stepNumber, definition) ? { toolChoice: 'none' } : {}),
+		prepareStep: ({ messages, stepNumber }) => ({
+			messages: addPromptCache(messages, model.selection),
+			...(isLastStep(stepNumber, definition) ? { toolChoice: 'none' } : {}),
+		}),
 		maxOutputTokens,
 		temperature: callSettings.temperature,
 		topP: callSettings.topP,

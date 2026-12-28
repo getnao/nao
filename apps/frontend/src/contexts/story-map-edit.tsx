@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo } from 'react';
 import { buildStoryMapBlock } from '@nao/shared';
 import { useStoryBlockEdit } from './use-story-block-edit';
+import type { StoryBlockEditParams } from './use-story-block-edit';
 import type { displayMap } from '@nao/shared/tools';
 
 export interface StoryMapEditHandlers {
@@ -47,32 +48,13 @@ export function EditorStoryMapEditProvider({ onReplaceTag, children }: EditorSto
 	return <StoryMapEditContext.Provider value={value}>{children}</StoryMapEditContext.Provider>;
 }
 
-interface StoryMapEditProviderProps {
-	chatId: string;
-	storySlug: string;
-	storyTitle: string;
-	storyCode: string;
-	storyVersion?: number;
+interface StoryMapEditProviderProps extends StoryBlockEditParams {
 	enabled?: boolean;
 	children: React.ReactNode;
 }
 
-export function StoryMapEditProvider({
-	chatId,
-	storySlug,
-	storyTitle,
-	storyCode,
-	storyVersion,
-	enabled = true,
-	children,
-}: StoryMapEditProviderProps) {
-	const { replaceBlock, isSaving } = useStoryBlockEdit({
-		chatId,
-		storySlug,
-		storyTitle,
-		storyCode,
-		storyVersion,
-	});
+export function StoryMapEditProvider({ enabled = true, children, ...story }: StoryMapEditProviderProps) {
+	const { replaceBlock, isSaving } = useStoryBlockEdit(story);
 
 	const saveMap = useCallback(
 		(rawTag: string, config: displayMap.Input) => replaceBlock(rawTag, buildStoryMapBlock(config)),

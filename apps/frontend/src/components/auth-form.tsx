@@ -12,10 +12,10 @@ import { buildBrandVars, buildLastUsedPillVars } from '@/components/brand-color'
 import GithubIcon from '@/components/icons/github-icon.svg';
 import GitlabIcon from '@/components/icons/gitlab-icon.svg';
 import GoogleIcon from '@/components/icons/google-icon.svg';
-import NaoLogo from '@/components/icons/nao-full-logo.svg';
 import { BrandGradientBackdrop } from '@/components/brand-gradient-backdrop';
+import { BrandLogo } from '@/components/brand-logo';
 import { useIsDarkMode } from '@/contexts/theme.provider';
-import { brandingAssetUrl, DEFAULT_BRAND_COLOR, useBranding } from '@/hooks/use-branding';
+import { DEFAULT_BRAND_COLOR, useBranding } from '@/hooks/use-branding';
 import { handleGithubSignIn, handleGitlabSignIn, handleGoogleSignIn } from '@/lib/auth-client';
 import { loadLastSignInMethod, rememberSignInMethod } from '@/lib/last-sign-in-method';
 import { cn } from '@/lib/utils';
@@ -146,23 +146,7 @@ export function AuthForm({
 					<div
 						className={cn('flex flex-col items-center start pb-2', content ? 'mb-7 gap-6' : 'mb-10 gap-8')}
 					>
-						{branding.enabled && branding.hasLogo ? (
-							<img
-								src={brandingAssetUrl('logo', branding.updatedAt)}
-								alt={branding.appName ?? 'Logo'}
-								className='h-10 w-auto max-w-[180px] object-contain'
-							/>
-						) : (
-							<NaoLogo
-								className={cn(
-									'w-20 h-auto text-foreground',
-									customColor && '[&_stop]:[stop-color:var(--brand-logo)]',
-								)}
-								style={
-									customColor ? ({ '--brand-logo': customColor } as React.CSSProperties) : undefined
-								}
-							/>
-						)}
+						<BrandLogo />
 						<h1 className={cn('font-borna text-2xl font-medium text-center', titleClassName)}>{title}</h1>
 					</div>
 

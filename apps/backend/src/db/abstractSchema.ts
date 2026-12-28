@@ -105,6 +105,12 @@ export type NewSharedStoryAccess = typeof sqliteSchema.sharedStoryAccess.$inferI
 export type DBSharedStoryGroupAccess = typeof sqliteSchema.sharedStoryGroupAccess.$inferSelect;
 export type NewSharedStoryGroupAccess = typeof sqliteSchema.sharedStoryGroupAccess.$inferInsert;
 
+export type DBSharedStoryGuest = typeof sqliteSchema.sharedStoryGuest.$inferSelect;
+export type NewSharedStoryGuest = typeof sqliteSchema.sharedStoryGuest.$inferInsert;
+
+export type DBSharedStoryGuestChallenge = typeof sqliteSchema.sharedStoryGuestChallenge.$inferSelect;
+export type NewSharedStoryGuestChallenge = typeof sqliteSchema.sharedStoryGuestChallenge.$inferInsert;
+
 export type StoryVisibility = DBSharedStory['visibility'];
 
 export type DBStory = typeof sqliteSchema.story.$inferSelect;
@@ -238,6 +244,8 @@ export type NewMessageImage = typeof sqliteSchema.messageImage.$inferInsert;
 
 export type DBApiKey = typeof sqliteSchema.apiKey.$inferSelect;
 export type NewApiKey = typeof sqliteSchema.apiKey.$inferInsert;
+
+export type DBMcpAppSession = typeof sqliteSchema.mcpAppSession.$inferSelect;
 
 export type DBScheduledJob = typeof sqliteSchema.scheduledJob.$inferSelect;
 export type NewScheduledJob = typeof sqliteSchema.scheduledJob.$inferInsert;

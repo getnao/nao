@@ -1,6 +1,7 @@
 import '../../src/env';
 
 import type { Tool } from 'ai';
+import { eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import storyTool from '../../src/agents/tools/story';
@@ -22,6 +23,12 @@ vi.mock('../../src/services/story-mount', async (importOriginal) => ({
 	customStoryAuthoringError: () => null,
 }));
 
+const storyErrors = vi.hoisted(() => ({
+	checkCustomStoryRender: vi.fn<() => Promise<string[]>>(),
+	getStoryRefreshErrors: vi.fn<() => Promise<string[]>>(),
+}));
+vi.mock('../../src/services/story-errors', () => storyErrors);
+
 const onBuild = vi.hoisted(() => ({ current: async () => {} }));
 vi.mock('../../src/services/story-app-build', () => ({
 	buildStoryApp: async () => {
@@ -42,7 +49,10 @@ describe('publishing a custom story', () => {
 			path: '/tmp/project',
 			agentSettings: { readableSources: ['https://cdn.acme.com/brand'] },
 		});
-		await db.insert(s.chat).values({ id: 'chat-1', projectId: 'project-1', userId: 'user-1', title: 'Chat' });
+		await db.insert(s.chat).values([
+			{ id: 'chat-1', projectId: 'project-1', userId: 'user-1', title: 'Chat' },
+			{ id: 'chat-elsewhere', projectId: 'project-1', userId: 'user-1', title: 'Another chat' },
+		]);
 		await db
 			.insert(s.story)
 			.values({ id: STORY_ID, chatId: 'chat-1', slug: 'revenue', title: 'Revenue', format: 'custom' });
@@ -50,10 +60,13 @@ describe('publishing a custom story', () => {
 
 	beforeEach(async () => {
 		onBuild.current = async () => {};
+		storyErrors.checkCustomStoryRender.mockResolvedValue([]);
+		storyErrors.getStoryRefreshErrors.mockResolvedValue([]);
 		await db.delete(s.storyVersion);
 		await db.delete(s.storyEditLock);
 		await db.delete(s.storyDataCache);
 		await db.delete(s.storyDraftFile);
+		await db.delete(s.storyImage);
 		await storyFileQueries.writeDraftFile(STORY_ID, { path: 'app.jsx', content: 'export default () => null;' });
 	});
 
@@ -63,6 +76,58 @@ describe('publishing a custom story', () => {
 		expect(output).toMatchObject({ success: true, version: 1 });
 		expect(await db.select().from(s.storyBundle)).toHaveLength(1);
 		expect(await db.select().from(s.storyFolderItem)).toHaveLength(1);
+	});
+
+	it('cuts no new version when the draft has the files of the latest version', async () => {
+		await expectPublished();
+		const build = vi.fn(async () => {});
+		onBuild.current = build;
+
+		const output = await publish();
+
+		expect(output).toMatchObject({
+			success: true,
+			version: 1,
+			message: expect.stringContaining('no new version was published'),
+		});
+		expect(build).not.toHaveBeenCalled();
+		expect(await db.select().from(s.storyVersion)).toHaveLength(1);
+	});
+
+	it('saves the queries rerun in another chat into the story chat when its files are unchanged', async () => {
+		await storyFileQueries.writeDraftFile(STORY_ID, {
+			path: 'app.jsx',
+			content: 'export default () => useQueryData("query_revenue").data.length;',
+		});
+		await expectPublished();
+		await db.delete(s.storyEditLock);
+		await db.insert(s.chat).values({ id: 'chat-3', projectId: 'project-1', userId: 'user-1', title: 'Question' });
+		const queryResults = new Map([
+			['query_revenue', { columns: ['revenue'], data: [{ revenue: 42 }], sqlQuery: 'select 42 as revenue' }],
+		]);
+
+		const output = await publish(queryResults, 'chat-3');
+
+		expect(output).toMatchObject({ success: true, version: 1 });
+		const storyChatParts = await db
+			.select({ queryId: s.messagePart.queryId })
+			.from(s.messagePart)
+			.innerJoin(s.chatMessage, eq(s.chatMessage.id, s.messagePart.messageId))
+			.where(eq(s.chatMessage.chatId, 'chat-1'));
+		expect(storyChatParts).toContainEqual({ queryId: 'query_revenue' });
+	});
+
+	it('returns runtime errors found after publishing', async () => {
+		storyErrors.checkCustomStoryRender.mockResolvedValue([
+			"Runtime error: Cannot read properties of undefined (reading 'toFixed')",
+		]);
+
+		const output = await publish();
+
+		expect(output).toMatchObject({
+			success: true,
+			render_errors: ["Runtime error: Cannot read properties of undefined (reading 'toFixed')"],
+		});
 	});
 
 	it('publishes no version when saving its bundle fails', async () => {
@@ -120,6 +185,24 @@ describe('publishing a custom story', () => {
 
 		expect(output).toMatchObject({ success: published });
 		expect(await db.select().from(s.storyVersion)).toHaveLength(published ? 1 : 0);
+	});
+
+	it.each([
+		['the chat that publishes', 'chat-1', true],
+		['another chat', 'chat-elsewhere', false],
+	])('with an image attached in %s, publishes: %s', async (_case, chatId, published) => {
+		const imageId = await attachImage(chatId);
+		await storyFileQueries.writeDraftFile(STORY_ID, {
+			path: 'app.jsx',
+			content: `export default () => <Image src="attachment://${imageId}" alt="" />;`,
+		});
+
+		const output = await publish();
+
+		expect(output).toMatchObject({ success: published });
+		expect(await db.select({ imageId: s.storyImage.imageId }).from(s.storyImage)).toEqual(
+			published ? [{ imageId }] : [],
+		);
 	});
 
 	it('refuses to publish when a query the story reads returns an image from a source the project does not allow', async () => {
@@ -253,6 +336,15 @@ function publish(queryResults: ToolContext['queryResults'] = new Map(), chatId =
 		{ action: 'publish', id: STORY_ID },
 		createToolContext({ userGroupFeatures: ['storyCreation', 'customStoryCreation'], queryResults, chatId }),
 	);
+}
+
+async function attachImage(chatId: string): Promise<string> {
+	const imageId = crypto.randomUUID();
+	const messageId = crypto.randomUUID();
+	await db.insert(s.messageImage).values({ id: imageId, data: 'cG5n', mediaType: 'image/png' });
+	await db.insert(s.chatMessage).values({ id: messageId, chatId, role: 'user' });
+	await db.insert(s.messagePart).values({ messageId, order: 0, type: 'file', mediaType: 'image/png', imageId });
+	return imageId;
 }
 
 async function expectPublished() {

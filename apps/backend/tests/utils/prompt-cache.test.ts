@@ -97,6 +97,15 @@ describe('addPromptCache', () => {
 
 		expect(addPromptCache(messages, modelSelection('bedrock', modelId))).toBe(messages);
 	});
+
+	it('caches a single user message on Turn 1 Step 0 when system instructions are passed separately', () => {
+		const singleUser: ModelMessage[] = [{ role: 'user', content: 'Analyze @orders' }];
+		const cached = addPromptCache(singleUser, modelSelection('anthropic', 'claude-sonnet-4-6'));
+
+		expect(cached[0].providerOptions).toEqual({
+			anthropic: { cacheControl: { type: 'ephemeral' } },
+		});
+	});
 });
 
 function toolResults(toolCallIds: string[]): ModelMessage {

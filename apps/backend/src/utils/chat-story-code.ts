@@ -9,6 +9,8 @@ export interface ChatStoryCodeOptions {
 	includeSql?: boolean;
 	/** Include `codemode` scripts (and their output) in the output. On by default. */
 	includeCode?: boolean;
+	/** Images of the inline pages, as data URLs keyed by the page_render tool call. A page without one is left out. */
+	pageImages?: ReadonlyMap<string, string>;
 }
 
 export interface ChatStoryMetadata {
@@ -71,6 +73,8 @@ function renderPart(part: UIMessagePart, options: ChatStoryCodeOptions): string 
 			return renderDisplayChart(part, options);
 		case 'tool-codemode':
 			return renderCodemode(part, options);
+		case 'tool-page_render':
+			return renderInlinePage(part, options);
 		default:
 			return null;
 	}
@@ -132,6 +136,15 @@ function renderCodemode(part: UIToolPart<'codemode'>, options: ChatStoryCodeOpti
 		blocks.push(`Error: ${error}`);
 	}
 	return blocks.join(BLOCK_SEPARATOR);
+}
+
+function renderInlinePage(part: UIToolPart<'page_render'>, options: ChatStoryCodeOptions): string | null {
+	const image = options.pageImages?.get(part.toolCallId);
+	if (!image) {
+		return null;
+	}
+	const title = part.input?.title?.replace(/[[\]\\]/g, '') ?? '';
+	return `![${title}](${image})`;
 }
 
 function shouldSkipErrored(part: { state: string; errorText?: string }, options: ChatStoryCodeOptions): boolean {

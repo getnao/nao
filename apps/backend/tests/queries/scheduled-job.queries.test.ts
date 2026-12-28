@@ -5,7 +5,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { getJobById, markJobFailed, rescheduleJob, upsertRecurringJob } from '../../src/queries/scheduled-job.queries';
+import {
+	getActiveStoryJobStatus,
+	getJobById,
+	markJobFailed,
+	rescheduleJob,
+	upsertRecurringJob,
+} from '../../src/queries/scheduled-job.queries';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDb } = await import('../helpers/in-memory-db');
@@ -87,6 +93,24 @@ describe('markJobFailed', () => {
 
 		const job = await getJobById(id);
 		expect(job).toMatchObject({ status: 'paused', lastError: 'the run failed', lockedAt: null, lockedBy: null });
+	});
+});
+
+describe('getActiveStoryJobStatus', () => {
+	beforeEach(async () => {
+		await db.delete(s.scheduledJob).execute();
+	});
+
+	it.each([
+		['pending', 'story.auto_fix', 'story-1', 'pending'],
+		['running', 'story.auto_fix', 'story-1', 'running'],
+		['failed', 'story.auto_fix', 'story-1', null],
+		['running', 'story.refresh', 'story-1', null],
+		['running', 'story.auto_fix', 'story-2', null],
+	] as const)('finds a %s %s job of %s: %s', async (status, name, storyId, expected) => {
+		await db.insert(s.scheduledJob).values({ name, payload: { storyId }, runAt: NEXT_RUN_AT, status });
+
+		await expect(getActiveStoryJobStatus('story.auto_fix', 'story-1')).resolves.toBe(expected);
 	});
 });
 

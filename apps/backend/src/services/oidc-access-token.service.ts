@@ -1,5 +1,6 @@
 /* @license Enterprise */
 
+import { readEntraTenantId } from '@nao/shared/entra';
 import { refreshAccessToken } from 'better-auth/oauth2';
 import { and, eq } from 'drizzle-orm';
 
@@ -25,6 +26,8 @@ interface OidcClient {
 	clientSecret: string;
 	authentication: 'basic' | 'post';
 	getTokenEndpoint: () => Promise<string>;
+	/** Microsoft Entra ID refresh tokens serve any resource, so each refresh names the scopes of the token it wants. */
+	refreshScope?: string;
 }
 
 interface OidcAccount {
@@ -100,6 +103,7 @@ async function resolveOrganizationSsoClient(projectId: string): Promise<OidcClie
 			await assertSafeHost(new URL(ssoTokenEndpoint).hostname);
 			return ssoTokenEndpoint;
 		},
+		refreshScope: readEntraTenantId(provider.issuer) ? config.scopes?.join(' ') : undefined,
 	};
 }
 
@@ -141,6 +145,7 @@ async function refreshAndStore(accountId: string, refreshToken: string, client: 
 			options: { clientId: client.clientId, clientSecret: client.clientSecret },
 			tokenEndpoint: await client.getTokenEndpoint(),
 			authentication: client.authentication,
+			extraParams: client.refreshScope ? { scope: client.refreshScope } : undefined,
 		});
 		if (!tokens.accessToken) {
 			return null;

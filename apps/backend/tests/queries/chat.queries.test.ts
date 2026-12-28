@@ -14,11 +14,13 @@ import {
 	getLatestContextEditChatId,
 	getPastChatSummary,
 	getQueryResultByQueryId,
+	getShownPage,
 	listGroupedChats,
 	type PastChatFilters,
 	saveEditedMessage,
 	searchPastChats,
 	softDeleteChat,
+	updateShownPage,
 	upsertMessage,
 } from '../../src/queries/chat.queries';
 import type { UIMessagePart } from '../../src/types/chat';
@@ -220,6 +222,133 @@ describe('a request that failed before any answer', () => {
 	});
 });
 
+describe('a fork of a chat', () => {
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'fork-user', name: 'User', email: 'fork@example.com' });
+		await db.insert(s.project).values({ id: 'fork-project', name: 'Sales', type: 'local', path: '/tmp' });
+	});
+
+	it('points a chart mention at the copy of the chart', async () => {
+		const chart = {
+			type: 'tool-display_chart',
+			toolCallId: 'call_source_chart',
+			state: 'output-available',
+			input: { query_id: 'query_1', chart_type: 'bar' },
+			output: { success: true },
+		} as unknown as UIMessagePart;
+		const fork = await createForkedChat({ userId: 'fork-user', projectId: 'fork-project', title: 'Fork' }, [
+			{ role: 'assistant', parts: [chart] },
+			{ role: 'user', parts: [{ type: 'text', text: 'Why does @[chart:call_source_chart] dip?' }] },
+		]);
+
+		const [answer, question] = await getChatMessages(fork.id);
+		const copiedChartId = (answer.parts[0] as { toolCallId: string }).toolCallId;
+
+		expect(copiedChartId).not.toBe('call_source_chart');
+		expect(question.parts[0]).toMatchObject({ text: `Why does @[chart:${copiedChartId}] dip?` });
+	});
+});
+
+describe('snapshots of an answer still streaming', () => {
+	const chatId = 'snapshot-chat';
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'snapshot-user', name: 'User', email: 'snapshot@example.com' });
+		await db.insert(s.project).values({ id: 'snapshot-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'snapshot-user', projectId: 'snapshot-project', title: 'Sales' });
+	});
+
+	it.each([
+		{ settled: false, expected: ['Snapshot'] },
+		{ settled: true, expected: ['Final answer'] },
+	])('saves a snapshot only while the answer is not settled ($settled)', async ({ settled, expected }) => {
+		const id = `snapshot-answer-${settled}`;
+		await upsertMessage({
+			id,
+			chatId,
+			role: 'assistant',
+			parts: [{ type: 'text', text: 'Final answer' }],
+			stopReason: settled ? 'stop' : undefined,
+		});
+
+		await upsertMessage(
+			{ id, chatId, role: 'assistant', parts: [{ type: 'text', text: 'Snapshot', state: 'streaming' }] },
+			{ isSnapshot: true },
+		);
+
+		const messages = await getChatMessages(chatId);
+		expect(messages.find((message) => message.id === id)?.parts.map(textOf)).toEqual(expected);
+	});
+});
+
+describe('a page shown in a chat', () => {
+	const chatId = 'shown-page-chat';
+	const output = { _version: '1' as const, errors: [], code: 'first' };
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'shown-page-user', name: 'User', email: 'shown-page@example.com' });
+		await db.insert(s.project).values({ id: 'shown-page-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'shown-page-user', projectId: 'shown-page-project', title: 'Sales' });
+		for (const id of ['first-page', 'second-page']) {
+			const part = {
+				type: 'tool-page_render',
+				toolCallId: 'functions.page_render:0',
+				state: 'output-available',
+				input: { title: 'Sales', preview_id: id },
+				output: { ...output, code: id },
+			} as UIMessagePart;
+			await upsertMessage({ id, chatId, role: 'assistant', parts: [part], stopReason: 'stop' });
+		}
+	});
+
+	it.each(['first-page', 'second-page'])(
+		'is found in its message %s when tool call ids repeat',
+		async (messageId) => {
+			const shown = await getShownPage({ chatId, messageId, toolCallId: 'functions.page_render:0' });
+
+			expect(shown?.toolOutput).toMatchObject({ code: messageId });
+		},
+	);
+
+	it('is replaced only by an edit made on its latest state', async () => {
+		const page = { chatId, messageId: 'first-page', toolCallId: 'functions.page_render:0' };
+		const shown = (await getShownPage(page))!;
+
+		expect(await updateShownPage(shown, { ...output, code: 'edited' })).toBe(true);
+		expect(await updateShownPage(shown, { ...output, code: 'overlapping edit' })).toBe(false);
+		expect((await getShownPage(page))?.toolOutput).toMatchObject({ code: 'edited' });
+	});
+
+	it('lists the charts of a page saved before pages carried them when it is loaded', async () => {
+		const code = `import { KpiCard } from '@nao/story-kit';
+export default () => <KpiCard queryId="query_1" title="Revenue" />;`;
+		const part = {
+			type: 'tool-page_render',
+			toolCallId: 'functions.page_render:1',
+			state: 'output-available',
+			input: { title: 'Sales', preview_id: 'page-without-charts' },
+			output: { ...output, code },
+		} as UIMessagePart;
+		await upsertMessage({
+			id: 'page-without-charts',
+			chatId,
+			role: 'assistant',
+			parts: [part],
+			stopReason: 'stop',
+		});
+
+		const [chat] = await getChat(chatId);
+		for (const messages of [chat?.messages, await getChatMessages(chatId)]) {
+			const page = messages?.find((message) => message.id === 'page-without-charts')?.parts[0];
+			expect(page).toMatchObject({ output: { charts: [{ title: 'Revenue', kind: 'kpi_card' }] } });
+		}
+	});
+});
+
 describe('story calls saved without a story id', () => {
 	const chatId = 'pinned-story-chat';
 
@@ -266,7 +395,7 @@ describe('a chat its owner deletes', () => {
 			chatId,
 			role: 'assistant',
 			llmProvider: 'anthropic',
-			llmModelId: 'claude-sonnet-4-5',
+			llmModelId: 'claude-sonnet-5',
 			outputTotalTokens: 200_000,
 		});
 		await db

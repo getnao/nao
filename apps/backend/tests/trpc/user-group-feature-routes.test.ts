@@ -45,7 +45,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../src/env', () => ({
 	env: {
-		get BETA_AUTOMATIONS_ENABLED() {
+		get AUTOMATIONS_ENABLED() {
 			return mocks.automationsEnabled;
 		},
 	},
@@ -87,7 +87,8 @@ vi.mock('../../src/queries/shared-story.queries', () => ({
 	getStoryShareAccess: vi.fn(async () => null),
 	getSharedStoryInfo: vi.fn(async () => null),
 	getStoryShareRole: mocks.getStoryShareRole,
-	replaceSharedStoryAccess: vi.fn(),
+	replaceSharedStoryAccess: vi.fn(async () => true),
+	replaceSharedStoryGuests: vi.fn(async () => []),
 	getSharedStoryAllowedUserIds: vi.fn(async () => []),
 	getSharedStoryAllowedGroupIds: vi.fn(async () => []),
 	pinSharedStory: mocks.pinSharedStory,
@@ -118,6 +119,10 @@ vi.mock('../../src/queries/story.queries', async (importOriginal) => ({
 	getVersionByNumber: mocks.getVersionByNumber,
 	listUserChatStories: mocks.listUserChatStories,
 	renameStory: mocks.renameStory,
+}));
+vi.mock('../../src/services/story-version-history', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/story-version-history')>()),
+	withCreationSources: async <T>(stories: T[]) => stories,
 }));
 vi.mock('../../src/queries/story-folder.queries', () => ({
 	keepDeliveryRecipientsWithinShare: vi.fn(),
@@ -396,6 +401,7 @@ describe('user group feature route enforcement', () => {
 			queryData,
 			'MM/dd/yyyy',
 			null,
+			'story-id',
 		);
 	});
 
@@ -438,6 +444,7 @@ describe('user group feature route enforcement', () => {
 			queryData,
 			'MM/dd/yyyy',
 			null,
+			'story-id',
 		);
 	});
 

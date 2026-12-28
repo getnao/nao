@@ -32,7 +32,7 @@ export function addPromptCache(messages: ModelMessage[], modelSelection: LlmSele
 	if (cachedMessages[0].role === 'system') {
 		cachedMessages[0] = withPromptCache(cachedMessages[0], cacheProvider, '1h');
 	}
-	if (cachedMessages.length > 1) {
+	if (cachedMessages.length > 1 || cachedMessages[0].role !== 'system') {
 		cachedMessages[lastIndex] = withLastMessageCache(cachedMessages[lastIndex], cacheProvider);
 	}
 	return withCrossTurnBreakpoints(cachedMessages, cacheProvider);

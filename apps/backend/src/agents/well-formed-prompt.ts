@@ -12,8 +12,31 @@ export function withWellFormedPrompt(model: LanguageModelV3): LanguageModelV3 {
 
 const wellFormedPromptMiddleware: LanguageModelMiddleware = {
 	specificationVersion: 'v3',
-	transformParams: async ({ params }) => ({ ...params, prompt: toWellFormedDeep(params.prompt) }),
+	transformParams: async ({ params }) =>
+		isWellFormedDeep(params.prompt) ? params : { ...params, prompt: toWellFormedDeep(params.prompt) },
 };
+
+function isWellFormedDeep(value: unknown): boolean {
+	if (typeof value === 'string') {
+		return value.isWellFormed();
+	}
+	if (Array.isArray(value)) {
+		for (let index = 0; index < value.length; index++) {
+			if (!isWellFormedDeep(value[index])) {
+				return false;
+			}
+		}
+		return true;
+	}
+	if (isPlainObject(value)) {
+		for (const [key, entry] of Object.entries(value)) {
+			if (!key.isWellFormed() || !isWellFormedDeep(entry)) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
 
 function toWellFormedDeep<T>(value: T): T {
 	if (typeof value === 'string') {

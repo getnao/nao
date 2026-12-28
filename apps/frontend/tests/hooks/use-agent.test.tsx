@@ -99,6 +99,29 @@ describe('useSyncMessages', () => {
 
 		expect(mocks.useChatQuery).toHaveBeenCalledWith({ chatId: 'route-chat' });
 	});
+
+	it.each([
+		{ case: 'saves the answer when it ends on its chat', nextChatId: 'running-chat', saved: true },
+		{ case: 'keeps the history of a chat opened while another one answers', nextChatId: 'idle-chat', saved: false },
+	])('$case', ({ nextChatId, saved }) => {
+		mocks.contextChatId = 'running-chat';
+		const runningAgent = {
+			chatId: 'running-chat',
+			mode: 'default',
+			messages: [{ id: 'message-1', role: 'user', parts: [{ type: 'text', text: 'Hello' }] }],
+			isRunning: true,
+			setMessages: vi.fn(),
+		} as unknown as AgentState;
+		const { rerender } = renderHook((agent: AgentState) => useSyncMessages({ agent }), {
+			initialProps: runningAgent,
+		});
+
+		mocks.contextChatId = nextChatId;
+		rerender({ ...runningAgent, chatId: nextChatId, messages: [], isRunning: false });
+
+		const savedChatIds = mocks.setChat.mock.calls.map(([query]) => query.chatId);
+		expect(savedChatIds.includes(nextChatId)).toBe(saved);
+	});
 });
 
 describe('useAgent stream resume', () => {

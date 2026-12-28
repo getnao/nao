@@ -32,7 +32,7 @@ class ComparisonConfig(BaseModel):
     decimals: int | None = Field(
         default=None,
         ge=0,
-        description="Decimals kept when rounding float values before comparing; omitted means no rounding",
+        description="Decimals kept when rounding float values before comparing, keeping at least as many significant digits; omitted means no rounding",
     )
 
 

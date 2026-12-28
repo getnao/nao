@@ -49,7 +49,6 @@ dependencies = [
     "python-dateutil>=2.8.0",
     "numpy>=1.26.0",
     "pandas>=2.1.0",
-    "orjson>=3.10.0",
     "sqlglot>=26.0.0",
     "httpx>=0.27.0",
 ]
@@ -71,7 +70,7 @@ mysql = ["ibis-framework[mysql]>=9.0.0", "sshtunnel>=0.4.0", "paramiko>=3.5,<4"]
 oracle = ["ibis-framework[oracle]>=12.0.0"]
 mssql = ["ibis-framework[mssql]>=9.0.0", "azure-identity>=1.19.0", "sshtunnel>=0.4.0", "paramiko>=3.5,<4"]
 athena = ["ibis-framework[athena]>=9.0.0"]
-trino = ["ibis-framework[trino]>=9.0.0"]
+trino = ["ibis-framework[trino]>=9.0.0", "trino>=0.341.0; python_version >= '3.11'"]
 redshift = ["ibis-framework[postgres]>=9.0.0", "sshtunnel>=0.4.0", "paramiko>=3.5,<4", "redshift-connector>=2.1.13"]
 fabric = ["ibis-framework[mssql]>=9.0.0", "azure-identity>=1.19.0"]
 starrocks = ["mysql-connector-python==9.5.0"]

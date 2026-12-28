@@ -13,7 +13,15 @@ type ColumnKind = 'integer' | 'float' | 'other';
 
 interface NormalizedTable {
 	kinds: ColumnKind[];
+	/** Floats rounded when `decimals` is set, as the verdict compares them. */
 	rows: Cell[][];
+	/** The same rows before rounding, as the diff shows them. */
+	unroundedRows: Cell[][];
+}
+
+interface DiffSideRow {
+	compared: Cell[];
+	shown: Cell[];
 }
 
 interface TestDataComparisonInput {
@@ -25,6 +33,8 @@ interface TestDataComparisonInput {
 }
 
 const MAX_REPORTED_DIFFERENCES = 20;
+/** Values needing more decimals, close to where `10 ** decimals` overflows, are compared unrounded. */
+const MAX_ROUNDING_DECIMALS = 300;
 
 const CURRENCY_PREFIX = /^([+-]?)\s*[$€£¥₹]/;
 const WHITESPACE = /[\s\u00a0\u202f]/g;
@@ -51,7 +61,7 @@ const MONTH = /^\d{4}-\d{2}$/;
 
 /**
  * Compares the agent answer to the expected rows the way `nao test` always has: column order,
- * row order and display formatting are ignored, floats are rounded, then numbers are compared
+ * row order and display formatting are ignored, floats are rounded when `decimals` is set, then numbers are compared
  * within tolerances.
  */
 export function compareTestData(
@@ -115,7 +125,8 @@ export function compareTestData(
 
 /**
  * Pairs the expected and actual rows cell by cell, normalized and sorted like `compareTestData` does, so
- * what the diff shows is what the verdict compared. When the row counts differ, which fails the verdict
+ * the diff lines up what the verdict compared. Cells show their values before floats are rounded, and
+ * their status says how the rounded values compared. When the row counts differ, which fails the verdict
  * before any value is compared, identical rows are lined up instead so the missing and extra ones stand out.
  * Returns null when there is no answer data to show.
  */
@@ -144,19 +155,21 @@ export function buildTestDataDiff(
 		true,
 	);
 	const toDisplayOrder = <T>(values: T[]) => displayOrder.map((index) => values[index]);
+	const actualRows = toDiffSideRows(actualTable);
+	const expectedRows = toDiffSideRows(expectedTable);
 	const pairs =
-		actualTable.rows.length === expectedTable.rows.length
-			? actualTable.rows.map((row, index) => ({ actualRow: row, expectedRow: expectedTable.rows[index] }))
-			: mergeSortedRows(actualTable.rows, expectedTable.rows, sortOrder);
+		actualRows.length === expectedRows.length
+			? actualRows.map((row, index) => ({ actualRow: row, expectedRow: expectedRows[index] }))
+			: mergeSortedRows(actualRows, expectedRows, sortOrder);
 	const rows = pairs.map(({ actualRow, expectedRow }) => {
 		return {
-			expected: expectedRow ? toDisplayOrder(expectedRow) : null,
-			actual: actualRow ? toDisplayOrder(actualRow) : null,
+			expected: expectedRow ? toDisplayOrder(expectedRow.shown) : null,
+			actual: actualRow ? toDisplayOrder(actualRow.shown) : null,
 			statuses:
 				actualRow && expectedRow
 					? toDisplayOrder(
 							sortedColumns.map((_, index) =>
-								cellStatus(actualRow[index], expectedRow[index], {
+								cellStatus(actualRow.compared[index], expectedRow.compared[index], {
 									isNumeric:
 										actualTable.kinds[index] !== 'other' &&
 										expectedTable.kinds[index] !== 'other' &&
@@ -180,6 +193,7 @@ export function buildTestDataDiff(
 		actualRowCount,
 		rows,
 		isTruncated: actualRowCount > actual.length || expectedRowCount > expected.length,
+		tolerances,
 	};
 }
 
@@ -195,7 +209,7 @@ export function orderRecordsForComparison(
 	decimals?: number,
 ): Record<string, unknown>[] {
 	const sortedColumns = [...(columns.length > 0 ? columns : collectColumns(records))].sort();
-	const { rows } = normalizeRows(records, sortedColumns, decimals);
+	const { rows } = roundFloatColumns(normalizeStrictRows(records, sortedColumns), sortedColumns, decimals);
 	return rows
 		.map((row, index) => ({ row, record: records[index] }))
 		.sort((left, right) => compareRows(left.row, right.row))
@@ -207,11 +221,11 @@ export function orderRecordsForComparison(
  * identical rows pair up, the others stand alone on their side.
  */
 function mergeSortedRows(
-	actual: Cell[][],
-	expected: Cell[][],
+	actual: DiffSideRow[],
+	expected: DiffSideRow[],
 	sortOrder: number[],
-): { actualRow?: Cell[]; expectedRow?: Cell[] }[] {
-	const pairs: { actualRow?: Cell[]; expectedRow?: Cell[] }[] = [];
+): { actualRow?: DiffSideRow; expectedRow?: DiffSideRow }[] {
+	const pairs: { actualRow?: DiffSideRow; expectedRow?: DiffSideRow }[] = [];
 	let actualIndex = 0;
 	let expectedIndex = 0;
 	while (actualIndex < actual.length || expectedIndex < expected.length) {
@@ -220,7 +234,7 @@ function mergeSortedRows(
 				? 1
 				: expectedIndex >= expected.length
 					? -1
-					: compareRows(actual[actualIndex], expected[expectedIndex], sortOrder);
+					: compareRows(actual[actualIndex].compared, expected[expectedIndex].compared, sortOrder);
 		if (order === 0) {
 			pairs.push({ actualRow: actual[actualIndex++], expectedRow: expected[expectedIndex++] });
 		} else if (order < 0) {
@@ -230,6 +244,10 @@ function mergeSortedRows(
 		}
 	}
 	return pairs;
+}
+
+function toDiffSideRows({ rows, unroundedRows }: NormalizedTable): DiffSideRow[] {
+	return rows.map((compared, index) => ({ compared, shown: unroundedRows[index] }));
 }
 
 function cellStatus(
@@ -303,11 +321,13 @@ function normalizeTables(
 	decimals: number | undefined,
 	loose = false,
 ): { actualTable: NormalizedTable; expectedTable: NormalizedTable; sortOrder: number[] } {
-	const actualTable = normalizeRows(actual, columns, decimals);
-	const expectedTable = normalizeRows(expected, columns, decimals);
+	const actualRows = normalizeStrictRows(actual, columns);
+	const expectedRows = normalizeStrictRows(expected, columns);
 	if (loose) {
-		columns.forEach((_, index) => normalizeColumnPair(actualTable, expectedTable, index, decimals));
+		columns.forEach((_, index) => normalizeColumnPair(actualRows, expectedRows, index));
 	}
+	const actualTable = roundFloatColumns(actualRows, columns, decimals);
+	const expectedTable = roundFloatColumns(expectedRows, columns, decimals);
 	const sortOrder = columnSortOrder(actualTable.kinds, expectedTable.kinds, loose);
 	return {
 		actualTable: sortTable(actualTable, sortOrder),
@@ -326,26 +346,29 @@ function columnSortOrder(actualKinds: ColumnKind[], expectedKinds: ColumnKind[],
 	return indexes.sort((left, right) => Number(!isLabel(left)) - Number(!isLabel(right)));
 }
 
-function sortTable({ kinds, rows }: NormalizedTable, sortOrder: number[]): NormalizedTable {
-	return { kinds, rows: [...rows].sort((left, right) => compareRows(left, right, sortOrder)) };
+function sortTable({ kinds, rows, unroundedRows }: NormalizedTable, sortOrder: number[]): NormalizedTable {
+	const order = rows.map((_, index) => index).sort((left, right) => compareRows(rows[left], rows[right], sortOrder));
+	return {
+		kinds,
+		rows: order.map((index) => rows[index]),
+		unroundedRows: order.map((index) => unroundedRows[index]),
+	};
 }
 
-function normalizeRows(
-	records: Record<string, unknown>[],
-	columns: string[],
-	decimals: number | undefined,
-): NormalizedTable {
-	const rows = records.map((record) => columns.map((column) => normalizeStrictValue(record[column])));
-	const table = { kinds: columns.map((_, index) => inferColumnKind(rows.map((row) => row[index]))), rows };
-	columns.forEach((_, index) => roundFloatColumn(table, index, decimals));
-	return table;
+function normalizeStrictRows(records: Record<string, unknown>[], columns: string[]): Cell[][] {
+	return records.map((record) => columns.map((column) => normalizeStrictValue(record[column])));
 }
 
-function roundFloatColumn({ kinds, rows }: NormalizedTable, index: number, decimals: number | undefined): void {
-	if (decimals === undefined || kinds[index] !== 'float') {
-		return;
-	}
-	convertPresentCells(rows, index, (cell) => (typeof cell === 'number' ? roundHalfEven(cell, decimals) : cell));
+function roundFloatColumns(unroundedRows: Cell[][], columns: string[], decimals: number | undefined): NormalizedTable {
+	const kinds = columns.map((_, index) => inferColumnKind(unroundedRows.map((row) => row[index])));
+	const rows = unroundedRows.map((row) =>
+		row.map((cell, index) =>
+			decimals !== undefined && kinds[index] === 'float' && typeof cell === 'number'
+				? roundForComparison(cell, decimals)
+				: cell,
+		),
+	);
+	return { kinds, rows, unroundedRows };
 }
 
 function normalizeStrictValue(value: unknown): Cell {
@@ -374,24 +397,15 @@ function normalizeTimestamp(value: string): string {
 	return `${date}T${time}${significantFraction}`;
 }
 
-function normalizeColumnPair(
-	actual: NormalizedTable,
-	expected: NormalizedTable,
-	index: number,
-	decimals: number | undefined,
-): void {
-	normalizeTimezoneColumn(actual.rows, index);
-	normalizeTimezoneColumn(expected.rows, index);
-	normalizePeriodColumnPair(actual.rows, expected.rows, index);
-	normalizePercentageColumnPair(actual.rows, expected.rows, index);
-	normalizeNumberColumnPair(actual.rows, expected.rows, index);
-	normalizeBooleanColumn(actual.rows, index);
-	normalizeBooleanColumn(expected.rows, index);
-	normalizeLabelColumnPair(actual.rows, expected.rows, index);
-	actual.kinds[index] = inferColumnKind(actual.rows.map((row) => row[index]));
-	expected.kinds[index] = inferColumnKind(expected.rows.map((row) => row[index]));
-	roundFloatColumn(actual, index, decimals);
-	roundFloatColumn(expected, index, decimals);
+function normalizeColumnPair(actual: Cell[][], expected: Cell[][], index: number): void {
+	normalizeTimezoneColumn(actual, index);
+	normalizeTimezoneColumn(expected, index);
+	normalizePeriodColumnPair(actual, expected, index);
+	normalizePercentageColumnPair(actual, expected, index);
+	normalizeNumberColumnPair(actual, expected, index);
+	normalizeBooleanColumn(actual, index);
+	normalizeBooleanColumn(expected, index);
+	normalizeLabelColumnPair(actual, expected, index);
 }
 
 function normalizeTimezoneColumn(rows: Cell[][], index: number): void {
@@ -652,6 +666,22 @@ function inferColumnKind(values: Cell[]): ColumnKind {
 		return 'other';
 	}
 	return present.every((value) => Number.isInteger(value)) ? 'integer' : 'float';
+}
+
+/**
+ * Rounds to `decimals` decimals, but keeps at least `decimals` significant digits so that small values such as
+ * ratios do not collapse to 0 (0.0036 stays 0.0036 with 2 decimals).
+ */
+function roundForComparison(value: number, decimals: number): number {
+	if (value === 0 || decimals === 0 || !Number.isFinite(value)) {
+		return roundHalfEven(value, decimals);
+	}
+	const leadingDigitPosition = Math.floor(Math.log10(Math.abs(value)));
+	const significantDecimals = decimals - 1 - leadingDigitPosition;
+	if (significantDecimals > MAX_ROUNDING_DECIMALS) {
+		return value;
+	}
+	return roundHalfEven(value, Math.max(decimals, significantDecimals));
 }
 
 /** Rounds half to even, like numpy, so results match what the Python CLI produced. */

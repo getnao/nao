@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+	extractConnectorMentions,
 	extractStoryFolderReferenceIds,
 	extractStoryReferenceIds,
+	isTableMentionId,
 	quoteCitationTokens,
 	replaceStoryAndFolderReferences,
 } from '../src/mentions';
@@ -50,6 +52,29 @@ describe('story folder mentions', () => {
 				folder: (folderId) => `<${folderId}>`,
 			}),
 		).toBe('Sum up <f1> and a then <__shared_with_me__> and <f1>');
+	});
+});
+
+describe('table mentions', () => {
+	it.each([
+		['warehouse.public.orders', true],
+		['story:a', false],
+		['story-folder:f1', false],
+		['schema:warehouse.public', false],
+		['chart:call_1', false],
+		['query:query_1', false],
+		['file:/home/churn.xlsx', false],
+		['connector:linear', false],
+	])('reads %s as a table: %s', (mentionId, isTable) => {
+		expect(isTableMentionId(mentionId)).toBe(isTable);
+	});
+});
+
+describe('connector mentions', () => {
+	it('extracts each server once, including names with spaces', () => {
+		const text = 'Use @[connector:linear] and @[connector:Google Drive] on @[story:a], then @[connector:linear]';
+
+		expect(extractConnectorMentions(text)).toEqual(['linear', 'Google Drive']);
 	});
 });
 

@@ -37,6 +37,7 @@ import {
 } from '@/lib/ai';
 import { useSession } from '@/lib/auth-client';
 import { createLocalStorage } from '@/lib/local-storage';
+import { fetchHeldOnPageUnload } from '@/lib/page-unload';
 import { trpc } from '@/main';
 import { useChatQuery, useSetChat } from '@/queries/use-chat-query';
 import { agentService } from '@/services/agents';
@@ -262,6 +263,7 @@ export const useAgent = ({
 		const newAgent = new Agent<UIMessage>({
 			transport: new DefaultChatTransport({
 				api: '/api/agent',
+				fetch: fetchHeldOnPageUnload as typeof fetch,
 				prepareReconnectToStreamRequest: () => ({
 					api: `/api/agent/${agentId}/stream`,
 					headers: getProjectRequestHeaders(),
@@ -720,16 +722,19 @@ export const useSyncMessages = ({ agent }: { agent: AgentState }) => {
 	const chatDataRef = useRef(chat.data);
 	chatDataRef.current = chat.data;
 
-	const wasRunningRef = useRef(false);
+	const previousRunRef = useRef({ chatId, isRunning: false });
 	useEffect(() => {
-		if (wasRunningRef.current && !agent.isRunning) {
+		const previousRun = previousRunRef.current;
+		previousRunRef.current = { chatId, isRunning: agent.isRunning };
+
+		const runEnded = previousRun.isRunning && !agent.isRunning;
+		if (runEnded && previousRun.chatId === chatId) {
 			const base = chatDataRef.current;
 			setChat({ chatId }, (prev) => {
 				const src = prev ?? base;
 				return src ? { ...src, messages: agentMessagesRef.current } : prev;
 			});
 		}
-		wasRunningRef.current = agent.isRunning;
 	}, [agent.isRunning, setChat, chatId]);
 
 	const committedRunRef = useRef({ chatId, messages: agent.messages, isRunning: agent.isRunning });

@@ -40,7 +40,9 @@ const USER_ID = 'okta-user';
 const PROJECT_ID = 'okta-project';
 const ORG_ID = 'okta-org';
 const ORG_PROVIDER_ID = 'sso-acme';
+const ORG_ISSUER = 'https://acme.okta.com/oauth2/aus2';
 const ORG_TOKEN_ENDPOINT = 'https://acme.okta.com/oauth2/aus2/v1/token';
+const ORG_SCOPES = ['openid', 'offline_access', 'api://snowflake-resource/session:role-any'];
 const ACCOUNT_ID = 'okta-account';
 const DISCOVERY_URL = 'https://acme.okta.com/oauth2/aus1/.well-known/openid-configuration';
 const TOKEN_ENDPOINT = 'https://acme.okta.com/oauth2/aus1/v1/token';
@@ -61,7 +63,7 @@ describe('getOidcAccessTokenForUser', () => {
 			.values({
 				providerId: ORG_PROVIDER_ID,
 				organizationId: ORG_ID,
-				issuer: 'https://acme.okta.com/oauth2/aus2',
+				issuer: ORG_ISSUER,
 				domain: 'acme.com',
 				domainVerified: true,
 				oidcConfig: JSON.stringify({
@@ -69,6 +71,7 @@ describe('getOidcAccessTokenForUser', () => {
 					clientSecret: 'org-client-secret',
 					tokenEndpoint: ORG_TOKEN_ENDPOINT,
 					tokenEndpointAuthentication: 'client_secret_basic',
+					scopes: ORG_SCOPES,
 				}),
 			})
 			.execute();
@@ -79,6 +82,7 @@ describe('getOidcAccessTokenForUser', () => {
 		oidc.cloud = false;
 		oidc.assertSafeHost.mockReset().mockResolvedValue(undefined);
 		await db.delete(s.account).execute();
+		await db.update(s.ssoProvider).set({ issuer: ORG_ISSUER }).execute();
 		fetchMock.mockReset();
 		fetchMock.mockImplementation(respondLikeOkta({ access_token: 'fresh-token', expires_in: 3600 }));
 		vi.stubGlobal('fetch', fetchMock);
@@ -142,9 +146,17 @@ describe('getOidcAccessTokenForUser', () => {
 		await expect(getOidcAccessTokenForUser(USER_ID, PROJECT_ID)).resolves.toBeNull();
 	});
 
-	it("refreshes against the organization's SSO on nao Cloud", async () => {
+	it.each([
+		{ name: 'Okta', issuer: ORG_ISSUER, scope: null },
+		{
+			name: 'Microsoft Entra ID',
+			issuer: 'https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0',
+			scope: ORG_SCOPES.join(' '),
+		},
+	])("refreshes against the organization's $name SSO on nao Cloud, asking for the scope $scope", async (sso) => {
 		oidc.configured = false;
 		oidc.cloud = true;
+		await db.update(s.ssoProvider).set({ issuer: sso.issuer }).execute();
 		await insertAccount({ providerId: ORG_PROVIDER_ID, accessTokenExpiresAt: new Date(Date.now() - 1000) });
 
 		await expect(getOidcAccessTokenForUser(USER_ID, PROJECT_ID)).resolves.toBe('fresh-token');
@@ -154,6 +166,7 @@ describe('getOidcAccessTokenForUser', () => {
 		expect(new Headers(tokenRequest?.headers).get('authorization')).toBe(
 			`Basic ${Buffer.from('org-client-id:org-client-secret').toString('base64')}`,
 		);
+		expect(new URLSearchParams(String(tokenRequest?.body)).get('scope')).toBe(sso.scope);
 	});
 
 	it("never sends the refresh token to an organization's token endpoint that now resolves inside the network", async () => {

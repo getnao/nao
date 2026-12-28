@@ -14,6 +14,8 @@ import { useMonitoringFilters } from '@/hooks/use-monitoring-filters';
 import { formatInteger } from '@/lib/monitoring-format';
 import { trpc } from '@/main';
 
+const MAX_ERROR_MESSAGE_LENGTH = 240;
+
 /** Admin tab: how the project's automations run, and which ones keep failing. */
 export function AutomationsMonitoring() {
 	const { range } = useMonitoringFilters();
@@ -61,7 +63,7 @@ function FailedRunsCallout({
 	const period = RANGE_LABELS[monitoring.range].toLowerCase();
 	const detail = (
 		<>
-			latest: {latestFailure.automationTitle}, {latestFailure.errorMessage ?? 'no error message'}
+			latest: {latestFailure.automationTitle}, {shortenErrorMessage(latestFailure.errorMessage)}
 			{latestFailure.chatId && (
 				<>
 					{' · '}
@@ -99,4 +101,13 @@ function FailedRunsCallout({
 			onShow={onShowFailing}
 		/>
 	);
+}
+
+function shortenErrorMessage(errorMessage: string | null): string {
+	if (!errorMessage) {
+		return 'no error message';
+	}
+	return errorMessage.length > MAX_ERROR_MESSAGE_LENGTH
+		? `${errorMessage.slice(0, MAX_ERROR_MESSAGE_LENGTH)}…`
+		: errorMessage;
 }

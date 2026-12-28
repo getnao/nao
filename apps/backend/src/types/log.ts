@@ -22,3 +22,7 @@ export const logFilterSchema = z.object({
 	to: z.coerce.date().optional(),
 });
 export type LogFilter = z.infer<typeof logFilterSchema>;
+
+export const LOG_EXPORT_MAX_ENTRIES = 20_000;
+
+export const logExportFilterSchema = logFilterSchema.pick({ level: true, source: true, from: true, to: true });

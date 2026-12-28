@@ -57,7 +57,7 @@ function useVisibleSettingsEntries(): SettingsSearchEntry[] {
 	const isCloud = useIsCloud();
 	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
 	const betaSubagentsEnabled = config.data?.betaSubagentsEnabled === true;
-	const betaAutomationsEnabled = config.data?.betaAutomationsEnabled === true;
+	const automationsEnabled = config.data?.automationsEnabled === true;
 	const cloudBillingEnabled = config.data?.cloudBillingEnabled;
 	const licenseFeatures = useLicenseFeatures();
 	const enabledLicenseFeatures = licenseFeatures.data as Record<string, boolean> | undefined;
@@ -77,11 +77,11 @@ function useVisibleSettingsEntries(): SettingsSearchEntry[] {
 						(!entry.cloudOnly || isCloud) &&
 						(!entry.cloudBillingOnly || cloudBillingEnabled === true) &&
 						(!entry.betaSubagentsOnly || betaSubagentsEnabled) &&
-						(!entry.betaAutomationsOnly || betaAutomationsEnabled),
+						(!entry.automationsOnly || automationsEnabled),
 				)
 				.filter((entry) => canSeeAdvancedSettings || viewerVisiblePages.includes(entry.page)),
 		[
-			betaAutomationsEnabled,
+			automationsEnabled,
 			betaSubagentsEnabled,
 			canViewUsage,
 			canSeeAdvancedSettings,
@@ -117,4 +117,4 @@ const settingsSuggestionPages = [
 	'/settings/usage',
 ];
 
-const viewerVisiblePages = ['/settings/account', '/settings/usage'];
+const viewerVisiblePages = ['/settings/account', '/settings/connectors', '/settings/usage'];

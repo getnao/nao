@@ -1,0 +1,1540 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>nao Analysed 2026</title>
+<link rel="preload" href="../fonts/Borna/Borna-Bold.otf" as="font" type="font/otf" crossorigin>
+<link rel="stylesheet" href="./deck.css">
+<script src="./assets/vendor/gsap.min.js"></script>
+</head>
+<body>
+<div class="stage">
+  <div class="phone" id="phone" role="region" aria-label="Analysed" aria-roledescription="carousel">
+
+    <div class="chrome">
+      <div class="bars" id="bars"></div>
+      <div class="head">
+        <svg class="logo" viewBox="0 0 293 66" aria-label="nao">
+          <g class="mark" fill="url(#nao-violet)">
+            <defs>
+              <radialGradient id="nao-violet" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(58.7348 4.55734) rotate(90) scale(80.2902 233.258)">
+                <stop offset=".157902" stop-color="#522BFF"/>
+                <stop offset=".466346" stop-color="#4F5EFF"/>
+                <stop offset=".798077" stop-color="#522BFF"/>
+              </radialGradient>
+            </defs>
+            <path d="M64.3619 0V16.8954L55.9142 48.0853L47.4665 16.8954V0H64.3619Z"/><path d="M43.9762 59.4619L16.8954 64.9753H0V48.0853H16.8954L43.9762 59.4619Z"/>
+            <path d="M111.826 48.0853V64.9753H94.9418L67.8501 59.4619L94.9418 48.0853H111.826Z"/><path d="M47.4844 51.0305L11.0379 31.4631V14.5731H27.9279L47.4844 51.0305Z"/>
+            <path d="M100.799 14.5731V31.4631L64.3468 51.0305L83.9033 14.5731H100.799Z"/>
+          </g>
+          <g fill="currentColor">
+            <path d="M163.426 13.8623C156.592 13.8623 151.135 16.6782 148.122 21.6648V14.6442H137.569V64.9911H148.122V37.7672C148.122 29.4672 153.448 23.4418 160.785 23.4418C167.363 23.4418 171.786 28.494 171.786 36.0066V64.9911H182.339V34.1476C182.339 22.0147 174.739 13.8623 163.426 13.8623Z"/>
+            <path d="M212.613 13.8623C200.825 13.8623 191.677 21.1836 190.863 31.2661L190.813 31.8457H200.699L200.726 31.3426C201.016 26.4162 206.107 22.556 212.313 22.556C219.339 22.556 223.707 26.2084 223.707 32.0917C223.707 34.0711 222.193 34.4921 220.919 34.4921H210.656C198.692 34.4921 190.961 40.7253 190.961 50.3758C190.961 60.0264 197.894 65.773 208.212 65.773C214.899 65.773 220.738 62.9844 223.707 58.5173V64.9911H234.26V32.6822C234.26 21.4296 225.561 13.8623 212.608 13.8623H212.613ZM223.713 42.2125V42.8522C223.713 51.8248 218.611 57.1777 210.071 57.1777C204.893 57.1777 201.415 54.3673 201.415 50.1845C201.415 45.34 205.39 42.2125 211.536 42.2125H223.713Z"/>
+            <path d="M267.261 13.8623C252.225 13.8623 241.306 24.7759 241.306 39.8176C241.306 54.8594 252.219 65.773 267.261 65.773C282.303 65.773 293.118 54.8594 293.118 39.8176C293.118 24.7759 282.243 13.8623 267.261 13.8623ZM267.261 56.3903C258.168 56.3903 252.055 49.7306 252.055 39.8176C252.055 29.9046 258.168 23.2449 267.261 23.2449C276.354 23.2449 282.368 30.0577 282.368 39.8176C282.368 49.5775 276.157 56.3903 267.261 56.3903Z"/>
+          </g>
+        </svg>
+        <span class="year">2026</span>
+        <div class="head-r">
+          <div class="vol">
+            <input class="vol-range" type="range" min="0" max="1" step="0.05" aria-label="Music volume">
+            <button class="hbtn snd" type="button" data-action="sound" aria-label="Turn music off" aria-pressed="true">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="cross" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+            </button>
+          </div>
+          <button class="hbtn pz" type="button" data-action="pause" aria-label="Pause" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="bars" d="M8 5.5v13M16 5.5v13"/><path class="play" d="M8 5.5l11 6.5-11 6.5z"/></svg>
+          </button>
+          <button class="hbtn close" type="button" data-action="close" aria-label="Close Analysed" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- slides are generated from DATA below -->
+    <div id="slides"></div>
+    <div id="slide-status" role="status"></div>
+
+    <div class="toast" id="toast" role="status"></div>
+  </div>
+  <button class="step back" aria-label="Previous slide" hidden><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+  <button class="step forward" aria-label="Next slide" hidden><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+</div>
+
+<script type="module">
+/* ────────────────────────────────────────────────────────────────────────────
+   DATA
+   ──────────────────────────────────────────────────────────────────────────── */
+let ACCENT = [88, 53, 248];
+/* Sample deck, used when this page is opened on its own. Inside nao, the app sends the user's deck (postMessage). */
+const SAMPLE = {
+  firstName: "Alex",
+  messages: 1284, conversations: 212, sqlQueries: 3417, hours: 96, topPct: 3, topBy: "sqlQueries",
+  data: [
+    ["Tables",          [["fct_orders", 412], ["dim_customers", 268], ["stg_payments", 151]]],
+    ["Columns",         [["revenue_usd", 389], ["created_at", 244]]],
+    ["Measures",        [["Net revenue", 84], ["Churn rate", 31]]],
+    ["Breakdowns",      [["Region", 53], ["Month", 28]]],
+    ["Charts",          [["Weekly revenue", 58], ["Churn rate", 31]]],
+  ],
+  tableUsage: { distinctTables: 42, chats: 76, pairedWith: ["dim_customers", 126],
+    months: [9, 17, 13, 34, 19, 31, 46, 32, 55, 73, 50, 33] },
+  nice: { score: 82, verdict: "Kind", nicerThanPercent: 75, word: ["revenue", 214], chips: [["Gratitude", 96], ["Courtesy", 41], ["Praise", 7]] },
+  story: { title: "Weekly revenue pulse", views: 1842, others: [["Churn deep-dive", 920], ["Q3 pipeline review", 611]] },
+  inv: { title: "The March churn spike", queries: 86, messages: 41, others: [["Q3 pipeline gaps", 54], ["Refunds anomaly", 37]] },
+  rhythm: {
+    peakDay: "Thursday", peakHour: 12, busiest: "October",
+    heat: [   // rows 8h → 18h, cols Mon → Sun, 0..1 (1 = peak)
+      [.25, .3, .3, .3, .3, .1, .08], [.35, .4, .3, .35, .45, .12, .1], [.8, .85, .6, 1, .8, .15, .1],
+      [.7, .75, .9, .6, .7, .12, .08], [.6, .7, .8, .92, .6, .1, .06], [.3, .4, .35, .4, .3, .08, .05]],
+    months: [14, 22, 19, 28, 31, 27, 34, 38, 45, 58, 41, 36],
+    channels: [["Slack", 52], ["UI", 33], ["MCP", 15]],
+  },
+  awards: [
+    { title: ["Ruler of", "automation"], sub: n => `${n} automation runs worked for you.`, value: 148,
+      board: [["Sam", 162, false, 1], ["You", 148, true, 2], ["Priya", 97, false, 3], ["Jordan", 54, false, 4]], bg: "trails" },
+  ],
+  partner: {
+    name: "Sam Rivera",
+    similarity: 91,
+    tables: 14,
+    topTable: "fct_orders",
+    traits: [
+      { label: "Shared data", score: 94, detail: "14 tables, led by fct_orders" },
+      { label: "Rhythm", score: 90, detail: "Both peak Thursdays around 12:00" },
+      { label: "Tone", score: 89, detail: "Both kind (82 vs 78/100)" },
+    ],
+  },
+  chart: { id: "scatter", name: "Scatter", title: "The Detective", topPct: 8, teammates: 0,
+           zinger: "Nothing happens alone. You check every table until the clues line up.",
+           why: "You explored lots of different tables across many topics.", stat: { value: "42", label: "different tables explored" } },
+  topTable: "fct_orders",
+  summary: { blurb: "You kept asking why, even when the first answer sounded right." },
+};
+const { deck: RAW_DECK, brand: RAW_BRAND, summaryPending: SUMMARY_PENDING } = await loadDeck();
+const DATA = escapeDeep(RAW_DECK), BRAND = brandFrom(RAW_BRAND);
+const APP = BRAND.appName || "nao";   // white-label app name, in the copy ("messages sent to nao")
+const APP_RAW = (typeof RAW_BRAND?.appName === "string" && RAW_BRAND.appName.trim()) || "nao";
+const YEAR = Number(RAW_DECK.year) || 2026;
+const owner = RAW_DECK.firstName && RAW_DECK.firstName !== "You" ? `${RAW_DECK.firstName}’s` : "Your";
+const MARK = document.querySelector(".head .logo .mark").outerHTML;
+applyBrand(BRAND);
+if (BRAND.logoUrl) document.querySelector(".head .logo").replaceWith(Object.assign(new Image(), { className: "logo brand-logo", src: BRAND.logoUrl, alt: APP_RAW }));
+document.querySelector(".head .year").textContent = `Analysed ${YEAR}`;
+document.title = `${APP_RAW} Analysed ${YEAR}`;
+
+/* inside nao the app posts { deck, brand }; opened on its own: the sample deck, ?brand=6fcc60 to preview a color */
+function loadDeck() {
+  if (window.parent === window) return Promise.resolve({ deck: SAMPLE, brand: { color: "#" + (new URLSearchParams(location.search).get("brand") || "") } });
+  return new Promise(resolve => {
+    const onMessage = e => {
+      if (e.origin === location.origin && e.data?.type === "nao-wrapped:deck") {
+        removeEventListener("message", onMessage);
+        resolve(e.data);
+      }
+    };
+    addEventListener("message", onMessage);
+    window.parent.postMessage({ type: "nao-wrapped:ready" }, location.origin);
+  });
+}
+/* white-label: brand color (#rrggbb), logo URL (same origin only) and app name, each optional */
+function brandFrom(b) {
+  const color = /^#[0-9a-f]{6}$/i.test(b?.color || "") ? b.color : null;
+  const logoUrl = typeof b?.logoUrl === "string" && b.logoUrl.startsWith("/") && !b.logoUrl.startsWith("//") ? b.logoUrl : null;
+  return { color, logoUrl, appName: typeof b?.appName === "string" && b.appName.trim() ? escapeDeep(b.appName.trim()) : null };
+}
+/* The brand replaces violet everywhere: CSS tokens directly, baked media through a hue-rotate filter.
+   The deep tone fills backgrounds and buttons, so it is darkened until white text on it stays readable. */
+function applyBrand({ color }) {
+  if (!color) return;
+  const SOURCE_HUE = 251, SOURCE_SAT = .99;   // the violet of the videos, halftone and 3D materials (#522cfe)
+  const [h, sat, l] = hexToHsl(color);
+  let deepL = l; while (deepL > .2 && contrastWithWhite(hslToRgb(h, sat, deepL)) < 3.2) deepL -= .02;
+  const deep = hslToRgb(h, sat, deepL), soft = hslToRgb(h, Math.min(1, sat + .1), Math.max(l, .7));
+  const css = document.documentElement.style;
+  css.setProperty("--violet", `rgb(${deep})`);
+  css.setProperty("--lavender", `rgb(${soft})`);
+  /* hue-rotate keeps the violet's (low) luminance, so a lighter brand comes out murky: lift it a little.
+     More than ~1.3 greys the blacks and shows the video noise. */
+  const brighten = Math.min(1.3, Math.max(1, (luminance(hexToRgb(color)) / luminance([82, 44, 254])) ** (1 / 4)));
+  const saturate = Math.min(1, Math.max(.6, sat / SOURCE_SAT));
+  css.setProperty("--media-filter", `hue-rotate(${Math.round(h - SOURCE_HUE)}deg) saturate(${saturate.toFixed(2)}) brightness(${brighten.toFixed(2)}) contrast(1.06)`);
+  document.documentElement.classList.add("branded");
+  ACCENT = deep;
+}
+function hexToHsl(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255), max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min, sat = l > .5 ? d / (2 - max - min) : d / (max + min);
+  const h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, sat, l];
+}
+function hslToRgb(h, sat, l) {
+  const k = n => (n + h / 30) % 12, a = sat * Math.min(l, 1 - l);
+  return [0, 8, 4].map(n => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)))));
+}
+function hexToRgb(hex) { return [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)); }
+function luminance(rgb) {
+  const [r, g, b] = rgb.map(c => { c /= 255; return c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; });
+  return .2126 * r + .7152 * g + .0722 * b;
+}
+function contrastWithWhite(rgb) { return 1.05 / (luminance(rgb) + .05); }
+/* chat titles, table and people names are user data: every string is HTML-escaped before it reaches a template */
+function escapeDeep(v) {
+  if (typeof v === "string") return v.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  if (Array.isArray(v)) return v.map(escapeDeep);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, escapeDeep(x)]));
+  return v;
+}
+const DURATION = 7000;
+
+/* ── helpers ── */
+const $ = (s, el = document) => el.querySelector(s);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const REDUCE = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const fmt = n => Number(n).toLocaleString("en-US");
+/* small numbers: count-up */
+const count = (v, dec = 0) => typeof v === "number"
+  ? `<span data-count="${v}" data-dec="${dec}">0</span>`
+  : (() => { const m = String(v).match(/^([\d.]+)(.*)$/); return m ? `<span data-count="${m[1]}" data-dec="${(m[1].split(".")[1] || "").length}">0</span>${m[2]}` : v; })();
+/* big numbers: odometer, each digit rolls a full turn then lands */
+const ODO_COL = `<span class="col" aria-hidden="true"><span></span>${"01234567890123456789".split("").map(d => `<span>${d}</span>`).join("")}</span>`;   // first cell blank: nothing shows before the roll
+const odo = n => { let k = 0; return `<span class="odo" role="img" aria-label="${fmt(n)}">${fmt(n).split("").map(ch => /\d/.test(ch)
+  ? `<span class="dg" style="--n:${ch};--k:${k++}">${ODO_COL}</span>` : `<span class="sep" aria-hidden="true">${ch}</span>`).join("")}</span>`; };
+/* asset(): local file in dev; in the single-file share build every asset is embedded and served from a blob URL */
+const asset = p => window.__ASSETS?.[p] || "./assets/" + p;
+/* layout: "port" (9:16 story) on screens taller than wide, "land" (16:9 card) otherwise. ?layout=port|land forces one, for screenshots */
+const FORCED_LAYOUT = new URLSearchParams(location.search).get("layout");
+const isWideViewport = () => (FORCED_LAYOUT ? FORCED_LAYOUT === "land" : innerWidth > innerHeight);
+let LAND = isWideViewport();
+const bgSrc = (name, ext) => asset(`bg-${name}${LAND ? "-land" : ""}.${ext}`);
+const bg = name => `<video class="bg" data-bg="${name}" src="${bgSrc(name, "mp4")}" poster="${bgSrc(name, "jpg")}" muted loop playsinline preload="none"></video><div class="grain"></div>`;
+
+const monthBars = () => { const m = DATA.rhythm.months, mx = Math.max(1, ...m), peak = m.indexOf(Math.max(...m));
+  return `<span class="mbars" aria-hidden="true">${m.map((v, i) => `<i class="${i === peak ? "pk" : ""}" style="--h:${Math.max(.08, v / mx).toFixed(2)};--t:${i}"></i>`).join("")}</span>`; };
+const ratioNote = (a, b, what) => b ? `<span class="note"><b>${(a / b).toFixed(1)}</b> ${what}</span>` : "";
+const hoursNote = () => DATA.hours >= 8 ? `<span class="note">≈ <b>${Math.round(DATA.hours / 8)}</b> workdays</span>` : "";
+/* what the top % ranks on: the metric the member ranks best on */
+const TOP_BY = { messages: "messages sent", sqlQueries: "SQL queries run", hours: "time spent", conversations: "chats" };
+/* rank chart: members sorted by activity, the ones you beat lit as a trail behind you, the top P% still ahead */
+const climbBars = (P, n) => { const at = Math.round((1 - P / 100) * (n - 1));
+  return { at, h: Array.from({ length: n }, (_, i) => .08 + .92 * Math.pow((i + 1) / n, 1.5)) }; };
+const pad = n => String(n).padStart(2, "0");
+const popColor = () => getComputedStyle(document.documentElement).getPropertyValue("--pop").trim();
+const ribbon = `<img class="prism" src="${asset("prism.webp")}" alt="" draggable="false">`;
+const stat = (value, label, aside, delay, unit = "") => `
+  <div class="stat r" style="--d:${delay}">
+    <div><p class="sub">${label}</p><p class="num">${count(value)}${unit}</p></div>
+    ${aside}
+  </div>`;
+
+/* up to this place the slide shows "#1": being first of 7 reads oddly as "top 15%" */
+const RANK_SHOWN_UP_TO = 3;
+function standing() {
+  const { topPct, topRank, topBy } = DATA, byRank = topRank > 0 && topRank <= RANK_SHOWN_UP_TO;
+  const { h, at } = climbBars(topRank === 1 ? 0 : topPct, 36);
+  const bars = h.map((v, i) => `<i class="${i === at ? "you" : i > at ? "ahead" : ""}" style="--h:${v};--t:${i}"></i>`);
+  return `<div class="standing">
+    <h2 class="eyebrow r" style="--d:1">${byRank ? "On your team, you’re" : "You’re in the top"}</h2>
+    <div class="percent num" style="--d:2">${byRank
+      ? `<span class="r rank-sign" style="--d:5">#</span>${odo(topRank)}`
+      : `${odo(topPct)}<span class="r" style="--d:5">%</span>`}</div>
+    <p class="lead r" style="--d:6">${byRank ? "for" : "of your team for"} <strong>${TOP_BY[topBy] ?? TOP_BY.messages}</strong></p>
+    <div class="climb" aria-hidden="true">${bars.join("")}</div>
+    <div class="axis r" style="--d:9"><span>Top 100%</span><span>Top 1%</span></div>
+  </div>`;
+}
+
+function dataSlide({ lead, tickets, comparison }) {
+  const usage = lead.group === "Tables" ? DATA.tableUsage : null;
+  const chats = !usage?.chats ? "" : usage.chats === 1 ? " in <b>1 chat</b>" : ` across <b>${fmt(usage.chats)} chats</b>`;
+  return `${bg("aura")}${ribbon}<div class="content discovery">
+    <div class="discovery-lead">
+      <p class="eyebrow r" style="--d:1">${lead.label}</p>
+      <h2 class="headline r" title="${lead.name}" style="--d:2;--length:${lead.name.length}">${lead.name}</h2>
+      <p class="lead r" style="--d:4"><b>${count(lead.n)} ${lead.unit}</b>${chats}${comparison}</p>
+      ${tableHistory(usage?.months)}
+    </div>
+    ${tickets.length ? `<div class="tickets">${tickets.map(dataTicket).join("")}</div>` : ""}
+  </div>`;
+}
+
+/* Older decks called chart titles "Charted metrics". They aren't measures. */
+function dataHighlights() {
+  const data = new Map(DATA.data);
+  if (data.has("Charted metrics")) data.set("Charts", data.get("Charted metrics"));
+  const categories = [
+    ["Tables", "Your most queried table", "A table you queried"],
+    ["Metrics", "Most queried metric", "Metric"],
+    ["Measures", "Most charted measure", "Chart measure", "chart"],
+    ["Dimensions", "Most used dimension", "Dimension"],
+    ["Breakdowns", "Favourite breakdown", "Chart breakdown", "chart"],
+    ["Chart types", "Favourite chart type", "Chart type", "chart"],
+    ["Charts", "Most repeated chart title", "Chart title", "chart"],
+    ["Columns", "Most used column", "Column"],
+  ];
+  const highlights = [], others = [];
+  for (const [group, best, plain, unit = "query"] of categories) {
+    const rows = data.get(group) ?? [];
+    rows.forEach(([key, n], i) => {
+      const label = i === 0 && n > 1 && n !== rows[1]?.[1] ? best : plain;
+      const name = group === "Chart types" ? key.replaceAll("_", " ").replace(/^./, c => c.toUpperCase()) : key;
+      (i === 0 ? highlights : others).push({ group, label, name, n, unit: dataUnit(n, unit) });
+    });
+  }
+  const lead = highlights.shift(), tickets = [];
+  if (!lead) return null;
+  const used = new Set([lead.name.toLowerCase()]);
+  let comparison = "";
+  if (lead.group === "Tables") {
+    const pair = DATA.tableUsage?.pairedWith;
+    if (pair) highlights.unshift({ label: "You paired it with", name: pair[0], n: pair[1], unit: dataUnit(pair[1]) });
+    const next = data.get("Tables")[1];
+    if (!DATA.tableUsage && next?.[1] > 0 && lead.n >= 2 * next[1]) {
+      const ratio = lead.n / next[1];
+      comparison = `<br>${Number.isInteger(ratio) ? "" : "About "}${fmt(Math.round(ratio * 10) / 10)}× as often as <b>${next[0]}</b>.`;
+      used.add(next[0].toLowerCase());
+    }
+  }
+  for (const item of [...highlights, ...others]) {
+    const key = item.name.toLowerCase();
+    if (used.has(key)) continue;
+    used.add(key);
+    tickets.push(item);
+    if (tickets.length === 3) break;
+  }
+  return { lead, tickets, comparison };
+}
+
+function dataUnit(n, unit = "query") {
+  return n === 1 ? unit : unit === "query" ? "queries" : "charts";
+}
+
+function dataTicket({ label, name, n, unit }, i) {
+  return `<section class="ticket r" style="--d:${5 + i * 2}">
+    <div class="ticket-detail"><h3>${label}</h3><b title="${name}">${name}</b></div>
+    <div class="stub"><b class="num" style="--digits:${fmt(n).length}">${count(n)}</b>${unit}</div>
+  </section>`;
+}
+
+function tableHistory(months) {
+  if (!months || months.filter(Boolean).length < 2) return "";
+  const peak = Math.max(...months);
+  const bars = months.map((n, i) =>
+    `<div style="--t:${i};--height:${n / peak}" title="${MONTHS[i]}: ${fmt(n)} ${dataUnit(n)}">
+      <i class="${n === peak ? "peak" : ""}"></i><span aria-hidden="true">${MONTHS[i][0]}</span>
+    </div>`);
+  return `<figure class="table-history r" style="--d:5">
+    <figcaption>Queries by month <b>${MONTHS[months.indexOf(peak)]} · ${fmt(peak)} ${dataUnit(peak)}</b></figcaption>
+    <div class="history-bars" role="img" aria-label="${months.map((n, i) => `${MONTHS[i]}: ${fmt(n)}`).join(", ")}">${bars.join("")}</div>
+  </figure>`;
+}
+
+/* The first request can queue a fresh thumbnail. Keep the slide text-only until it arrives. */
+function loadStoryShot(slide, { id, custom }) {
+  if (!id || !custom) return;
+  const image = new Image(), delays = [5000, 10000, 20000];
+  image.alt = "";
+  image.draggable = false;
+  const show = () => {
+    const shot = document.createElement("figure");
+    shot.className = "story-shot r";
+    shot.style.setProperty("--d", "4");
+    shot.append(image);
+    $(".feature-stats", slide).before(shot);
+  };
+  const retry = () => { if (delays.length) setTimeout(load, delays.shift()); };
+  /* decoded before it joins the slide, so the main thread never stalls on it mid-animation */
+  function load() {
+    image.src = `/api/stories/${encodeURIComponent(id)}/thumbnail?mode=light`;
+    image.decode().then(show, retry);
+  }
+  load();
+}
+
+function ranking(items, unit) {
+  if (!items.length) return "";
+  return `<ol class="rank" start="2">${items.map(([title, value], i) => `
+    <li class="r" style="--d:${7 + i * 1.5}"><span class="index">${pad(i + 2)}</span>
+      <span class="rank-title">${title}</span><span><b class="num">${count(value)}</b> ${unit}</span>
+    </li>`).join("")}</ol>`;
+}
+
+function heatmap(rows) {
+  return `<div class="heat">
+    <span></span>${"MTWTFSS".split("").map(d => `<span>${d}</span>`).join("")}
+    ${rows.map((row, ri) => `<span>${pad(8 + ri * 2)}h</span>` + row.map((v, ci) =>
+      `<i class="${v === 1 ? "peak" : ""}" style="--heat:${Math.round(100 * v)}%;--t:${ri + ci}"></i>`).join("")).join("")}
+  </div>`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function monthGraph(months) {
+  if (!months.length) return "";
+  const peak = Math.max(...months), at = months.indexOf(peak);
+  const points = months.map((v, i) => [months.length === 1 ? 50 : i * 100 / (months.length - 1), 40 - 36 * v / (peak || 1)]);
+  const path = points.map(([x, y], i) => {
+    if (!i) return `M${x} ${y}`;
+    const [lastX, lastY] = points[i - 1], mid = (lastX + x) / 2;
+    return `C${mid} ${lastY} ${mid} ${y} ${x} ${y}`;
+  }).join("");
+  return `<div class="spark">
+    <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
+      <defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".42"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+      <path d="${path}V40H0Z" fill="url(#area)"/>
+      <path d="${path}" fill="none" stroke="currentColor" stroke-width="3" vector-effect="non-scaling-stroke"/>
+    </svg>
+    <i style="left:${points[at][0]}%;top:${points[at][1] * 2.5}%"></i>
+  </div><div class="axis">${months.map((_, i) => `<span>${MONTHS[i]}</span>`).join("")}</div>`;
+}
+
+/* "if you were a chart": one small drawing per chart id of the catalogue, in a 100×50 box */
+const CHART_GLYPHS = (() => {
+  const axis = '<path class="a" d="M4 46h92"/>';
+  const bars = (heights, top) => heights.map((h, i) => `<rect class="${i === top ? "h" : "s"}" x="${8 + i * 14.5}" y="${46 - h}" width="9" height="${h}" rx="1"/>`);
+  const dots = (points, top) => points.map(([x, y], i) => `<circle class="${i === top ? "h" : "s"}" cx="${x}" cy="${y}" r="1.9"/>`);
+  const line = [[6, 40], [18, 33], [30, 35], [42, 25], [54, 27], [66, 16], [78, 17], [93, 6]];
+  /* Catmull-Rom through the points, as cubic Béziers: a curve that passes through every point */
+  const smooth = points => points.reduce((d, point, i) => {
+    if (!i) return `M${point}`;
+    const [p0, p1, p3] = [points[i - 2] ?? points[i - 1], points[i - 1], points[i + 1] ?? point], f = n => n.toFixed(2);
+    return `${d}C${f(p1[0] + (point[0] - p0[0]) / 6)},${f(p1[1] + (point[1] - p0[1]) / 6)} ${f(point[0] - (p3[0] - p1[0]) / 6)},${f(point[1] - (p3[1] - p1[1]) / 6)} ${point}`; }, "");
+  const series = values => values.map((v, i) => [6 + i * 11, 46 - v]);
+  const lower = series([5, 7, 6, 10, 9, 13, 14, 17, 21]), upper = series([11, 14, 15, 18, 21, 24, 28, 32, 39]);
+  const pin = (x, y) => `<g><path class="s" d="M${x} ${y}c-3.2-4.4-5-7.3-5-9.6a5 5 0 0 1 10 0c0 2.3-1.8 5.2-5 9.6z"/><circle class="h" cx="${x}" cy="${y - 9.6}" r="1.6"/></g>`;
+  const band = (l0, l1, r0, r1, cls) => `<path class="${cls}" d="M10 ${l0}C50 ${l0} 50 ${r0} 90 ${r0}V${r1}C50 ${r1} 50 ${l1} 10 ${l1}Z"/>`;
+  const hexPoint = (k, r) => [50 + r * Math.sin(k * Math.PI / 3), 25 - r * Math.cos(k * Math.PI / 3)].map(n => n.toFixed(1)).join(",");
+  const hexagon = (radii, cls) => `<polygon class="${cls}" points="${radii.map((r, k) => hexPoint(k, r)).join(" ")}"/>`;
+  const radar = [20, 12, 18, 21, 9, 16];
+  return {
+    kpi_card: ['<rect class="s" x="18" y="5" width="64" height="40" rx="4"/>', '<path class="a" d="M25 13h16"/>', '<text x="24" y="38" font-size="24">1</text>',
+      '<polyline class="o" points="48,37 55,32 61,34 68,25 75,21"/>', '<circle class="h" cx="75" cy="21" r="1.9"/>'],
+    line: [axis, '<path class="a d" d="M4 26h92M4 6h92"/>', `<path class="o" d="${smooth(line)}"/>`, '<circle class="h" cx="93" cy="6" r="2"/>'],
+    area: [axis, `<path class="f3" d="${smooth(lower)}L94 46L6 46Z"/>`, `<path class="f2" d="${smooth(upper)}L${smooth([...lower].reverse()).slice(1)}Z"/>`,
+      `<path class="o" d="${smooth(lower)}"/>`, `<path class="o" d="${smooth(upper)}"/>`, '<circle class="h" cx="94" cy="7" r="2"/>'],
+    bar: [axis, ...bars([16, 28, 22, 38, 30, 44], 5)],
+    horizontal_bar: ['<path class="a" d="M6 2v46"/>', ...[86, 70, 58, 40, 24].map((w, i) => `<rect class="${i ? "s" : "h"}" x="6" y="${4 + i * 9}" width="${w}" height="5.6" rx="1"/>`)],
+    stacked_bar: [axis, ...[[10, 8, 6], [14, 10, 8], [12, 12, 10], [18, 12, 10], [20, 14, 10], [22, 14, 8]].map((segments, i) => { let y = 46;
+      return `<g>${segments.map((h, k) => `<rect class="${["s2", "s", "o"][k]}" x="${8 + i * 14.5}" y="${(y -= h)}" width="9" height="${h}"/>`).join("")}</g>`; })],
+    pie: ['<path class="s" d="M38 25L55.32 15A20 20 0 1 0 55.32 35Z"/>', '<circle class="h" cx="40" cy="14" r="2"/>',
+      ...[64, 76, 88].map((x, i) => `<circle class="${i ? "s" : "h"}" cx="${x}" cy="25" r="${i ? 1.8 : 2.4}"/>`)],
+    donut: [[0, 46, "h"], [46, 32, "s2"], [78, 22, "s"]].map(([from, length, cls]) => { const arc = t => [50 + Math.sin(t * Math.PI / 50), 25 - Math.cos(t * Math.PI / 50)], at = (t, r) => arc(t).map((n, k) => (k ? 25 : 50) + (n - (k ? 25 : 50)) * r).map(n => n.toFixed(2)).join(" "),
+      a = from + 1, b = from + length - 1, big = length > 50 ? 1 : 0;
+      return `<path class="${cls}" d="M${at(a, 21)}A21 21 0 ${big} 1 ${at(b, 21)}L${at(b, 13)}A13 13 0 ${big} 0 ${at(a, 13)}Z"/>`; }),
+    scatter: ['<path class="a" d="M6 3V46H96"/>', '<path class="o d" d="M10 42L92 8"/>',
+      ...dots([[12, 40], [18, 43], [22, 33], [28, 37], [33, 29], [38, 35], [43, 25], [48, 30], [53, 21], [58, 27], [63, 18], [68, 23], [73, 14], [78, 19], [84, 11], [90, 8], [24, 22], [72, 32]], 15)],
+    mixed: [axis, ...bars([18, 26, 22, 32, 28, 36], -1), `<polyline class="o" points="${[[12.5, 30], [27, 22], [41.5, 26], [56, 14], [70.5, 18], [85, 6]].join(" ")}"/>`,
+      ...dots([[12.5, 30], [27, 22], [41.5, 26], [56, 14], [70.5, 18], [85, 6]], 5)],
+    table: ['<path class="s2" d="M12 7a3 3 0 0 1 3-3h70a3 3 0 0 1 3 3v6H12z"/>', '<rect class="f" x="12" y="21.5" width="76" height="8.5"/>', '<rect class="o" x="12" y="4" width="76" height="42" rx="3"/>',
+      '<path class="a" d="M12 21.5h76M12 30h76M12 38.5h76M38 13v33M63 13v33"/>', '<path class="o" d="M12 13h76M38 4v9M63 4v9"/>'],
+    heatmap: Array.from({ length: 28 }, (_, i) => { const c = i % 7, r = Math.floor(i / 7), v = Math.min(.9, .06 + (c / 6) * .5 + (r === 3 ? .3 : r * .06));
+      return i === 27 ? `<rect class="h" x="${12 + c * 11}" y="${4 + r * 11}" width="9.4" height="9.4" rx="1.4"/>` : `<rect x="${12 + c * 11}" y="${4 + r * 11}" width="9.4" height="9.4" rx="1.4" fill="rgba(255,255,255,${v.toFixed(2)})"/>`; }),
+    radar: [hexagon([22, 22, 22, 22, 22, 22], "a"), hexagon([14.5, 14.5, 14.5, 14.5, 14.5, 14.5], "a"), hexagon([7, 7, 7, 7, 7, 7], "a"),
+      `<path class="a" d="${[0, 1, 2].map(k => `M${hexPoint(k, 22)}L${hexPoint(k + 3, 22)}`).join("")}"/>`, hexagon(radar, "s"),
+      ...radar.map((r, k) => `<circle class="${k === 3 ? "h" : "s"}" cx="${hexPoint(k, r).split(",")[0]}" cy="${hexPoint(k, r).split(",")[1]}" r="1.6"/>`)],
+    box_plot: [axis, ...[[22, 14, 34, 22, 8, 42], [50, 10, 26, 18, 5, 36], [78, 18, 38, 30, 12, 46]].map(([x, top, bottom, mid, hi, lo]) =>
+      `<g><path class="o" d="M${x} ${hi}V${top}M${x} ${bottom}V${lo}M${x - 4} ${hi}h8M${x - 4} ${lo}h8"/><rect class="s" x="${x - 8}" y="${top}" width="16" height="${bottom - top}" rx="1.5"/><path class="o" d="M${x - 8} ${mid}h16"/></g>`),
+      '<circle class="h" cx="50" cy="43" r="1.8"/>', '<circle class="s" cx="22" cy="3" r="1.8"/>'],
+    word_cloud: [["context", 38, 30, 13, ""], ["why", 8, 16, 9, "w"], ["actually", 66, 13, 7, "w"], ["revenue", 12, 44, 8, ""], ["cohort", 64, 44, 9, "w"], ["but", 4, 31, 6, ""]].map(([word, x, y, size, outlined]) =>
+      `<text x="${x}" y="${y}" font-size="${size}" class="${outlined}">${word}</text>`),
+    sankey: [band(2, 10, 19, 27, "f"), band(10, 18, 36, 44, "f"), band(38, 42, 27, 31, "f"), band(42, 46, 44, 48, "f"), band(26, 38, 2, 14, "s2"),
+      ...[[2, 18], [26, 46]].map(([y0, y1]) => `<rect class="h" x="7" y="${y0}" width="3" height="${y1 - y0}" rx=".8"/>`),
+      ...[[2, 14], [19, 31], [36, 48]].map(([y0, y1]) => `<rect class="h" x="90" y="${y0}" width="3" height="${y1 - y0}" rx=".8"/>`)],
+    map: ['<defs><linearGradient id="pc-map-fade"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".18" stop-color="#fff"/><stop offset=".82" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><linearGradient id="pc-map-fade-v" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".18" stop-color="#fff"/><stop offset=".82" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><mask id="pc-map-mask"><rect width="100" height="50" fill="url(#pc-map-fade)"/></mask><mask id="pc-map-mask-v"><rect width="100" height="50" fill="url(#pc-map-fade-v)"/></mask></defs>',
+      `<g mask="url(#pc-map-mask-v)"><image href="${asset("map-paris.webp")}" width="100" height="50" preserveAspectRatio="xMidYMid slice" opacity=".6" mask="url(#pc-map-mask)"/></g>`,
+      '<path class="o d" d="M16 40C26 24 36 42 48 24S70 32 84 14"/>', pin(16, 40), pin(48, 24), pin(84, 14), '<text class="credit" x="96" y="49.5" font-size="2.2" text-anchor="end">© OpenStreetMap</text>'],
+    waterfall: [axis, ...[[34, 12], [24, 10], [16, 8]].map(([y, h], i) => `<rect class="s" x="${8 + i * 14.5}" y="${y}" width="9" height="${h}" rx="1"/>`),
+      '<rect class="o d" x="51.5" y="16" width="9" height="6" rx="1"/>', '<rect class="s" x="66" y="10" width="9" height="12" rx="1"/>',
+      '<rect class="h" x="80.5" y="10" width="9" height="36" rx="1"/>', '<path class="a d" d="M17 34h5.5M31.5 24h5.5M46 16h5.5M60.5 22h5.5M75 10h5.5"/>'],
+  };
+})();
+const HATCH = `<defs>${[["pc-hatch", 2.4, .45], ["pc-hatch-dense", 1.3, .6]].map(([id, gap, alpha]) =>
+  `<pattern id="${id}" width="${gap}" height="${gap}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V${gap}" stroke="rgba(255,255,255,${alpha})" stroke-width=".45"/></pattern>`).join("")}</defs>`;
+/* every solid outline gets pathLength="1" so it can be traced like a pen stroke; dashed ones stay dashed */
+const chartGlyph = id => `<svg viewBox="0 0 100 50" preserveAspectRatio="xMidYMid meet">${HATCH}${(CHART_GLYPHS[id] || CHART_GLYPHS.bar)
+  .map((el, i) => el.replace(/^<(\w+)/, `<$1 style="--t:${i}"`).replace(/class="(o|s|s2)"/g, 'class="$1" pathLength="1"')).join("")}</svg>`;
+/* "the only Detective on your team" or how many teammates share the chart */
+const teamLine = C => { const who = C.title.replace(/^The /, "");
+  if (!C.teammates) return `You're the only ${who} on your team.`;
+  return C.teammates === 1 ? `1 teammate is ${/^[aeio]/i.test(who) ? "an" : "a"} ${who} too.` : `${count(C.teammates)} teammates are ${who}s too.`; };
+
+const WASH_STOPS = [[0, .42], [.58, .22], [1, .46]];
+const meter = score => Array.from({ length: 50 }, (_, i) =>
+  `<i class="${i < Math.round(score / 2) ? "lit" : ""}" style="--t:${i}"></i>`).join("");
+
+function partnerSlide() {
+  const P = DATA.partner, first = P.name.split(" ")[0];
+  if (typeof P.similarity !== "number") {
+    return `<canvas class="live halftone" data-v="partner" aria-hidden="true"></canvas><div class="grain"></div>
+      <div class="content split">
+        <div>
+          <p class="eyebrow r" style="--d:1">You had the most tables in common with</p>
+          <h2 class="headline r" style="--d:2">${P.name}</h2>
+          <p class="lead r" style="--d:6">You both explored <strong>${count(P.tables)} ${P.tables === 1 ? "table" : "tables"}</strong>.<br>Your top shared table was <strong>${P.topTable}</strong>.</p>
+        </div>
+        <div class="venn" aria-hidden="true">
+          <span>You</span><b class="num">${count(P.tables)}</b><span>${first}</span>
+        </div>
+      </div>`;
+  }
+  const traits = Array.isArray(P.traits) ? P.traits.slice(0, 3) : [];
+  const details = traits.length
+    ? `<div class="traits">${traits.map((t, i) => `
+        <div class="trait r" style="--d:${4.5 + i * 1.5};--p:${clamp(Number(t.score) || 0, 0, 100) / 100}">
+          <div class="trait-head"><span class="trait-label">${t.label}</span><b class="num">${count(t.score)}%</b></div>
+          <p class="trait-detail sub">${t.detail}</p>
+          <div class="trait-bar" aria-hidden="true"><i></i></div>
+        </div>`).join("")}</div>`
+    : `<p class="lead r" style="--d:5">Closest across how you use ${APP}.</p>`;
+  return `<canvas class="live halftone" data-v="partner" aria-hidden="true"></canvas><div class="grain"></div>
+    <div class="content split">
+      <div class="partner-info">
+        <p class="eyebrow r" style="--d:1">Your closest ${APP} match</p>
+        <h2 class="headline r" style="--d:2">${P.name}</h2>
+        ${details}
+      </div>
+      <div class="venn venn-match" role="img" aria-label="${P.similarity}% match with ${P.name}">
+        <span>You</span>
+        <div class="venn-center"><b class="num">${count(P.similarity)}<small>%</small></b><em class="venn-sub">match</em></div>
+        <span>${first}</span>
+      </div>
+    </div>`;
+}
+
+const favourites = dataHighlights();
+const SLIDES = [
+  { id: "cover", label: "Cover", hold: true, html: () => `${bg("cover")}
+      <div class="cover-art">
+        ${BRAND.logoUrl ? `<img class="cover-logo" alt="">` : `
+        <img class="fallback3d" src="${asset("glass-mark.webp")}" alt="">
+        <canvas class="logo3d drag3d" data-3d="logo" aria-label="nao logo, drag to spin"></canvas>`}
+      </div>
+    <div class="content">
+      <h1 class="cover-title">
+        <span class="cover-owner">${escapeDeep(owner)}</span>
+        Analysed <em>${YEAR}</em>
+      </h1>
+      <button class="start" data-action="next">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M4 3.5Q4 1 6.5 2.5l10 6q2.5 1.5 0 3l-10 6Q4 19 4 16.5z"/></svg>
+        Play my year
+      </button>
+    </div>` },
+
+  { id: "top", label: "Team rank", html: () => `${bg("neon")}<div class="content split">
+      ${standing()}
+      <div class="stats glass">
+        ${stat(DATA.messages, "Messages sent", monthBars(), 4)}
+        ${stat(DATA.sqlQueries, "SQL queries", ratioNote(DATA.sqlQueries, DATA.messages, "per message"), 6)}
+        ${stat(DATA.hours, `Time with ${APP}`, hoursNote(), 8, "h")}
+      </div>
+    </div>` },
+
+  { id: "data", label: "Your data", duration: 9000, skip: !favourites, html: () => dataSlide(favourites) },
+
+  { id: "nice", label: "Your words", skip: !DATA.nice, html: () => `${bg("neon")}<div class="content split">
+      <div class="tone">
+        <h2 class="headline r" style="--d:1">How nice were<br>you to ${APP}?</h2>
+        <p class="score num">${odo(DATA.nice.score)}<span class="r" style="--d:4">/ 100</span></p>
+        <div class="meter" aria-hidden="true">${meter(DATA.nice.score)}</div>
+        <div class="axis r" style="--d:5"><span>Your tone</span><b>${DATA.nice.verdict}</b></div>
+        ${DATA.nice.nicerThanPercent != null ? `<p class="comparison r" style="--d:6">Nicer than <b>${DATA.nice.nicerThanPercent}%</b> of teammates with 10+ prompts.</p>` : ""}
+      </div>
+      ${DATA.nice.word?.[1] || DATA.nice.chips.length ? `<div class="words">
+        ${DATA.nice.word?.[1] ? `<div class="word card r" style="--d:6">
+          <p>Your most used word</p>
+          <b>“${DATA.nice.word[0]}”</b>
+          <p>In ${count(DATA.nice.word[1])} ${DATA.nice.word[1] === 1 ? "prompt" : "prompts"}</p>
+        </div>` : ""}
+        <div class="chips">${DATA.nice.chips.map(([w, n], i) =>
+          `<span class="chip r" style="--d:${9 + i}">${w} <b>×${count(n)}</b></span>`).join("")}</div>
+      </div>` : ""}
+    </div>` },
+
+  { id: "story", label: "Top story", skip: !DATA.story, violet: true, html: () => `${bg("aura-violet")}${ribbon}<div class="content feature">
+      <header>
+        <p class="eyebrow r" style="--d:1">Your most-read story</p>
+        <h2 class="headline r" style="--d:2">${DATA.story.title}</h2>
+      </header>
+      <div class="feature-stats">
+        <div><span class="num">${count(DATA.story.views)}</span> views</div>
+      </div>
+      ${ranking(DATA.story.others, "views")}
+    </div>` },
+
+  { id: "inv", label: "Most queries in one chat", skip: !DATA.inv, light: true, html: () => `${bg("aura")}${ribbon}<div class="content feature">
+      <header>
+        <p class="eyebrow r" style="--d:1">Most queries in one chat</p>
+        <h2 class="headline r" style="--d:2">${DATA.inv.title}</h2>
+      </header>
+      <div class="feature-stats">
+        <div><span class="num">${count(DATA.inv.queries)}</span> queries</div>
+        <div><span class="num">${count(DATA.inv.messages)}</span> messages</div>
+      </div>
+      ${ranking(DATA.inv.others, "queries")}
+    </div>` },
+
+  { id: "rhythm", label: "Rhythm", html: () => { const R = DATA.rhythm; return `${bg("aura")}<div class="content">
+      <h2 class="headline r" style="--d:1">Your ${APP} rhythm</h2>
+      <div class="charts">
+        <div>
+          <h3 class="r" style="--d:3">You peaked on <b>${R.peakDay}s at ${pad(R.peakHour)}:00</b></h3>
+          ${heatmap(R.heat)}
+        </div>
+        <div class="timeline">
+          <h3 class="r" style="--d:5">Busiest month: <b>${R.busiest}</b></h3>
+          ${monthGraph(R.months)}
+          <h3 class="r" style="--d:7">Where you chatted</h3>
+          <div class="chbar">${R.channels.map(([, p]) => `<i style="flex:${p}"></i>`).join("")}</div>
+          <div class="chleg r" style="--d:9">${R.channels.map(([k, p]) => `<span>${k} <b>${count(p)}%</b></span>`).join("")}</div>
+        </div>
+      </div>
+    </div>`; } },
+
+  ...DATA.awards.map(a => ({ id: "award", label: "Awards", html: () => `${bg(a.bg)}<div class="content split">
+      <div class="prize">
+        <div class="crown">
+          <img class="fallback3d" src="${asset("crown.png")}" alt="">
+          <canvas class="crown3d drag3d" data-3d="crown" aria-label="Crown, drag to spin"></canvas>
+        </div>
+        <p class="eyebrow r" style="--d:2">Your ${YEAR} award</p>
+        <h2 class="headline r" style="--d:3">${a.title.join("<br>")}</h2>
+        <p class="sub r" style="--d:4">${typeof a.sub === "function" ? a.sub(count(a.value)) : a.sub.replace("{n}", count(a.value))}</p>
+      </div>
+      <div class="board">${a.board.map(([w, s, you, rank], i) =>
+        `<div class="row glass r ${you ? "you" : ""}" style="--d:${5 + i}">
+          <span class="index">${pad(rank ?? i + 1)}</span><span class="name">${w}</span><span class="num">${count(s)}</span>
+        </div>`).join("")}</div>
+    </div>` })),
+
+  { id: "partner", label: "Closest match", duration: 8500, skip: !DATA.partner, html: partnerSlide },
+
+  { id: "chart", label: "Personality", violet: true, html: () => { const C = DATA.chart; return `${bg("aura-violet")}${ribbon}<div class="content split">
+      <div class="persona">
+        <p class="eyebrow r" style="--d:1">If you were a chart</p>
+        <h2 class="headline r" style="--d:2">${C.title}<i>.</i></h2>
+        <p class="lead r" style="--d:5">${C.zinger}</p>
+      </div>
+      <figure>
+        <div class="pc-g" aria-hidden="true">${chartGlyph(C.id)}</div>
+        <figcaption class="r" style="--d:6">${C.name}</figcaption>
+      </figure>
+      <div class="facts r" style="--d:8">
+        ${C.stat ? `<div><b>${C.stat.value}</b> ${C.stat.label}</div>` : ""}
+        ${C.topPct ? `<div><b>Top ${C.topPct}%</b> of ${APP} users</div>` : ""}
+        <p>${C.why} ${teamLine(C)}</p>
+      </div>
+    </div>`; } },
+
+  { id: "summary", label: "Recap", hold: true, html: () => `${bg("cover")}<div class="sum-wash" style="background: linear-gradient(160deg, ${WASH_STOPS.map(([at, alpha]) => `rgba(${ACCENT},${alpha}) ${at * 100}%`).join(", ")})"></div><div class="content">
+      <canvas class="sum-canvas" width="${LAND ? 1920 : 1080}" height="${LAND ? 1080 : 1920}" role="img" aria-label="${DATA.firstName}’s Analysed recap"></canvas>
+      <div class="sum-tools">
+        <span class="sum-st" aria-live="polite">Finishing up…</span>
+        <button data-action="replay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v6h6m-6 0a9 9 0 1 1 2 7"/></svg>Replay</button>
+        <button class="push" data-action="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download PNG</button>
+        <button data-action="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>Copy image</button>
+      </div></div>` },
+].filter(s => !s.skip);
+
+function editorialCopy(from, to) {
+  if (from === "cover" && DATA.messages > 0) return "It started with<br> <em>one</em> message.";
+  if (from === "top" && to === "data" && DATA.sqlQueries > 1 && favourites.lead.group === "Tables" && favourites.lead.n > 1) {
+    const tables = DATA.tableUsage?.distinctTables;
+    return tables > 1 ? `You explored ${fmt(tables)} tables.<br> Which came up <em>most?</em>`
+      : `${fmt(DATA.sqlQueries)} queries.<br> Which table came up <em>most?</em>`;
+  }
+  if (from === "data" && to === "nice") return "We know <em>what</em> you asked.<br> But <em>how</em> did you ask?";
+  if (from === "inv" && to === "rhythm" && DATA.inv.queries > 1) {
+    return `${fmt(DATA.inv.queries)} queries in one chat.<br> <em>When did you find the time?</em>`;
+  }
+  if (to === "chart") return "One last question.<br> <em>If you were a chart…</em>";
+  return "";
+}
+
+/* ── film grain: one noise tile, used as a CSS layer UNDER the text of every slide ── */
+const phone = $("#phone"), host = $("#slides"), bars = $("#bars");
+(() => {
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const g = c.getContext("2d"), img = g.createImageData(128, 128), d = img.data;
+  for (let p = 0; p < d.length; p += 4) { const v = Math.random() * 255 | 0; d[p] = d[p + 1] = d[p + 2] = v; d[p + 3] = 255; }
+  g.putImageData(img, 0, 0);
+  phone.style.setProperty("--noise", `url(${c.toDataURL()})`);
+})();
+
+/* ── build ── */
+phone.classList.toggle("land", LAND);
+SLIDES.forEach((s, i) => {
+  const el = document.createElement("section");
+  el.className = `slide s-${s.id}` + (s.violet ? " violet" : ""); el.dataset.i = i; el.setAttribute("aria-label", `Slide ${i + 1} of ${SLIDES.length}`);
+  el.innerHTML = s.html();
+  if (s.id === "cover" && BRAND.logoUrl) $(".cover-logo", el).src = BRAND.logoUrl;
+  if (s.id === "story") loadStoryShot(el, DATA.story);
+  const copy = editorialCopy(s.id, SLIDES[i + 1]?.id);
+  if (copy) el.insertAdjacentHTML("beforeend", `<p class="editorial">${copy}</p>`);
+  host.appendChild(el); s.el = el;
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "bar"; b.dataset.slide = i;
+  b.setAttribute("aria-label", `Slide ${i + 1}: ${s.label}`);
+  b.innerHTML = "<i></i>"; bars.appendChild(b); s.bar = b;
+});
+
+/* ── count-up ── */
+function runCounters(root) {
+  root.querySelectorAll("[data-count]").forEach((el, k) => {
+    const to = parseFloat(el.dataset.count), dec = +el.dataset.dec || 0, t0 = performance.now() + 450 + k * 70, dur = 1500;
+    const step = now => {
+      const p = REDUCE ? 1 : clamp((now - t0) / dur, 0, 1), e = 1 - Math.pow(2, -10 * p);
+      const v = to * (p === 1 ? 1 : e);
+      el.textContent = dec ? v.toFixed(dec) : fmt(Math.round(v));
+      if (p < 1) el._raf = requestAnimationFrame(step);
+    };
+    cancelAnimationFrame(el._raf); el.textContent = dec ? (0).toFixed(dec) : "0"; el._raf = requestAnimationFrame(step);
+  });
+}
+
+/* ── text entrances (GSAP) ── */
+const GS = !!window.gsap && !REDUCE;
+if (GS) phone.classList.add("gs");
+let tl = null;
+function animateIn(el) {
+  tl?.progress(1).kill(); tl = null;
+  if (!GS) return;
+  tl = gsap.timeline();
+  const W = phone.clientWidth, H = phone.clientHeight;
+  const at = e => (parseFloat(getComputedStyle(e).getPropertyValue("--d")) || 0) * .09 + .15;
+  el.querySelectorAll(".r").forEach(r => {
+    const t = at(r), side = r.matches(".board .r, .rank li.r"), card = !side && r.classList.contains("card");
+    const from = side ? { x: W * (r.closest(".board") ? .14 : .1) }
+      : card ? { rotationX: -62, y: H * .02, transformPerspective: W * .9, transformOrigin: "50% 0%" }
+      : r.classList.contains("story-shot") ? { y: H * .028 }   // a large image: blurring it stalls the slide
+      : { y: H * .028, filter: "blur(8px)" };
+    const to = Object.fromEntries(Object.keys(from).filter(k => !/Perspective|Origin/.test(k)).map(k => [k, k === "filter" ? "blur(0px)" : 0]));
+    tl.fromTo(r, { opacity: 0 }, { opacity: 1, duration: .55, ease: "power2.out" }, t)
+      .fromTo(r, from, { ...to, duration: card ? 1.25 : 1.1, ease: side ? "back.out(1.5)" : card ? "back.out(1.25)" : "back.out(2)",
+        clearProps: "transform,filter,opacity" }, t);
+  });
+}
+
+/* ── navigation ── */
+const stageFor = new Map();   // slide element → live 3D stage (filled once three.js is loaded)
+const liveFor = new Map();    // slide element → live 2D background (halftone)
+let cur = -1, active3d = null, reportedSlide = -1;
+const inEditorial = () => SLIDES[cur]?.el.classList.contains("outro");
+function go(i) {
+  i = clamp(i, 0, SLIDES.length - 1);
+  if (i === cur && !inEditorial()) return;
+  const prev = SLIDES[cur], s = SLIDES[i];
+  if (i !== reportedSlide && window.parent !== window) window.parent.postMessage({ type: "nao-wrapped:slide", id: s.id, index: i, count: SLIDES.length }, location.origin);
+  if (prev) { const pe = prev.el; pe.classList.remove("active"); setTimeout(() => pe.classList.contains("active") || pe.classList.remove("in", "outro"), 600);
+              pe.querySelectorAll("video").forEach(v => v.pause()); }
+  cur = reportedSlide = i;
+  if (pinned) setPinned(false);
+  SLIDES.forEach((x, k) => {
+    x.bar.className = "bar" + (k < i ? " done" : k === i ? " active" + (x.hold ? " hold" : "") : "");
+    if (i === k) x.bar.setAttribute("aria-current", "step");
+    else x.bar.removeAttribute("aria-current");
+    x.el.inert = i !== k;
+  });
+  $("#slide-status").textContent = s.bar.getAttribute("aria-label");
+  $(".back").hidden = i === 0;
+  $(".forward").hidden = i === SLIDES.length - 1 || i === 0;
+  pauseButton.hidden = !!s.hold;
+  s.bar.style.setProperty("--dur", (s.duration ?? DURATION) + "ms");
+  s.bar.getAnimations({ subtree: true }).forEach(animation => animation.currentTime = 0);
+  if (s.el.classList.contains("in")) { s.el.classList.remove("in"); s.el.offsetWidth; }   // came back within the fade: replay
+  s.el.classList.remove("outro");
+  s.el.classList.add("active");
+  animateIn(s.el);
+  requestAnimationFrame(() => requestAnimationFrame(() => s.el.classList.add("in")));
+  if (!REDUCE) s.el.querySelectorAll("video").forEach(v => { v.currentTime = 0; v.play().catch(() => {}); });
+  phone.classList.toggle("on-light", !!s.light);
+  runCounters(s.el);
+  active3d = stageFor.get(s.el) || null; active3d?.start();
+  liveFor.forEach((lv, el) => el === s.el ? lv.start() : lv.stop());
+  if (!REDUCE) SLIDES[i + 1]?.el.querySelectorAll("video").forEach(v => v.preload = "auto");
+}
+window.go = go;
+function next() {
+  const s = SLIDES[cur], line = $(".editorial", s.el);
+  if (!line || inEditorial() || phone.classList.contains("still")) return go(cur + 1);
+  if (pinned) setPinned(false);
+  s.bar.classList.add("hold");
+  s.el.inert = true;
+  s.el.classList.add("outro");
+  $(".back").hidden = $(".forward").hidden = pauseButton.hidden = false;
+  $("#slide-status").textContent = line.textContent;
+}
+const prev = () => go(inEditorial() ? cur : cur - 1);
+$(".back").addEventListener("click", prev);
+$(".forward").addEventListener("click", next);
+bars.addEventListener("click", e => {
+  const index = e.target.closest("button")?.dataset.slide;
+  if (index != null) go(Number(index));
+});
+bars.addEventListener("animationend", e => { if (e.target.parentElement === SLIDES[cur].bar && !inEditorial()) next(); });
+host.addEventListener("animationend", e => {
+  if (e.animationName === "editorial" && e.target.parentElement === SLIDES[cur].el && inEditorial()) go(cur + 1);
+});
+
+/* tap / hold / swipe (presses that grab a 3D object are ignored here: e._grab) */
+let downAt = 0, downX = 0, holdTimer = null, held = false;
+/* pinned: paused with the button, until it is pressed again or the member moves to another slide */
+let pinned = false;
+const pauseButton = document.querySelector(".pz");
+const setPinned = on => {
+  pinned = on; setPaused(on);
+  pauseButton.classList.toggle("on", on); pauseButton.setAttribute("aria-pressed", String(on)); pauseButton.setAttribute("aria-label", on ? "Play" : "Pause");
+};
+/* Pausing holds the slide or editorial line; video and music keep playing. */
+const setPaused = on => phone.classList.toggle("paused", on);
+phone.addEventListener("pointerdown", e => {
+  if (e._grab || e.target.closest("button, input")) return;
+  downAt = performance.now(); downX = e.clientX; held = false;
+  holdTimer = setTimeout(() => { held = true; setPaused(true); }, 220);
+});
+const release = e => {
+  clearTimeout(holdTimer);
+  if (!downAt) return;
+  const dx = e.clientX - downX; downAt = 0;
+  if (held) return pinned || setPaused(false);
+  if (Math.abs(dx) > 45) return dx < 0 ? next() : prev();
+  const r = phone.getBoundingClientRect();
+  (e.clientX - r.left) < r.width * 0.3 ? prev() : next();
+};
+phone.addEventListener("pointerup", release);
+phone.addEventListener("pointercancel", () => { clearTimeout(holdTimer); downAt = 0; phone.classList.toggle("paused", pinned); });
+phone.addEventListener("click", e => {
+  const a = e.target.closest("[data-action]")?.dataset.action; if (!a) return;
+  e.stopPropagation();
+  if (a === "close") requestClose();
+  if (a === "next") next();
+  if (a === "replay") go(0);
+  if (a === "download") downloadCard();
+  if (a === "copy") copyCard();
+  if (a === "sound") music.toggle();
+  if (a === "pause") setPinned(!pinned);
+});
+/* hover: the live object leans toward the cursor */
+phone.addEventListener("pointermove", e => {
+  liveFor.get(SLIDES[cur].el)?.hover(e);
+  const c = active3d?.ctl; if (!c) return;
+  const r = active3d.canvas.getBoundingClientRect(), p = phone.getBoundingClientRect();
+  if (active3d.canvas.dataset["3d"] === "logo") {
+    if (!c.drag && e.pointerType === "mouse") c.tgtTilt.set(.22 * ((e.clientY - r.top) / r.height - .5), .39 * ((e.clientX - r.left) / r.width - .5));
+    return;
+  }
+  c.tgtTilt.set(clamp((e.clientY - (r.top + r.height / 2)) / (p.height * .5), -1, 1) * .35,
+                clamp((e.clientX - (r.left + r.width / 2)) / (p.width * .5), -1, 1) * .55);
+});
+phone.addEventListener("pointerleave", () => { active3d?.ctl?.tgtTilt.set(0, 0); liveFor.get(SLIDES[cur].el)?.leave(); });
+addEventListener("keydown", e => {
+  if (e.target instanceof Element && e.target.closest("input")) return;
+  if (e.key === " " && e.target instanceof Element && e.target.closest("button")) return;
+  if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); next(); }
+  if (e.key === "ArrowLeft") prev();
+  if (e.key === "Home") go(0);
+  if (e.key === "Escape") requestClose();
+  if (!pauseButton.hidden && (e.key === "p" || e.key === "P")) setPinned(!pinned);
+});
+/* inside nao: Esc or a click on the dark zone around the deck asks the app to close it */
+const isEmbedded = window.parent !== window;
+$(".close").hidden = !isEmbedded;
+function requestClose() { if (isEmbedded) window.parent.postMessage({ type: "nao-wrapped:close" }, location.origin); }
+let downOutside = false;   // a drag that starts on the deck and ends outside it must not close it
+addEventListener("pointerdown", e => { downOutside = !e.target.closest(".phone, .step"); }, true);
+addEventListener("click", e => { if (downOutside && !e.target.closest(".phone, .step")) requestClose(); });
+document.addEventListener("visibilitychange", () => { phone.classList.toggle("paused", document.hidden || pinned); music.setHidden(document.hidden); });
+
+/* ── music: a seamless CC0 loop (see assets/music-credits.txt), through Web Audio because <audio loop> leaves a gap with mp3 ── */
+const music = (() => {
+  const LOOP_SECONDS = 112.384, LAME_DELAY_SECONDS = 1105 / 44100, DEFAULT_VOLUME = .35;
+  const button = document.querySelector(".snd"), slider = document.querySelector(".vol-range");
+  let isOn = true, volume = DEFAULT_VOLUME;
+  try {
+    isOn = localStorage.getItem("wrapped-music") !== "off";
+    const stored = parseFloat(localStorage.getItem("wrapped-music-volume"));
+    if (stored >= 0 && stored <= 1) volume = stored;
+  } catch {}
+  let ctx = null, gain = null, starting = null;
+  const level = () => (isOn ? volume : 0);
+  const ramp = (seconds = .6) => { if (!gain) return; const t = ctx.currentTime; gain.gain.cancelScheduledValues(t); gain.gain.setValueAtTime(gain.gain.value, t); gain.gain.linearRampToValueAtTime(level(), t + seconds); };
+  function render() {
+    button.classList.toggle("off", !isOn);
+    button.setAttribute("aria-pressed", String(isOn));
+    button.setAttribute("aria-label", isOn ? "Turn music off" : "Turn music on");
+    slider.value = String(level());
+    const percent = `${Math.round(slider.valueAsNumber * 100)}%`;
+    slider.style.setProperty("--level", percent);
+    slider.setAttribute("aria-valuetext", percent);
+  }
+  const save = () => { try { localStorage.setItem("wrapped-music", isOn ? "on" : "off"); localStorage.setItem("wrapped-music-volume", String(volume)); } catch {} };
+  async function start() {
+    if (!isOn) return;
+    if (ctx) { if (ctx.state === "suspended" && !document.hidden) await ctx.resume().catch(() => {}); return; }
+    if (starting) return starting;
+    starting = (async () => {
+      const AudioContext = window.AudioContext || window.webkitAudioContext; if (!AudioContext) return;
+      const c = new AudioContext();
+      const buffer = await c.decodeAudioData(await (await fetch(asset("music-loop.mp3"))).arrayBuffer());
+      const g = c.createGain(); g.gain.value = 0; g.connect(c.destination);
+      const src = c.createBufferSource(); src.buffer = buffer; src.loop = true;
+      // decoders that keep the encoder delay give a longer buffer: skip it so the loop points stay on the beat
+      const offset = buffer.duration > LOOP_SECONDS + .01 ? LAME_DELAY_SECONDS : 0;
+      src.loopStart = offset; src.loopEnd = offset + LOOP_SECONDS;
+      src.connect(g); src.start(0, offset);
+      ctx = c; gain = g; ramp(2.5);
+      if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+    })().catch(() => {}).finally(() => { starting = null; });
+    return starting;
+  }
+  function toggle() {
+    isOn = !isOn;
+    if (isOn && volume === 0) volume = DEFAULT_VOLUME;
+    save(); render(); isOn ? start().then(() => ramp()) : ramp(.3);
+  }
+  /* dragging the slider to 0 turns the music off, and up from 0 turns it back on */
+  slider.addEventListener("input", () => {
+    const value = Number(slider.value), wasOn = isOn;
+    isOn = value > 0; if (isOn) volume = value;
+    save(); render(); isOn && !wasOn ? start().then(() => ramp()) : ramp(.1);
+  });
+  render();
+  start(); // plays right away when the browser allows it (the app grants autoplay to the deck)
+  const unlock = () => start(); // otherwise on the first tap or key
+  addEventListener("pointerdown", unlock, { once: true, capture: true }); addEventListener("keydown", unlock, { once: true, capture: true });
+  return {
+    toggle,
+    setHidden(hidden) { if (ctx) hidden ? ctx.suspend() : (isOn && ctx.resume()); },
+  };
+})();
+
+/* ── layout follows the viewport: swap backgrounds + 3D framing, replay the current slide in the new layout ── */
+function setMode(land) {
+  LAND = land; phone.classList.toggle("land", land);
+  host.querySelectorAll("video.bg").forEach(v => { v.poster = bgSrc(v.dataset.bg, "jpg"); v.src = bgSrc(v.dataset.bg, "mp4"); });
+  stageFor.forEach(st => st.setView(land));
+  const i = cur; SLIDES[i].el.classList.remove("in"); cur = -1; go(i);
+  renderCard();
+}
+let resizeTimer = null;
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (isWideViewport() !== LAND) setMode(!LAND); }, 200); });
+
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1800); }
+/* ── closing recap: one canvas in the slide's format; Download and Copy export it with a header and a footer ── */
+/* Older saved summaries were full paragraphs. Give them the same short ending as a deck without a model. */
+const SIGN_OFFS = {
+  donut: "Every story you shared gave someone else a place to start.",
+  scatter: "You kept asking why, even when the first answer sounded right.",
+  line: "You made a habit of showing up with a question.",
+  area: "The questions you kept coming back to took you further than you thought.",
+  stacked_bar: "Story by story, you built something worth coming back to.",
+  horizontal_bar: "Your best questions often came after the first answer.",
+  kpi_card: "You knew which question would get to the heart of it.",
+  mixed: "Wherever the question found you, you followed it.",
+  box_plot: "You left room for the answer to surprise you.",
+  word_cloud: "You gave the details that made a better answer possible.",
+  heatmap: "You made time for curiosity after the day quieted down.",
+  radar: "You found ways to keep the work going even when you stepped away.",
+  table: "You know how much a single row can change the picture.",
+  pie: "Sometimes the next good question starts with reading someone else’s work.",
+  sankey: "You stayed with a question long enough to see where it led.",
+  map: "You let other people’s discoveries open up new questions.",
+  waterfall: "You made the work better each time you took another look.",
+  bar: "What’s the question you’ve always wanted to ask?",
+};
+
+function signOff(summary) {
+  const line = typeof summary?.blurb === "string" ? summary.blurb.trim() : "";
+  if (!summary?.headline && line.length >= 15 && line.length <= 96 && /^[^.!?\r\n\d%]+[.?]?$/.test(line)) return line;
+  return SIGN_OFFS[RAW_DECK.chart.id] || SIGN_OFFS.bar;
+}
+
+const cardState = { line: signOff(RAW_DECK.summary), pending: !RAW_DECK.summary && !!SUMMARY_PENDING };
+addEventListener("message", e => {
+  if (e.origin !== location.origin || e.data?.type !== "nao-wrapped:summary") return;
+  const previous = cardState.line;
+  if (e.data.summary) cardState.line = signOff(e.data.summary);
+  cardState.pending = false;
+  renderCard(previous !== cardState.line);
+});
+const cardCanvas = () => document.querySelector(".s-summary .sum-canvas");
+
+function recapText(exported = false) {
+  const R = RAW_DECK;
+  const chart = R.chart.topPct ? `${R.chart.name} · Top ${R.chart.topPct}% of ${APP_RAW} users` : R.chart.name;
+  return {
+    title: `${R.chart.title}.`, line: cardState.line, chart,
+    award: R.awards[0]?.title.join(" "), match: matchLine(R.partner, exported), stats: recapStats(),
+  };
+}
+
+function matchLine(partner, exported) {
+  if (!partner) return "";
+  const name = exported ? "a teammate" : partner.name;
+  if (Number.isFinite(partner.similarity)) return `${partner.similarity}% match with ${name}`;
+  if (!partner.tables) return "";
+  return `${fmt(partner.tables)} ${partner.tables === 1 ? "table" : "tables"} in common with ${name}`;
+}
+
+function recapStats() {
+  const R = RAW_DECK;
+  const stats = [[fmt(R.messages), R.messages === 1 ? "message" : "messages"]];
+  if (R.sqlQueries) stats.push([fmt(R.sqlQueries), R.sqlQueries === 1 ? "SQL query" : "SQL queries"]);
+  if (R.hours) stats.push([`${fmt(R.hours)}h`, `with ${APP_RAW}`]);
+  if (stats.length < 3) stats.push([fmt(R.conversations), R.conversations === 1 ? "chat" : "chats"]);
+  return stats;
+}
+
+async function renderCard(fresh = false) {
+  const canvas = cardCanvas(); if (!canvas) return;
+  document.querySelector(".s-summary .sum-st")?.classList.toggle("on", cardState.pending);
+  if (canvas.width !== (LAND ? 1920 : 1080)) [canvas.width, canvas.height] = LAND ? [1920, 1080] : [1080, 1920];
+  if (fresh) canvas.classList.add("redraw");
+  await drawRecap(canvas);
+  canvas.classList.remove("redraw");
+}
+
+/* On screen the slide's video background and the deck's header and controls frame the text; the exported image paints them itself. */
+async function drawRecap(canvas, { exported = false } = {}) {
+  const g = canvas.getContext("2d"), W = canvas.width, H = canvas.height, land = W > H;
+  const text = recapText(exported);
+  if (!exported) {
+    const description = [text.title, text.line, text.award, text.match, text.chart, ...text.stats.map(pair => pair.join(" "))];
+    canvas.setAttribute("aria-label", description.filter(Boolean).join(" · "));
+  }
+  await Promise.all(["700 96px Borna", "500 32px Borna", "400 32px Borna"].map(f => document.fonts.load(f).catch(() => null)));
+  const [logo, glyph] = await Promise.all([
+    exported && loadImage(BRAND.logoUrl || svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 65">${MARK}</svg>`)),
+    loadGlyph(RAW_DECK.chart.id),
+  ]);
+  if (canvas.width !== W || canvas.height !== H) return;
+  if (!exported && text.line !== cardState.line) return;
+  g.clearRect(0, 0, W, H);
+  if (exported) {
+    await paintBackdrop(g, W, H);
+    paintChrome(g, W, H, logo, land ? 112 : 74);
+  }
+  if (land) {
+    drawStory(g, text, 112, 296, 940);
+    drawPersona(g, glyph, text.chart, 1100, 228, 708, 368);
+    drawStats(g, text.stats, 112, 768, W - 224, false);
+  } else {
+    drawPersona(g, glyph, text.chart, 74, 270, 932, 362);
+    drawStory(g, text, 74, 927, 932);
+    drawStats(g, text.stats, 74, 1488, W - 148, true);
+  }
+}
+
+function drawStory(g, text, x, y, width) {
+  if (!text.award) y -= 36;
+  if (!text.match) y += 40;
+  if (text.award) drawAside(g, "crown", text.award, x, y - 64, width);
+  const titleBottom = drawFitted(g, text.title, x, y, width,
+    { weight: "700", from: 136, to: 72, lines: 1, lineHeight: 1.04, color: "#fff" });
+  const bottom = drawFitted(g, text.line, x, titleBottom + 31, width - 48,
+    { weight: "400", from: 49, to: 38, lines: 3, lineHeight: 1.24, color: "#fffffff0" });
+  if (text.match) drawAside(g, "match", text.match, x, bottom + 72, width);
+}
+
+function drawPersona(g, glyph, caption, x, y, w, h) {
+  if (glyph) {
+    const scale = Math.min(w / glyph.width, h / glyph.height), gw = glyph.width * scale, gh = glyph.height * scale;
+    g.save(); g.shadowColor = "#19095366"; g.shadowBlur = 18;
+    g.drawImage(glyph.image, x + (w - gw) / 2, y + (h - gh) / 2, gw, gh);
+    g.restore();
+  }
+  font(g, "500 32px Borna, Arial", "#ffffffdb"); g.textAlign = "center";
+  g.fillText(caption, x + w / 2, y + h + 62, w);
+  g.textAlign = "left";
+}
+
+/* wraps the text at the largest size from `from` down to `to` that fits in `lines`; the last size ellipsises */
+function drawFitted(g, text, x, y, width, o) {
+  const family = "Borna, Arial, sans-serif";
+  let size = o.from, lines;
+  for (; ; size -= 2) {
+    g.font = `${o.weight} ${size}px ${family}`; g.letterSpacing = o.weight === "700" ? `${-size * .025}px` : "0px";
+    lines = wrapLines(g, text, width, o.lines);
+    if (size - 2 < o.to || !lines.at(-1)?.endsWith("…")) break;
+  }
+  g.fillStyle = o.color;
+  const step = size * o.lineHeight;
+  lines.forEach(line => {
+    y += step;
+    g.fillText(line, x + g.measureText(line).actualBoundingBoxLeft, y - step * .22, width);
+  });
+  g.letterSpacing = "0px";
+  return y;
+}
+function drawAside(g, icon, text, x, y, width) {
+  const crown = icon === "crown";
+  const color = crown ? popColor() : "#ffffffcd";
+  g.save();
+  g.translate(x, y - 20);
+  g.strokeStyle = color; g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 3;
+  if (crown) {
+    g.stroke(new Path2D("M6 29L2 10L13 18L20 5L27 18L38 10L34 29Z M8 35H32"));
+  } else {
+    for (const cx of [13, 28]) {
+      g.beginPath(); g.arc(cx, 20, 12, 0, 2 * Math.PI); g.stroke();
+    }
+  }
+  g.restore();
+  font(g, "500 34px Borna, Arial", color);
+  g.fillText(wrapLines(g, text, width - 56, 1)[0] ?? "", x + 56, y + 12, width - 56);
+}
+
+function drawStats(g, stats, x, y, width, portrait) {
+  const step = width / stats.length;
+  g.save();
+  g.fillStyle = "#ffffff40"; g.fillRect(x, y, width, 2);
+  g.textAlign = "center";
+  stats.forEach(([value, label], i) => {
+    const center = x + (i + .5) * step;
+    font(g, "700 68px Borna, Arial", popColor());
+    g.letterSpacing = "-1.5px";
+    g.fillText(value, center, y + (portrait ? 103 : 89), step - 28);
+    g.letterSpacing = "0px";
+    font(g, "400 32px Borna, Arial", "#ffffffe0");
+    g.fillText(label, center, y + (portrait ? 155 : 135), step - 28);
+  });
+  g.restore();
+}
+
+function paintChrome(g, W, H, logo, P) {
+  const centerY = 108;
+  let logoWidth = 0;
+  if (logo) {
+    const ratio = logo.naturalWidth / logo.naturalHeight || 112 / 65;
+    logoWidth = Math.min(320, 48 * ratio);
+    const height = logoWidth / ratio;
+    g.drawImage(logo, P, centerY - height / 2, logoWidth, height);
+  }
+  g.textAlign = "right";
+  font(g, "500 40px Borna, Arial", "#fff");
+  const title = `${owner} Analysed ${YEAR}`;
+  const metrics = g.measureText(title);
+  const baseline = centerY + (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2;
+  g.fillText(title, W - P, baseline, W - 2 * P - logoWidth - 32);
+  font(g, "500 28px Borna, Arial", "#ffffffda"); g.fillText(`Made with ${APP_RAW}`, W - P, H - 64, W - P * 2);
+  g.textAlign = "left";
+}
+
+async function paintBackdrop(g, W, H) {
+  const image = await loadImage(asset(`bg-cover${W > H ? "-land" : ""}.jpg`));
+  g.fillStyle = "#1b1a22"; g.fillRect(0, 0, W, H);
+  if (image) {
+    const scale = Math.max(W / image.width, H / image.height);
+    g.filter = getComputedStyle(document.documentElement).getPropertyValue("--media-filter").trim() || "none";
+    g.drawImage(image, (W - image.width * scale) / 2, (H - image.height * scale) / 2, image.width * scale, image.height * scale);
+    g.filter = "none";
+  }
+  const wash = g.createLinearGradient(W * .3, 0, W * .7, H);
+  WASH_STOPS.forEach(([at, alpha]) => wash.addColorStop(at, `rgba(${ACCENT},${alpha})`));
+  g.globalCompositeOperation = "screen"; g.fillStyle = wash; g.fillRect(0, 0, W, H); g.globalCompositeOperation = "source-over";
+}
+
+function font(g, f, color) { g.font = f; g.fillStyle = color; }
+function wrapLines(g, text, width, max) {
+  const lines = []; let line = "";
+  for (const word of String(text).split(/\s+/).filter(Boolean)) {
+    const next = line ? `${line} ${word}` : word;
+    if (g.measureText(next).width <= width || !line) line = next; else { lines.push(line); line = word; }
+  }
+  if (line) lines.push(line);
+  const truncated = lines.length > max;
+  if (truncated) lines.length = max;
+  for (let i = 0; i < lines.length; i++) {
+    if (!(truncated && i === max - 1) && g.measureText(lines[i]).width <= width) continue;
+    const letters = Array.from(lines[i]);
+    let lo = 0, hi = letters.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (g.measureText(letters.slice(0, mid).join("") + "…").width <= width) lo = mid;
+      else hi = mid - 1;
+    }
+    lines[i] = letters.slice(0, lo).join("").trimEnd() + "…";
+  }
+  return lines;
+}
+function loadImage(src) { return new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; }); }
+const svgUrl = svg => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+/* the chart slide's drawing as a standalone image: its .pc-g rules copied in their final, animated-in state */
+const imageDataUrlCache = new Map();
+function toDataUrl(url) {
+  if (!imageDataUrlCache.has(url)) {
+    imageDataUrlCache.set(url, fetch(url).then(r => r.blob()).then(blob => new Promise(res => {
+      const reader = new FileReader();
+      reader.onload = () => res(reader.result);
+      reader.onerror = () => res(null);
+      reader.readAsDataURL(blob);
+    })).catch(() => null));
+  }
+  return imageDataUrlCache.get(url);
+}
+async function inlineSvgImages(svg) {
+  let out = svg;
+  for (const [, href] of svg.matchAll(/<image\b[^>]*\bhref="([^"]+)"/g)) {
+    if (href.startsWith("data:")) continue;
+    const dataUrl = await toDataUrl(href);
+    if (dataUrl) out = out.replaceAll(`href="${href}"`, `href="${dataUrl}"`);
+  }
+  return out;
+}
+async function loadGlyph(id) {
+  const [, , width, height] = (chartGlyph(id).match(/viewBox="([^"]+)"/)?.[1] ?? "0 0 2 1").split(/[\s,]+/).map(Number);
+  const image = await loadImage(svgUrl(await inlineSvgImages(glyphSvg(id))));
+  return image && { image, width, height };
+}
+const glyphSvg = id => chartGlyph(id).replace(/^<svg /, `<svg xmlns="http://www.w3.org/2000/svg" `).replace(/^(<svg[^>]*>)/, `$1<style>${glyphStyles()}</style>`);
+function glyphStyles() {
+  return [...document.styleSheets].flatMap(sheet => { try { return [...sheet.cssRules]; } catch { return []; } })
+    .filter(rule => rule.selectorText?.includes(".pc-g ") && !rule.selectorText.includes(".land"))
+    .map(rule => rule.cssText.replace(/\.slide\.in\s+/g, "").replace(/\.pc-g\s+/g, "")).join("")
+    + `:root{--pop:${popColor()}}*{transition:none!important;animation:none!important;stroke-dashoffset:0!important}text{font-family:Arial,sans-serif}`;
+}
+
+/* the exported image: the recap as shown, plus the header and footer the deck's controls cover on screen */
+async function recapBlob() {
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = LAND ? [1920, 1080] : [1080, 1920];
+  await drawRecap(canvas, { exported: true });
+  return new Promise(res => canvas.toBlob(res, "image/png"));
+}
+async function downloadCard() {
+  const blob = await recapBlob();
+  if (!blob) { toast("Could not export image"); return; }
+  const url = URL.createObjectURL(blob);
+  Object.assign(document.createElement("a"), { href: url, download: `${APP_RAW}-analysed-${YEAR}-${String(RAW_DECK.firstName).toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+async function copyCard() {
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": recapBlob() })]);
+    toast("Image copied");
+  } catch { toast("Copying images is not supported here: use Download"); }
+}
+renderCard();
+
+{ const q = new URLSearchParams(location.search);   // ?slide=N or ?slide=<id> (e.g. chart) opens on that slide, ?still stops auto-advance (reviews, screenshots)
+  phone.classList.toggle("still", q.has("still"));
+  const wanted = q.get("slide"), byId = SLIDES.findIndex(s => s.id === wanted);
+  go(byId >= 0 ? byId : Math.max(0, (+wanted || 1) - 1)); }
+
+/* ────────────────────────────────────────────────────────────────────────────
+   LIVE 3D (three.js): the nao mark on the cover, the pearl crown on awards.
+   Drag to spin (with inertia), tap to poke, hover to tilt.
+   Loaded lazily; if WebGL or the import fails, the svg / png fallbacks stay.
+   ──────────────────────────────────────────────────────────────────────────── */
+const SHARDS = [   // the 5 pieces of the nao mark, svg coordinates (112 × 65)
+  [[64.3619, 0], [64.3619, 16.8954], [55.9142, 48.0853], [47.4665, 16.8954], [47.4665, 0]],
+  [[47.4844, 51.0305], [11.0379, 31.4631], [11.0379, 14.5731], [27.9279, 14.5731]],
+  [[100.799, 14.5731], [100.799, 31.4631], [64.3468, 51.0305], [83.9033, 14.5731]],
+  [[43.9762, 59.4619], [16.8954, 64.9753], [0, 64.9753], [0, 48.0853], [16.8954, 48.0853]],
+  [[111.826, 48.0853], [111.826, 64.9753], [94.9418, 64.9753], [67.8501, 59.4619], [94.9418, 48.0853]],
+];
+
+/* ────────────────────────────────────────────────────────────────────────────
+   LIVE HALFTONE (messages slide): a dot screen drawing two logo shards, drawn every frame
+   so it can react: dots swell, brighten and part around the cursor (a lagging "lens").
+   Same composition as src/gen.py halftone, per layout.
+   ──────────────────────────────────────────────────────────────────────────── */
+function sdPoly(P, x, y) {          // signed distance to a polygon (negative inside)
+  let d = 1e9, inside = false;
+  for (let k = 0, j = P.length - 1; k < P.length; j = k++) {
+    const [x1, y1] = P[j], [x2, y2] = P[k], dx = x2 - x1, dy = y2 - y1;
+    const t = clamp(((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy), 0, 1);
+    d = Math.min(d, Math.hypot(x - x1 - t * dx, y - y1 - t * dy));
+    if ((y1 > y) !== (y2 > y) && x < dx * (y - y1) / dy + x1) inside = !inside;
+  }
+  return inside ? -d : d;
+}
+function liveHalftone(cv) {
+  const g = cv.getContext("2d"), slide = cv.closest(".slide"), TAU = Math.PI * 2;
+  const LAY = {   // per slide variant: shard [index, u, v, size, rotation] for A and B, plus a soft glow spot
+    messages: { port: { A: [4, .84, .24, 1.25, .15], B: [1, .02, .84, .95, -.2], spot: [.1, .92] },
+                land: { A: [4, .86, .13, 1.1, .15],  B: [1, .1, .97, .95, -.2],  spot: [.06, .95] } },
+    partner:  { port: { A: [2, .96, .14, 1.05, -.25], B: [3, .9, .97, .95, .2], spot: [.92, .9] },
+                land: { A: [2, .97, .16, .95, -.25], B: [3, .5, 1.02, .8, .2], spot: [.95, .1] } },
+  }[cv.dataset.v || "messages"];
+  const LO = [44, 31, 122], MID = [139, 123, 255], HI = [196, 188, 255], LEVELS = 14;
+  const fills = Array.from({ length: LEVELS }, (_, k) => { const q = k / (LEVELS - 1), [a, b, f] = q < .7 ? [LO, MID, q / .7] : [MID, HI, (q - .7) / .3];
+    return `rgb(${a.map((c, i) => Math.round(c + (b[i] - c) * f)).join(",")})`; });
+  let W = 0, H = 0, S = 0, dpr = 1, raf = 0, t0 = 0;
+  const m = { x: -1e4, y: -1e4, tx: -1e4, ty: -1e4, k: 0, tk: 0 };
+  const fit = () => {
+    W = cv.clientWidth; H = cv.clientHeight; S = Math.min(W, H); if (!W) return;
+    dpr = Math.min(devicePixelRatio, 2); cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    cv.style.background = "linear-gradient(130deg, #0e0b22, #251855)";
+  };
+  new ResizeObserver(() => { fit(); if (REDUCE) draw(performance.now()); }).observe(cv);
+  const poly = ([i, u, v, size, rot], a, ph) => {
+    u += .02 * Math.cos(a + ph); v += .012 * Math.sin(a + ph); rot += .05 * Math.sin(a + ph);
+    const P = SHARDS[i], cx = P.reduce((s, p) => s + p[0], 0) / P.length, cy = P.reduce((s, p) => s + p[1], 0) / P.length;
+    const k = size * S / 111.826, c = Math.cos(rot), s = Math.sin(rot);
+    return P.map(([x, y]) => { const dx = (x - cx) * k, dy = (y - cy) * k; return [dx * c - dy * s + u * W, dx * s + dy * c + v * H]; });
+  };
+  const soft = (sd, sig) => 1 / (1 + Math.exp(1.7 * sd / sig));    // ≈ gaussian-blurred edge
+  function draw(now) {
+    if (!REDUCE) raf = requestAnimationFrame(draw);
+    if (!W || document.hidden) return;
+    const t = (now - t0) / 1000, a = REDUCE ? 0 : TAU * ((now / 8000) % 1), L = LAY[LAND ? "land" : "port"];
+    const PA = poly(L.A, a, 0), PB = poly(L.B, a, 2.5), sig = .018 * S, gs = S / 46, lens = .13 * S;
+    m.x += (m.tx - m.x) * .16; m.y += (m.ty - m.y) * .16;
+    // react only while the cursor is over a shard's dots (not on empty background)
+    const over = m.tk ? clamp((soft(sdPoly(PA, m.tx, m.ty), sig) + soft(sdPoly(PB, m.tx, m.ty), sig) - .1) / .45, 0, 1) : 0;
+    m.k += (over - m.k) * .08;
+    const [su, sv] = L.spot, sr2 = 2 * (.35 * S) ** 2, diag = Math.hypot(W, H);
+    const paths = Array.from({ length: LEVELS }, () => new Path2D());
+    for (let cy = gs / 2; cy < H; cy += gs) for (let cx = gs / 2; cx < W; cx += gs) {
+      let F = soft(sdPoly(PA, cx, cy), sig) + .8 * soft(sdPoly(PB, cx, cy), sig) + .22 * Math.exp(-((cx - su * W) ** 2 + (cy - sv * H) ** 2) / sr2);
+      if (F < .02) continue;                       // hover never creates dots, it only moves existing ones
+      F = Math.min(1, F);
+      const mdx = cx - m.x, mdy = cy - m.y, md = Math.hypot(mdx, mdy) + 1e-3,
+            h = m.k * Math.exp(-(md * md) / (2 * lens * lens)) * clamp(F * 2.2, 0, 1);
+      const intro = REDUCE ? 1 : 1 - Math.pow(1 - clamp((t - .1 - .9 * Math.hypot(W - cx, cy) / diag) / .6, 0, 1), 3);
+      const r = .5 * gs * .92 * Math.sqrt(F) * intro * (1 + .3 * h);
+      if (r < .25) continue;
+      const push = .6 * gs * h, x = cx + mdx / md * push, y = cy + mdy / md * push;
+      const p = paths[Math.min(LEVELS - 1, Math.round(clamp(F * .8 + h * .42, 0, 1) * (LEVELS - 1)))];
+      p.moveTo(x + r, y); p.arc(x, y, r, 0, TAU);
+    }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    paths.forEach((p, k) => { g.fillStyle = fills[k]; g.fill(p); });
+  }
+  return {
+    start() { if (raf) return; fit(); t0 = performance.now(); raf = requestAnimationFrame(draw); },
+    stop() { cancelAnimationFrame(raf); raf = 0; },
+    hover(e) { const r = slide.getBoundingClientRect(); m.tx = e.clientX - r.left; m.ty = e.clientY - r.top;
+               if (m.k < .01) { m.x = m.tx; m.y = m.ty; } m.tk = 1; },
+    leave() { m.tk = 0; },
+  };
+}
+document.querySelectorAll("canvas.halftone").forEach(cv => liveFor.set(cv.closest(".slide"), liveHalftone(cv)));
+liveFor.get(SLIDES[cur].el)?.start();
+
+async function init3d() {
+  phone.classList.add("has3d");
+  const THREE = await import(asset("vendor/three.module.min.js"));
+  const { RoomEnvironment } = await import(asset("vendor/RoomEnvironment.js"));
+  const TAU = Math.PI * 2;
+  const logoFace = await loadLogoFace();
+
+  /* extruded, bevelled shard; returns the geometry centred on the shard + its centre */
+  function shardGeo(pts, { ox, oy, flip, depth, bevel }) {
+    const v = pts.map(([x, y]) => new THREE.Vector2(x - ox, flip ? -(y - oy) : y - oy));
+    const c = flip ? v.reduce((a, p) => a.add(p), new THREE.Vector2()).divideScalar(v.length) : new THREE.Vector2();
+    const geo = new THREE.ExtrudeGeometry(new THREE.Shape(v.map(p => p.clone().sub(c))), {
+      depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * .75, bevelOffset: -bevel * .75, bevelSegments: 6, curveSegments: 1 });
+    geo.translate(0, 0, -depth / 2);
+    return { geo, c };
+  }
+
+  function makeStage(canvas, { views, fov = 30 }) {
+    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    const scene = new THREE.Scene();
+    const pm = new THREE.PMREMGenerator(renderer), room = new RoomEnvironment();
+    scene.environment = pm.fromScene(room, .04).texture; room.dispose(); pm.dispose();
+    scene.environmentIntensity = .85;
+    const camera = new THREE.PerspectiveCamera(fov, 1, 1, 3000);
+    const setView = land => { const v = land && views.land ? views.land : views.port; camera.position.set(...v.cam); camera.lookAt(...v.look); };
+    setView(LAND);
+    const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(-1.2, 2, 3);
+    const rim = new THREE.DirectionalLight(0x7b66ff, 5); rim.position.set(2.5, 1.5, -2);
+    const fill = new THREE.DirectionalLight(0x8cb0ff, 1.4); fill.position.set(3, -1.5, 1.5);
+    scene.add(key, rim, fill);
+    const fit = () => { const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
+      renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
+    new ResizeObserver(fit).observe(canvas); fit();
+    const tilt = new THREE.Group(), spin = new THREE.Group(); tilt.add(spin); scene.add(tilt);
+    return { renderer, scene, camera, canvas, key, rim, fill, tilt, spin, setView, render: () => renderer.render(scene, camera) };
+  }
+
+  /* drag / inertia / tilt controller. springHome: settles back facing front; else keeps auto-spinning */
+  function controller(st, { hit, springHome, autoSpin = 0, maxX = .9, onTap }) {
+    const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    const c = { rot: new THREE.Vector2(), vel: new THREE.Vector2(), tilt: new THREE.Vector2(), tgtTilt: new THREE.Vector2(), drag: null };
+    const hitAt = e => { const r = st.canvas.getBoundingClientRect();
+      ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+      ray.setFromCamera(ndc, st.camera); return ray.intersectObject(hit, false).length > 0; };
+    st.canvas.addEventListener("pointerdown", e => {
+      if (!hitAt(e)) return;          // empty canvas area still navigates
+      e._grab = true;
+      c.drag = { x: e.clientX, y: e.clientY, moved: 0 };
+      st.canvas.setPointerCapture(e.pointerId); st.canvas.style.cursor = "grabbing"; setPaused(true);
+    });
+    st.canvas.addEventListener("pointermove", e => {
+      if (!c.drag) { st.canvas.style.cursor = hitAt(e) ? "grab" : ""; return; }
+      const k = 4.2 / st.canvas.clientWidth, dx = (e.clientX - c.drag.x) * k, dy = (e.clientY - c.drag.y) * k;
+      c.drag.x = e.clientX; c.drag.y = e.clientY; c.drag.moved += Math.abs(dx) + Math.abs(dy);
+      c.rot.y += dx; c.rot.x = clamp(c.rot.x + dy, -maxX, maxX);
+      c.vel.set(c.vel.x * .4 + dy * .6, c.vel.y * .4 + dx * .6);
+    });
+    const end = () => { if (!c.drag) return;
+      if (c.drag.moved < .03) onTap?.(c);
+      c.drag = null; st.canvas.style.cursor = "grab"; setPaused(pinned); };
+    st.canvas.addEventListener("pointerup", end); st.canvas.addEventListener("pointercancel", end);
+    c.update = dt => {
+      const f = Math.min(dt * 60, 3);
+      if (!c.drag) {
+        if (springHome) { c.vel.y += (Math.round(c.rot.y / TAU) * TAU - c.rot.y) * .0045 * f; c.vel.y *= Math.pow(.95, f); }
+        else c.vel.y += (autoSpin - c.vel.y) * .025 * f;
+        c.vel.x += -c.rot.x * .01 * f; c.vel.x *= Math.pow(.9, f);
+        c.rot.y += c.vel.y * f; c.rot.x = clamp(c.rot.x + c.vel.x * f, -maxX, maxX);
+      }
+      c.tilt.lerp(c.tgtTilt, 1 - Math.pow(.92, f));
+      st.spin.rotation.set(c.rot.x, c.rot.y, 0);
+      st.tilt.rotation.set(c.tilt.x, c.tilt.y, 0);
+    };
+    return c;
+  }
+
+  /* ── cover: the five bevelled pieces of the nao mark ── */
+  async function loadLogoFace() {
+    const image = $(".cover-art .fallback3d");
+    if (!image) return null;
+    try { await image.decode(); } catch { return null; }
+    const texture = new THREE.Texture(image);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    texture.needsUpdate = true;
+    return new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
+  }
+
+  function buildLogo(canvas) {
+    const st = makeStage(canvas, { fov: 34, views: { port: { cam: [0, 0, 250], look: [0, 0, 0] } } });
+    st.scene.environmentIntensity = .78;
+    st.key.intensity = 1.54; st.rim.intensity = 5.7; st.fill.intensity = .83;
+    const glint = new THREE.DirectionalLight(0xe4e1ff, 0);
+    st.scene.add(glint);
+    const gleam = { value: 0 }, edge = logoMaterial(gleam);
+    const material = logoFace ? [logoFace, edge] : edge;
+    const shards = SHARDS.map((pts, i) => {
+      const { geo, c } = shardGeo(pts, { ox: 56, oy: 32.5, flip: true, depth: 6, bevel: 1.15 });
+      const { position, uv } = geo.attributes;
+      for (let k = 0; k < position.count; k++) {
+        uv.setXY(k, (position.getX(k) + c.x + 56) / 112, (position.getY(k) + c.y + 32.5) / 65);
+      }
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.scale.z = 1.35; st.spin.add(mesh);
+      const base = new THREE.Vector3(c.x, c.y, 0), side = [0, -1, 1, -1, 1][i], level = Math.ceil(i / 2);
+      const offset = new THREE.Vector3(side * (16 + level * 5), [16, 12, 15, 22, 21][i], [38, -5, 22, 28, -18][i]);
+      return { mesh, base, side, level, offset, dir: base.clone().normalize() };
+    });
+    const hit = new THREE.Mesh(new THREE.SphereGeometry(64, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
+    st.spin.add(hit);
+    let t0 = 0, spread = 0, poke = 0;
+    const ctl = st.ctl = controller(st, { hit, springHome: true, maxX: .8, onTap: c => { poke = 13; c.vel.y += .28; } });
+    st.start = () => {
+      t0 = performance.now(); spread = poke = 0;
+      ctl.rot.set(0, 0); ctl.vel.set(0, 0); ctl.tilt.set(0, 0); ctl.tgtTilt.set(0, 0); ctl.drag = null;
+    };
+    st.tick = (dt, now) => {
+      ctl.update(dt);
+      const t = Math.max(0, now - t0) / 1000, f = Math.min(dt * 60, 3);
+      poke *= .89 ** f;
+      spread += (Math.min(Math.abs(ctl.vel.y) * 85, 13) + poke - spread) * (1 - .82 ** f);
+      const turn = Math.max(0, 1 - t / 1.7) ** 3;
+      st.spin.scale.setScalar(1 - .3 * turn - .006 * spread);
+      st.tilt.rotation.x += -.257 + .055 * Math.sin(t * .86) - .15 * turn;
+      st.tilt.rotation.y += -.38 + .13 * Math.sin(t * .79 - .6) + .83 * turn;
+      st.tilt.rotation.z = -.10 + .03 * Math.sin(t * .64) - .06 * turn;
+      st.tilt.position.y = 1.35 * Math.sin(t * 1.24);
+      const sweep = THREE.MathUtils.smoothstep(t, .17, 1.85);
+      glint.position.set(-1.4 + 2.65 * sweep, 1.1 - .75 * sweep, .86);
+      glint.intensity = .62 + .8 * Math.sin(sweep * Math.PI);
+      gleam.value = .95 * (1 - sweep) + .057 * Math.sin(t * .91) - ctl.tilt.y * .5;
+      for (const { mesh, base, dir, offset, level, side } of shards) {
+        const p = clamp((t - level * .074) / 1.24, 0, 1), loose = (1 - p) ** 3;
+        const lag = .7 * Math.sin(p * Math.PI) ** 2 * loose;
+        const distance = loose * (LAND ? .38 : .8);
+        mesh.position.copy(base).addScaledVector(dir, spread + distance * (17 + level * 3)).addScaledVector(offset, distance);
+        mesh.rotation.set((.65 - level * .59) * loose + (level - 1) * .075,
+          side * (loose * 1.09 + spread * .012 - .085), side * (-.63 * loose + lag + spread * .01));
+      }
+      st.render();
+    };
+    return st;
+  }
+
+  function logoMaterial(gleam) {
+    const material = new THREE.MeshPhysicalMaterial({
+      color: 0x4013f8, clearcoat: 1, clearcoatRoughness: .1, roughness: .19, metalness: .54,
+      iridescence: .09, iridescenceIOR: 1.31, sheen: .05, sheenColor: 0x6846ff,
+    });
+    material.onBeforeCompile = shader => {
+      shader.uniforms.gleam = gleam;
+      shader.fragmentShader = "uniform float gleam;\n" + shader.fragmentShader.replace("#include <opaque_fragment>", `
+        vec3 eye = normalize(vViewPosition);
+        vec3 r = reflect(-eye, normal);
+        vec3 pos = -vViewPosition / 85.;
+        float fresnel = pow(1. - min(1., abs(dot(normal, eye))), 2.);
+        float front = smoothstep(.63, .92, normal.z);
+        float windowA = .57 * pos.x + .85 * pos.y + .13 * r.x + .35 * r.y + gleam;
+        float windowB = pos.y - .41 * pos.x - .13 * r.x - .12 + gleam * .51;
+        float roll = smoothstep(-.20, .53, pos.y + .25 * pos.x + gleam);
+        vec3 base = mix(vec3(.028, .006, .52), vec3(.15, .062, 1.04), roll);
+        float top = exp(-pow(abs(windowA - .38) * 4., 2.));
+        float rim = exp(-pow(abs(windowB + .46) * 15., 2.));
+        float highlight = exp(-pow(abs(windowA - .52) * 23., 2.));
+        outgoingLight = outgoingLight * (.55 + .07 * front) + base * (front * .58);
+        outgoingLight += front * (vec3(.16, .15, .42) * top + vec3(.14, .17, .4) * rim);
+        outgoingLight += vec3(.48, .47, .63) * highlight * (.46 + .54 * r.z);
+        outgoingLight += vec3(.22, .16, .46) * fresnel * (.55 + .4 * sin(pos.y * 13. + pos.x * 8.));
+        #include <opaque_fragment>`);
+    };
+    return material;
+  }
+
+  /* ── awards: the pearl crown, 12 shard-0 spikes tip-up (same build as the Blender one) ── */
+  function buildCrown(canvas) {
+    const st = makeStage(canvas, { views: { port: { cam: [0, 58, 188], look: [0, 25, 0] }, land: { cam: [0, 62, 205], look: [0, 25, 0] } } });
+    st.tilt.position.y = 22; st.spin.position.y = -22;   // pivot around the crown's centre
+    const pearl = new THREE.MeshPhysicalMaterial({ color: 0xf1eeff, roughness: .22, clearcoat: 1, clearcoatRoughness: .06,
+      iridescence: .45, iridescenceIOR: 1.3, iridescenceThicknessRange: [180, 420], sheen: .6, sheenColor: new THREE.Color(0xc4b8ff) });
+    const { geo } = shardGeo(SHARDS[0], { ox: 55.913, oy: 0, flip: false, depth: 6, bevel: 1.8 });   // svg y-down → tip up
+    const R = 6 * (16.895 * 1.25 * (1 + .62)) / TAU * 1.02, FLARE = .12;
+    const spikes = Array.from({ length: 12 }, (_, k) => {
+      const s = k % 2 ? .62 : 1, piv = new THREE.Group(), m = new THREE.Mesh(geo, pearl);
+      piv.rotation.y = k * TAU / 12; m.scale.set(1.25 * s, s, s); m.position.z = R; m.rotation.x = FLARE;
+      piv.add(m); st.spin.add(piv); return { m, k };
+    });
+    const hit = new THREE.Mesh(new THREE.SphereGeometry(50, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
+    hit.position.y = 22; st.spin.add(hit);
+    let t0 = 0, poke = 0;
+    st.ctl = controller(st, { hit, springHome: false, autoSpin: .006, maxX: .55, onTap: c => { poke = 1; c.vel.y += .3; } });
+    st.start = () => { t0 = performance.now(); poke = 0; st.ctl.rot.set(0, -1.2); st.ctl.vel.set(0, .09); };
+    st.tick = (dt, now) => {
+      st.ctl.update(dt);
+      const t = (now - t0) / 1000, f = Math.min(dt * 60, 3);
+      poke *= Math.pow(.9, f);
+      st.tilt.position.y = 22 + Math.sin(t * 1.3) * 1.6 + poke * 6;
+      for (const s of spikes) {   // spikes rise into place around the ring
+        const p = REDUCE ? 1 : clamp((t - .1 - s.k * .05) / 1.1, 0, 1), e = 1 - Math.pow(1 - p, 3);
+        s.m.position.y = -70 * (1 - e); s.m.visible = p > 0;
+      }
+      st.render();
+    };
+    return st;
+  }
+
+  SLIDES.forEach(s => {
+    const c = s.el.querySelector("[data-3d]"); if (!c) return;
+    stageFor.set(s.el, c.dataset["3d"] === "logo" ? buildLogo(c) : buildCrown(c));
+  });
+  active3d = stageFor.get(SLIDES[cur].el) || null; active3d?.start();
+
+  let last = performance.now();
+  (function frame(now) {
+    const dt = Math.min((now - last) / 1000, .05); last = now;
+    if (active3d && !document.hidden) active3d.tick(dt, now);
+    requestAnimationFrame(frame);
+  })(last);
+}
+if (!REDUCE) init3d().catch(err => { phone.classList.remove("has3d"); console.warn("3D disabled, using fallbacks:", err); });
+</script>
+</body>
+</html>

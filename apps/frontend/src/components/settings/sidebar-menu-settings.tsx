@@ -178,7 +178,7 @@ function SidebarMenuPreview({ entries }: { entries: SidebarMenuEntry[] }) {
 	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
 	const access: SidebarMenuAccess = {
 		canCreateChat: true,
-		canSeeAutomations: config.data?.betaAutomationsEnabled === true,
+		canSeeAutomations: config.data?.automationsEnabled === true,
 		canSeeContextHub: true,
 		canSeeSqlEditor: config.data?.betaSqlEditorEnabled === true,
 		hasInboxActivity: false,

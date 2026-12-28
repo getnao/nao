@@ -42,6 +42,7 @@ import {
 	MEMBER_BUDGET_PERIODS,
 	NOTIFICATION_CATEGORIES,
 	RECIPIENT_MODES,
+	ROW_SECURITY_BYPASS_STATUSES,
 	SHARE_ROLES,
 	SHARE_VISIBILITY,
 	STORY_ACTIONS,
@@ -145,6 +146,7 @@ import {
 import type { StoredUserPreferences } from '../types/usage';
 import { USER_SKILL_SHARE_STATUSES } from '../types/user-skill';
 import type { WarehouseProvider } from '../types/warehouse';
+import type { WrappedDeck, WrappedSummary } from '../wrapped/types';
 import { sqliteEncryptedText } from './encrypted-text';
 
 export const user = sqliteTable('user', {
@@ -284,6 +286,8 @@ export const organization = sqliteTable('organization', {
 	license: text('license'),
 	twoFactorRequired: integer('two_factor_required', { mode: 'boolean' }).default(false).notNull(),
 	twoFactorEmailCodes: integer('two_factor_email_codes', { mode: 'boolean' }).default(true).notNull(),
+	/** Admins of an Enterprise-licensed instance can turn the yearly Wrapped off; without a license it stays on. */
+	wrappedEnabled: integer('wrapped_enabled', { mode: 'boolean' }).default(true).notNull(),
 	/** Set from the cloud backoffice: the organization is hidden and every background run stops. */
 	deactivatedAt: integer('deactivated_at', { mode: 'timestamp_ms' }),
 
@@ -1201,6 +1205,7 @@ export const sharedStory = sqliteTable(
 			.references(() => user.id, { onDelete: 'cascade' }),
 		visibility: text('visibility', { enum: SHARE_VISIBILITY }).default('project').notNull(),
 		projectRole: text('project_role', { enum: SHARE_ROLES }).default('viewer').notNull(),
+		rowSecurityBypass: text('row_security_bypass', { enum: ROW_SECURITY_BYPASS_STATUSES }),
 		isPinned: integer('is_pinned', { mode: 'boolean' }).default(false).notNull(),
 		createdAt: integer('created_at', { mode: 'timestamp_ms' })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
@@ -1243,6 +1248,51 @@ export const sharedStoryGroupAccess = sqliteTable(
 		index('shared_story_group_access_groupId_idx').on(t.groupId),
 	],
 );
+
+export const sharedStoryGuest = sqliteTable(
+	'shared_story_guest',
+	{
+		id: text('id')
+			.$defaultFn(() => crypto.randomUUID())
+			.primaryKey(),
+		sharedStoryId: text('shared_story_id')
+			.notNull()
+			.references(() => sharedStory.id, { onDelete: 'cascade' }),
+		email: text('email').notNull(),
+		invitedByUserId: text('invited_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+		revokedAt: integer('revoked_at', { mode: 'timestamp_ms' }),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(t) => [uniqueIndex('shared_story_guest_share_email_unique').on(t.sharedStoryId, t.email)],
+);
+
+export const sharedStoryGuestChallenge = sqliteTable('shared_story_guest_challenge', {
+	guestId: text('guest_id')
+		.primaryKey()
+		.references(() => sharedStoryGuest.id, { onDelete: 'cascade' }),
+	codeHash: text('code_hash').notNull(),
+	expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+	attemptCount: integer('attempt_count').default(0).notNull(),
+	createdAt: integer('created_at', { mode: 'timestamp_ms' })
+		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+		.notNull(),
+});
+
+export const storyPublicLink = sqliteTable('story_public_link', {
+	storyId: text('story_id')
+		.primaryKey()
+		.references(() => story.id, { onDelete: 'cascade' }),
+	projectId: text('project_id')
+		.notNull()
+		.references(() => project.id, { onDelete: 'cascade' }),
+	token: text('token').notNull().unique(),
+	createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+	createdAt: integer('created_at', { mode: 'timestamp_ms' })
+		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+		.notNull(),
+});
 
 export const projectSavedPrompt = sqliteTable(
 	'project_saved_prompt',
@@ -1644,6 +1694,9 @@ export const story = sqliteTable(
 		cacheScheduleDescription: text('cache_schedule_description'),
 		/** Null keeps the default limit; going over it sends the owner a story_health alert once a day. */
 		dailyCostLimitUsd: real('daily_cost_limit_usd'),
+		autoFixRefreshFailures: integer('auto_fix_refresh_failures', { mode: 'boolean' }).default(false).notNull(),
+		/** One automatic fix per failure streak: none until a refresh succeeds after this. */
+		autoFixAttemptedAt: integer('auto_fix_attempted_at', { mode: 'timestamp_ms' }),
 		scheduledJobId: text('scheduled_job_id').references(() => scheduledJob.id, { onDelete: 'set null' }),
 		archivedAt: integer('archived_at', { mode: 'timestamp_ms' }),
 		certifiedAt: integer('certified_at', { mode: 'timestamp_ms' }),
@@ -1878,6 +1931,23 @@ export const storyQuery = sqliteTable(
 	(t) => [primaryKey({ columns: [t.storyId, t.queryId] })],
 );
 
+/** Chat images a custom story shows: whoever can open the story reads these, and no other chat image. */
+export const storyImage = sqliteTable(
+	'story_image',
+	{
+		storyId: text('story_id')
+			.notNull()
+			.references(() => story.id, { onDelete: 'cascade' }),
+		imageId: text('image_id')
+			.notNull()
+			.references(() => messageImage.id, { onDelete: 'cascade' }),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.storyId, t.imageId] })],
+);
+
 export const storyViewerDataCache = sqliteTable(
 	'story_viewer_data_cache',
 	{
@@ -1960,6 +2030,8 @@ export const ACTIVITY_TYPES = [
 	'story.delivered',
 	'story.shared',
 	'story.pinned',
+	'story.public_link_enabled',
+	'story.public_link_disabled',
 	'chat.shared',
 	'chat.pinned',
 	'user_group.config_applied',
@@ -2034,6 +2106,7 @@ export const notification = sqliteTable(
 	(t) => [
 		index('notification_user_read_idx').on(t.userId, t.readAt),
 		index('notification_user_project_read_idx').on(t.userId, t.projectId, t.readAt),
+		index('notification_project_category_idx').on(t.projectId, t.category),
 		index('notification_createdAt_idx').on(t.createdAt),
 	],
 );
@@ -2400,6 +2473,29 @@ export const apiKey = sqliteTable(
 			.notNull(),
 	},
 	(t) => [index('api_key_orgId_idx').on(t.orgId)],
+);
+
+/** A short sign-in to the nao app inside an MCP client: a one-time code first, then a bearer token scoped to one project. */
+export const mcpAppSession = sqliteTable(
+	'mcp_app_session',
+	{
+		id: text('id')
+			.$defaultFn(() => crypto.randomUUID())
+			.primaryKey(),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		projectId: text('project_id')
+			.notNull()
+			.references(() => project.id, { onDelete: 'cascade' }),
+		codeHash: text('code_hash').unique(),
+		tokenHash: text('token_hash').unique(),
+		expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(t) => [index('mcp_app_session_userId_idx').on(t.userId)],
 );
 
 export const log = sqliteTable(
@@ -2930,4 +3026,27 @@ export const agentStreamChunk = sqliteTable(
 			.notNull(),
 	},
 	(t) => [primaryKey({ columns: [t.streamId, t.seq] }), index('agent_stream_chunk_createdAt_idx').on(t.createdAt)],
+);
+
+/** Each member's Wrapped, frozen the first time they open it so their numbers never move afterwards. */
+export const wrappedDeck = sqliteTable(
+	'wrapped_deck',
+	{
+		orgId: text('org_id')
+			.notNull()
+			.references(() => organization.id, { onDelete: 'cascade' }),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		year: integer('year').notNull(),
+		/** The deck counts activity up to this date, excluded: the end of the last full month when it was opened. */
+		windowEnd: integer('window_end', { mode: 'timestamp_ms' }).notNull(),
+		deck: text('deck', { mode: 'json' }).$type<WrappedDeck>().notNull(),
+		/** Written once, when the member first opens their own Wrapped. */
+		summary: text('summary', { mode: 'json' }).$type<WrappedSummary>(),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.orgId, t.userId, t.year] })],
 );

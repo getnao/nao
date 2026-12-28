@@ -30,7 +30,9 @@ import loadSkill from './load-skill';
 import { createMcpCallTool } from './mcp-call';
 import { createMcpConnectTool } from './mcp-connect';
 import { onboardingTools } from './onboarding';
+import pagePreview from './page-preview';
 import pageQueryResult from './page-query-result';
+import pageRender from './page-render';
 import read from './read';
 import search from './search';
 import story, { buildStoryToolDescription } from './story';
@@ -66,7 +68,10 @@ export const tools = {
 	suggest_follow_ups: suggestFollowUps,
 };
 
-export const uiToolset = { ...tools, ...onboardingTools, display_map: createDisplayMapTool() };
+/** Pages shown inline in the web chat run agent code like custom stories, so they follow the same permission. */
+export const inlinePageTools = { page_preview: pagePreview, page_render: pageRender };
+
+export const uiToolset = { ...tools, ...inlinePageTools, ...onboardingTools, display_map: createDisplayMapTool() };
 
 export const getTools = (
 	agentSettings: AgentSettings | null,
@@ -104,12 +109,15 @@ export const getTools = (
 		 * `/stories` when they can; omit to follow the instance flag alone.
 		 */
 		customStoryAuthoring?: boolean;
+		projectId?: string;
 	} = {},
 ) => {
 	const customStoryAuthoring = options.customStoryAuthoring ?? isCustomStoriesEnabled();
 	const mcpAccess = options.mcpAccess ?? ALL_MCP_ACCESS;
 	const reachableServers = new Set([
-		...mcpService.getConfiguredServerNames().filter((server) => isMcpServerGranted(mcpAccess, server)),
+		...mcpService
+			.getConfiguredServerNames(options.projectId)
+			.filter((server) => isMcpServerGranted(mcpAccess, server)),
 		...(options.naoInternalMcp ? [NAO_INTERNAL_MCP_SERVER] : []),
 	]);
 	const includeMcp =

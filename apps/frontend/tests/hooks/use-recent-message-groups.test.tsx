@@ -62,12 +62,15 @@ describe('useRecentMessageGroups', () => {
 		expect(shownIds(result.current.shownGroups)).toEqual(range(15, 27));
 	});
 
-	it('mounts the groups down to a tool call asked to be revealed', () => {
+	it.each([
+		['tool call', 'call-3'],
+		['file sent with a message', 'user-3:document-0'],
+	])('mounts the groups down to a %s asked to be revealed', (_label, targetId) => {
 		const { result } = renderGroups(createGroups(25));
 
 		let requestId = 0;
 		act(() => {
-			requestId = requestToolCallReveal('call-3');
+			requestId = requestToolCallReveal(targetId);
 		});
 		completeToolCallReveal(requestId);
 
@@ -104,7 +107,14 @@ function renderGroups(groups: MessageGroup[], isEnabled = true) {
 
 function createGroups(count: number): MessageGroup[] {
 	return range(0, count).map((index) => ({
-		userMessage: { id: `user-${index}`, role: 'user', parts: [{ type: 'text', text: `Question ${index}` }] },
+		userMessage: {
+			id: `user-${index}`,
+			role: 'user',
+			parts: [
+				{ type: 'text', text: `Question ${index}` },
+				{ type: 'file', url: `/home/uploads/sales-${index}.csv`, mediaType: 'text/csv' },
+			],
+		},
 		assistantMessages: [
 			{
 				id: `assistant-${index}`,

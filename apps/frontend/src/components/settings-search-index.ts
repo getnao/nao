@@ -20,7 +20,7 @@ export interface SettingsSearchEntry {
 	cloudOnly?: boolean;
 	cloudBillingOnly?: boolean;
 	betaSubagentsOnly?: boolean;
-	betaAutomationsOnly?: boolean;
+	automationsOnly?: boolean;
 }
 
 export const settingsSearchIndex: SettingsSearchEntry[] = [
@@ -93,13 +93,16 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		page: '/settings/account',
 		pageLabel: 'Account',
 		section: 'General Settings',
-		title: 'Chat overview',
+		title: 'Chat details',
 		description: 'What the panel beside a conversation shows.',
 		keywords: [
 			'library',
 			'overview',
+			'chat details',
 			'panel',
 			'stories',
+			'charts',
+			'maps',
 			'queries',
 			'files',
 			'context window',
@@ -153,6 +156,73 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		title: 'Danger Zone',
 		description: 'Delete your account or perform other destructive actions.',
 		keywords: ['delete account', 'remove'],
+	},
+
+	// ── Connectors ───────────────────────────────────────────
+	{
+		page: '/settings/connectors',
+		pageLabel: 'Connectors',
+		title: 'Connectors',
+		description: 'Connect and disconnect the apps nao can use when it answers you.',
+		keywords: ['mcp', 'apps', 'connect', 'disconnect', 'reconnect', 'sign in', 'account', 'oauth', 'integration'],
+	},
+
+	// ── Notifications ────────────────────────────────────────
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'All types',
+		description: 'Turn a channel on or off for everything below.',
+		keywords: ['all', 'mute', 'all slack', 'all email', 'all inbox', 'turn off'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Requests to review',
+		description: 'Approvals waiting for you, and the outcome of requests you sent.',
+		keywords: ['approve', 'decline', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Problems with my stories and automations',
+		description: 'Failed refreshes, deliveries, cost limits and other things you can fix.',
+		keywords: ['failed', 'health', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Shared with me',
+		description: 'When someone shares a story or chat with you, or makes you the owner.',
+		keywords: ['share', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Story refreshes and subscriptions',
+		description: 'Refresh results and being added to a scheduled delivery.',
+		keywords: ['refresh', 'subscription', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Feedback',
+		description: 'When someone leaves feedback on a chat or a story.',
+		keywords: ['thumbs', 'comment', 'inbox', 'email', 'slack'],
+	},
+	{
+		page: '/settings/notifications',
+		pageLabel: 'Notifications',
+		section: 'What you get',
+		title: 'Budgets, seats and scheduled tests',
+		description: 'Budget limits, seat changes and failed scheduled tests.',
+		keywords: ['budget', 'seats', 'tests', 'inbox', 'email', 'slack'],
 	},
 
 	// ── Organization ─────────────────────────────────────────
@@ -279,10 +349,23 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 	{
 		page: '/settings/organization',
 		pageLabel: 'Organization Settings',
-		title: 'Single sign-on (Okta)',
+		title: 'Single sign-on',
 		description:
-			'Connect your Okta or other OIDC identity provider once nao has activated SSO for your organization.',
-		keywords: ['sso', 'okta', 'oidc', 'identity provider', 'idp', 'saml', 'issuer', 'client id'],
+			'Connect your Okta, Microsoft Entra ID or other OIDC identity provider once nao has activated SSO for your organization.',
+		keywords: [
+			'sso',
+			'okta',
+			'oidc',
+			'entra',
+			'microsoft',
+			'azure ad',
+			'identity provider',
+			'idp',
+			'saml',
+			'issuer',
+			'tenant id',
+			'client id',
+		],
 		orgAdminOnly: true,
 		cloudOnly: true,
 	},
@@ -367,6 +450,24 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		title: 'Require two-factor authentication',
 		description: 'Require a second step from members who log in with a password, and allow or forbid email codes.',
 		keywords: ['2fa', 'mfa', 'otp', 'totp', 'authenticator', 'email code', 'enforce', 'mandatory', 'security'],
+		orgAdminOnly: true,
+	},
+	{
+		page: '/settings/organization/analysed',
+		pageLabel: 'Analysed',
+		section: 'Availability',
+		title: 'Show Analysed to members',
+		description: 'Turn the yearly Analysed story on or off for every member (Enterprise).',
+		keywords: ['analysed', 'analyzed', 'wrapped', 'year in review', 'recap', 'story', 'enterprise'],
+		orgAdminOnly: true,
+	},
+	{
+		page: '/settings/organization/analysed',
+		pageLabel: 'Analysed',
+		section: "Members' Analysed",
+		title: "Members' Analysed",
+		description: "Generate the yearly Analysed and watch each member's.",
+		keywords: ['analysed', 'analyzed', 'wrapped', 'year in review', 'recap', 'members', 'generate'],
 		orgAdminOnly: true,
 	},
 
@@ -1070,7 +1171,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		section: 'nao MCP',
 		title: 'Context-layer mode',
 		description:
-			'Exposes ls_nao_context, grep_nao_context, read_nao_context, list_nao_skills, get_nao_skill, execute_sql, execute_semantic_query, create_story, update_story — the client MCP drives the workflow step by step.',
+			'Exposes ls_nao_context, grep_nao_context, read_nao_context, list_nao_skills, get_nao_skill, execute_sql, execute_semantic_query, create_story, update_story, validate_story — the client MCP drives the workflow step by step.',
 		keywords: [
 			'ls_nao_context',
 			'grep_nao_context',
@@ -1083,6 +1184,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'execute_semantic_query',
 			'create_story',
 			'update_story',
+			'validate_story',
 			'sql',
 			'query',
 			'story',
@@ -1105,6 +1207,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'list_stories',
 			'get_story',
 			'archive_story',
+			'unarchive_story',
 			'delete_story',
 			'list_story_folders',
 			'move_story',
@@ -1505,6 +1608,28 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		pageLabel: 'Users & Groups',
 		section: 'Manage Groups',
 		search: { tab: 'groups' },
+		title: 'Guest sharing',
+		description:
+			'Choose whether group members can share stories by email with people who do not have a nao account.',
+		keywords: [
+			'guest',
+			'guests',
+			'external',
+			'outside',
+			'email invite',
+			'one-time code',
+			'share story',
+			'sharing',
+			'groups',
+		],
+		adminOnly: true,
+		licenseFeature: 'row-level-security',
+	},
+	{
+		page: '/settings/project/user-groups',
+		pageLabel: 'Users & Groups',
+		section: 'Manage Groups',
+		search: { tab: 'groups' },
 		title: 'Skills',
 		description:
 			'Choose which project skills a group can use, and which ones load in full at the start of every chat.',
@@ -1638,7 +1763,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'remove',
 		],
 		adminOnly: true,
-		betaAutomationsOnly: true,
+		automationsOnly: true,
 	},
 
 	// ── Monitoring ─────────────────────────────────────────────
@@ -1648,7 +1773,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		section: 'Stories',
 		title: 'Stories usage and cost',
 		description:
-			'Every story of the project with its readers, refresh failures and LLM cost per day, grouped by owner, status or schedule. Select stories to archive them or change their schedule and cost limit at once.',
+			'Every story of the project with its readers, refresh failures, LLM cost per day and public link, grouped by owner, status, schedule or public link. Select stories to archive them, change their schedule and cost limit, or turn their public links on or off at once.',
 		keywords: [
 			'monitoring',
 			'stories',
@@ -1663,6 +1788,9 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'restore',
 			'stop refresh',
 			'cost limit',
+			'public link',
+			'public stories',
+			'anyone with the link',
 		],
 		adminOnly: true,
 	},
@@ -1685,7 +1813,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'dashboard',
 		],
 		adminOnly: true,
-		betaAutomationsOnly: true,
+		automationsOnly: true,
 	},
 
 	// ── Usage & Costs ──────────────────────────────────────────
@@ -1806,7 +1934,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		pageLabel: 'Server logs',
 		title: 'Logs',
 		description: 'Real-time backend logs with auto-refresh.',
-		keywords: ['error', 'warn', 'debug', 'info', 'terminal', 'console'],
+		keywords: ['error', 'warn', 'debug', 'info', 'terminal', 'console', 'download', 'export'],
 		adminOnly: true,
 		cloudHidden: true,
 	},

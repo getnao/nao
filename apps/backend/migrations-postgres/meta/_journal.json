@@ -911,6 +911,55 @@
       "when": 1796900904916,
       "tag": "0129_added_connection_name_to_project_credentials",
       "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1797110217052,
+      "tag": "0130_wrapped",
+      "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1797283795101,
+      "tag": "0131_story_updated_at_from_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1797339674507,
+      "tag": "0132_story_auto_fix",
+      "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1797514452192,
+      "tag": "0133_mcp_app_session",
+      "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "7",
+      "when": 1797937072887,
+      "tag": "0134_share_row_security_bypass",
+      "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "7",
+      "when": 1797944845020,
+      "tag": "0135_add_story_image",
+      "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1798149452976,
+      "tag": "0136_shared_story_guest",
+      "breakpoints": true
     }
   ]
 }

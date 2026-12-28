@@ -13,6 +13,7 @@ import { z } from 'zod/v4';
 
 import type { ManagedAiUsageContext } from '../agents/managed-ai';
 import type { ProviderModelResult } from '../agents/providers';
+import type { DBProject } from '../db/abstractSchema';
 
 export const llmProviderSchema = z.custom<LlmProvider>((value) => typeof value === 'string' && isLlmProvider(value), {
 	message: 'Unknown LLM provider',
@@ -118,7 +119,7 @@ export type ModelSettingsMap = z.infer<typeof modelSettingsMapSchema>;
 export type ModelSource = {
 	/** Serves the providers nao runs on its own keys. */
 	readonly managed?: boolean;
-	listProviders(projectId: string): Promise<ProviderModelSource[]>;
+	listProviders(projectId: string, knownProject?: DBProject | null): Promise<ProviderModelSource[]>;
 	resolveModel(request: ModelRequest): Promise<ProviderModelResult | null>;
 	/** The admin's settings of a model, or null when the source has no access to its provider. */
 	resolveModelSettings?(

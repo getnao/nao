@@ -1,3 +1,5 @@
+import { replaceChartAndQueryReferences, toChartMentionId, toQueryMentionId } from '@nao/shared';
+import { pageRender } from '@nao/shared/tools';
 import type {
 	ChatFilterType,
 	ChatGroupBy,
@@ -34,6 +36,7 @@ import s, {
 } from '../db/abstractSchema';
 import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
+import { lockForUpdate } from '../db/lock-for-update';
 import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import {
 	ForkMetadata,
@@ -44,9 +47,16 @@ import {
 	UIMessage,
 	UIMessagePart,
 } from '../types/chat';
-import { applyChatFilters, buildChatGroups, type EnrichedChat, type SourcePlatform } from '../utils/chat-list';
+import {
+	applyChatFilters,
+	buildChatGroups,
+	deriveSourcePlatform,
+	type EnrichedChat,
+	type SourcePlatform,
+} from '../utils/chat-list';
 import { convertDBPartToUIPart, mapUIPartsToDBParts } from '../utils/chat-message-part-mappings';
 import { toContainsLikePattern } from '../utils/like-pattern';
+import { listKitVisuals } from '../utils/story-kit-jsx';
 import { getErrorMessage } from '../utils/utils';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIdsOfMember } from './locked-user-groups';
@@ -214,7 +224,7 @@ export const getChat = async (
 		return [];
 	}
 
-	const messages = await withStoryIds(chatId, aggregateChatMessagParts(result));
+	const messages = await withStoryIds(chatId, withPageCharts(aggregateChatMessagParts(result)));
 	const versionInfoMap = await buildVersionInfoMap(chatId);
 	const messagesWithVersions = messages.map((message) =>
 		versionInfoMap.has(message.id) ? { ...message, versionInfo: versionInfoMap.get(message.id) } : message,
@@ -418,7 +428,34 @@ export const getChatMessages = async (
 	opts: { queryResultPreviews?: boolean } = {},
 ): Promise<UIMessage[]> => {
 	const result = await selectActiveMessageRows(chatId, opts);
-	return withStoryIds(chatId, aggregateChatMessagParts(result));
+	return withStoryIds(chatId, withPageCharts(aggregateChatMessagParts(result)));
+};
+
+type PageRenderToolPart = Extract<UIMessagePart, { type: 'tool-page_render'; state: 'output-available' }>;
+
+/** Pages shown before they carried their charts list them from their code. */
+const withPageCharts = (messages: UIMessage[]): UIMessage[] => {
+	if (!messages.some((message) => message.parts.some(isPagePartWithoutCharts))) {
+		return messages;
+	}
+	return messages.map((message) => ({
+		...message,
+		parts: message.parts.map((part) => (isPagePartWithoutCharts(part) ? withPageChartsOf(part) : part)),
+	}));
+};
+
+const withPageChartsOf = (part: PageRenderToolPart): PageRenderToolPart => {
+	const charts = listKitVisuals(pageRender.PAGE_ENTRY_PATH, part.output.code ?? '');
+	return { ...part, output: { ...part.output, charts } };
+};
+
+const isPagePartWithoutCharts = (part: UIMessagePart): part is PageRenderToolPart => {
+	return (
+		part.type === 'tool-page_render' &&
+		part.state === 'output-available' &&
+		!!part.output.code &&
+		!part.output.charts
+	);
 };
 
 type StoryToolPart = Extract<UIMessagePart, { type: 'tool-story'; state: 'output-available' }>;
@@ -764,8 +801,8 @@ export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UI
 
 		yield* write((executor) => executor.insert(s.chatMessage).values([...messageRows, ...failedReplyRows]));
 
-		const allParts = messages.flatMap((message, i) =>
-			remapToolCallIds(mapUIPartsToDBParts(message.parts, messageRows[i].id)),
+		const allParts = remapToolCallIds(
+			messages.flatMap((message, i) => mapUIPartsToDBParts(message.parts, messageRows[i].id)),
 		);
 
 		if (allParts.length > 0) {
@@ -776,10 +813,13 @@ export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UI
 	});
 };
 
-/** Assigns fresh tool call IDs so forked parts don't collide with the source chat's unique constraint. */
+/**
+ * Assigns fresh tool call IDs so forked parts don't collide with the source chat's unique constraint, and points
+ * the chart mentions of the messages at the copies.
+ */
 const remapToolCallIds = (parts: NewMessagePart[]): NewMessagePart[] => {
 	const idMap = new Map<string, string>();
-	return parts.map((part) => {
+	const remappedParts = parts.map((part) => {
 		if (!part.toolCallId) {
 			return part;
 		}
@@ -788,9 +828,21 @@ const remapToolCallIds = (parts: NewMessagePart[]): NewMessagePart[] => {
 		}
 		return { ...part, toolCallId: idMap.get(part.toolCallId) };
 	});
+	return remappedParts.map((part) => (part.type === 'text' ? remapChartMentions(part, idMap) : part));
 };
 
-type UpsertedMessage = Omit<UIMessage, 'id'> & {
+function remapChartMentions(part: NewMessagePart, idMap: Map<string, string>): NewMessagePart {
+	if (!part.text) {
+		return part;
+	}
+	const text = replaceChartAndQueryReferences(part.text, {
+		chart: (toolCallId) => `@[${toChartMentionId(idMap.get(toolCallId) ?? toolCallId)}]`,
+		query: (queryId) => `@[${toQueryMentionId(queryId)}]`,
+	});
+	return { ...part, text };
+}
+
+export type UpsertedMessage = Omit<UIMessage, 'id'> & {
 	id?: string;
 	chatId: string;
 	senderUserId?: string;
@@ -803,7 +855,7 @@ type UpsertedMessage = Omit<UIMessage, 'id'> & {
 	versionGroupId?: string;
 };
 
-type UpsertMessageOptions = { updateMetadata?: boolean };
+type UpsertMessageOptions = { isSnapshot?: boolean };
 
 export const upsertMessage = async (
 	message: UpsertedMessage,
@@ -812,7 +864,7 @@ export const upsertMessage = async (
 	return runStepsInTransaction(() => upsertMessageSteps(message, options));
 };
 
-function* upsertMessageSteps(
+export function* upsertMessageSteps(
 	message: UpsertedMessage,
 	options: UpsertMessageOptions = {},
 ): Steps<{ messageId: string }> {
@@ -833,10 +885,13 @@ function* upsertMessageSteps(
 		versionGroupId: message.versionGroupId ?? (message.role === 'user' ? messageId : undefined),
 		...message.tokenUsage,
 	};
-	if (options.updateMetadata === false) {
+	if (options.isSnapshot) {
 		yield* write((executor) =>
 			executor.insert(s.chatMessage).values(messageValues).onConflictDoNothing({ target: s.chatMessage.id }),
 		);
+		if (yield* isMessageSettled(messageId)) {
+			return { messageId };
+		}
 	} else {
 		const { id, versionGroupId, ...updateValues } = messageValues;
 		void id;
@@ -864,6 +919,19 @@ function* upsertMessageSteps(
 	);
 
 	return { messageId };
+}
+
+/** Locks the message, so an in-flight snapshot waits for the final save and never overwrites it. */
+function* isMessageSettled(messageId: string): Steps<boolean> {
+	const [message] = yield* rows((executor) =>
+		lockForUpdate(
+			executor
+				.select({ stopReason: s.chatMessage.stopReason })
+				.from(s.chatMessage)
+				.where(eq(s.chatMessage.id, messageId)),
+		),
+	);
+	return Boolean(message?.stopReason);
 }
 
 /**
@@ -894,9 +962,13 @@ function* remapToolCallIdsCollidingWithOtherMessages(
 	const collidingIds = new Set(existing.map((row) => row.toolCallId));
 	return parts.map((part) =>
 		part.toolCallId && collidingIds.has(part.toolCallId)
-			? { ...part, toolCallId: `${messageId}:${part.toolCallId}` }
+			? { ...part, toolCallId: namespaceToolCallId(messageId, part.toolCallId) }
 			: part,
 	);
+}
+
+function namespaceToolCallId(messageId: string, toolCallId: string): string {
+	return `${messageId}:${toolCallId}`;
 }
 
 function stripUndefined<T extends Record<string, unknown>>(value: T): Partial<T> {
@@ -1688,6 +1760,36 @@ export async function getChatListing(
 	return row ?? null;
 }
 
+export type ChatSourcePlatform = { sourcePlatform: SourcePlatform; isAutomationRun: boolean };
+
+/** Only the bot thread sets the platform, since any chat can later be continued through MCP. */
+export async function listChatSourcePlatforms(chatIds: string[]): Promise<Map<string, ChatSourcePlatform>> {
+	if (chatIds.length === 0) {
+		return new Map();
+	}
+	const rows = await db
+		.select({
+			chatId: s.chat.id,
+			slackThreadId: s.chat.slackThreadId,
+			teamsThreadId: s.chat.teamsThreadId,
+			whatsappThreadId: s.chat.whatsappThreadId,
+			telegramThreadId: s.chat.telegramThreadId,
+			mattermostThreadId: s.chat.mattermostThreadId,
+			discordThreadId: s.chat.discordThreadId,
+			isAutomationRun: sql<boolean>`${s.automationRun.id} is not null`.mapWith(Boolean),
+		})
+		.from(s.chat)
+		.leftJoin(s.automationRun, eq(s.automationRun.chatId, s.chat.id))
+		.where(inArray(s.chat.id, chatIds))
+		.execute();
+	return new Map(
+		rows.map(({ chatId, isAutomationRun, ...threadIds }) => [
+			chatId,
+			{ sourcePlatform: deriveSourcePlatform(threadIds), isAutomationRun },
+		]),
+	);
+}
+
 export async function canUserAccessChat(chatId: string, userId: string): Promise<boolean> {
 	const [owned] = await db
 		.select({ id: s.chat.id })
@@ -1730,4 +1832,64 @@ export async function canUserAccessChat(chatId: string, userId: string): Promise
 		.execute();
 
 	return !!shared;
+}
+
+/** The pages shown with page_render in a chat, oldest first, as stored with their message. */
+export async function listShownPages(chatId: string): Promise<{ toolInput: unknown; toolOutput: unknown }[]> {
+	return db
+		.select({ toolInput: s.messagePart.toolInput, toolOutput: s.messagePart.toolOutput })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				eq(s.chatMessage.chatId, chatId),
+				eq(s.messagePart.type, 'tool-page_render'),
+				isNull(s.chatMessage.supersededAt),
+			),
+		)
+		.orderBy(asc(s.chatMessage.createdAt), asc(s.messagePart.order))
+		.execute();
+}
+
+export interface ShownPage {
+	partId: string;
+	toolOutput: unknown;
+}
+
+/** A page shown in a chat, found with its message: the id of its tool call may be saved namespaced with it. */
+export async function getShownPage(page: {
+	chatId: string;
+	messageId: string;
+	toolCallId: string;
+}): Promise<ShownPage | null> {
+	const [shown] = await db
+		.select({ partId: s.messagePart.id, toolOutput: s.messagePart.toolOutput })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				eq(s.chatMessage.chatId, page.chatId),
+				eq(s.chatMessage.id, page.messageId),
+				inArray(s.messagePart.toolCallId, [
+					page.toolCallId,
+					namespaceToolCallId(page.messageId, page.toolCallId),
+				]),
+				eq(s.messagePart.type, 'tool-page_render'),
+				isNull(s.chatMessage.supersededAt),
+			),
+		)
+		.limit(1)
+		.execute();
+	return shown ?? null;
+}
+
+/** Replaces a page unless it changed since it was read, so that overlapping edits never erase one another. */
+export async function updateShownPage(shown: ShownPage, toolOutput: pageRender.Output): Promise<boolean> {
+	const updated = await db
+		.update(s.messagePart)
+		.set({ toolOutput })
+		.where(and(eq(s.messagePart.id, shown.partId), eq(s.messagePart.toolOutput, shown.toolOutput)))
+		.returning({ id: s.messagePart.id })
+		.execute();
+	return updated.length > 0;
 }

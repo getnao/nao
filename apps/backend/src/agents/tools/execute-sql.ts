@@ -42,7 +42,7 @@ export async function executeQuery(
 	if (!options.semanticQuery) {
 		assertWarehouseSqlAllowed(database_id, context);
 	}
-	const templateWarnings = env.BETA_STORY_FILTERS_ENABLED ? validateSqlFilterTemplate(sql_query) : [];
+	const templateWarnings = validateSqlFilterTemplate(sql_query);
 	const effectiveSql = stripSqlFilterBlocks(sql_query);
 	if (templateWarnings.length > 0 && sqlIncludesFilterTemplate(effectiveSql)) {
 		throw new Error(`Invalid story filter SQL template: ${templateWarnings.join(' ')}`);
@@ -154,6 +154,9 @@ async function executeAppDbQuery(
 	context: ToolContext | ChatlessToolContext,
 	{ queryId, sqlQuery }: SameTurnQueryOptions,
 ): Promise<executeSql.Output> {
+	if (!env.ADMIN_MODE_ENABLED) {
+		throw new Error('Admin mode is turned off on this server.');
+	}
 	const { columns, rows } = await queryAppDb(context.projectId, effectiveSql);
 	const id = queryId ?? (`query_${crypto.randomUUID().slice(0, 8)}` as const);
 	context.queryResults.set(id, { columns, data: rows, sqlQuery });
@@ -246,12 +249,8 @@ const LOCAL_ONLY_DESCRIPTION = [
 function buildExecuteSqlToolDescription() {
 	return [
 		'Execute a SQL query against the connected database and return the results. If multiple databases are configured, specify the database_id.',
-		...(env.BETA_STORY_FILTERS_ENABLED
-			? [
-					'Story filters may be embedded as {% filter <id> %} ... {% endfilter %} SQL template blocks, which are stripped when this tool runs in chat; the story tool describes their syntax.',
-					'Placeholders outside a block are rejected; other invalid templates return template_warnings.',
-				]
-			: []),
+		'Story filters may be embedded as {% filter <id> %} ... {% endfilter %} SQL template blocks, which are stripped when this tool runs in chat; the story tool describes their syntax.',
+		'Placeholders outside a block are rejected; other invalid templates return template_warnings.',
 		'To edit a previous query in-place (keep the same query_id for charts/stories), pass query_id from an earlier execute_sql result.',
 	].join(' ');
 }

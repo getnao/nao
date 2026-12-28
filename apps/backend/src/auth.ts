@@ -54,6 +54,7 @@ import { augmentPluginsWithGithubEnterprise } from './services/github-enterprise
 import * as gitlabService from './services/gitlab';
 import { tryReconcileGroupsMembershipsForUser } from './services/groups-config-apply.service';
 import { hasFeature, LICENSE_FEATURES } from './services/license.service';
+import { resolveMcpAppSession } from './services/mcp-app-session.service';
 import { addOrganizationMemberIfMissing } from './services/membership.service';
 import {
 	augmentSocialProvidersWithMicrosoft,
@@ -106,6 +107,15 @@ export const getSession = async (headers: Headers) => {
 		return null;
 	}
 
+	return { ...session, twoFactorSetupRequired: await isTwoFactorSetupRequired(session.user) };
+};
+
+/** The MCP app session the request names: limited to one project, and never matched by nao's own sign-in. */
+export const getMcpAppSession = async (headers: Headers) => {
+	const session = await resolveMcpAppSession(headers.get('authorization'));
+	if (!session) {
+		return null;
+	}
 	return { ...session, twoFactorSetupRequired: await isTwoFactorSetupRequired(session.user) };
 };
 
@@ -416,6 +426,14 @@ async function createAuthInstance(baseURL: string) {
 							});
 						}
 
+						if (
+							isCloud &&
+							!env.ENABLE_USER_SIGNUP &&
+							!(await isExpectedCloudUser(user.email, providerId))
+						) {
+							throw new APIError('FORBIDDEN', { message: 'Sign up is disabled.' });
+						}
+
 						const provider = providerId ?? 'email';
 						const origin = readSignupOrigin(ctx?.headers ?? ctx?.request?.headers);
 						const screening = await screenSignup({ email: user.email, provider, ...origin });
@@ -519,6 +537,14 @@ async function createAuthInstance(baseURL: string) {
 			},
 		},
 	});
+}
+
+/** With signup off, a new account is still created for someone an organization or the deployment lets in by domain. */
+async function isExpectedCloudUser(email: string, providerId: string | undefined): Promise<boolean> {
+	if (providerId === 'google' && env.GOOGLE_AUTH_DOMAINS) {
+		return true;
+	}
+	return (await findOrganizationIdForNewCloudUser(email, providerId)) !== null;
 }
 
 async function findOrganizationIdForNewCloudUser(

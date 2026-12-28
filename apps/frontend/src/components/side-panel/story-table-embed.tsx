@@ -4,7 +4,7 @@ import { memo, useState } from 'react';
 import { StoryEmbedFallback } from './story-embed-fallback';
 import type { ParsedTableBlock } from '@nao/shared/story-segments';
 
-import { DataTableCard } from '@/components/data-table-card';
+import { QueryTableCard } from '@/components/query-table-card';
 import { LazyTableFormatEditDialog } from '@/components/tool-calls/lazy-edit-dialogs';
 import { Button } from '@/components/ui/button';
 import { useStoryEmbedData } from '@/contexts/story-embed-data';
@@ -37,11 +37,10 @@ export const StoryTableEmbed = memo(function StoryTableEmbed({
 	const columns = sourceData.columns ?? [];
 
 	return (
-		<DataTableCard
+		<QueryTableCard
+			table={table}
 			data={rows}
 			columns={columns}
-			title={table.title}
-			conditionalFormats={table.conditionalFormats}
 			leadingHeader={dragHandlePlacement === 'leading' ? dragHandle : undefined}
 			headerActions={
 				<>
@@ -98,6 +97,8 @@ export function StoryTableEditControls({
 					edit.saveTable(rawTag, {
 						query_id: table.queryId,
 						title: table.title || undefined,
+						columns: table.columns,
+						limit: table.limit,
 						conditional_formats: next,
 					})
 				}

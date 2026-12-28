@@ -33,9 +33,17 @@ vi.mock('../../src/utils/logger', () => ({
 	serializeError: (error: unknown) => ({ error: String(error) }),
 }));
 
+import { APICallError } from 'ai';
+
 import { db } from '../../src/db/db';
 import type * as ScheduledJobQueries from '../../src/queries/scheduled-job.queries';
-import { __resetSchedulerForTesting, registerJob, startScheduler } from '../../src/services/scheduler.service';
+import {
+	__resetSchedulerForTesting,
+	DeferJobError,
+	registerJob,
+	startScheduler,
+} from '../../src/services/scheduler.service';
+import { ManagedCreditsExhaustedError } from '../../src/utils/error';
 import type * as InMemoryDb from '../helpers/in-memory-db';
 
 describe('scheduler', () => {
@@ -139,6 +147,41 @@ describe('scheduler', () => {
 		},
 	);
 
+	it.each([
+		{ error: providerError(401), retried: false },
+		{ error: new Error('Model error: invalid x-api-key', { cause: providerError(404) }), retried: false },
+		{ error: new ManagedCreditsExhaustedError(1), retried: false },
+		{ error: providerError(529), retried: true },
+		{ error: new Error('connection reset'), retried: true },
+	])('retries a failed job only when a retry can succeed ($error.message)', async ({ error, retried }) => {
+		registerJob('context.recommendations', vi.fn().mockRejectedValue(error));
+		mocks.claimDueJobs.mockResolvedValueOnce([
+			{
+				id: 'recommendations-job',
+				name: 'context.recommendations',
+				payload: {},
+				runAt: new Date(),
+				cron: '0 * * * *',
+				status: 'running',
+				attempts: 1,
+				maxAttempts: 5,
+			},
+		]);
+
+		startScheduler();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(mocks.markJobFailed).toHaveBeenCalledTimes(retried ? 1 : 0);
+		expect(mocks.rescheduleJob).toHaveBeenCalledTimes(retried ? 0 : 1);
+		if (!retried) {
+			expect(mocks.rescheduleJob).toHaveBeenCalledWith(
+				'recommendations-job',
+				expect.any(String),
+				new Date('2026-09-28T11:00:00.000Z'),
+			);
+		}
+	});
+
 	it('keeps a one-off job of a project without access for a later run', async () => {
 		const handler = vi.fn().mockResolvedValue(undefined);
 		registerJob('story.delivery', handler, { resolveScope: () => ({ projectId: 'project-1' }) });
@@ -166,6 +209,29 @@ describe('scheduler', () => {
 			expect.any(String),
 			new Date('2026-09-28T11:00:00.000Z'),
 		);
+	});
+
+	it('runs a deferred one-off job again later, without spending its only attempt', async () => {
+		const runAt = new Date('2026-09-28T10:01:00.000Z');
+		registerJob('story.auto_fix', vi.fn().mockRejectedValue(new DeferJobError(runAt)));
+		mocks.claimDueJobs.mockResolvedValueOnce([
+			{
+				id: 'fix-job',
+				name: 'story.auto_fix',
+				payload: {},
+				runAt: new Date(),
+				cron: null,
+				attempts: 1,
+				maxAttempts: 1,
+			},
+		]);
+
+		startScheduler();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(mocks.rescheduleJob).toHaveBeenCalledWith('fix-job', expect.any(String), runAt);
+		expect(mocks.markJobFailed).not.toHaveBeenCalled();
+		expect(mocks.deleteJob).not.toHaveBeenCalled();
 	});
 
 	it('waits for an active poll before resetting scheduler state', async () => {
@@ -267,3 +333,12 @@ describe('scheduler', () => {
 		});
 	});
 });
+
+function providerError(statusCode: number): APICallError {
+	return new APICallError({
+		message: `Provider answered ${statusCode}`,
+		url: 'https://api.example.com',
+		requestBodyValues: {},
+		statusCode,
+	});
+}

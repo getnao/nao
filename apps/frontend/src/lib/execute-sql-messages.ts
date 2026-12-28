@@ -27,9 +27,14 @@ const sourceQueryIndex = new WeakMap<UIMessage[], Map<string, SourceQuery>>();
  * A semantic query is read as the SQL the layer compiled, so charts and maps see plain SQL.
  */
 export function findLatestExecuteSqlInMessages(messages: UIMessage[], queryId: string): SourceQuery | null {
+	return listLatestExecuteSqlInMessages(messages).get(queryId) ?? null;
+}
+
+/** Latest query part per query id across the chat, cached per `messages` array reference. */
+export function listLatestExecuteSqlInMessages(messages: UIMessage[]): ReadonlyMap<string, SourceQuery> {
 	let indexed = sourceQueryIndex.get(messages);
 	if (indexed) {
-		return indexed.get(queryId) ?? null;
+		return indexed;
 	}
 
 	indexed = new Map();
@@ -42,7 +47,7 @@ export function findLatestExecuteSqlInMessages(messages: UIMessage[], queryId: s
 		}
 	}
 	sourceQueryIndex.set(messages, indexed);
-	return indexed.get(queryId) ?? null;
+	return indexed;
 }
 
 function toSourceQuery(part: UIMessagePart): SourceQuery | null {

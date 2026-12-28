@@ -303,6 +303,25 @@ async function updateJobUnlessPaused(
 		.execute();
 }
 
+export const getActiveStoryJobStatus = async (
+	name: string,
+	storyId: string,
+): Promise<DBScheduledJob['status'] | null> => {
+	const [job] = await db
+		.select({ status: s.scheduledJob.status })
+		.from(s.scheduledJob)
+		.where(
+			and(
+				eq(s.scheduledJob.name, name),
+				eq(payloadField('storyId'), storyId),
+				inArray(s.scheduledJob.status, ['pending', 'running']),
+			),
+		)
+		.limit(1)
+		.execute();
+	return job?.status ?? null;
+};
+
 export const updateJobPayload = async (id: string, payload: Record<string, unknown>): Promise<void> => {
 	await db.update(s.scheduledJob).set({ payload }).where(eq(s.scheduledJob.id, id)).execute();
 };

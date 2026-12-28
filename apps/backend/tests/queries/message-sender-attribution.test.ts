@@ -23,7 +23,7 @@ const OWNER_ID = 'attribution-owner';
 const REPLIER_ID = 'attribution-replier';
 const CHAT_ID = 'attribution-chat';
 const PROVIDER = 'anthropic';
-const MODEL = 'claude-sonnet-4-5';
+const MODEL = 'claude-sonnet-5';
 const PERIOD = { value: 15, unit: 'day' } as const;
 
 const assistantTokens = (input: number, output: number) => ({

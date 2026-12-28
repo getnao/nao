@@ -7,6 +7,8 @@ import {
 	isDatabaseContextTableGranted,
 	isSkillGranted,
 	type McpAccess,
+	parseStoredProjectColumnSecurity,
+	parseStoredProjectRowSecurity,
 	type ProjectColumnSecurity,
 	type ProjectRowSecurity,
 	resolveWarehouseColumnSecurity,
@@ -22,7 +24,8 @@ import {
 } from '@nao/shared';
 import type { UserRulesGroupAccess } from '@nao/shared/rules-template';
 
-import { getDatabaseContextCatalog } from '../agents/user-rules';
+import { getDatabaseObjectCatalog } from '../agents/user-rules';
+import type { DBProject } from '../db/abstractSchema';
 import { getProjectById, getUserRoleInProject } from '../queries/project.queries';
 import { getProjectColumnSecurity, getProjectRowSecurity } from '../queries/user-group.queries';
 import { HandlerError } from '../utils/error';
@@ -46,11 +49,13 @@ export type ResolvedDocsContextAccess = ResolvedFileTreeAccess;
 export type ResolvedFilesContextAccess = ResolvedFileTreeAccess;
 /** A restricted run also carries the project-relative files of its granted skills, since file tools see paths, not names. */
 export type ResolvedSkillsAccess = { mode: 'all' } | { mode: 'restricted'; skills: string[]; grantedFiles: string[] };
+export type WarehouseRestrictions = { tablesOrColumns: boolean; rows: boolean };
 
 export async function resolveProjectContextAccess(
 	projectId: string,
 	userId: string,
 	projectFolder: string,
+	options?: { userRole?: UserRole | null; project?: DBProject | null },
 ): Promise<{
 	warehouseTableAccess: WarehouseTableAccess;
 	warehouseColumnSecurity: WarehouseColumnSecurity;
@@ -64,9 +69,9 @@ export async function resolveProjectContextAccess(
 	preloadedSkillNames: string[];
 	semanticLayerModeOverride: SemanticLayerMode | null;
 }> {
-	const access = await resolveMemberWarehouseAccess(projectId, userId);
+	const access = await resolveMemberWarehouseAccess(projectId, userId, options);
 	const { effectiveAccess } = access;
-	const catalog = getDatabaseContextCatalog(projectFolder);
+	const catalog = getDatabaseObjectCatalog(projectFolder);
 	const skillsAccess = await resolveSkillsAccess(projectId, effectiveAccess.skillsAccess);
 	return {
 		warehouseTableAccess: expandDatabaseAccess(effectiveAccess.databaseAccess, catalog),
@@ -135,14 +140,29 @@ export async function resolveWarehouseTableAccess(
 
 /** Whether the member reads less of the warehouse than someone with every table, column and row. */
 export async function hasEffectiveWarehouseRestrictions(projectId: string, userId: string): Promise<boolean> {
+	const restrictions = await getWarehouseRestrictions(projectId, userId);
+	return restrictions.tablesOrColumns || restrictions.rows;
+}
+
+export async function getWarehouseRestrictions(projectId: string, userId: string): Promise<WarehouseRestrictions> {
 	const access = await resolveMemberWarehouseAccess(projectId, userId);
 	const { databaseAccess } = access.effectiveAccess;
-	return (
-		databaseAccess.mode !== 'all' ||
-		databaseAccess.strict ||
-		hasRestrictedTable(access.warehouseColumnSecurity) ||
-		hasRestrictedTable(access.warehouseRowSecurity)
-	);
+	return {
+		tablesOrColumns:
+			databaseAccess.mode !== 'all' ||
+			databaseAccess.strict ||
+			hasRestrictedTable(access.warehouseColumnSecurity),
+		rows: hasRestrictedTable(access.warehouseRowSecurity),
+	};
+}
+
+/** An admin's approval only lends the owner's rows: narrower table or column access still keeps the owner's copy out. */
+export function readsOwnerCopy(restrictions: WarehouseRestrictions, borrowsOwnerRows: boolean): boolean {
+	return !restrictions.tablesOrColumns && (!restrictions.rows || borrowsOwnerRows);
+}
+
+export async function resolveMemberRowSecurity(projectId: string, userId: string): Promise<WarehouseRowSecurity> {
+	return (await resolveMemberWarehouseAccess(projectId, userId)).warehouseRowSecurity;
 }
 
 export async function hasTableAccessOf(
@@ -167,7 +187,7 @@ export async function flagRecipientsWithTableAccess<T extends { id: string }>(
 		getProjectById(projectId),
 		getAvailableUserGroupOverview(projectId),
 	]);
-	const tables = project?.path ? getDatabaseContextCatalog(project.path).objects : [];
+	const tables = project?.path ? getDatabaseObjectCatalog(project.path).objects : [];
 	const databaseAccessByMember = resolveDatabaseAccessByMember(overview);
 	const databaseAccessOf = (userId: string) => databaseAccessByMember.get(userId) ?? EMPTY_DATABASE_CONTEXT_ACCESS;
 	const previousOwnerTables = resolveQueryableTables(databaseAccessOf(previousOwnerId), tables, project?.path);
@@ -227,15 +247,25 @@ function canQueryEveryTable(
 	);
 }
 
-async function resolveMemberWarehouseAccess(projectId: string, userId: string) {
-	if (!(await getUserRoleInProject(projectId, userId))) {
+async function resolveMemberWarehouseAccess(
+	projectId: string,
+	userId: string,
+	options?: { userRole?: UserRole | null; project?: DBProject | null },
+) {
+	const role = options && 'userRole' in options ? options.userRole : await getUserRoleInProject(projectId, userId);
+	if (!role) {
 		throw new HandlerError('FORBIDDEN', 'You do not have access to this project.');
 	}
+	const knownProject = options?.project?.id === projectId ? options.project : null;
 	const [effectiveAccess, isLicensed, columnSecurity, rowSecurity] = await Promise.all([
 		resolveAvailableUserGroupAccess(projectId, userId),
 		hasFeature(LICENSE_FEATURES.rowLevelSecurity, { projectId }),
-		getProjectColumnSecurity(projectId),
-		getProjectRowSecurity(projectId),
+		knownProject
+			? Promise.resolve(parseStoredProjectColumnSecurity(knownProject.columnSecurity))
+			: getProjectColumnSecurity(projectId),
+		knownProject
+			? Promise.resolve(parseStoredProjectRowSecurity(knownProject.rowSecurity))
+			: getProjectRowSecurity(projectId),
 	]);
 	return {
 		effectiveAccess,
@@ -246,6 +276,14 @@ async function resolveMemberWarehouseAccess(projectId: string, userId: string) {
 		),
 		warehouseRowSecurity: resolveRowSecurityAccess(rowSecurity, effectiveAccess.rowPolicies, isLicensed),
 	};
+}
+
+export async function hasProjectRowPolicies(projectId: string): Promise<boolean> {
+	const [rowSecurityLicensed, rowSecurity] = await Promise.all([
+		hasFeature(LICENSE_FEATURES.rowLevelSecurity, { projectId }),
+		getProjectRowSecurity(projectId),
+	]);
+	return rowSecurityLicensed && rowSecurity.tables.length > 0;
 }
 
 async function resolveSkillsAccess(projectId: string, access: SkillsAccess): Promise<ResolvedSkillsAccess> {

@@ -26,8 +26,9 @@ import { isStoryLibraryPath, STORY_LIBRARY_MOUNT, toStoryLibraryVirtualPath } fr
 import { isStoriesPath, STORIES_MOUNT, toStoriesVirtualPath } from '../../utils/story-mount';
 import {
 	isStoragePath,
+	loadNaoignorePatterns,
 	resolveCanonicalProjectPath,
-	shouldExcludeEntry,
+	shouldExcludeEntryWithPatterns,
 	STORAGE_MOUNT,
 	toStorageRelativePath,
 	toStorageScope,
@@ -89,18 +90,18 @@ const listProjectFolder = async (virtualPath: string, context: ToolContext): Pro
 	assertProjectContextPathAllowed(context, virtualPath, canonical.virtualPath, 'directory');
 	const realPath = canonical.realPath;
 
-	// Get the relative path of the parent directory for naoignore matching
 	const parentRelativePath = canonical.virtualPath.replace(/^\/+/, '');
+	const naoignorePatterns = loadNaoignorePatterns(projectFolder);
 
 	const dirEntries = await readProjectDirectory(realPath, virtualPath, context);
 
-	// Filter out excluded entries (including .naoignore patterns)
 	const filteredEntries = dirEntries.filter((entry) => {
 		const childPath = path.posix.join(canonical.virtualPath, entry.name);
+		const isSymlink = entry.isSymbolicLink();
 		return (
-			!shouldExcludeEntry(entry.name, parentRelativePath, projectFolder) &&
-			!(entry.isSymbolicLink() && isDocsProjectPath(childPath)) &&
-			isAllowedProjectEntry(childPath, context, entry.isDirectory() ? 'directory' : 'file')
+			!shouldExcludeEntryWithPatterns(entry.name, parentRelativePath, naoignorePatterns) &&
+			!(isSymlink && isDocsProjectPath(childPath)) &&
+			isAllowedProjectEntry(childPath, context, entry.isDirectory() ? 'directory' : 'file', isSymlink)
 		);
 	});
 
@@ -124,10 +125,16 @@ const listProjectFolder = async (virtualPath: string, context: ToolContext): Pro
 					const childParentPath = path.posix.join(parentRelativePath, entry.name);
 					itemCount = subEntries.filter((subEntry) => {
 						const childPath = path.posix.join(canonical.virtualPath, entry.name, subEntry.name);
+						const isSubSymlink = subEntry.isSymbolicLink();
 						return (
-							!shouldExcludeEntry(subEntry.name, childParentPath, projectFolder) &&
-							!(subEntry.isSymbolicLink() && isDocsProjectPath(childPath)) &&
-							isAllowedProjectEntry(childPath, context, subEntry.isDirectory() ? 'directory' : 'file')
+							!shouldExcludeEntryWithPatterns(subEntry.name, childParentPath, naoignorePatterns) &&
+							!(isSubSymlink && isDocsProjectPath(childPath)) &&
+							isAllowedProjectEntry(
+								childPath,
+								context,
+								subEntry.isDirectory() ? 'directory' : 'file',
+								isSubSymlink,
+							)
 						);
 					}).length;
 				} catch {
@@ -157,8 +164,16 @@ async function readProjectDirectory(realPath: string, virtualPath: string, conte
 	}
 }
 
-function isAllowedProjectEntry(virtualPath: string, context: ToolContext, kind: 'file' | 'directory'): boolean {
+function isAllowedProjectEntry(
+	virtualPath: string,
+	context: ToolContext,
+	kind: 'file' | 'directory',
+	isSymbolicLink: boolean,
+): boolean {
 	try {
+		if (!isSymbolicLink) {
+			return isProjectContextPathRenderAllowed(context, virtualPath, virtualPath, kind);
+		}
 		const canonical = resolveCanonicalProjectPath(virtualPath, context.projectFolder);
 		return isProjectContextPathRenderAllowed(context, virtualPath, canonical.virtualPath, kind);
 	} catch {

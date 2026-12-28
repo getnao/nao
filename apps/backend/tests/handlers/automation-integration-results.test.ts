@@ -138,13 +138,17 @@ describe('automation run integration results', () => {
 		['a plain error', 'Your credit balance is too low.'],
 		['a JSON error', JSON.stringify({ error: { message: 'Your credit balance is too low.' } })],
 	])('fails the run with the model error when the model streams %s', async (_label, errorText) => {
+		const providerError = new Error('Your credit balance is too low.');
 		mocks.createAgent.mockResolvedValue({
 			stream: () => createErrorStream(errorText),
+			streamError: providerError,
 			getModelSelection: () => ({ provider: 'anthropic', modelId: 'claude-opus-4-8' }),
 		});
 		mocks.getChatMessages.mockResolvedValue([]);
 
-		await expect(runAutomation('automation-1', { trigger: 'schedule' })).rejects.toThrow();
+		await expect(runAutomation('automation-1', { trigger: 'schedule' })).rejects.toMatchObject({
+			cause: providerError,
+		});
 
 		expect(mocks.failAutomationRun).toHaveBeenCalledWith('run-1', 'Model error: Your credit balance is too low.');
 	});

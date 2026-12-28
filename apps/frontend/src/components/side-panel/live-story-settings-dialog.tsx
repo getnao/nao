@@ -1,6 +1,6 @@
 import { NO_CACHE_SCHEDULE } from '@nao/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, Loader2, Wand2 } from 'lucide-react';
 import { StoryDeliverySection } from './story-delivery-section';
 import type { StoryDeliveryHandle, StoryDeliveryStatus } from './story-delivery-section';
@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
+import { useMcpAppHost } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 interface LiveStorySettingsDialogProps {
@@ -30,7 +31,7 @@ interface LiveStorySettingsDialogProps {
 	cacheScheduleDescription: string | null;
 	isUpdating: boolean;
 	proposeLive?: boolean;
-	/** Deliveries stay with the owner: an admin editing from Monitoring only sees the refresh schedule. */
+	/** Deliveries and automatic fixes stay with the owner: an admin editing from Monitoring only sees the refresh schedule. */
 	withDelivery?: boolean;
 	onSaveSettings: (settings: {
 		isLive: boolean;
@@ -74,6 +75,7 @@ export function LiveStorySettingsDialog({
 	withDelivery = true,
 	onSaveSettings,
 }: LiveStorySettingsDialogProps) {
+	const isInConversation = !!useMcpAppHost();
 	const fallbackPreset = proposeLive ? PROPOSED_SCHEDULE_PRESET : 'manual';
 	const [localIsLive, setLocalIsLive] = useState(proposeLive || isLive);
 	const [localPreset, setLocalPreset] = useState(() => resolvePresetValue(cacheSchedule, fallbackPreset));
@@ -87,6 +89,8 @@ export function LiveStorySettingsDialog({
 	const [isSaving, setIsSaving] = useState(false);
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const handleDeliveryStatusChange = useCallback((status: StoryDeliveryStatus) => setDeliveryStatus(status), []);
+	const { enabled: savedAutoFix, save: saveAutoFix } = useStoryAutoFix(story, open && withDelivery);
+	const [localAutoFix, setLocalAutoFix] = useState(false);
 	const isBusy = isUpdating || isSaving;
 
 	const handleOpenChange = useCallback(
@@ -112,6 +116,12 @@ export function LiveStorySettingsDialog({
 		}
 	}, [open, isLive, isLiveTextDynamic, cacheSchedule, cacheScheduleDescription, proposeLive, fallbackPreset]);
 
+	useEffect(() => {
+		if (open) {
+			setLocalAutoFix(savedAutoFix ?? false);
+		}
+	}, [open, savedAutoFix]);
+
 	const resolvedCron =
 		localPreset === 'manual' ? null : localPreset === 'custom' ? localCustomCron || null : localPreset;
 	const resolvedScheduleDescription = localIsLive && localPreset === 'custom' ? savedNlInput.trim() || null : null;
@@ -124,7 +134,8 @@ export function LiveStorySettingsDialog({
 		localTextBlocksDynamic !== isLiveTextDynamic ||
 		resolvedCron !== originalCron ||
 		resolvedScheduleDescription !== originalScheduleDescription;
-	const hasChanges = hasLiveChanges || deliveryStatus.dirty;
+	const hasAutoFixChanges = savedAutoFix !== undefined && localAutoFix !== savedAutoFix;
+	const hasChanges = hasLiveChanges || deliveryStatus.dirty || hasAutoFixChanges;
 
 	const handlePresetChange = useCallback((value: string) => {
 		setLocalPreset(value);
@@ -151,6 +162,9 @@ export function LiveStorySettingsDialog({
 			if (localIsLive && deliveryStatus.dirty) {
 				await deliveryRef.current?.save();
 			}
+			if (hasAutoFixChanges) {
+				await saveAutoFix(localAutoFix);
+			}
 			onOpenChange(false);
 		} catch (error) {
 			setSaveError(error instanceof Error ? error.message : 'The settings could not be saved.');
@@ -164,6 +178,9 @@ export function LiveStorySettingsDialog({
 		resolvedCron,
 		resolvedScheduleDescription,
 		deliveryStatus.dirty,
+		hasAutoFixChanges,
+		saveAutoFix,
+		localAutoFix,
 		onSaveSettings,
 		onOpenChange,
 	]);
@@ -241,58 +258,60 @@ export function LiveStorySettingsDialog({
 
 									{localPreset === 'custom' && (
 										<div className='flex flex-col gap-3'>
-											<div className='flex flex-col gap-1.5'>
-												<label className='text-sm font-medium text-muted-foreground'>
-													Describe in plain English
-												</label>
-												<div className='flex gap-2'>
-													<Input
-														value={nlInput}
-														onChange={(e) => {
-															const value = e.target.value;
-															setNlInput(value);
-															setNlConvertFailed(false);
-															if (!value.trim()) {
-																setSavedNlInput('');
-															}
-														}}
-														placeholder='e.g. every weekday at 9am'
-														className='h-8 text-sm flex-1 bg-panel'
-														onKeyDown={(e) => {
-															if (e.key === 'Enter') {
-																handleNlConvert();
-															}
-														}}
-													/>
-													<Button
-														variant='outline'
-														size='sm'
-														className='gap-1 shrink-0 h-8 rounded-full'
-														onClick={handleNlConvert}
-														disabled={!nlInput.trim() || cronNlpMutation.isPending}
-													>
-														{cronNlpMutation.isPending ? (
-															<Loader2 className='size-3 animate-spin' />
-														) : (
-															<Wand2 className='size-3' />
-														)}
-														<span>Convert</span>
-													</Button>
+											{!isInConversation && (
+												<div className='flex flex-col gap-1.5'>
+													<label className='text-sm font-medium text-muted-foreground'>
+														Describe in plain English
+													</label>
+													<div className='flex gap-2'>
+														<Input
+															value={nlInput}
+															onChange={(e) => {
+																const value = e.target.value;
+																setNlInput(value);
+																setNlConvertFailed(false);
+																if (!value.trim()) {
+																	setSavedNlInput('');
+																}
+															}}
+															placeholder='e.g. every weekday at 9am'
+															className='h-8 text-sm flex-1 bg-panel'
+															onKeyDown={(e) => {
+																if (e.key === 'Enter') {
+																	handleNlConvert();
+																}
+															}}
+														/>
+														<Button
+															variant='outline'
+															size='sm'
+															className='gap-1 shrink-0 h-8 rounded-full'
+															onClick={handleNlConvert}
+															disabled={!nlInput.trim() || cronNlpMutation.isPending}
+														>
+															{cronNlpMutation.isPending ? (
+																<Loader2 className='size-3 animate-spin' />
+															) : (
+																<Wand2 className='size-3' />
+															)}
+															<span>Convert</span>
+														</Button>
+													</div>
+													{(cronNlpMutation.isError || nlConvertFailed) && (
+														<p className='text-[11px] text-destructive'>
+															Could not convert to cron expression. Try a different
+															description.
+														</p>
+													)}
+													{!(cronNlpMutation.isError || nlConvertFailed) && (
+														<p className='text-[11px] text-muted-foreground'>
+															{hasUnsavedDescriptionChanges
+																? 'Click Convert to update the cron expression and saved description.'
+																: 'This description is saved with the cron expression.'}
+														</p>
+													)}
 												</div>
-												{(cronNlpMutation.isError || nlConvertFailed) && (
-													<p className='text-[11px] text-destructive'>
-														Could not convert to cron expression. Try a different
-														description.
-													</p>
-												)}
-												{!(cronNlpMutation.isError || nlConvertFailed) && (
-													<p className='text-[11px] text-muted-foreground'>
-														{hasUnsavedDescriptionChanges
-															? 'Click Convert to update the cron expression and saved description.'
-															: 'This description is saved with the cron expression.'}
-													</p>
-												)}
-											</div>
+											)}
 
 											<div className='flex flex-col gap-1.5'>
 												<label className='text-sm font-medium text-muted-foreground'>
@@ -327,11 +346,28 @@ export function LiveStorySettingsDialog({
 										onCheckedChange={setLocalTextBlocksDynamic}
 									/>
 								</div>
+
+								{savedAutoFix !== undefined && (
+									<div className='flex items-center justify-between gap-4'>
+										<div className='flex flex-col gap-1'>
+											<p className='text-sm font-semibold'>Fix failed refreshes</p>
+											<p className='text-xs text-muted-foreground'>
+												When a manual or scheduled refresh fails, nao tries to fix the story,
+												saves the fix as a new version and emails you what happened
+											</p>
+										</div>
+										<Switch
+											checked={localAutoFix}
+											onCheckedChange={setLocalAutoFix}
+											aria-label='Fix failed refreshes'
+										/>
+									</div>
+								)}
 							</div>
 						)}
 					</section>
 
-					{localIsLive && withDelivery && (
+					{localIsLive && withDelivery && !isInConversation && (
 						<>
 							<Separator />
 
@@ -370,4 +406,32 @@ export function LiveStorySettingsDialog({
 			</DialogContent>
 		</Dialog>
 	);
+}
+
+function useStoryAutoFix(story: LiveStoryTarget, enabled: boolean) {
+	const queryClient = useQueryClient();
+	const chatStoryId = useQuery({
+		...trpc.story.getIdByChatAndSlug.queryOptions('storyId' in story ? skipToken : story),
+		enabled,
+	});
+	const storyId = 'storyId' in story ? story.storyId : chatStoryId.data?.storyId;
+	const autoFix = useQuery({
+		...trpc.story.getAutoFix.queryOptions(storyId ? { storyId } : skipToken),
+		enabled,
+	});
+	const updateAutoFix = useMutation(
+		trpc.story.updateAutoFix.mutationOptions({
+			onSuccess: () => queryClient.invalidateQueries({ queryKey: trpc.story.getAutoFix.queryKey() }),
+		}),
+	);
+	const { mutateAsync } = updateAutoFix;
+	const save = useCallback(
+		async (value: boolean) => {
+			if (storyId) {
+				await mutateAsync({ storyId, enabled: value });
+			}
+		},
+		[storyId, mutateAsync],
+	);
+	return { enabled: autoFix.data?.enabled, save };
 }

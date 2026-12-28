@@ -5,7 +5,7 @@ import { incompleteMapMessage } from '@nao/shared/story-segments';
 import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock } from '@nao/shared/story-segments';
 import type { ChartType } from '@nao/shared/chart-types';
 
-import { DataTableCard } from '@/components/data-table-card';
+import { QueryTableCard } from '@/components/query-table-card';
 import GraphLoaderAnimated from '@/components/icons/graph-loader-animated';
 import { STORY_CHART_DEFAULT_HEIGHT, StoryChartEmbedShell } from '@/components/side-panel/story-chart-embed';
 import { StoryChartFilterFailure } from '@/components/side-panel/story-chart-query';
@@ -309,11 +309,10 @@ export const StoryTableEmbed = memo(function StoryTableEmbed({
 	const columns = resolvedResult.columns ?? [];
 	return (
 		<EmbedRefreshing isRefreshing={showRefreshing}>
-			<DataTableCard
+			<QueryTableCard
+				table={table}
 				data={resolvedResult.data}
 				columns={columns}
-				title={table.title}
-				conditionalFormats={table.conditionalFormats}
 				headerActions={<StoryTableEditControls table={table} data={resolvedResult.data} columns={columns} />}
 			/>
 		</EmbedRefreshing>

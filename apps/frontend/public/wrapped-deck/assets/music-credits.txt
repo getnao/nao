@@ -1,0 +1,5 @@
+music-loop.mp3
+  "Old Age" by HoliznaCC0, from the "Chill Beats" collection
+  https://opengameart.org/content/chill-beats-collection
+  License: CC0 1.0 Universal (public domain), https://creativecommons.org/publicdomain/zero/1.0/
+  Cut to a 40-bar seamless loop (17.35s to 129.73s of the original, one-beat crossfade at the seam) and lowered to -18 LUFS.

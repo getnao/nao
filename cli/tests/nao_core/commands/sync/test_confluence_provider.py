@@ -111,6 +111,7 @@ def test_extract_page_id_rejects_a_title_only_url():
 
 GATEWAY_URL = "https://api.atlassian.com/ex/confluence/cloud-id/wiki"
 SITE_URL = "https://acme.atlassian.net/wiki"
+CQL = 'space = "CLO" and type in (page, blogpost)'
 
 
 def search_result(page_id: str = "42", *, links: dict | None = None) -> dict:
@@ -133,6 +134,20 @@ def client_serving(payload: dict, requests: list[httpx.Request], *, base_url: st
 
     config = cloud_config(pages=["42"]).model_copy(update={"base_url": base_url})
     return ConfluenceClient(config, transport=httpx.MockTransport(respond))
+
+
+def gateway_search_client(respond) -> ConfluenceClient:
+    config = ConfluenceConfig(
+        base_url=GATEWAY_URL,
+        deployment="server",
+        personal_access_token="token",
+        spaces=["CLO"],
+    )
+    return ConfluenceClient(config, transport=httpx.MockTransport(respond))
+
+
+def search_results(ids: range) -> list[dict]:
+    return [{"id": str(page_id), "version": {"number": 1}} for page_id in ids]
 
 
 def test_get_page_reads_the_page_through_a_cql_search_on_its_id():
@@ -202,6 +217,100 @@ def test_get_page_links_a_page_without_a_web_path_by_its_id_on_the_site():
 
     with client_serving({"results": [result], "_links": {"base": SITE_URL}}, []) as client:
         assert client.get_page("42").url == f"{SITE_URL}/pages/viewpage.action?pageId=42"
+
+
+def test_search_refs_follows_the_cloud_gateway_cursor():
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.params.get("cursor") == "page-2":
+            return httpx.Response(200, json={"results": search_results(range(51, 64)), "_links": {}})
+        return httpx.Response(
+            200,
+            json={
+                "results": search_results(range(1, 51)),
+                "_links": {"next": ("/rest/api/content/search?cql=ignored&limit=10&expand=body.storage&cursor=page-2")},
+            },
+        )
+
+    with gateway_search_client(respond) as client:
+        refs = list(client.search_refs(CQL))
+
+    assert refs == [PageRef(str(page_id), version=1) for page_id in range(1, 64)]
+    assert requests[0].url.params["start"] == "0"
+    assert requests[1].url.params["cursor"] == "page-2"
+    assert "start" not in requests[1].url.params
+    assert requests[1].url.params["cql"] == CQL
+    assert requests[1].url.params["limit"] == "50"
+    assert requests[1].url.params["expand"] == "version,space"
+
+
+def test_search_refs_still_follows_a_server_offset():
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.params["start"] == "50":
+            return httpx.Response(200, json={"results": search_results(range(51, 64)), "_links": {}})
+        return httpx.Response(
+            200,
+            json={
+                "results": search_results(range(1, 51)),
+                "_links": {"next": "/rest/api/content/search?start=50"},
+            },
+        )
+
+    with gateway_search_client(respond) as client:
+        refs = list(client.search_refs(CQL))
+
+    assert [ref.id for ref in refs] == [str(page_id) for page_id in range(1, 64)]
+    assert [request.url.params["start"] for request in requests] == ["0", "50"]
+    assert all("cursor" not in request.url.params for request in requests)
+
+
+def test_search_refs_falls_back_to_the_number_of_results_read():
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.params["start"] == "50":
+            return httpx.Response(200, json={"results": search_results(range(51, 64)), "_links": {}})
+        return httpx.Response(
+            200,
+            json={
+                "results": search_results(range(1, 51)),
+                "_links": {"next": "/rest/api/content/search"},
+            },
+        )
+
+    with gateway_search_client(respond) as client:
+        refs = list(client.search_refs(CQL))
+
+    assert [ref.id for ref in refs] == [str(page_id) for page_id in range(1, 64)]
+    assert [request.url.params["start"] for request in requests] == ["0", "50"]
+
+
+def test_search_refs_rejects_a_repeated_continuation():
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "results": search_results(range(1, 51)),
+                "_links": {"next": "/rest/api/content/search?cursor=same"},
+            },
+        )
+
+    with (
+        gateway_search_client(respond) as client,
+        pytest.raises(RuntimeError, match="repeated pagination value cursor='same'"),
+    ):
+        list(client.search_refs(CQL))
+
+    assert len(requests) == 2
 
 
 def test_segment_always_carries_the_page_id():
@@ -387,3 +496,65 @@ def test_sync_places_a_blogpost_under_blog(tmp_path: Path):
         provider.sync([cloud_config(pages=["100"])], tmp_path)
 
     assert (tmp_path / "space=ENG" / "blog" / "release-100.md").exists()
+
+
+def test_get_pages_batches_ids_in_single_cql_request():
+    requests: list[httpx.Request] = []
+    payload = {
+        "results": [search_result("42"), search_result("99"), search_result("777")],
+        "_links": {"base": SITE_URL},
+    }
+
+    with client_serving(payload, requests) as client:
+        fetched = client.get_pages(["42", "99", "42"])
+
+    assert len(requests) == 1
+    assert requests[0].url.params["cql"] == "id in (42,99)"
+    assert set(fetched) == {"42", "99"}
+
+
+def test_get_pages_rejects_non_numeric_id_before_requesting():
+    requests: list[httpx.Request] = []
+
+    with (
+        client_serving({"results": []}, requests) as client,
+        pytest.raises(ValueError, match="not a Confluence page ID"),
+    ):
+        client.get_pages(["42", "bad-id"])
+
+    assert requests == []
+
+
+def test_fetch_pages_batches_and_falls_back_for_missing_ids():
+    from typing import Any, cast
+
+    from nao_core.commands.sync.providers.confluence.provider import fetch_pages
+
+    class BatchClient(FakeClient):
+        def __init__(self, pages_map: dict[str, ConfluencePage]):
+            super().__init__(pages_map)
+            self.batches: list[list[str]] = []
+
+        def get_pages(self, page_ids: list[str]) -> dict[str, ConfluencePage]:
+            self.batches.append(list(page_ids))
+            return {pid: self._pages[pid] for pid in page_ids if pid == "100" and pid in self._pages}
+
+    client = BatchClient({"100": page("100", title="First"), "200": page("200", title="Second")})
+
+    fetched, failed = fetch_pages(cast(Any, client), ["100", "200", "404"], threads=1)
+
+    assert client.batches == [["100", "200", "404"]]
+    assert client.fetched == ["200", "404"]
+    assert [p.id for p in fetched] == ["100", "200"]
+    assert failed == 1
+
+
+def test_read_frontmatter_reads_only_header_without_loading_large_body(tmp_path: Path):
+    file_path = tmp_path / "large.md"
+    doc = render_document(page("100", title="Big Doc", version=12)) + ("x" * 200_000)
+    file_path.write_text(doc, encoding="utf-8")
+
+    meta = read_frontmatter(file_path)
+
+    assert meta["id"] == "100"
+    assert meta["version"] == 12

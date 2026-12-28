@@ -1,0 +1,297 @@
+description: 'One question per chart type: a query, then display_chart with that type, then a short answer.'
+messages:
+    - user: Show the bar chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: bar
+                title: Orders per status
+                x_axis_key: status
+                x_axis_type: category
+                series:
+                    - data_key: orders
+          - text: Here is the bar chart.
+    - user: Show the horizontal_bar chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: horizontal_bar
+                title: Orders per status
+                x_axis_key: status
+                x_axis_type: category
+                series:
+                    - data_key: orders
+          - text: Here is the horizontal_bar chart.
+    - user: Show the pie chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: pie
+                title: Orders per status
+                x_axis_key: status
+                x_axis_type: category
+                series:
+                    - data_key: orders
+          - text: Here is the pie chart.
+    - user: Show the donut chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: donut
+                title: Orders per status
+                x_axis_key: status
+                x_axis_type: category
+                series:
+                    - data_key: orders
+          - text: Here is the donut chart.
+    - user: Show the radar chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: radar
+                title: Orders per status
+                x_axis_key: status
+                x_axis_type: category
+                series:
+                    - data_key: orders
+          - text: Here is the radar chart.
+    - user: Show the stacked_bar chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query:
+                    SELECT strftime(date_trunc('month', order_date), '%Y-%m') AS month, count(*) FILTER (WHERE status = 'completed') AS completed, count(*) FILTER (WHERE status <> 'completed') AS other FROM
+                    orders WHERE order_date < '2018-04-01' GROUP BY 1 ORDER BY 1
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: stacked_bar
+                title: Orders per month
+                x_axis_key: month
+                x_axis_type: category
+                series:
+                    - data_key: completed
+                    - data_key: other
+          - text: Here is the stacked_bar chart.
+    - user: Show the stacked_bar_100 chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query:
+                    SELECT strftime(date_trunc('month', order_date), '%Y-%m') AS month, count(*) FILTER (WHERE status = 'completed') AS completed, count(*) FILTER (WHERE status <> 'completed') AS other FROM
+                    orders WHERE order_date < '2018-04-01' GROUP BY 1 ORDER BY 1
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: stacked_bar_100
+                title: Orders per month
+                x_axis_key: month
+                x_axis_type: category
+                series:
+                    - data_key: completed
+                    - data_key: other
+          - text: Here is the stacked_bar_100 chart.
+    - user: Show the horizontal_bar_100 chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query:
+                    SELECT strftime(date_trunc('month', order_date), '%Y-%m') AS month, count(*) FILTER (WHERE status = 'completed') AS completed, count(*) FILTER (WHERE status <> 'completed') AS other FROM
+                    orders WHERE order_date < '2018-04-01' GROUP BY 1 ORDER BY 1
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: horizontal_bar_100
+                title: Orders per month
+                x_axis_key: month
+                x_axis_type: category
+                series:
+                    - data_key: completed
+                    - data_key: other
+          - text: Here is the horizontal_bar_100 chart.
+    - user: Show the line chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query:
+                    SELECT strftime(date_trunc('month', order_date), '%Y-%m') AS month, count(*) FILTER (WHERE status = 'completed') AS completed, count(*) FILTER (WHERE status <> 'completed') AS other FROM
+                    orders WHERE order_date < '2018-04-01' GROUP BY 1 ORDER BY 1
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: line
+                title: Orders per month
+                x_axis_key: month
+                x_axis_type: category
+                series:
+                    - data_key: completed
+                    - data_key: other
+          - text: Here is the line chart.
+    - user: Show the area chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query:
+                    SELECT strftime(date_trunc('month', order_date), '%Y-%m') AS month, count(*) FILTER (WHERE status = 'completed') AS completed, count(*) FILTER (WHERE status <> 'completed') AS other FROM
+                    orders WHERE order_date < '2018-04-01' GROUP BY 1 ORDER BY 1
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: area
+                title: Orders per month
+                x_axis_key: month
+                x_axis_type: category
+                series:
+                    - data_key: completed
+                    - data_key: other
+          - text: Here is the area chart.
+    - user: Show the stacked_area chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query:
+                    SELECT strftime(date_trunc('month', order_date), '%Y-%m') AS month, count(*) FILTER (WHERE status = 'completed') AS completed, count(*) FILTER (WHERE status <> 'completed') AS other FROM
+                    orders WHERE order_date < '2018-04-01' GROUP BY 1 ORDER BY 1
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: stacked_area
+                title: Orders per month
+                x_axis_key: month
+                x_axis_type: category
+                series:
+                    - data_key: completed
+                    - data_key: other
+          - text: Here is the stacked_area chart.
+    - user: Show the stacked_area_100 chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query:
+                    SELECT strftime(date_trunc('month', order_date), '%Y-%m') AS month, count(*) FILTER (WHERE status = 'completed') AS completed, count(*) FILTER (WHERE status <> 'completed') AS other FROM
+                    orders WHERE order_date < '2018-04-01' GROUP BY 1 ORDER BY 1
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: stacked_area_100
+                title: Orders per month
+                x_axis_key: month
+                x_axis_type: category
+                series:
+                    - data_key: completed
+                    - data_key: other
+          - text: Here is the stacked_area_100 chart.
+    - user: Show the mixed chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query:
+                    SELECT strftime(date_trunc('month', order_date), '%Y-%m') AS month, count(*) FILTER (WHERE status = 'completed') AS completed, count(*) FILTER (WHERE status <> 'completed') AS other FROM
+                    orders WHERE order_date < '2018-04-01' GROUP BY 1 ORDER BY 1
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: mixed
+                title: Orders per month
+                x_axis_key: month
+                x_axis_type: category
+                series:
+                    - data_key: completed
+                      series_type: bar
+                    - data_key: other
+                      series_type: line
+          - text: Here is the mixed chart.
+    - user: Show the scatter chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT customer_id, count(*) AS orders, round(sum(amount)) AS amount FROM orders GROUP BY 1 ORDER BY 3 DESC, 1 LIMIT 10
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: scatter
+                title: Orders and amount per customer
+                x_axis_key: orders
+                x_axis_type: number
+                series:
+                    - data_key: amount
+          - text: Here is the scatter chart.
+    - user: Show the kpi_card chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT strftime(date_trunc('month', order_date), '%Y-%m-%d') AS month, round(sum(amount)) AS amount FROM orders GROUP BY 1 ORDER BY 1
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: kpi_card
+                title: Monthly amount
+                x_axis_key: month
+                x_axis_type: date
+                series:
+                    - data_key: amount
+                comparison_mode: percentage
+          - text: Here is the kpi_card chart.
+    - user: Show the table chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: table
+                title: Orders per status
+          - text: Here is the table chart.
+    - user: Show the progress-bars chart
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: progress-bars
+                title: Orders per status
+                x_axis_key: status
+                x_axis_type: category
+                series:
+                    - data_key: orders
+          - text: Here is the progress-bars chart.

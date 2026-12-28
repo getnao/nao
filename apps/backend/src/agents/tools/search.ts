@@ -1,4 +1,5 @@
 import { searchFiles } from '@nao/shared/tools';
+import fsSync from 'fs';
 import fs from 'fs/promises';
 import { glob } from 'glob';
 import { minimatch } from 'minimatch';
@@ -14,8 +15,10 @@ import type { ToolContext } from '../../types/tools';
 import { isStoryLibraryPattern, storyIdOfLibraryPattern } from '../../utils/story-library';
 import { STORIES_MOUNT, storyIdOfMountPattern } from '../../utils/story-mount';
 import {
+	isWithinProjectFolderWithPatterns,
 	loadNaoignorePatterns,
 	resolveCanonicalProjectPath,
+	shouldExcludeEntryWithPatterns,
 	STORAGE_MOUNT,
 	toStorageScope,
 	toStorageVirtualPath,
@@ -108,7 +111,6 @@ const searchStorage = async (recursivePattern: string, context: ToolContext): Pr
 
 const searchProjectFolder = async (recursivePattern: string, context: ToolContext): Promise<searchFiles.File[]> => {
 	const projectFolder = context.projectFolder;
-	// Build ignore patterns from .naoignore
 	const naoignorePatterns = loadNaoignorePatterns(projectFolder);
 	const ignorePatterns = naoignorePatterns.flatMap((ignorePattern) => {
 		const cleanPattern = ignorePattern.endsWith('/') ? ignorePattern.slice(0, -1) : ignorePattern;
@@ -121,21 +123,93 @@ const searchProjectFolder = async (recursivePattern: string, context: ToolContex
 		ignore: ignorePatterns,
 	});
 
+	if (matchedPaths.length === 0) {
+		return [];
+	}
+
+	const normalizedProjectFolder = path.resolve(projectFolder);
+	const canonicalProjectRoot = fsSync.realpathSync.native(normalizedProjectFolder);
+	const canonicalDirCache = new Map<string, { virtualDir: string; relativeDir: string } | null>();
+
+	const resolveParentDir = (dirPath: string): { virtualDir: string; relativeDir: string } | null => {
+		const cached = canonicalDirCache.get(dirPath);
+		if (cached !== undefined) {
+			return cached;
+		}
+		try {
+			if (!isWithinProjectFolderWithPatterns(dirPath, normalizedProjectFolder, naoignorePatterns)) {
+				canonicalDirCache.set(dirPath, null);
+				return null;
+			}
+			const realDir = fsSync.realpathSync.native(dirPath);
+			if (!isWithinProjectFolderWithPatterns(realDir, canonicalProjectRoot, naoignorePatterns)) {
+				canonicalDirCache.set(dirPath, null);
+				return null;
+			}
+			const relativeDir = path.relative(canonicalProjectRoot, realDir).replaceAll(path.sep, '/');
+			const resolved = { virtualDir: relativeDir ? `/${relativeDir}` : '/', relativeDir };
+			canonicalDirCache.set(dirPath, resolved);
+			return resolved;
+		} catch {
+			canonicalDirCache.set(dirPath, null);
+			return null;
+		}
+	};
+
 	const files = await Promise.all(
 		matchedPaths.map(async (matchedPath): Promise<searchFiles.File | null> => {
 			try {
-				const virtualPath = toVirtualPath(matchedPath, projectFolder);
-				if (isDocsProjectPath(virtualPath) && (await fs.lstat(matchedPath)).isSymbolicLink()) {
+				const resolvedPath = path.resolve(matchedPath);
+				const lstat = await fs.lstat(resolvedPath);
+
+				if (lstat.isSymbolicLink() || resolvedPath === normalizedProjectFolder) {
+					const virtualPath = toVirtualPath(resolvedPath, projectFolder);
+					if (isDocsProjectPath(virtualPath) && lstat.isSymbolicLink()) {
+						return null;
+					}
+					const canonical = resolveCanonicalProjectPath(virtualPath, projectFolder);
+					const stats = await fs.stat(canonical.realPath);
+					if (
+						!isProjectContextPathAllowed(
+							context,
+							virtualPath,
+							canonical.virtualPath,
+							stats.isDirectory() ? 'directory' : 'file',
+						)
+					) {
+						return null;
+					}
+					return {
+						path: virtualPath,
+						dir: path.dirname(virtualPath),
+						size: stats.size.toString(),
+					};
+				}
+
+				const parentDir = resolveParentDir(path.dirname(resolvedPath));
+				if (!parentDir) {
 					return null;
 				}
-				const canonical = resolveCanonicalProjectPath(virtualPath, projectFolder);
-				const stats = await fs.stat(canonical.realPath);
+				const baseName = path.basename(resolvedPath);
+				const requestedRel = path.relative(normalizedProjectFolder, resolvedPath).replaceAll(path.sep, '/');
+				const requestedParentRel = path.posix.dirname(requestedRel);
+				const requestedParent = requestedParentRel === '.' ? '' : requestedParentRel;
+				if (
+					shouldExcludeEntryWithPatterns(baseName, parentDir.relativeDir, naoignorePatterns) ||
+					(requestedParent !== parentDir.relativeDir &&
+						shouldExcludeEntryWithPatterns(baseName, requestedParent, naoignorePatterns))
+				) {
+					return null;
+				}
+
+				const virtualPath = `/${requestedRel}`;
+				const canonicalVirtualPath = path.posix.join(parentDir.virtualDir, baseName);
 				if (
 					!isProjectContextPathAllowed(
 						context,
 						virtualPath,
-						canonical.virtualPath,
-						stats.isDirectory() ? 'directory' : 'file',
+						canonicalVirtualPath,
+						lstat.isDirectory() ? 'directory' : 'file',
 					)
 				) {
 					return null;
@@ -143,7 +217,7 @@ const searchProjectFolder = async (recursivePattern: string, context: ToolContex
 				return {
 					path: virtualPath,
 					dir: path.dirname(virtualPath),
-					size: stats.size.toString(),
+					size: lstat.size.toString(),
 				};
 			} catch {
 				return null;

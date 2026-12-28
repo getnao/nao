@@ -1,6 +1,6 @@
 import '../../src/env';
 
-import type { story } from '@nao/shared/tools';
+import { LOCAL_DATABASE_ID, type story } from '@nao/shared/tools';
 import type { Tool } from 'ai';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -11,7 +11,7 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { renderToMarkdown } from '../../src/lib/markdown';
 import { listGroupedChats, listQuickQuestionChats, searchUserChats } from '../../src/queries/chat.queries';
-import { getLatestSqlQueriesByIds } from '../../src/queries/execute-sql.queries';
+import { getLatestSqlQueriesByIds, getLatestSqlQueryDataByIds } from '../../src/queries/execute-sql.queries';
 import { getLatestVersionByChatAndSlug } from '../../src/queries/story.queries';
 import { resolveStoryOriginConversation } from '../../src/services/story-origin';
 import { addStoryQuestionReference, resolveLinkedStory } from '../../src/services/story-question';
@@ -279,6 +279,61 @@ describe('quick questions on a story', () => {
 		});
 	});
 
+	it('copies the queries a local query reads to the story chat, so it can refresh there', async () => {
+		const linkedStory = await resolveLinkedStory({
+			userId: OWNER_ID,
+			projectId: PROJECT_ID,
+			forkMetadata: questionMetadata(),
+		});
+		await insertQuery(QUESTION_CHAT_ID, 'query_upstream', 'select label, value from orders');
+		const queryResults: ToolContext['queryResults'] = new Map([
+			[
+				'query_local',
+				{
+					columns: ['label'],
+					data: [{ label: 'a' }],
+					sqlQuery: 'select label from query_upstream',
+					databaseId: LOCAL_DATABASE_ID,
+				},
+			],
+		]);
+
+		await runStoryTool(
+			{ action: 'replace', id: STORY_ID, code: `${ORIGINAL_CODE}<table query_id="query_local" />\n` },
+			{ chatId: QUESTION_CHAT_ID, userId: OWNER_ID, linkedStory, queryResults },
+		);
+
+		expect(
+			await getLatestSqlQueriesByIds(ORIGIN_CHAT_ID, new Set(['query_local', 'query_upstream'])),
+		).toMatchObject({
+			query_local: { sqlQuery: 'select label from query_upstream', databaseId: LOCAL_DATABASE_ID },
+			query_upstream: { sqlQuery: 'select label, value from orders' },
+		});
+		expect(await getLatestSqlQueryDataByIds(ORIGIN_CHAT_ID, new Set(['query_upstream']))).toEqual({
+			query_upstream: { columns: ['label', 'value'], data: [{ label: 'a', value: 1 }] },
+		});
+	});
+
+	it('keeps the newer rows of the story chat over the older rows a question was forked with', async () => {
+		const linkedStory = await resolveLinkedStory({
+			userId: OWNER_ID,
+			projectId: PROJECT_ID,
+			forkMetadata: questionMetadata(),
+		});
+		const sqlQuery = 'select label, value from orders';
+		await insertQuery(QUESTION_CHAT_ID, 'query_rerun', sqlQuery, { ranAt: new Date(10), value: 1 });
+		await insertQuery(ORIGIN_CHAT_ID, 'query_rerun', sqlQuery, { ranAt: new Date(20), value: 2 });
+
+		await runStoryTool(
+			{ action: 'replace', id: STORY_ID, code: `${ORIGINAL_CODE}<table query_id="query_rerun" />\n` },
+			{ chatId: QUESTION_CHAT_ID, userId: OWNER_ID, linkedStory },
+		);
+
+		expect(await getLatestSqlQueryDataByIds(ORIGIN_CHAT_ID, new Set(['query_rerun']))).toEqual({
+			query_rerun: { columns: ['label', 'value'], data: [{ label: 'a', value: 2 }] },
+		});
+	});
+
 	it('copies a semantic query to the story chat as a semantic query, so the story keeps compiling it', async () => {
 		const linkedStory = await resolveLinkedStory({
 			userId: OWNER_ID,
@@ -502,9 +557,14 @@ async function insertSemanticQuery(chatId: string, queryId: string) {
 	} as typeof s.messagePart.$inferInsert);
 }
 
-async function insertQuery(chatId: string, queryId: string, sqlQuery: string) {
+async function insertQuery(
+	chatId: string,
+	queryId: string,
+	sqlQuery: string,
+	{ ranAt, value = 1 }: { ranAt?: Date; value?: number } = {},
+) {
 	const messageId = `${chatId}-${queryId}`;
-	await db.insert(s.chatMessage).values({ id: messageId, chatId, role: 'assistant' });
+	await db.insert(s.chatMessage).values({ id: messageId, chatId, role: 'assistant', createdAt: ranAt });
 	await db.insert(s.messagePart).values({
 		messageId,
 		order: 0,
@@ -514,6 +574,6 @@ async function insertQuery(chatId: string, queryId: string, sqlQuery: string) {
 		queryId,
 		toolState: 'output-available',
 		toolInput: { sql_query: sqlQuery },
-		toolOutput: { id: queryId, columns: ['label', 'value'], data: [{ label: 'a', value: 1 }], row_count: 1 },
+		toolOutput: { id: queryId, columns: ['label', 'value'], data: [{ label: 'a', value }], row_count: 1 },
 	} as typeof s.messagePart.$inferInsert);
 }

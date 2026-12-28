@@ -14,7 +14,7 @@ from nao_core.config.confluence import ConfluenceConfig
 from nao_core.ui import UI
 
 from ..base import SyncProvider, SyncResult
-from .client import ConfluenceClient, ConfluencePage, extract_page_id
+from .client import PAGE_SIZE, ConfluenceClient, ConfluencePage, extract_page_id
 
 console = Console()
 
@@ -28,9 +28,8 @@ IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\([^)]+\)\n?")
 # Collapse the runs of blank lines that macro-wrapping divs leave behind once converted.
 BLANK_LINES_PATTERN = re.compile(r"\n{3,}")
 
-# YAML frontmatter: an opening `---` line, the metadata, then a closing `---` line. The delimiters
-# are anchored to the start of a line so a `---` inside a title or URL is never mistaken for one.
-FRONTMATTER_PATTERN = re.compile(r"\A---\n(.*?)\n---(?:\n|$)", re.DOTALL)
+# Cap header reads so large markdown bodies are never loaded just to inspect YAML frontmatter.
+FRONTMATTER_MAX_BYTES = 65536
 
 # Pages and blog posts are the content types nao reads. Other kinds a space holds (whiteboards,
 # databases, attachments) carry no text the API exposes, so they are left out of every search.
@@ -130,18 +129,34 @@ def read_existing_versions(output_path: Path) -> dict[str, tuple[Path, int]]:
 
 
 def read_frontmatter(file_path: Path) -> dict[str, Any]:
-    """Read the YAML frontmatter of a markdown file, returning an empty dict when absent."""
+    """Read only the YAML frontmatter header of a markdown file, returning an empty dict when absent."""
+    header_lines: list[str] = []
+    bytes_read = 0
+    found_closing = False
+
     try:
-        content = file_path.read_text(encoding="utf-8")
+        with file_path.open("r", encoding="utf-8") as handle:
+            first_line = handle.readline()
+            if first_line.rstrip("\r\n") != "---":
+                return {}
+            bytes_read += len(first_line)
+
+            for line in handle:
+                if line.rstrip("\r\n") == "---":
+                    found_closing = True
+                    break
+                bytes_read += len(line)
+                if bytes_read > FRONTMATTER_MAX_BYTES:
+                    return {}
+                header_lines.append(line)
     except (OSError, UnicodeError):
         return {}
 
-    match = FRONTMATTER_PATTERN.match(content)
-    if not match:
+    if not found_closing or not header_lines:
         return {}
 
     try:
-        meta = yaml.safe_load(match.group(1))
+        meta = yaml.safe_load("".join(header_lines))
     except yaml.YAMLError:
         return {}
 
@@ -201,7 +216,10 @@ def gather_page_refs(client: ConfluenceClient, config: ConfluenceConfig) -> dict
 
 
 def fetch_pages(client: ConfluenceClient, page_ids: list[str], threads: int) -> tuple[list[ConfluencePage], int]:
-    """Fetch each page's body, keeping a failure to the single page it belongs to."""
+    """Fetch each page's body, batching requests when supported and isolating per-page failures."""
+    if not page_ids:
+        return [], 0
+
     pages: dict[str, ConfluencePage] = {}
     failed = 0
     lock = Lock()
@@ -216,8 +234,7 @@ def fetch_pages(client: ConfluenceClient, page_ids: list[str], threads: int) -> 
     ) as progress:
         task = progress.add_task("Syncing pages", total=len(page_ids))
 
-        def record(page_id: str) -> None:
-            """Fetch one page. Runs under threads, so shared state is mutated behind a lock."""
+        def record_single(page_id: str) -> None:
             nonlocal failed
             try:
                 page = client.get_page(page_id)
@@ -232,12 +249,41 @@ def fetch_pages(client: ConfluenceClient, page_ids: list[str], threads: int) -> 
                 pages[page_id] = page
             progress.update(task, advance=1, description=f"Synced: {escape(page.title)}")
 
-        if threads <= 1 or len(page_ids) == 1:
+        def record_batch(batch_ids: list[str]) -> None:
+            try:
+                batch_pages = client.get_pages(batch_ids)
+            except Exception:  # noqa: BLE001 - fall back to per-page fetches so failures stay isolated
+                for page_id in batch_ids:
+                    record_single(page_id)
+                return
+
+            missing: list[str] = []
+            for page_id in batch_ids:
+                page = batch_pages.get(page_id)
+                if page is None:
+                    missing.append(page_id)
+                    continue
+                with lock:
+                    pages[page_id] = page
+                progress.update(task, advance=1, description=f"Synced: {escape(page.title)}")
+
+            for page_id in missing:
+                record_single(page_id)
+
+        if hasattr(client, "get_pages") and len(page_ids) > 1:
+            chunks = [page_ids[i : i + PAGE_SIZE] for i in range(0, len(page_ids), PAGE_SIZE)]
+            if threads <= 1 or len(chunks) == 1:
+                for chunk in chunks:
+                    record_batch(chunk)
+            else:
+                with ThreadPoolExecutor(max_workers=min(threads, len(chunks))) as executor:
+                    list(executor.map(record_batch, chunks))
+        elif threads <= 1 or len(page_ids) == 1:
             for page_id in page_ids:
-                record(page_id)
+                record_single(page_id)
         else:
             with ThreadPoolExecutor(max_workers=min(threads, len(page_ids))) as executor:
-                list(executor.map(record, page_ids))
+                list(executor.map(record_single, page_ids))
 
     return [pages[page_id] for page_id in page_ids if page_id in pages], failed
 

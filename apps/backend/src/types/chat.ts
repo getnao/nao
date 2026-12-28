@@ -96,6 +96,7 @@ export const MESSAGE_SOURCES = [
 	'onboarding',
 	'test',
 	'storyModel',
+	'storyAutoFix',
 ] as const;
 
 export type MessageSource = (typeof MESSAGE_SOURCES)[number];

@@ -1,8 +1,14 @@
 import { DEFAULT_STORY_THEME_PAIR } from '@nao/shared/story-theme';
+import { redactSecrets } from '@nao/shared/secret-redaction';
 import { AlertTriangle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TrpcRouter } from '@nao/backend/trpc';
-import type { StoryBlockEditPayload, StoryElementCitation, StoryTableFormatEditRequest } from '@nao/shared/story-app';
+import type {
+	StoryBlockEditPayload,
+	StoryChartSettingsSave,
+	StoryElementCitation,
+	StoryTableFormatEditRequest,
+} from '@nao/shared/story-app';
 import type { StoryTheme, StoryThemePair } from '@nao/shared/story-theme';
 import type { inferRouterOutputs } from '@trpc/server';
 
@@ -10,6 +16,7 @@ import type { CustomStoryRuntimeError } from '@/components/custom-story/custom-s
 import type { CustomStoryDataSource } from '@/components/custom-story/story-data-options';
 import type { CustomStoryDraftPreview } from '@/components/custom-story/use-custom-story-file-edits';
 import { CustomStoryFrame } from '@/components/custom-story/custom-story-frame';
+import { FixInChatButton } from '@/components/fix-in-chat-button';
 import NaoLogoAnimated from '@/components/icons/nao-logo-animated';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -27,6 +34,7 @@ interface CustomStoryBodyProps {
 	editable?: boolean;
 	onEditBlock?: (payload: StoryBlockEditPayload) => void;
 	onEditTableFormat?: (request: StoryTableFormatEditRequest) => void;
+	onSaveChartSettings?: (request: StoryChartSettingsSave) => Promise<void>;
 	onAsk?: (citation: StoryElementCitation) => void;
 	isSelectingElements?: boolean;
 	onRememberState?: () => void;
@@ -62,6 +70,7 @@ export function CustomStoryBody({
 	editable = false,
 	onEditBlock,
 	onEditTableFormat,
+	onSaveChartSettings,
 	onAsk,
 	isSelectingElements,
 	onRememberState,
@@ -103,6 +112,7 @@ export function CustomStoryBody({
 							editable={editable && !draftPreview}
 							onEditBlock={onEditBlock}
 							onEditTableFormat={onEditTableFormat}
+							onSaveChartSettings={draftPreview ? undefined : onSaveChartSettings}
 							onAsk={onAsk}
 							isSelectingElements={isSelectingElements}
 							onRememberState={draftPreview ? undefined : onRememberState}
@@ -207,8 +217,24 @@ function RuntimeErrorBanner({ errors, count }: { errors: CustomStoryRuntimeError
 					{latest.stack ?? latest.message}
 				</TooltipContent>
 			</Tooltip>
+			<FixInChatButton message={buildRuntimeFixMessage(errors)} className='h-7 shrink-0 gap-1.5 rounded-full' />
 		</div>
 	);
+}
+
+function buildRuntimeFixMessage(errors: CustomStoryRuntimeError[]): string {
+	return [
+		'The custom story reports these errors:',
+		...new Set(
+			errors.map(
+				(error) => `- ${error.source === 'console' ? 'Console error' : 'Runtime error'}: ${error.message}`,
+			),
+		),
+		'',
+		'Please inspect the story files, fix the errors, and publish the story again.',
+	]
+		.map(redactSecrets)
+		.join('\n');
 }
 
 function DraftPreviewPendingMark() {

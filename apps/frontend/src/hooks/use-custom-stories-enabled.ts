@@ -4,5 +4,5 @@ import { trpc } from '@/main';
 
 export function useCustomStoriesEnabled(): boolean {
 	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
-	return config.data?.betaCustomStoriesEnabled === true;
+	return config.data?.customStoriesEnabled === true;
 }

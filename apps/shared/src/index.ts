@@ -10,6 +10,7 @@ export * from './chart-domain';
 export * from './chart-fonts';
 export * from './chart-plugin';
 export * from './chart-style';
+export { DEFAULT_COLORS } from './chart-types';
 export * from './chart-values';
 export * from './citation';
 export * from './context-recommendation';

@@ -81,7 +81,7 @@ function ChatPage() {
 	const { chatId } = Route.useParams();
 	const { role, canViewChatReplay } = usePermissions();
 	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
-	const showAutomationLinks = role !== undefined && role !== 'viewer' && config.data?.betaAutomationsEnabled === true;
+	const showAutomationLinks = role !== undefined && role !== 'viewer' && config.data?.automationsEnabled === true;
 	const chat = useChatQuery({ chatId, select: selectChatHeader });
 	const title = chat.data?.title;
 
@@ -102,11 +102,12 @@ function ChatPage() {
 	}, [shouldRedirectToReplay, chatId, router]);
 
 	const isOnboardingChat = chat.data?.isOnboarding === true;
+	const isSavedChat = Boolean(chatId) && chatId !== NEW_CHAT_ID;
 	const shareQuery = useQuery({
 		...trpc.sharedChat.getShareSettings.queryOptions({ chatId }),
-		enabled: Boolean(chatId) && chatId !== NEW_CHAT_ID && !shouldShowChatError && !isOnboardingChat,
+		enabled: isSavedChat && !shouldShowChatError && !isOnboardingChat,
 	});
-	const isChatShared = !isRunning && !!shareQuery.data?.shareId;
+	const isChatShared = !!shareQuery.data?.shareId;
 	const currentProject = useQuery(trpc.project.getCurrent.queryOptions());
 	const projects = useQuery(trpc.project.listForCurrentUser.queryOptions());
 	const { complete: onboardingComplete } = useOnboardingCompletion(chatId, isOnboardingChat);
@@ -156,7 +157,7 @@ function ChatPage() {
 			return;
 		}
 
-		sidePanel.open(<LazyStoryViewer chatId={chatId} storySlug={openStorySlug} />, openStorySlug);
+		sidePanel.open(<LazyStoryViewer chatId={chatId} storySlug={openStorySlug} />, { slug: openStorySlug, chatId });
 
 		const timer = setTimeout(() => {
 			router.history.replace(router.state.location.href, {
@@ -177,6 +178,7 @@ function ChatPage() {
 		<SidePanelProvider
 			isVisible={sidePanel.isVisible}
 			currentStorySlug={sidePanel.currentStorySlug}
+			currentStoryChatId={sidePanel.currentStoryChatId}
 			setCurrentStorySlug={sidePanel.setCurrentStorySlug}
 			currentStoryTabIndex={sidePanel.currentStoryTabIndex}
 			setCurrentStoryTabIndex={sidePanel.setCurrentStoryTabIndex}
@@ -274,7 +276,7 @@ function ChatPage() {
 									size='icon-sm'
 									className='rounded-full hover:rounded-full border w-auto px-2'
 									onClick={() => setIsShareDialogOpen(true)}
-									disabled={isRunning}
+									disabled={!isSavedChat}
 									aria-label='Share Chat'
 								>
 									<Upload

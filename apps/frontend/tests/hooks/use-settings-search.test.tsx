@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 		cloudBillingEnabled: false,
 	},
 	isCloud: false,
+	canSeeAdvancedSettings: true,
 	permissions: {
 		canViewUsage: false,
 		isAdmin: false,
@@ -29,7 +30,7 @@ vi.mock('@/hooks/use-license', () => ({
 }));
 
 vi.mock('@/hooks/use-can-see-advanced-settings', () => ({
-	useCanSeeAdvancedSettings: () => true,
+	useCanSeeAdvancedSettings: () => mocks.canSeeAdvancedSettings,
 }));
 
 vi.mock('@/hooks/use-nao-mode', () => ({
@@ -54,6 +55,7 @@ describe('useSettingsSearch', () => {
 	beforeEach(() => {
 		mocks.config.cloudBillingEnabled = false;
 		mocks.isCloud = false;
+		mocks.canSeeAdvancedSettings = true;
 		Object.assign(mocks.permissions, {
 			canViewUsage: false,
 			isAdmin: false,
@@ -101,6 +103,14 @@ describe('useSettingsSearch', () => {
 		if (searchTitle === 'nao AI usage') {
 			expect(billingEntry?.search).toEqual({ creditsTab: 'usage' });
 		}
+	});
+
+	it('finds the connectors without access to the advanced settings', () => {
+		mocks.canSeeAdvancedSettings = false;
+
+		const { result } = renderHook(() => useSettingsSearch('Connectors'));
+
+		expect(result.current.map((entry) => entry.page)).toContain('/settings/connectors');
 	});
 
 	it('finds the Context Hub and its tests, which both of its views have', () => {

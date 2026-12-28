@@ -52,10 +52,20 @@ export function describeCitationSource({ start, end, block }: CitationData): str
 		return `@code · ${describeCodeSource(block)}`;
 	}
 	if (block.kind === STORY_ELEMENT_BLOCK_KIND && block.part) {
-		return `@element · ${partName(block.part)}`;
+		return '@element';
 	}
-	const source = block.title ? `@${block.kind} block · ${block.title}` : `@${block.kind} block`;
-	return withPartName(source, block);
+	return `@${block.kind} block`;
+}
+
+/** `Monthly Revenue · Feb 2018`: the block a citation points at, then the part of it, if any. */
+export function describeCitedBlock({ block }: CitationData): string {
+	return citedBlockNames(block).join(' · ');
+}
+
+/** The quoted text of a citation, left out when it only repeats the name of the cited block or part. */
+export function describeCitationQuote({ text, block }: CitationData): string {
+	const quote = toSingleLine(text);
+	return citedBlockNames(block).some((name) => toSingleLine(name) === quote) ? '' : text;
 }
 
 export function isCodeCitation({ block }: CitationData): boolean {
@@ -218,6 +228,13 @@ function withPartName(
 		return blockLabel;
 	}
 	return `${blockLabel} · ${shorten(toSingleLine(partName(part)))}`;
+}
+
+function citedBlockNames(block: StoryBlockReference | undefined): string[] {
+	if (!block || block.kind === 'text' || block.kind === CODE_CITATION_KIND) {
+		return [];
+	}
+	return [block.title, block.part && partName(block.part)].filter((name): name is string => Boolean(name));
 }
 
 function truncateForPill(text: string): string {

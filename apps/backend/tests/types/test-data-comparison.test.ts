@@ -56,18 +56,23 @@ describe('compareTestData', () => {
 		expect(verdict.passed).toBe(false);
 	});
 
-	it.each([1.234, '1.234'])('rounds floats only when decimals is set, for %j too', (actual) => {
-		const verdict = compareTestData(
-			{
-				actual: [{ value: actual }],
-				expected: [{ value: 1.231 }],
-				expectedColumns: ['value'],
-			},
-			{ rtol: 0, atol: 0, decimals: 2 },
-		);
+	it.each([
+		{ actual: 1.234, expected: 1.231, passed: true },
+		{ actual: '1.234', expected: 1.231, passed: true },
+		{ actual: 0.00361, expected: 0.0036, passed: true },
+		{ actual: 0.0036, expected: 0.0012, passed: false },
+		{ actual: 0.0036, expected: 0.0037, passed: false },
+	])(
+		'rounds $actual and $expected to two decimals and two significant digits when decimals is 2',
+		({ actual, expected, passed }) => {
+			const verdict = compareTestData(
+				{ actual: [{ value: actual }], expected: [{ value: expected }], expectedColumns: ['value'] },
+				{ rtol: 0, atol: 0, decimals: 2 },
+			);
 
-		expect(verdict.passed).toBe(true);
-	});
+			expect(verdict.passed).toBe(passed);
+		},
+	);
 
 	it('reports the verification error when no data was produced', () => {
 		const verdict = compareTestData({
@@ -457,7 +462,17 @@ describe('buildTestDataDiff', () => {
 				{ expected: [210, 'feb'], actual: [200, 'feb'], statuses: ['differ', 'match'] },
 				{ expected: [100, 'jan'], actual: [100.004, 'jan'], statuses: ['differ', 'match'] },
 			],
+			tolerances: DEFAULT_TEST_COMPARISON_TOLERANCES,
 		});
+	});
+
+	it.each([100.004, '$100.004'])('shows %j before rounding when its rounded value matches', (total) => {
+		const diff = buildTestDataDiff(
+			{ actual: [{ total }], expected: [{ total: 100.001 }], expectedColumns: [] },
+			{ rtol: 0, atol: 0, decimals: 2 },
+		);
+
+		expect(diff?.rows).toEqual([{ expected: [100.001], actual: [100.004], statuses: ['match'] }]);
 	});
 
 	it('marks numbers within the tolerances as close', () => {

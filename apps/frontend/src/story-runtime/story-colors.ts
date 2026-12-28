@@ -1,4 +1,4 @@
-import { SERIES_COLORS } from '@nao/shared/chart-series';
+import { SERIES_COLORS } from '@nao/shared/chart-types';
 import type { StoryBlockChartConfig, StoryBlockColors } from '@nao/shared/story-app';
 
 export function resolveBlockColors(config: StoryBlockChartConfig): StoryBlockColors {

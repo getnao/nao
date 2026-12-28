@@ -334,13 +334,51 @@ export function getContextWindow(provider: LlmProvider, modelId: string): number
 }
 
 function resolveDefaultOptions(provider: LlmProvider, modelId: string, defaultOptions: object): object {
+	const extendedCache = supportsOpenAiExtendedPromptCache(provider, modelId)
+		? { promptCacheRetention: '24h' as const }
+		: {};
 	if (getModelCapabilities(provider, modelId)?.thinking === 'none') {
 		const { reasoningSummary: _reasoningSummary, ...sampling } = defaultOptions as { reasoningSummary?: unknown };
-		return sampling;
+		return { ...sampling, ...extendedCache };
 	}
 	return isListedOpenAiReasoningModel(provider, modelId)
-		? { ...defaultOptions, forceReasoning: true }
-		: defaultOptions;
+		? { ...defaultOptions, ...extendedCache, forceReasoning: true }
+		: { ...defaultOptions, ...extendedCache };
+}
+
+/**
+ * Only nao-managed keys keep prompts for 24h: an organization's own OpenAI key may be under zero data retention.
+ * GPT-5.6 and later replace `prompt_cache_retention` with `prompt_cache_options.ttl`, which the SDK cannot send yet.
+ */
+function supportsOpenAiExtendedPromptCache(provider: LlmProvider, modelId: string): boolean {
+	if (providerKind(provider) !== 'nao') {
+		return false;
+	}
+	const normalized = modelId.toLowerCase();
+	if (normalized.includes('mini') || normalized.includes('nano')) {
+		return false;
+	}
+	return /(?:^|[/-])gpt-(?:4\.1|5(?:\.[0-5])?)(?:$|-)/.test(normalized);
+}
+
+const MAX_PROMPT_CACHE_KEY_LENGTH = 64;
+
+export function withPromptCacheKey(
+	providerOptions: ProviderOptionsMap,
+	provider: LlmProvider,
+	promptCacheKey: string,
+): ProviderOptionsMap {
+	const kind = providerKind(provider);
+	if (kind !== 'openai' && kind !== 'nao') {
+		return providerOptions;
+	}
+	return {
+		...providerOptions,
+		openai: {
+			...providerOptions.openai,
+			promptCacheKey: promptCacheKey.slice(0, MAX_PROMPT_CACHE_KEY_LENGTH),
+		},
+	};
 }
 
 /** The OpenAI SDK spots reasoning models by id prefix and drops every reasoning option on ids it does not know, such as `gpt-6-sol`. */

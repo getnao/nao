@@ -33,6 +33,21 @@ export async function loadStorySqlQueries(
 	return { ...(await storyQueryQueries.listStoryQueries(story.id, missing)), ...fromChat };
 }
 
+/** Rows read from the app database are for admins only. A chat story is judged by its whole chat, like its blocks. */
+export function readsAppDatabase(story: StoryQueryOrigin): Promise<boolean> {
+	return story.chatId
+		? chatReadsAppDatabase(story.chatId)
+		: storyQueryQueries.hasAppDatabaseStoryQuery({ storyId: story.id });
+}
+
+export async function chatReadsAppDatabase(chatId: string): Promise<boolean> {
+	const [inChat, inStories] = await Promise.all([
+		executeSqlQueries.hasAppDatabaseQueryInChat(chatId),
+		storyQueryQueries.hasAppDatabaseStoryQuery({ chatId }),
+	]);
+	return inChat || inStories;
+}
+
 /** Queries the given local queries read from, recursively, which are not part of them. */
 export async function loadUpstreamSqlQueries(
 	sqlQueries: StorySqlQueries,
@@ -73,6 +88,23 @@ export async function loadStoryQueriesToCopy(
 	queryIds: Iterable<string>,
 ): Promise<StorySqlQueries> {
 	return loadQueriesToCopy(queryIds, (ids) => loadStorySqlQueries(source, ids));
+}
+
+export async function copyChatQueriesToStory(
+	storyId: string,
+	chatId: string,
+	queryIds: Set<string>,
+): Promise<Set<string>> {
+	const queries = await loadQueriesToCopy(queryIds, async (ids) =>
+		withoutAdminQueries(await executeSqlQueries.getLatestSqlQueriesByIds(chatId, ids)),
+	);
+	await storyQueryQueries.upsertStoryQueries(storyId, queries, db);
+	return new Set([...queryIds].filter((queryId) => queryId in queries));
+}
+
+/** A query run in admin mode reads the app database, so it never leaves the chat an admin ran it in. */
+export function withoutAdminQueries<T extends { adminMode: boolean }>(queries: Record<string, T>): Record<string, T> {
+	return Object.fromEntries(Object.entries(queries).filter(([, query]) => !query.adminMode));
 }
 
 /** MCP results older than the call log, or whose call is not logged, stay frozen. */

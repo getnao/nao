@@ -1,10 +1,21 @@
 import json
+import subprocess
 import sys
 from unittest.mock import Mock
 
 import pytest
 
 import nao_core.main as main_module
+
+
+def test_import_main_defers_heavy_dependencies():
+    probe = (
+        "import json, sys, nao_core.main; "
+        "heavy = ['pandas', 'numpy', 'sqlglot', 'posthog', 'questionary']; "
+        "print(json.dumps([m for m in heavy if m in sys.modules]))"
+    )
+    result = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout) == []
 
 
 def test_parser_errors_use_json_without_update_warning(monkeypatch, capsys):

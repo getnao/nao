@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	getSession: vi.fn(),
+	getMcpAppSession: vi.fn(),
+	getProjectById: vi.fn(),
 	getProjectByOrgAndName: vi.fn(),
 	getProjectByUserId: vi.fn(),
 	validateApiKey: vi.fn(),
@@ -17,8 +19,10 @@ vi.mock('../../src/env', () => ({
 
 vi.mock('../../src/auth', () => ({
 	getSession: mocks.getSession,
+	getMcpAppSession: mocks.getMcpAppSession,
 }));
 vi.mock('../../src/queries/project.queries', () => ({
+	getProjectById: mocks.getProjectById,
 	getProjectByOrgAndName: mocks.getProjectByOrgAndName,
 	getProjectByUserId: mocks.getProjectByUserId,
 }));
@@ -30,7 +34,7 @@ vi.mock('../../src/services/multi-project.service', () => ({
 	isSelfHostedMultiProjectEnabled: mocks.isSelfHostedMultiProjectEnabled,
 }));
 
-import { sessionOrApiKeyAuthMiddleware } from '../../src/middleware/auth';
+import { sessionOrApiKeyAuthMiddleware, sessionOrMcpAppAuthMiddleware } from '../../src/middleware/auth';
 
 const KEY_CREATOR = { id: 'creator-id', deactivatedAt: null };
 const ORG_PROJECT = { id: 'org-project-id', orgId: 'org-id' };
@@ -158,10 +162,61 @@ describe('sessionOrApiKeyAuthMiddleware', () => {
 	});
 });
 
-async function authenticate(headers: Record<string, string>) {
+describe('sessionOrMcpAppAuthMiddleware', () => {
+	const APP_USER = { id: 'app-user-id' };
+	const APP_PROJECT = { id: 'app-project-id', orgId: 'org-id' };
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.getSession.mockResolvedValue(null);
+		mocks.getMcpAppSession.mockResolvedValue({
+			user: APP_USER,
+			projectId: APP_PROJECT.id,
+			twoFactorSetupRequired: false,
+		});
+		mocks.getProjectById.mockResolvedValue(APP_PROJECT);
+	});
+
+	it('signs the app session in on the only project it was opened for', async () => {
+		const { request, reply } = await authenticate(
+			{ authorization: 'Bearer naoapp_valid', 'x-nao-project-id': 'other-project-id' },
+			sessionOrMcpAppAuthMiddleware,
+		);
+
+		expect(request.user).toBe(APP_USER);
+		expect(request.mcpAppProjectId).toBe(APP_PROJECT.id);
+		expect(request.project).toBe(APP_PROJECT);
+		expect(mocks.getProjectByUserId).not.toHaveBeenCalled();
+		expect(reply.status).not.toHaveBeenCalled();
+	});
+
+	it('keeps the nao sign-in when the request carries one too', async () => {
+		const sessionUser = { id: 'session-user-id' };
+		mocks.getSession.mockResolvedValue({ user: sessionUser, session: { id: 'session-id' } });
+
+		const { request } = await authenticate({ authorization: 'Bearer naoapp_valid' }, sessionOrMcpAppAuthMiddleware);
+
+		expect(request.user).toBe(sessionUser);
+		expect(request.mcpAppProjectId).toBeUndefined();
+	});
+
+	it('refuses a request with neither a nao sign-in nor a live app session', async () => {
+		mocks.getMcpAppSession.mockResolvedValue(null);
+
+		const { request, reply } = await authenticate(
+			{ authorization: 'Bearer naoapp_expired' },
+			sessionOrMcpAppAuthMiddleware,
+		);
+
+		expect(reply.status).toHaveBeenCalledWith(401);
+		expect(request.user).toBeUndefined();
+	});
+});
+
+async function authenticate(headers: Record<string, string>, middleware = sessionOrApiKeyAuthMiddleware) {
 	const request: Record<string, unknown> = { headers };
 	const reply = createReply();
-	await sessionOrApiKeyAuthMiddleware(request as never, reply as never);
+	await middleware(request as never, reply as never);
 	return { request, reply };
 }
 
