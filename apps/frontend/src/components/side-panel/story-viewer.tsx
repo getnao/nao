@@ -4,7 +4,6 @@ import { X } from 'lucide-react';
 import { parseStoryTabs, parseStreamingStoryTabs, stripStoryTabsMarkup } from '@nao/shared/story-tabs';
 import { ShareDialog } from '../share-dialog';
 import { StoryUnsavedChangesDialog } from '../story-unsaved-changes-dialog';
-import { StoryEditor } from './story-editor';
 import { LiveStorySettingsDialog } from './live-story-settings-dialog';
 import { ArchivedBanner } from './story-archived-banner';
 import { StoryContentLoading } from './story-content-loading';
@@ -492,8 +491,6 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 		isDirty: storyBuffer.isDirty,
 		isSaving,
 	});
-	const editTabs = parseStoryTabs(editCode);
-	const isEditTabbedStory = Boolean(editTabs?.length);
 	const codeDraft = selectStoryEditorCode({
 		persistedCode: storyCode,
 		bufferCode: storyBuffer.getCode(),
@@ -621,24 +618,15 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 								className='h-auto min-h-full bg-background text-foreground'
 							>
 								<div inert={!presence.canEdit} className={cn(!presence.canEdit && 'opacity-60')}>
-									{isEditTabbedStory ? (
-										<StoryTabbedEditor
-											code={editCode}
-											editorRef={tiptapEditorRef}
-											onSave={handleSave}
-											onChange={storyBuffer.handleCodeChange}
-											getCodeRef={tabbedEditCodeRef}
-											barContentClassName='px-6'
-											contentClassName='p-6'
-										/>
-									) : (
-										<StoryEditor
-											code={editCode}
-											editorRef={tiptapEditorRef}
-											onSave={handleSave}
-											onChange={storyBuffer.handleCodeChange}
-										/>
-									)}
+									<StoryTabbedEditor
+										code={editCode}
+										editorRef={tiptapEditorRef}
+										onSave={handleSave}
+										onChange={storyBuffer.handleCodeChange}
+										getCodeRef={tabbedEditCodeRef}
+										barContentClassName='px-6'
+										contentClassName='p-6'
+									/>
 								</div>
 							</StoryThemeProvider>
 						</StoryEmbedDataProvider>

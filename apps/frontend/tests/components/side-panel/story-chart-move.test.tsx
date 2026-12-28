@@ -14,6 +14,7 @@ import {
 	topLevelBlockPositions,
 } from '@/components/side-panel/story-block-selection';
 import { StoryTabbedEditor } from '@/components/side-panel/story-tabbed-editor';
+import { TooltipProvider } from '@/components/ui/tooltip';
 
 vi.hoisted(() => {
 	Object.defineProperty(window.URL, 'createObjectURL', {
@@ -554,6 +555,18 @@ describe('edit-mode chart actions', () => {
 		await waitFor(() => expect(screen.queryByText('Chart q1')).toBeNull());
 		expect(readSnapshot()).not.toContain(rawTag);
 	});
+
+	it('splits a story without tabs into its content and a new empty tab', async () => {
+		render(<EditorHarness code={`Before\n\n${rawTag}`} />);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Add tab' }));
+
+		await waitFor(() => expect(screen.queryByText('Chart q1')).toBeNull());
+		expect(readSnapshotTabs()).toEqual([
+			{ title: 'Overview', innerCode: `\nBefore\n\n${rawTag}\n` },
+			{ title: 'New tab', innerCode: '\n\n' },
+		]);
+	});
 });
 
 function EditorHarness({
@@ -569,7 +582,7 @@ function EditorHarness({
 	const [snapshot, setSnapshot] = useState('');
 
 	return (
-		<>
+		<TooltipProvider>
 			<StoryTabbedEditor code={code} editorRef={editorRef} getCodeRef={getCodeRef} />
 			<button type='button' onClick={() => setSnapshot(getCodeRef.current?.() ?? '')}>
 				Snapshot
@@ -616,7 +629,7 @@ function EditorHarness({
 				Select first block
 			</button>
 			<output>{snapshot}</output>
-		</>
+		</TooltipProvider>
 	);
 }
 

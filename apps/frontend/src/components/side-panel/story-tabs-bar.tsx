@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
+import { FIRST_STORY_TAB_TITLE } from '@nao/shared/story-tabs';
 import { getStoryBlockDragOrigin, hasStoryBlockDrag, STORY_TAB_DRAG_TYPE } from './story-editor-drag-context';
 import type { DragOrigin } from './story-block-selection';
 import type { DragEvent, KeyboardEvent } from 'react';
@@ -7,6 +8,7 @@ import type { DragEvent, KeyboardEvent } from 'react';
 import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { SimpleTooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 export interface StoryTabsExternalDrop {
@@ -22,8 +24,9 @@ interface StoryTabsBarProps {
 		onRename: (index: number, title: string) => void;
 		onDelete: (index: number) => void;
 		onMove: (fromIndex: number, toIndex: number) => void;
-		onAdd: () => void;
 	};
+	/** Adds a tab. Without tabs, a virtual first tab shows the story can be split into tabs. */
+	onAdd?: () => void;
 	externalDrop?: StoryTabsExternalDrop;
 	/** Draws the add button with no action, for previews of a story's tab bar. */
 	showAddTab?: boolean;
@@ -36,6 +39,7 @@ export function StoryTabsBar({
 	activeIndex,
 	onSelect,
 	editable,
+	onAdd,
 	externalDrop,
 	showAddTab,
 	containerClassName,
@@ -178,6 +182,7 @@ export function StoryTabsBar({
 					contentClassName,
 				)}
 			>
+				{tabs.length === 0 && <VirtualFirstTab />}
 				{tabs.map((tab, index) => (
 					<Fragment key={`${index}-${tab.title}`}>
 						{dropSlot === index && (
@@ -276,22 +281,59 @@ export function StoryTabsBar({
 					<div className='pointer-events-none h-9 w-[3px] shrink-0 self-center rounded-full bg-primary shadow-[0_0_6px] shadow-primary/40' />
 				)}
 
-				{(editable || showAddTab) && (
-					<button
-						type='button'
-						aria-label='Add tab'
-						aria-hidden={editable ? undefined : true}
-						tabIndex={editable ? undefined : -1}
-						onClick={editable?.onAdd}
-						className={cn(
-							'flex h-9 shrink-0 items-center rounded-t-md border border-transparent px-2.5 text-muted-foreground outline-none transition-[color,background-color] hover:bg-background/50 hover:text-foreground focus-visible:bg-background/50 focus-visible:text-foreground',
-							editable ? 'cursor-pointer' : 'cursor-default',
-						)}
-					>
-						<Plus className='size-4' />
-					</button>
-				)}
+				{(onAdd || showAddTab) && <AddTabButton onAdd={onAdd} explainsSplit={tabs.length === 0} />}
 			</div>
 		</div>
+	);
+}
+
+function VirtualFirstTab() {
+	return (
+		<div className='nao-story-tabs__tab relative z-10 flex h-9 shrink-0 items-center rounded-t-md border border-b-0 border-dashed border-border bg-[var(--story-virtual-tab-bg,var(--background))] text-muted-foreground'>
+			<span className='nao-story-tab px-3 text-sm font-medium'>{FIRST_STORY_TAB_TITLE}</span>
+		</div>
+	);
+}
+
+function AddTabButton({ onAdd, explainsSplit }: { onAdd?: () => void; explainsSplit: boolean }) {
+	const button = (
+		<button
+			type='button'
+			aria-label='Add tab'
+			aria-hidden={onAdd ? undefined : true}
+			tabIndex={onAdd ? undefined : -1}
+			onClick={onAdd}
+			className={cn(
+				'flex h-9 shrink-0 items-center rounded-t-md border border-transparent px-2.5 text-muted-foreground outline-none transition-[color,background-color] hover:bg-background/50 hover:text-foreground focus-visible:bg-background/50 focus-visible:text-foreground',
+				onAdd ? 'cursor-pointer' : 'cursor-default',
+			)}
+		>
+			<Plus className='size-4' />
+		</button>
+	);
+
+	if (!onAdd) {
+		return button;
+	}
+
+	return (
+		<SimpleTooltip
+			side='bottom'
+			align='start'
+			content={
+				explainsSplit ? (
+					<>
+						<p className='font-medium'>Split this story into tabs</p>
+						<p className='text-muted-foreground'>
+							Your current content stays in “{FIRST_STORY_TAB_TITLE}” and a new empty tab is added.
+						</p>
+					</>
+				) : (
+					'Add tab'
+				)
+			}
+		>
+			{button}
+		</SimpleTooltip>
 	);
 }

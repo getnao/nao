@@ -31,4 +31,17 @@ describe('storyThemeToCssVars', () => {
 		expect(vars['--chart-1']).toBe(series[0]);
 		expect(vars['--chart-12']).toBe(series[11 % series.length]);
 	});
+
+	it.each([
+		['opens onto the page when tabs have borders', 1, '#ffffff'],
+		['matches the hovered add button when tabs have no border', 0, 'color-mix(in srgb,#ffffff 50%,#dddddd)'],
+	])('draws the virtual tab so it %s', (_label, borderWidth, expected) => {
+		const theme = {
+			...DEFAULT_STORY_THEME,
+			surfaces: { ...DEFAULT_STORY_THEME.surfaces, page: '#ffffff', sunken: '#eeeeee' },
+			block: { ...DEFAULT_STORY_THEME.block, background: '#dddddd', borderWidth },
+		};
+
+		expect(storyThemeToCssVars(theme)['--story-virtual-tab-bg']).toBe(expected);
+	});
 });
