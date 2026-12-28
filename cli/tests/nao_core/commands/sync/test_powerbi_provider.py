@@ -9,7 +9,7 @@ import pytest
 
 from nao_core.commands.sync.providers.powerbi.client import PowerBIClient, PowerBIError
 from nao_core.commands.sync.providers.powerbi.provider import PowerBISyncProvider, context_path
-from nao_core.config.powerbi import PowerBIConfig
+from nao_core.config.powerbi import PowerBIConfig, PowerBISemanticModel
 
 DEFINITION_URL = "/v1/workspaces/ws-1/semanticModels/sm-1/getDefinition"
 SALES_TMDL = (
@@ -22,13 +22,12 @@ SALES_TMDL = (
 )
 
 
-def powerbi_config() -> PowerBIConfig:
-    return PowerBIConfig(
-        tenant_id="tenant",
-        client_id="client",
-        client_secret="secret",
-        semantic_models=[{"name": "sales", "workspace_id": "ws-1", "semantic_model_id": "sm-1"}],  # type: ignore[list-item]
-    )
+SALES_MODEL = PowerBISemanticModel(name="sales", workspace_id="ws-1", semantic_model_id="sm-1")
+FINANCE_MODEL = PowerBISemanticModel(name="finance", workspace_id="ws-1", semantic_model_id="sm-2")
+
+
+def powerbi_config(models: list[PowerBISemanticModel]) -> PowerBIConfig:
+    return PowerBIConfig(tenant_id="tenant", client_id="client", client_secret="secret", semantic_models=models)
 
 
 def definition(files: dict[str, str]) -> dict:
@@ -39,7 +38,11 @@ def definition(files: dict[str, str]) -> dict:
     return {"definition": {"parts": parts}}
 
 
-def sync_against(tmp_path: Path, respond: Callable[[httpx.Request], httpx.Response]):
+def sync_against(
+    tmp_path: Path,
+    respond: Callable[[httpx.Request], httpx.Response],
+    models: list[PowerBISemanticModel] | None = None,
+):
     def route(request: httpx.Request) -> httpx.Response:
         if request.url.host == "login.microsoftonline.com":
             return httpx.Response(200, json={"access_token": "token"})
@@ -48,7 +51,7 @@ def sync_against(tmp_path: Path, respond: Callable[[httpx.Request], httpx.Respon
 
     client = partial(PowerBIClient, transport=httpx.MockTransport(route), sleep=lambda _: None)
     with patch("nao_core.commands.sync.providers.powerbi.provider.PowerBIClient", client):
-        return PowerBISyncProvider().sync([powerbi_config()], tmp_path)
+        return PowerBISyncProvider().sync([powerbi_config(models or [SALES_MODEL])], tmp_path)
 
 
 def test_sync_follows_the_export_operation_and_writes_the_tmdl_files(tmp_path: Path):
@@ -114,6 +117,15 @@ def failed_export(request: httpx.Request) -> httpx.Response:
             "encrypted sensitivity label",
         ),
         (failed_export, "encrypted sensitivity label"),
+        (
+            lambda _: httpx.Response(
+                200,
+                json=definition(
+                    {"definition/tables/Sales.tmdl": "table New\n", f"definition/tables/{'x' * 300}.tmdl": "table X\n"}
+                ),
+            ),
+            "File name too long",
+        ),
     ],
 )
 def test_sync_keeps_the_previous_files_when_the_export_fails(tmp_path: Path, respond, expected_error):
@@ -125,6 +137,20 @@ def test_sync_keeps_the_previous_files_when_the_export_fails(tmp_path: Path, res
 
     assert result.error and expected_error in result.error
     assert previous.read_text() == SALES_TMDL
+    assert {path.name for path in tmp_path.iterdir()} == {"sales", "README.md", "queryable.md"}
+
+
+def test_sync_continues_with_the_next_model_when_a_request_fails(tmp_path: Path):
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == DEFINITION_URL:
+            raise httpx.ReadTimeout("The read operation timed out", request=request)
+        return httpx.Response(200, json=definition({"definition/tables/Sales.tmdl": SALES_TMDL}))
+
+    result = sync_against(tmp_path, respond, [SALES_MODEL, FINANCE_MODEL])
+
+    assert result.items_synced == 1
+    assert result.error and "sales (Request to api.fabric.microsoft.com failed: The read operation" in result.error
+    assert "- `finance/tables/Sales.md`\n  - measure `Total Revenue`" in (tmp_path / "README.md").read_text()
 
 
 @pytest.mark.parametrize(
@@ -158,6 +184,6 @@ def test_execute_dax_rejects_a_partial_result_returned_with_a_success_status(bod
         is_sign_in = request.url.host == "login.microsoftonline.com"
         return httpx.Response(200, json={"access_token": "token"} if is_sign_in else body)
 
-    with PowerBIClient(powerbi_config(), transport=httpx.MockTransport(route)) as client:
+    with PowerBIClient(powerbi_config([SALES_MODEL]), transport=httpx.MockTransport(route)) as client:
         with pytest.raises(PowerBIError, match="incomplete result: TooLarge - More than 100000 rows"):
             client.execute_dax("ws-1", "sm-1", "EVALUATE orders")

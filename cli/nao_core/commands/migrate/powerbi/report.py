@@ -26,7 +26,12 @@ COMPARISONS = {0: "=", 1: ">", 2: ">=", 3: "<", 4: "<="}
 NEGATED_COMPARISONS = {"=": "!=", ">": "<=", ">=": "<", "<": ">=", "<=": ">"}
 TEXT_MATCHES = {"Contains": "contains", "StartsWith": "starts_with", "EndsWith": "ends_with"}
 DATETIME_LITERAL = re.compile(r"^datetime'(.*)'$")
-NUMBER_LITERAL = re.compile(r"^(-?\d+(?:\.\d+)?(?:E[+-]?\d+)?)([LDM])$", re.IGNORECASE)
+INTEGER_LITERAL = re.compile(r"^(-?\d+)L$", re.IGNORECASE)
+DECIMAL_LITERAL = re.compile(r"^(-?\d+(?:\.\d+)?(?:E[+-]?\d+)?)[DM]$", re.IGNORECASE)
+
+
+class DateTimeLiteral(str):
+    """The ISO text of a Power BI datetime, kept apart from a text value that merely looks like one."""
 
 
 def parse_report(files: dict[str, str], page: str | None = None) -> dict[str, Any]:
@@ -265,12 +270,13 @@ def decode_literal(expression: dict) -> Any:
     if value in ("true", "false"):
         return value == "true"
     if match := DATETIME_LITERAL.match(value):
-        return match.group(1)
+        return DateTimeLiteral(match.group(1))
     if value.startswith("'") and value.endswith("'"):
         return value[1:-1].replace("''", "'")
-    if match := NUMBER_LITERAL.match(value):
-        number = float(match.group(1))
-        return int(number) if match.group(2).upper() == "L" else number
+    if match := INTEGER_LITERAL.match(value):
+        return int(match.group(1))
+    if match := DECIMAL_LITERAL.match(value):
+        return float(match.group(1))
     return value
 
 

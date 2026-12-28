@@ -7,6 +7,7 @@ import re
 import time
 from collections.abc import Callable
 from pathlib import PurePosixPath
+from typing import Any
 
 import httpx
 
@@ -97,7 +98,9 @@ class PowerBIClient:
         return table.get("rows") or []
 
     def _definition_parts(self, item_path: str, workspace_id: str, params: dict[str, str]) -> dict[str, bytes]:
-        response = self._client.post(f"{FABRIC_API}/workspaces/{workspace_id}/{item_path}/getDefinition", params=params)
+        response = self._request(
+            "POST", f"{FABRIC_API}/workspaces/{workspace_id}/{item_path}/getDefinition", params=params
+        )
         _raise_for_error(response)
         if response.status_code == 202:
             response = self._wait_for_result(response)
@@ -109,21 +112,29 @@ class PowerBIClient:
             if part.get("payloadType") == "InlineBase64" and part.get("path") and part.get("payload")
         }
 
+    def _request(self, method: str, url: str, **options: Any) -> httpx.Response:
+        try:
+            return self._client.request(method, url, **options)
+        except httpx.RequestError as error:
+            reason = str(error) or type(error).__name__
+            raise PowerBIError(f"Request to {httpx.URL(url).host} failed: {reason}") from error
+
     def _powerbi(self, method: str, path: str, *, access_hint: str | None = None, **kwargs) -> httpx.Response:
         if self._powerbi_token is None:
             self._powerbi_token = self._fetch_token(POWERBI_SCOPE)
         headers = {"Authorization": f"Bearer {self._powerbi_token}"}
-        response = self._client.request(method, f"{POWERBI_API}{path}", headers=headers, **kwargs)
+        response = self._request(method, f"{POWERBI_API}{path}", headers=headers, **kwargs)
         if response.status_code == 429:
             self._sleep(_seconds(response.headers.get("Retry-After")))
-            response = self._client.request(method, f"{POWERBI_API}{path}", headers=headers, **kwargs)
+            response = self._request(method, f"{POWERBI_API}{path}", headers=headers, **kwargs)
         if access_hint and response.status_code in (401, 403):
             raise PowerBIError(f"{access_hint} ({_error_detail(response)})")
         _raise_for_error(response, "Power BI API")
         return response
 
     def _fetch_token(self, scope: str) -> str:
-        response = self._client.post(
+        response = self._request(
+            "POST",
             TOKEN_URL.format(tenant_id=self._config.tenant_id),
             data={
                 "grant_type": "client_credentials",
@@ -144,11 +155,11 @@ class PowerBIClient:
         retry_after = accepted.headers.get("Retry-After")
         for _ in range(MAX_POLLS):
             self._sleep(_seconds(retry_after))
-            state = self._client.get(f"{FABRIC_API}/operations/{operation_id}")
+            state = self._request("GET", f"{FABRIC_API}/operations/{operation_id}")
             _raise_for_error(state)
             status = state.json().get("status")
             if status == "Succeeded":
-                result = self._client.get(f"{FABRIC_API}/operations/{operation_id}/result")
+                result = self._request("GET", f"{FABRIC_API}/operations/{operation_id}/result")
                 _raise_for_error(result)
                 return result
             if status == "Failed":

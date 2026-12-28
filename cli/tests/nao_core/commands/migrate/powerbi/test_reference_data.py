@@ -1,6 +1,13 @@
+import json
+from pathlib import Path
+
+import httpx
 import pytest
 
-from nao_core.commands.migrate.powerbi.reference_data import build_query
+from nao_core.commands.migrate.powerbi.reference_data import build_query, export_visual_data
+from nao_core.commands.migrate.powerbi.report import decode_literal
+from nao_core.commands.sync.providers.powerbi.client import PowerBIClient
+from nao_core.config.powerbi import PowerBIConfig
 
 ORDER_DATE = {"kind": "column", "table": "orders", "name": "order_date"}
 STATUS = {"kind": "column", "table": "orders", "name": "status"}
@@ -15,6 +22,10 @@ UNKNOWN_DATE_LEVEL = {
 }
 UNSUPPORTED_FIELD = {"kind": "unsupported", "raw": {}}
 HIERARCHY_COLUMNS = {("Dates", None, "Calendar", "Month"): ("Dates", "Month Name")}
+
+
+def literal(value: str):
+    return decode_literal({"Literal": {"Value": value}})
 
 
 def query_for(conditions: list[dict], fields: dict | None = None):
@@ -37,9 +48,19 @@ def test_build_query_groups_by_hierarchy_columns_and_aggregates_values():
     "conditions, expected_filter",
     [
         (
-            [{"operator": "between", "field": ORDER_DATE, "values": ["2018-01-01T00:00:00", "2018-03-31T12:30:00"]}],
+            [
+                {
+                    "operator": "between",
+                    "field": ORDER_DATE,
+                    "values": [literal("datetime'2018-01-01T00:00:00'"), literal("datetime'2018-03-31T12:30:00'")],
+                }
+            ],
             "FILTER(ALL('orders'[order_date]), ('orders'[order_date] >= DATE(2018, 1, 1) + TIME(0, 0, 0) "
             "&& 'orders'[order_date] <= DATE(2018, 3, 31) + TIME(12, 30, 0)))",
+        ),
+        (
+            [{"operator": "in", "field": STATUS, "values": [literal("'2024-01-01T00:00:00'")]}],
+            "FILTER(ALL('orders'[status]), ('orders'[status] IN {\"2024-01-01T00:00:00\"}))",
         ),
         (
             [{"operator": "not_starts_with", "field": STATUS, "values": ['say "hi"']}],
@@ -93,3 +114,30 @@ def test_build_query_lists_filters_it_cannot_translate(conditions: list[dict], r
 
     assert "FILTER(" not in query.text
     assert query.unapplied_filters == [f"Advanced filter f: {reason}"]
+
+
+def test_export_visual_data_keeps_the_other_visuals_when_a_query_times_out(tmp_path: Path):
+    def route(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "login.microsoftonline.com":
+            return httpx.Response(200, json={"access_token": "token"})
+        if "'orders'[status]" in json.loads(request.content)["queries"][0]["query"]:
+            raise httpx.ReadTimeout("The read operation timed out", request=request)
+        return httpx.Response(200, json={"results": [{"tables": [{"rows": [{"[Sum of amount]": 10}]}]}]})
+
+    visuals = [
+        {"name": name, "kind": "data", "hidden": False, "filters": [], "fields": {"Values": [field]}}
+        for name, field in (("slow", STATUS), ("fast", AMOUNT_SUM))
+    ]
+    report = {
+        "filters": [],
+        "extension_measures": [],
+        "pages": [{"name": "overview", "filters": [], "visuals": visuals}],
+    }
+    config = PowerBIConfig(tenant_id="tenant", client_id="client", client_secret="secret")
+
+    with PowerBIClient(config, transport=httpx.MockTransport(route)) as client:
+        slow, fast = export_visual_data(client, "ws-1", "sm-1", report, {}, tmp_path)
+
+    assert not slow["success"]
+    assert slow["errors"] == ["Request to api.powerbi.com failed: The read operation timed out"]
+    assert fast["success"] and Path(fast["data_path"]).exists()
