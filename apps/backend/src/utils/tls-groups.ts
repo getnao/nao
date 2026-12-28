@@ -50,10 +50,13 @@ async function fetchWithTlsGroups(
 	init?: RequestInit,
 ): Promise<Response> {
 	const url = requestUrl(input);
-	if (!url || url.protocol !== 'https:' || !tlsGroupsForHost(url.hostname)) {
+	if (!url) {
 		return originalFetch(input, init);
 	}
 	if (redirectMode(input, init) !== 'follow') {
+		if (url.protocol !== 'https:') {
+			return originalFetch(input, init);
+		}
 		return originalFetch(input, withTlsGroups(url, init));
 	}
 	return followRedirectsWithTlsGroups(originalFetch, input, init, url);
@@ -65,11 +68,10 @@ async function followRedirectsWithTlsGroups(
 	init: RequestInit | undefined,
 	startUrl: URL,
 ): Promise<Response> {
-	let currentInput: RequestInfo | URL = input instanceof Request ? input.clone() : input;
-	let currentInit = init;
+	let currentInit = await replayableRequestInit(input, init);
 	let currentUrl = startUrl;
 	for (let hop = 0; hop <= MAX_FETCH_REDIRECTS; hop++) {
-		const response = await originalFetch(currentInput, {
+		const response = await originalFetch(currentUrl, {
 			...withTlsGroups(currentUrl, currentInit),
 			redirect: 'manual',
 		});
@@ -85,12 +87,7 @@ async function followRedirectsWithTlsGroups(
 			throw new TypeError('redirect count exceeded');
 		}
 		const nextUrl = new URL(location, currentUrl);
-		currentInit = redirectedInit(
-			requestInit(hop === 0 ? input : currentInput, currentInit),
-			response.status,
-			nextUrl.origin !== currentUrl.origin,
-		);
-		currentInput = nextUrl;
+		currentInit = redirectedInit(currentInit, response.status, nextUrl.origin !== currentUrl.origin);
 		currentUrl = nextUrl;
 	}
 	throw new TypeError('redirect count exceeded');
@@ -114,6 +111,37 @@ function withTlsGroups(url: URL, init?: RequestInit): BunRequestInit {
 		...bunInit,
 		tls: { ...bunInit?.tls, ecdhCurve: bunInit?.tls?.ecdhCurve ?? groups },
 	};
+}
+
+async function replayableRequestInit(input: RequestInfo | URL, init?: RequestInit): Promise<RequestInit> {
+	const source = input instanceof Request ? input.clone() : input;
+	const merged = requestInit(source, init);
+	if (!merged.body || isReusableBody(merged.body)) {
+		return merged;
+	}
+	const encoded = new Response(merged.body);
+	const headers = new Headers(merged.headers);
+	if (!headers.has('content-type')) {
+		const contentType = encoded.headers.get('content-type');
+		if (contentType) {
+			headers.set('content-type', contentType);
+		}
+	}
+	return {
+		...merged,
+		headers,
+		body: await encoded.arrayBuffer(),
+	};
+}
+
+function isReusableBody(body: BodyInit): boolean {
+	return (
+		typeof body === 'string' ||
+		body instanceof ArrayBuffer ||
+		ArrayBuffer.isView(body) ||
+		(typeof Blob !== 'undefined' && body instanceof Blob) ||
+		(typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams)
+	);
 }
 
 function requestInit(input: RequestInfo | URL, init?: RequestInit): RequestInit {

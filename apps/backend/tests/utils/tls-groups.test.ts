@@ -138,11 +138,11 @@ try {
 	const response = await fetch(new Request(process.env.FETCH_URL, { method: 'PUT', body: 'update' }), {
 		tls: { rejectUnauthorized: false },
 	});
-	const method = await response.text();
+	const body = await response.text();
 	if (!response.ok) {
 		throw new Error('PUT redirect fetch failed with status ' + response.status);
 	}
-	console.log(method);
+	console.log(body);
 	console.log('tls-ok');
 } catch (error) {
 	console.error(error instanceof Error ? error.message : String(error));
@@ -317,8 +317,14 @@ describe('TLS peers', () => {
 		await fetchRedirectToGithub(temporaryFolder('nao-tls-'));
 	});
 
-	it('keeps PUT across a 302 redirect while applying the shared group list', async () => {
-		expect(await fetchPutRedirectMethod(temporaryFolder('nao-tls-'))).toBe('PUT');
+	it('applies the shared group list when an HTTP request redirects onto HTTPS', async () => {
+		const directory = temporaryFolder('nao-tls-');
+		await fetchHttpRedirectToHttps(directory, SERVER_GROUPS);
+		await expect(fetchHttpRedirectToHttps(directory, 'P-256')).rejects.toThrow();
+	});
+
+	it('keeps PUT body across two 302 redirects while applying the shared group list', async () => {
+		expect(await fetchPutRedirectResult(temporaryFolder('nao-tls-'))).toEqual({ method: 'PUT', body: 'update' });
 	});
 
 	it('negotiates X25519MLKEM768 with STARTTLS SMTP using the shared group list', async () => {
@@ -410,20 +416,39 @@ async function fetchNegotiatedGroup(directory: string): Promise<string> {
 	return handshakeThroughProxy(server, (proxyPort) => connectWithBunFetch(proxyPort, directory));
 }
 
-async function fetchPutRedirectMethod(directory: string): Promise<string> {
+async function fetchPutRedirectResult(directory: string): Promise<{ method: string; body: string }> {
 	const { key, cert } = writeCertificate(directory);
 	let seenMethod = '';
+	let seenBody = '';
 	const destination = tls.createServer(
 		{ key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: SERVER_GROUPS },
 		(socket) => {
-			socket.once('data', (chunk) => {
-				seenMethod = chunk.toString('utf8').split(' ')[0] ?? '';
-				socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${seenMethod.length}\r\n\r\n${seenMethod}`);
+			let request = '';
+			let responded = false;
+			socket.on('data', (chunk) => {
+				if (responded) {
+					return;
+				}
+				request += chunk.toString('utf8');
+				const separator = request.indexOf('\r\n\r\n');
+				if (separator === -1) {
+					return;
+				}
+				const headers = request.slice(0, separator);
+				const contentLength = Number(/content-length:\s*(\d+)/i.exec(headers)?.[1] ?? 0);
+				const body = request.slice(separator + 4);
+				if (body.length < contentLength) {
+					return;
+				}
+				responded = true;
+				seenMethod = request.split(' ')[0] ?? '';
+				seenBody = body.slice(0, contentLength);
+				socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${seenBody.length}\r\n\r\n${seenBody}`);
 			});
 		},
 	);
 	const destinationPort = await listen(destination);
-	const redirector = tls.createServer(
+	const secondRedirector = tls.createServer(
 		{ key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: SERVER_GROUPS },
 		(socket) => {
 			socket.end(
@@ -431,10 +456,45 @@ async function fetchPutRedirectMethod(directory: string): Promise<string> {
 			);
 		},
 	);
+	const secondRedirectorPort = await listen(secondRedirector);
+	const firstRedirector = tls.createServer(
+		{ key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: SERVER_GROUPS },
+		(socket) => {
+			socket.end(
+				`HTTP/1.1 302 Found\r\nLocation: https://127.0.0.1:${secondRedirectorPort}/\r\nContent-Length: 0\r\n\r\n`,
+			);
+		},
+	);
+	const firstRedirectorPort = await listen(firstRedirector);
+	try {
+		await connectWithBunFetchPutRedirect(firstRedirectorPort, directory);
+		return { method: seenMethod, body: seenBody };
+	} finally {
+		await closeServer(firstRedirector);
+		await closeServer(secondRedirector);
+		await closeServer(destination);
+	}
+}
+
+async function fetchHttpRedirectToHttps(directory: string, destinationGroups: string): Promise<void> {
+	const { key, cert } = writeCertificate(directory);
+	const destination = tls.createServer(
+		{ key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: destinationGroups },
+		(socket) => {
+			socket.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
+		},
+	);
+	const destinationPort = await listen(destination);
+	const redirector = net.createServer((socket) => {
+		socket.once('data', () => {
+			socket.end(
+				`HTTP/1.1 302 Found\r\nLocation: https://127.0.0.1:${destinationPort}/\r\nContent-Length: 0\r\n\r\n`,
+			);
+		});
+	});
 	const redirectorPort = await listen(redirector);
 	try {
-		await connectWithBunFetchPutRedirect(redirectorPort, directory);
-		return seenMethod;
+		await connectWithBunFetchHttpRedirect(redirectorPort, directory);
 	} finally {
 		await closeServer(redirector);
 		await closeServer(destination);
@@ -778,6 +838,20 @@ function connectWithBunFetchRedirect(port: number, directory: string): Promise<v
 		scriptPath,
 		{
 			FETCH_URL: `https://127.0.0.1:${port}/`,
+		},
+		undefined,
+		true,
+	);
+}
+
+function connectWithBunFetchHttpRedirect(port: number, directory: string): Promise<void> {
+	const scriptPath = path.join(directory, 'tls-fetch-http-redirect.mjs');
+	writeFileSync(scriptPath, BUN_FETCH_REDIRECT_CLIENT);
+	writeTlsGroupsModule(directory);
+	return spawnBun(
+		scriptPath,
+		{
+			FETCH_URL: `http://127.0.0.1:${port}/`,
 		},
 		undefined,
 		true,
