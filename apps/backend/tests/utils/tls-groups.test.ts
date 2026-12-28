@@ -150,6 +150,36 @@ try {
 }
 `;
 
+const BUN_FETCH_ABORT_STREAM_CLIENT = `import { installOutboundFetchTlsGroups } from './tls-groups.ts';
+
+installOutboundFetchTlsGroups();
+const controller = new AbortController();
+const body = new ReadableStream({
+	start() {},
+});
+const pending = fetch(process.env.FETCH_URL, {
+	method: 'PUT',
+	body,
+	duplex: 'half',
+	signal: controller.signal,
+	tls: { rejectUnauthorized: false },
+});
+setTimeout(() => {
+	controller.abort();
+}, 50);
+try {
+	await pending;
+	throw new Error('aborted upload completed');
+} catch (error) {
+	if (error instanceof Error && error.name === 'AbortError') {
+		console.log('tls-ok');
+	} else {
+		console.error(error instanceof Error ? error.message : String(error));
+		process.exitCode = 1;
+	}
+}
+`;
+
 const BUN_STARTTLS_CLIENT = `import net from 'node:net';
 import tls from 'node:tls';
 
@@ -325,6 +355,10 @@ describe('TLS peers', () => {
 
 	it('keeps PUT body across two 302 redirects while applying the shared group list', async () => {
 		expect(await fetchPutRedirectResult(temporaryFolder('nao-tls-'))).toEqual({ method: 'PUT', body: 'update' });
+	});
+
+	it('stops reading a stream body when the fetch is aborted', async () => {
+		await fetchAbortHangingStream(temporaryFolder('nao-tls-'));
 	});
 
 	it('negotiates X25519MLKEM768 with STARTTLS SMTP using the shared group list', async () => {
@@ -512,6 +546,22 @@ async function fetchRedirectToGithub(directory: string): Promise<void> {
 	const port = await listen(server);
 	try {
 		await connectWithBunFetchRedirect(port, directory);
+	} finally {
+		await closeServer(server);
+	}
+}
+
+async function fetchAbortHangingStream(directory: string): Promise<void> {
+	const { key, cert } = writeCertificate(directory);
+	const server = tls.createServer(
+		{ key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: SERVER_GROUPS },
+		(socket) => {
+			socket.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
+		},
+	);
+	const port = await listen(server);
+	try {
+		await connectWithBunFetchAbortStream(port, directory);
 	} finally {
 		await closeServer(server);
 	}
@@ -833,6 +883,20 @@ function connectWithBunFetchPutRedirect(port: number, directory: string): Promis
 function connectWithBunFetchRedirect(port: number, directory: string): Promise<void> {
 	const scriptPath = path.join(directory, 'tls-fetch-redirect.mjs');
 	writeFileSync(scriptPath, BUN_FETCH_REDIRECT_CLIENT);
+	writeTlsGroupsModule(directory);
+	return spawnBun(
+		scriptPath,
+		{
+			FETCH_URL: `https://127.0.0.1:${port}/`,
+		},
+		undefined,
+		true,
+	);
+}
+
+function connectWithBunFetchAbortStream(port: number, directory: string): Promise<void> {
+	const scriptPath = path.join(directory, 'tls-fetch-abort-stream.mjs');
+	writeFileSync(scriptPath, BUN_FETCH_ABORT_STREAM_CLIENT);
 	writeTlsGroupsModule(directory);
 	return spawnBun(
 		scriptPath,

@@ -130,8 +130,85 @@ async function replayableRequestInit(input: RequestInfo | URL, init?: RequestIni
 	return {
 		...merged,
 		headers,
-		body: await encoded.arrayBuffer(),
+		body: await readBody(encoded, merged.signal),
 	};
+}
+
+async function readBody(response: Response, signal?: AbortSignal | null): Promise<ArrayBuffer> {
+	if (!signal) {
+		return response.arrayBuffer();
+	}
+	throwIfAborted(signal);
+	const reader = response.body?.getReader();
+	if (!reader) {
+		return new ArrayBuffer(0);
+	}
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	const cancelRead = () => {
+		void reader.cancel(abortReason(signal));
+	};
+	signal.addEventListener('abort', cancelRead, { once: true });
+	const aborted = waitForAbort(signal);
+	try {
+		while (true) {
+			const { done, value } = await Promise.race([reader.read(), aborted.promise]);
+			if (done) {
+				break;
+			}
+			if (value) {
+				chunks.push(value);
+				total += value.byteLength;
+			}
+		}
+	} catch (error) {
+		if (signal.aborted) {
+			throw abortReason(signal);
+		}
+		throw error;
+	} finally {
+		aborted.stop();
+		signal.removeEventListener('abort', cancelRead);
+	}
+	const body = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		body.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return body.buffer;
+}
+
+function waitForAbort(signal: AbortSignal): { promise: Promise<never>; stop: () => void } {
+	let onAbort: (() => void) | undefined;
+	const promise = new Promise<never>((_, reject) => {
+		if (signal.aborted) {
+			reject(abortReason(signal));
+			return;
+		}
+		onAbort = () => {
+			reject(abortReason(signal));
+		};
+		signal.addEventListener('abort', onAbort, { once: true });
+	});
+	return {
+		promise,
+		stop: () => {
+			if (onAbort) {
+				signal.removeEventListener('abort', onAbort);
+			}
+		},
+	};
+}
+
+function throwIfAborted(signal: AbortSignal): void {
+	if (signal.aborted) {
+		throw abortReason(signal);
+	}
+}
+
+function abortReason(signal: AbortSignal): unknown {
+	return signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
 }
 
 function isReusableBody(body: BodyInit): boolean {
