@@ -20,6 +20,7 @@ import { useCloudSetupState } from '@/hooks/use-cloud-setup-state';
 import { useMultiProject } from '@/hooks/use-multi-project';
 import { useLastSeen } from '@/hooks/use-last-seen';
 import { useIsCloud } from '@/hooks/use-nao-mode';
+import { useCanUseAdminMode } from '@/hooks/use-can-use-admin-mode';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useProjectSwitch } from '@/hooks/use-project-switch';
 import { useResizeObserver } from '@/hooks/use-resize-observer';
@@ -65,16 +66,16 @@ function HomePage() {
 	const username = session?.user?.name;
 	const { setAdminMode } = useAgentContext();
 	const isEmptyState = useAgentMessagesSelector(checkHasNoMessages);
-	const { canChatWithNaoData } = usePermissions();
+	const canUseAdminMode = useCanUseAdminMode();
 	const { admin: adminSearch, example: exampleSearch } = Route.useSearch();
 	const navigate = useNavigate();
 
 	useEffect(() => {
-		if (!canChatWithNaoData) {
+		if (!canUseAdminMode) {
 			return;
 		}
 		setAdminMode(adminSearch === true);
-	}, [canChatWithNaoData, adminSearch, setAdminMode]);
+	}, [canUseAdminMode, adminSearch, setAdminMode]);
 
 	const project = useQuery(trpc.project.getCurrent.queryOptions());
 	const projects = useQuery(trpc.project.listForCurrentUser.queryOptions());

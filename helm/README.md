@@ -130,6 +130,7 @@ projectsPersistence:
 | `config.githubApiUrl` | `""` | GitHub REST API URL override (defaults to `<githubBaseUrl>/api/v3` on Enterprise) |
 | `config.gitlabSso` | `false` | Enable "Sign in with GitLab" |
 | `config.gitlabBaseUrl` | `""` | Self-hosted GitLab instance URL |
+| `config.adminModeEnabled` | `true` | Admin mode: project admins questioning nao's own data |
 | `config.automationsEnabled` | `true` | Recurring prompt automations (the deprecated `config.betaAutomationsEnabled` still wins when set) |
 | `config.contextRecommendationsEnabled` | `true` | Context recommendations (the deprecated `config.betaContextRecommendationsEnabled` still wins when set) |
 | `config.customStoriesEnabled` | `true` | Custom stories and their theming (the deprecated `config.betaCustomStoriesEnabled` still wins when set) |

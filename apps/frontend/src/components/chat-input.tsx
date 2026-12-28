@@ -82,6 +82,7 @@ import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skil
 import { useModelSelection } from '@/hooks/use-model-selection';
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
 import { syncFollowUpPrompt, useFollowUpNavigation } from '@/hooks/use-follow-up-navigation';
+import { useCanUseAdminMode } from '@/hooks/use-can-use-admin-mode';
 import { usePermissions } from '@/hooks/use-permissions';
 import { getShortcut } from '@/lib/keyboard-shortcuts';
 import { matchesShortcut } from '@/lib/platform';
@@ -266,7 +267,8 @@ function ChatInputBase({
 	const isSwapShortcutRef = useRef(false);
 	const [steerOnEnter] = useLocalStorage(steerOnEnterStorage);
 	const navigate = useNavigate();
-	const { canChatWithNaoData, isAdmin, isOrgAdmin } = usePermissions();
+	const { isAdmin, isOrgAdmin } = usePermissions();
+	const canUseAdminMode = useCanUseAdminMode();
 	const { storyCreationEnabled } = useEffectiveUserGroupFeatures();
 	const storyMentionOptions = useStoryMentionOptions(storyCreationEnabled);
 	const pendingStoryReferences = usePendingStoryReferences();
@@ -290,7 +292,7 @@ function ChatInputBase({
 	const citationScope = chatId ?? NEW_CHAT_ID;
 	const storyBeforeAgentSend = useStoryBeforeAgentSend();
 
-	const isAdminMode = canChatWithNaoData && adminMode;
+	const isAdminMode = canUseAdminMode && adminMode;
 	const adminModeLocked = useAgentMessagesSelector((messages) => messages.some((message) => message.role === 'user'));
 	const handleSelectAdminMode = useCallback(() => {
 		if (!adminModeLocked) {
@@ -984,7 +986,7 @@ function ChatInputBase({
 									hasSkills={hasSkills}
 									canCreateSkill={canCreateSkill}
 									storyMentions={storyMentionOptions}
-									canChatWithNaoData={canChatWithNaoData && adminModeAvailable}
+									canUseAdminMode={canUseAdminMode && adminModeAvailable}
 									isAdminMode={isAdminMode}
 									adminModeLocked={adminModeLocked}
 									isTrial={isTrial}
@@ -1164,7 +1166,7 @@ function ChatInputPlusMenu({
 	hasSkills,
 	canCreateSkill,
 	storyMentions,
-	canChatWithNaoData,
+	canUseAdminMode,
 	isAdminMode,
 	adminModeLocked,
 	onSelectAdminMode,
@@ -1181,7 +1183,7 @@ function ChatInputPlusMenu({
 	hasSkills: boolean;
 	canCreateSkill: boolean;
 	storyMentions: MentionOption[];
-	canChatWithNaoData: boolean;
+	canUseAdminMode: boolean;
 	isAdminMode: boolean;
 	adminModeLocked: boolean;
 	isTrial: boolean;
@@ -1277,7 +1279,7 @@ function ChatInputPlusMenu({
 							<span>Create a skill</span>
 						</DropdownMenuItem>
 					)}
-					{canChatWithNaoData && (
+					{canUseAdminMode && (
 						<>
 							<DropdownMenuSeparator />
 							<DropdownMenuItem
