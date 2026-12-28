@@ -145,7 +145,7 @@ jobs:
                           -e "SMTP_MAIL_FROM=${{ secrets.SMTP_MAIL_FROM }}" \
                           -e "SMTP_SSL=${{ secrets.SMTP_SSL }}" \
                           -e "ENABLE_USER_LOGIN=true" \
-                          -e "ENABLE_USER_SIGNUP=true" \
+                          -e "ENABLE_USER_SIGNUP=false" \
                           -e "ADMIN_MODE_ENABLED=false" \
                           -e "BETA_SUBAGENTS_ENABLED=true" \
                           -e "CLOUD_BILLING_ENABLED=true" \

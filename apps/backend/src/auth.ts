@@ -426,6 +426,14 @@ async function createAuthInstance(baseURL: string) {
 							});
 						}
 
+						if (
+							isCloud &&
+							!env.ENABLE_USER_SIGNUP &&
+							!(await isExpectedCloudUser(user.email, providerId))
+						) {
+							throw new APIError('FORBIDDEN', { message: 'Sign up is disabled.' });
+						}
+
 						const provider = providerId ?? 'email';
 						const origin = readSignupOrigin(ctx?.headers ?? ctx?.request?.headers);
 						const screening = await screenSignup({ email: user.email, provider, ...origin });
@@ -529,6 +537,14 @@ async function createAuthInstance(baseURL: string) {
 			},
 		},
 	});
+}
+
+/** With signup off, a new account is still created for someone an organization or the deployment lets in by domain. */
+async function isExpectedCloudUser(email: string, providerId: string | undefined): Promise<boolean> {
+	if (providerId === 'google' && env.GOOGLE_AUTH_DOMAINS) {
+		return true;
+	}
+	return (await findOrganizationIdForNewCloudUser(email, providerId)) !== null;
 }
 
 async function findOrganizationIdForNewCloudUser(
