@@ -238,10 +238,11 @@ class MeasureCompiler:
         return Value(exp.Concat(expressions=parts, safe=True), "text", tables=_tables(*values))
 
     def _switch(self, subject: dax.Node, cases: list[dax.Node], scope: Scope) -> Value:
+        """SWITCH compares like `==`: a blank matches neither 0 nor an empty text."""
         otherwise = self._scalar(cases[-1], scope) if len(cases) % 2 else None
         branches = []
         for match, result in zip(cases[0::2], cases[1::2], strict=False):
-            condition = match if subject == dax.Boolean(True) else dax.Binary("=", subject, match)
+            condition = match if subject == dax.Boolean(True) else dax.Binary("==", subject, match)
             branches.append((self._condition(condition, scope), self._scalar(result, scope)))
         return _case(branches, otherwise)
 

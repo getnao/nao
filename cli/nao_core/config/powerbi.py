@@ -6,7 +6,7 @@ class PowerBISemanticModel(BaseModel):
 
     name: str = Field(
         pattern=r"^[A-Za-z0-9_-]+$",
-        description="Folder name of the model under semantics/powerbi/, unique regardless of case "
+        description="Folder name of the model under semantics/powerbi/, unique regardless of case and separator "
         "(letters, digits, '_' and '-')",
     )
     workspace_id: str = Field(description="ID of the Power BI / Fabric workspace that holds the semantic model")
@@ -34,14 +34,14 @@ class PowerBIConfig(BaseModel):
     @field_validator("semantic_models")
     @classmethod
     def validate_unique_names(cls, models: list[PowerBISemanticModel]) -> list[PowerBISemanticModel]:
-        """Names are compared without case because macOS and Windows would give 'Sales' and 'sales' the same folder."""
+        """'Sales' and 'sales' share a folder on macOS and Windows, 'sales-us' and 'sales_us' share a metric prefix."""
         names: dict[str, str] = {}
         for model in models:
-            folder = model.name.lower()
-            if folder in names:
+            key = model.name.lower().replace("-", "_")
+            if key in names:
                 raise ValueError(
-                    f"semantic models '{names[folder]}' and '{model.name}' would share a folder: "
-                    "give each a different name"
+                    f"semantic models '{names[key]}' and '{model.name}' would share a folder or a metric prefix: "
+                    "give each a name that differs by more than case, '-' and '_'"
                 )
-            names[folder] = model.name
+            names[key] = model.name
         return models

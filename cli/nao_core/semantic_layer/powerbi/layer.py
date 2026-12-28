@@ -234,10 +234,15 @@ class _QueryBuilder:
                 joined.add(link.to_table)
                 start = self.compiler.column(self.model.column(link.from_table, link.from_column))
                 end = self.compiler.column(self.model.column(link.to_table, link.to_column))
-                select = select.join(
-                    self._table(link.to_table), on=exp.EQ(this=start.sql, expression=end.sql), join_type="left"
-                )
+                same_key = exp.EQ(this=self._join_key(start), expression=self._join_key(end))
+                select = select.join(self._table(link.to_table), on=same_key, join_type="left")
         return select
+
+    def _join_key(self, value: Value) -> exp.Expr:
+        """Power BI ignores case when it joins text. It also reads PostgreSQL's uuid as text, which LOWER refuses."""
+        if value.type != "text":
+            return value.sql
+        return exp.Lower(this=exp.cast(value.sql, "text") if self.dialect == "postgres" else value.sql)
 
     def _table(self, name: str) -> exp.Table:
         path = self.model.source(name).path
@@ -303,11 +308,17 @@ class _QueryBuilder:
 def _named_metrics(models: list[SemanticModel]) -> dict[str, Metric]:
     """Measure names, prefixed with their model when several models use the same one."""
     counts = Counter(measure.id for model in models for measure in model.measures.values())
-    return {
-        measure.id if counts[measure.id] == 1 else f"{_model_id(model)}__{measure.id}": Metric(model, measure)
-        for model in models
-        for measure in model.measures.values()
-    }
+    metrics: dict[str, Metric] = {}
+    for model in models:
+        for measure in model.measures.values():
+            name = measure.id if counts[measure.id] == 1 else f"{_model_id(model)}__{measure.id}"
+            if name in metrics:
+                raise SemanticLayerError(
+                    f"The Power BI models `{metrics[name].model.name}` and `{model.name}` both name a metric `{name}`. "
+                    "Rename one of the models in nao_config.yaml, then run `nao sync -p powerbi`."
+                )
+            metrics[name] = Metric(model, measure)
+    return metrics
 
 
 def _model_id(model: SemanticModel) -> str:

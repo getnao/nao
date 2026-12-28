@@ -470,11 +470,11 @@ Used for `ai_summary` generation when `annotation_model` is not set.
 
 ### PowerBISemanticModel
 
-| Property            | Type   | Required | Default | Description                                                                                                  |
-| ------------------- | ------ | -------- | ------- | ------------------------------------------------------------------------------------------------------------ |
-| `name`              | string | **Yes**  | —       | Folder name of the model under semantics/powerbi/, unique regardless of case (letters, digits, '\_' and '-') |
-| `workspace_id`      | string | **Yes**  | —       | ID of the Power BI / Fabric workspace that holds the semantic model                                          |
-| `semantic_model_id` | string | **Yes**  | —       | ID of the semantic model (called dataset in older Power BI screens)                                          |
+| Property            | Type   | Required | Default | Description                                                                                                                |
+| ------------------- | ------ | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `name`              | string | **Yes**  | —       | Folder name of the model under semantics/powerbi/, unique regardless of case and separator (letters, digits, '\_' and '-') |
+| `workspace_id`      | string | **Yes**  | —       | ID of the Power BI / Fabric workspace that holds the semantic model                                                        |
+| `semantic_model_id` | string | **Yes**  | —       | ID of the semantic model (called dataset in older Power BI screens)                                                        |
 
 ## Example
 
