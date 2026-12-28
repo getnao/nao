@@ -2,11 +2,12 @@ import { createFileRoute } from '@tanstack/react-router';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { CheckCircle2, XCircle } from 'lucide-react';
 
+import { BrandLogo } from '@/components/brand-logo';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { ErrorMessage } from '@/components/ui/error-message';
 import { Spinner } from '@/components/ui/spinner';
-import NaoLogo from '@/components/icons/nao-full-logo.svg';
+import { useAppName } from '@/hooks/use-branding';
 import { authClient } from '@/lib/auth-client';
 
 interface PublicClient {
@@ -29,6 +30,7 @@ export const Route = createFileRoute('/consent')({
 
 function Consent() {
 	const { client_id, scope } = Route.useSearch();
+	const appName = useAppName();
 
 	const clientQuery = useQuery({
 		queryKey: ['oauth-public-client', client_id],
@@ -99,8 +101,8 @@ function Consent() {
 						<h2 className='text-lg font-semibold'>{accepted ? 'Access granted' : 'Access denied'}</h2>
 						<p className='text-sm text-muted-foreground'>
 							{accepted
-								? `You have authorized ${clientLabel} to access your nao account. You can close this window.`
-								: `You have denied ${clientLabel} access to your nao account. You can close this window.`}
+								? `You have authorized ${clientLabel} to access your ${appName} account. You can close this window.`
+								: `You have denied ${clientLabel} access to your ${appName} account. You can close this window.`}
 						</p>
 					</div>
 				</div>
@@ -113,7 +115,9 @@ function Consent() {
 			<Card className='bg-background'>
 				<CardHeader>
 					<CardTitle>Authorize {clientLabel}</CardTitle>
-					<CardDescription>{clientLabel} is requesting access to your nao account.</CardDescription>
+					<CardDescription>
+						{clientLabel} is requesting access to your {appName} account.
+					</CardDescription>
 				</CardHeader>
 				<CardContent className='space-y-3'>
 					{requestedScopes.length > 0 && (
@@ -156,7 +160,7 @@ function CenteredCard({ children }: { children: React.ReactNode }) {
 	return (
 		<div className='mx-auto w-full max-w-md p-8 my-auto'>
 			<div className='flex flex-col items-center gap-8 mb-10 pb-2'>
-				<NaoLogo className='w-20 h-auto text-foreground' />
+				<BrandLogo />
 				<h1 className='font-borna text-2xl font-medium text-center'>Authorize</h1>
 			</div>
 			{children}

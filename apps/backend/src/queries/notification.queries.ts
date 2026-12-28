@@ -1,27 +1,72 @@
 import type { StoryHealthNotificationPayload } from '@nao/shared/types';
-import { and, count, desc, eq, gte, isNull } from 'drizzle-orm';
+import { and, count, desc, eq, exists, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 
 import s, { DBNotification, NewNotification } from '../db/abstractSchema';
 import { db } from '../db/db';
+import dbConfig, { Dialect } from '../db/dbConfig';
 
 export const createNotification = async (notification: NewNotification): Promise<DBNotification> => {
 	const [created] = await db.insert(s.notification).values(notification).returning().execute();
 	return created;
 };
 
+/** The newest notifications, plus older ones still waiting for the user so they never fall out of the Inbox. */
 export const listNotifications = async (
 	userId: string,
 	projectId: string,
 	limit: number,
 ): Promise<DBNotification[]> => {
-	return db
+	const [newest, waiting] = await Promise.all([
+		listNewestNotifications(userId, projectId, limit),
+		listWaitingNotifications(userId, projectId),
+	]);
+	const newestIds = new Set(newest.map((notification) => notification.id));
+	return [...newest, ...waiting.filter((notification) => !newestIds.has(notification.id))];
+};
+
+const listNewestNotifications = (userId: string, projectId: string, limit: number) =>
+	db
 		.select()
 		.from(s.notification)
-		.where(and(eq(s.notification.userId, userId), eq(s.notification.projectId, projectId)))
+		.where(
+			and(
+				eq(s.notification.userId, userId),
+				eq(s.notification.projectId, projectId),
+				isNotRequestOfDeletedStory(),
+			),
+		)
 		.orderBy(desc(s.notification.createdAt))
 		.limit(limit)
 		.execute();
-};
+
+/** Mirrors `isWaitingNotification` in SQL, so finished requests and successful refreshes are never loaded. */
+const listWaitingNotifications = (userId: string, projectId: string) =>
+	db
+		.select()
+		.from(s.notification)
+		.where(
+			and(
+				eq(s.notification.userId, userId),
+				eq(s.notification.projectId, projectId),
+				isNotRequestOfDeletedStory(),
+				or(
+					and(
+						eq(s.notification.category, 'request'),
+						eq(payloadField('kind'), 'row_security_review'),
+						eq(payloadField('role'), 'approver'),
+						eq(payloadField('status'), 'pending'),
+					),
+					and(eq(s.notification.category, 'story_health'), isNull(s.notification.readAt)),
+					and(
+						eq(s.notification.category, 'story_refresh'),
+						eq(payloadField('status'), 'failed'),
+						isNull(s.notification.readAt),
+					),
+				),
+			),
+		)
+		.orderBy(desc(s.notification.createdAt))
+		.execute();
 
 export const countUnread = async (userId: string, projectId: string): Promise<number> => {
 	const [row] = await db
@@ -32,6 +77,7 @@ export const countUnread = async (userId: string, projectId: string): Promise<nu
 				eq(s.notification.userId, userId),
 				eq(s.notification.projectId, projectId),
 				isNull(s.notification.readAt),
+				isNotRequestOfDeletedStory(),
 			),
 		)
 		.execute();
@@ -60,6 +106,31 @@ export const markAllRead = async (userId: string, projectId: string): Promise<vo
 		.execute();
 };
 
+export const listByProjectAndCategory = async (
+	projectId: string,
+	category: DBNotification['category'],
+): Promise<DBNotification[]> => {
+	return db
+		.select()
+		.from(s.notification)
+		.where(and(eq(s.notification.projectId, projectId), eq(s.notification.category, category)))
+		.execute();
+};
+
+export const updateNotification = async (
+	id: string,
+	change: Partial<Pick<DBNotification, 'title' | 'body' | 'payload'>>,
+): Promise<void> => {
+	await db.update(s.notification).set(change).where(eq(s.notification.id, id)).execute();
+};
+
+export const deleteNotifications = async (ids: string[]): Promise<void> => {
+	if (ids.length === 0) {
+		return;
+	}
+	await db.delete(s.notification).where(inArray(s.notification.id, ids)).execute();
+};
+
 /** Story health alerts go out once a day at most per story and reason. */
 /** Whether the user was already alerted about the story for the given UTC day (`YYYY-MM-DD`, today by default). */
 export const hasStoryHealthAlert = async (
@@ -86,3 +157,22 @@ export const hasStoryHealthAlert = async (
 		return health?.storyId === storyId && health.reason === reason && alertDay === day;
 	});
 };
+
+/** A request only makes sense with its story, which can be deleted by many paths without withdrawing it. */
+function isNotRequestOfDeletedStory() {
+	return or(
+		ne(s.notification.category, 'request'),
+		exists(
+			db
+				.select({ id: s.story.id })
+				.from(s.story)
+				.where(eq(s.story.id, payloadField('storyId'))),
+		),
+	);
+}
+
+function payloadField(field: 'kind' | 'role' | 'status' | 'storyId') {
+	return dbConfig.dialect === Dialect.Postgres
+		? sql<string | null>`${s.notification.payload}->>${field}`
+		: sql<string | null>`json_extract(${s.notification.payload}, ${`$.${field}`})`;
+}

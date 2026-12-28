@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useOpenStoryChat } from '@/hooks/use-open-story-chat';
 import { useSession } from '@/lib/auth-client';
+import { useMcpAppViewer } from '@/lib/mcp-app-session';
 import { cn } from '@/lib/utils';
 
 export interface StoryVersionEntry {
@@ -115,6 +116,7 @@ function VersionHistory({
 }: StoryVersionNavProps & { onClose: () => void }) {
 	const { data: session } = useSession();
 	const { openChat, isReady } = useOpenStoryChat(storyId ?? null);
+	const isInConversation = !!useMcpAppViewer();
 	const numberedVersions = versions.map((entry, index) => {
 		return { ...entry, version: index + 1 };
 	});
@@ -137,7 +139,7 @@ function VersionHistory({
 							key={entry.version}
 							entry={entry}
 							viewerId={session?.user.id}
-							canOpenChat={isReady || !storyId}
+							canOpenChat={!isInConversation && (isReady || !storyId)}
 							onOpenChat={(chatId) => {
 								onClose();
 								if (onOpenQuickQuestion && entry.change?.via === 'quick_question') {

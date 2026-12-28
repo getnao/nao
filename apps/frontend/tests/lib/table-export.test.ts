@@ -7,6 +7,11 @@ import { downloadXlsx, tableToCsv, tableToTsv } from '@/lib/table-export';
 
 const columns = ['day', 'label'];
 const rows = [{ day: '2024-03-15', label: 'launch' }];
+const lineBreaks = [
+	['LF', '\n'],
+	['CR', '\r'],
+	['CRLF', '\r\n'],
+];
 
 describe('tableToCsv', () => {
 	it('formats ISO dates with the provided date format settings', () => {
@@ -37,6 +42,11 @@ describe('tableToCsv', () => {
 			"delta,ratio,amount,code,note\n-5,-0.25,'-12.50,'-007,'-2+3\n3,0.5,7,007,'=SUM(A1:A2)\n-1,-1,'-5e-3,'-007,'+5",
 		);
 	});
+
+	it.each(lineBreaks)('quotes cells and headers that contain a %s line break', (_name, lineBreak) => {
+		const text = `A${lineBreak}B`;
+		expect(tableToCsv(['id', text], [{ id: '0007', [text]: text }], null)).toBe(`id,"${text}"\n0007,"${text}"`);
+	});
 });
 
 describe('tableToTsv', () => {
@@ -47,6 +57,11 @@ describe('tableToTsv', () => {
 	it('keeps negative numbers as numbers while still neutralizing formulas', () => {
 		const signedRows = [{ delta: -5, code: '-007', note: '@cmd' }];
 		expect(tableToTsv(['delta', 'code', 'note'], signedRows, null)).toBe("delta\tcode\tnote\n-5\t'-007\t'@cmd");
+	});
+
+	it.each(lineBreaks)('replaces a %s line break with one space', (_name, lineBreak) => {
+		const text = `A${lineBreak}B`;
+		expect(tableToTsv(['id', text], [{ id: '0007', [text]: text }], null)).toBe('id\tA B\n0007\tA B');
 	});
 });
 

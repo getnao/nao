@@ -36,7 +36,7 @@ const RECOMMENDATION_TOOLS = ['list_recommendations', 'get_recommendation', 'set
 const connect = useContextAdminMcpClient();
 
 beforeEach(() => {
-	env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED = true;
+	env.CONTEXT_RECOMMENDATIONS_ENABLED = true;
 });
 
 afterEach(() => {
@@ -57,7 +57,7 @@ describe('MCP recommendation tools registration', () => {
 	});
 
 	it('hides them when context recommendations are disabled on the instance', async () => {
-		env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED = false;
+		env.CONTEXT_RECOMMENDATIONS_ENABLED = false;
 		const client = await connect('admin');
 
 		const names = await listToolNames(client);

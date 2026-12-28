@@ -8,7 +8,6 @@ import {
 
 const mocks = vi.hoisted(() => ({
 	getLatestSqlQueriesByIds: vi.fn(),
-	storyFiltersEnabled: false,
 }));
 
 vi.mock('../../src/queries/story.queries', () => ({
@@ -21,14 +20,6 @@ vi.mock('../../src/queries/story-query.queries', () => ({
 
 vi.mock('../../src/queries/execute-sql.queries', () => ({
 	getLatestSqlQueriesByIds: mocks.getLatestSqlQueriesByIds,
-}));
-
-vi.mock('../../src/env', () => ({
-	env: {
-		get BETA_STORY_FILTERS_ENABLED() {
-			return mocks.storyFiltersEnabled;
-		},
-	},
 }));
 
 const PREVIOUS_TURN_ID = 'query_aaaa1111';
@@ -45,7 +36,6 @@ function missingQueryWarning(queryId: string): string {
 
 describe('getStoryTemplateWarnings', () => {
 	beforeEach(() => {
-		mocks.storyFiltersEnabled = false;
 		mocks.getLatestSqlQueriesByIds.mockReset();
 		mocks.getLatestSqlQueriesByIds.mockImplementation(async (_chatId: string, ids: Set<string>) =>
 			ids.has(PREVIOUS_TURN_ID) ? { [PREVIOUS_TURN_ID]: { sqlQuery: 'SELECT 1', adminMode: false } } : {},
@@ -96,7 +86,7 @@ describe('getStoryTemplateWarnings', () => {
 
 		const warnings = await getStoryTemplateWarnings('chat-1', code, { [SAME_TURN_ID]: { sqlQuery: 'SELECT 2' } });
 
-		expect(warnings).toEqual([]);
+		expect(warnings).not.toContainEqual(expect.stringContaining('<map'));
 	});
 
 	it('does not flag a complete map block', async () => {
@@ -114,7 +104,6 @@ describe('getStoryTemplateWarnings', () => {
 	});
 
 	it('uses same-turn SQL for filter checks so same-turn filter usage is not reported as unused', async () => {
-		mocks.storyFiltersEnabled = true;
 		const code = [
 			'<filter id="country" label="Country" type="select" options=\'["fr"]\' />',
 			storyCode(SAME_TURN_ID),

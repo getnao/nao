@@ -58,17 +58,13 @@ export function useStoryFilters({
 	code,
 	baselineQueryData,
 	api,
-	enabled = true,
+	enabled: filtersEnabled = true,
 }: {
 	code: string;
 	baselineQueryData?: QueryDataMap | null;
 	api?: StoryFilterApi | null;
 	enabled?: boolean;
 }) {
-	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
-	const betaEnabled = config.data?.betaStoryFiltersEnabled === true;
-	const filtersEnabled = enabled && betaEnabled;
-
 	const filters = useStructurallyShared(
 		useMemo(
 			() => (filtersEnabled ? dedupeFilters(getStoryFiltersFromCode(code)) : NO_FILTERS),
@@ -256,17 +252,13 @@ export function useStoryFilters({
 
 /** The labels of the parameters and filters written so far, shown as placeholders until the story is saved. */
 export function useStreamingStoryFilterLabels(code: string, isStreaming: boolean): string[] {
-	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
-	const isEnabled = config.data?.betaStoryFiltersEnabled === true;
 	const labels = useStructurallyShared(
 		useMemo(
 			() =>
-				isEnabled
-					? [...getStoryParametersFromCode(code), ...dedupeFilters(getStoryFiltersFromCode(code))].map(
-							(block) => block.label,
-						)
-					: NO_LABELS,
-			[code, isEnabled],
+				[...getStoryParametersFromCode(code), ...dedupeFilters(getStoryFiltersFromCode(code))].map(
+					(block) => block.label,
+				),
+			[code],
 		),
 	);
 	const [previousLabels, setPreviousLabels] = useState(labels);

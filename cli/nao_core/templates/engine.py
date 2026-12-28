@@ -2,6 +2,8 @@
 
 import logging
 import os
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_TEMPLATES_DIR = Path(__file__).parent / "defaults"
 
 ANTHROPIC_MAX_OUTPUT_TOKENS = 4096
+_UNSET = object()
 
 
 class TemplateEngine:
@@ -58,6 +61,9 @@ class TemplateEngine:
         self.project_path = project_path
         self.user_templates_dir = project_path / "templates" if project_path else None
         self.llm_config, self.annotation_model = _resolve_annotation(llm_config, annotation_model)
+        self._client_lock = threading.Lock()
+        self._clients: dict[tuple[Any, ...], Any] = {}
+        self._vertex_credentials: Any = _UNSET
 
         # Build list of template directories (user templates first for override)
         loader_paths: list[Path] = []
@@ -140,9 +146,10 @@ class TemplateEngine:
         if not model:
             raise RuntimeError("No annotation model configured. Set `llm.annotation_model` in nao_config.yaml.")
 
+        llm_config = self.llm_config
         try:
-            if self.llm_config.provider == LLMProvider.DATABRICKS:
-                return self._complete_openai_chat(databricks.openai_client(self.llm_config), model, prompt_text)
+            if llm_config.provider == LLMProvider.DATABRICKS:
+                return self._complete_openai_chat(self._databricks_client(), model, prompt_text)
             if self.llm_config.provider in OPENAI_COMPATIBLE_PROVIDERS:
                 return self._generate_openai_compatible(model, prompt_text)
             if self.llm_config.provider == LLMProvider.ANTHROPIC:
@@ -168,6 +175,22 @@ class TemplateEngine:
 
         raise RuntimeError(f"Unsupported LLM provider '{self.llm_config.provider.value}' for ai_summary generation.")
 
+    def _databricks_client(self) -> Any:
+        """Reuse the client for a personal access token; a service-principal token expires within the hour."""
+        llm_config = self.llm_config
+        assert llm_config is not None
+        if not llm_config.api_key:
+            return databricks.openai_client(llm_config)
+        return self._get_or_create_client(("databricks",), lambda: databricks.openai_client(llm_config))
+
+    def _get_or_create_client(self, key: tuple[Any, ...], factory: Callable[[], Any]) -> Any:
+        with self._client_lock:
+            client = self._clients.get(key)
+            if client is None:
+                client = factory()
+                self._clients[key] = client
+            return client
+
     def _generate_openai_compatible(self, model: str, prompt_text: str) -> str:
         """Generate text via OpenAI-compatible chat completion APIs."""
         from nao_core.deps import require_dependency
@@ -186,7 +209,8 @@ class TemplateEngine:
             if base_url:
                 kwargs["base_url"] = base_url
 
-        return self._complete_openai_chat(OpenAI(**kwargs), model, prompt_text)
+        client = self._get_or_create_client(("openai", kwargs.get("base_url")), lambda: OpenAI(**kwargs))
+        return self._complete_openai_chat(client, model, prompt_text)
 
     def _complete_openai_chat(self, client: Any, model: str, prompt_text: str) -> str:
         """Generate text with a client of the OpenAI chat completion API."""
@@ -211,9 +235,11 @@ class TemplateEngine:
         if not self.llm_config or not self.llm_config.api_key:
             raise RuntimeError("Missing API key for Anthropic.")
 
-        client = Anthropic(
-            api_key=self.llm_config.api_key,
-            base_url=self.llm_config.base_url,
+        api_key = self.llm_config.api_key
+        base_url = self.llm_config.base_url
+        client = self._get_or_create_client(
+            ("anthropic", base_url),
+            lambda: Anthropic(api_key=api_key, base_url=base_url),
         )
         return self._run_anthropic_messages(client, model, prompt_text)
 
@@ -249,7 +275,8 @@ class TemplateEngine:
         if not self.llm_config or not self.llm_config.api_key:
             raise RuntimeError("Missing API key for Mistral.")
 
-        client = Mistral(api_key=self.llm_config.api_key)
+        api_key = self.llm_config.api_key
+        client = self._get_or_create_client(("mistral",), lambda: Mistral(api_key=api_key))
         messages: list[MessagesTypedDict] = [{"role": "user", "content": prompt_text}]
         response = client.chat.complete(
             model=model,
@@ -286,7 +313,14 @@ class TemplateEngine:
         from google import genai
         from google.genai import types
 
-        client = genai.Client(**client_kwargs)
+        cache_key = (
+            "genai",
+            extra,
+            client_kwargs.get("vertexai"),
+            client_kwargs.get("project"),
+            client_kwargs.get("location"),
+        )
+        client = self._get_or_create_client(cache_key, lambda: genai.Client(**client_kwargs))
         response = client.models.generate_content(
             model=model,
             contents=prompt_text,
@@ -337,7 +371,10 @@ class TemplateEngine:
             client_kwargs["aws_access_key_id"] = self.llm_config.access_key
             client_kwargs["aws_secret_access_key"] = self.llm_config.secret_key
 
-        client = boto3.client("bedrock-runtime", **client_kwargs)
+        client = self._get_or_create_client(
+            ("bedrock", region),
+            lambda: boto3.client("bedrock-runtime", **client_kwargs),
+        )
         response = client.converse(
             modelId=model,
             messages=[{"role": "user", "content": [{"text": prompt_text}]}],
@@ -402,7 +439,10 @@ class TemplateEngine:
         if credentials is not None:
             client_kwargs["credentials"] = credentials
 
-        client = AnthropicVertex(**client_kwargs)
+        client = self._get_or_create_client(
+            ("vertex_anthropic", project, location),
+            lambda: AnthropicVertex(**client_kwargs),
+        )
         return self._run_anthropic_messages(client, model, prompt_text)
 
     def _build_vertex_credentials(self) -> Any:
@@ -411,32 +451,40 @@ class TemplateEngine:
         Returns None when no credentials are configured, in which case the
         Google libraries fall back to Application Default Credentials (ADC).
         """
-        if not self.llm_config:
-            return None
+        with self._client_lock:
+            if self._vertex_credentials is not _UNSET:
+                return self._vertex_credentials
 
-        json_str = self.llm_config.service_account_json
-        key_file = self.llm_config.key_file
+            if not self.llm_config:
+                self._vertex_credentials = None
+                return None
 
-        if not json_str and not key_file:
-            return None
+            json_str = self.llm_config.service_account_json
+            key_file = self.llm_config.key_file
 
-        from nao_core.deps import require_dependency
+            if not json_str and not key_file:
+                self._vertex_credentials = None
+                return None
 
-        require_dependency("google.oauth2", "gemini", "for Vertex AI authentication")
-        from google.oauth2 import service_account
+            from nao_core.deps import require_dependency
 
-        scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+            require_dependency("google.oauth2", "gemini", "for Vertex AI authentication")
+            from google.oauth2 import service_account
 
-        if json_str:
-            import json as json_lib
+            scopes = ["https://www.googleapis.com/auth/cloud-platform"]
 
-            try:
-                info = json_lib.loads(json_str)
-            except json_lib.JSONDecodeError as e:
-                raise RuntimeError(f"Invalid `service_account_json`: {e}") from e
-            return service_account.Credentials.from_service_account_info(info, scopes=scopes)
+            if json_str:
+                import json as json_lib
 
-        return service_account.Credentials.from_service_account_file(key_file, scopes=scopes)
+                try:
+                    info = json_lib.loads(json_str)
+                except json_lib.JSONDecodeError as e:
+                    raise RuntimeError(f"Invalid `service_account_json`: {e}") from e
+                self._vertex_credentials = service_account.Credentials.from_service_account_info(info, scopes=scopes)
+                return self._vertex_credentials
+
+            self._vertex_credentials = service_account.Credentials.from_service_account_file(key_file, scopes=scopes)
+            return self._vertex_credentials
 
     def render(self, template_name: str, **context: Any) -> str:
         """Render a template with the given context.

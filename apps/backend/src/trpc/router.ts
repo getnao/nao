@@ -26,6 +26,7 @@ import { licenseRoutes } from './license.routes';
 import { logRoutes } from './log.routes';
 import { mapRoutes } from './map.routes';
 import { mcpRoutes } from './mcp.routes';
+import { mcpAppRoutes } from './mcp-app.routes';
 import { mcpEndpointRoutes } from './mcp-endpoint.routes';
 import { mcpOAuthClientsRoutes } from './mcp-oauth-clients.routes';
 import { memberBudgetRoutes } from './member-budget.routes';
@@ -47,6 +48,7 @@ import { standaloneCustomStoryRoutes } from './standalone-custom-story.routes';
 import { storageRoutes } from './storage.routes';
 import { storyRoutes } from './story.routes';
 import { storyFolderRoutes } from './story-folder.routes';
+import { storyGuestRoutes } from './story-guest.routes';
 import { storyThemeRoutes } from './story-theme.routes';
 import { supportRoutes } from './support.routes';
 import { systemRoutes } from './system.routes';
@@ -91,6 +93,7 @@ export const trpcRouter = router({
 	projectSync: projectSyncRoutes,
 	storage: storageRoutes,
 	storyShare: sharedStoryRoutes,
+	storyGuest: storyGuestRoutes,
 	story: storyRoutes,
 	storyFolder: storyFolderRoutes,
 	storyTheme: storyThemeRoutes,
@@ -106,6 +109,7 @@ export const trpcRouter = router({
 	account: accountRoutes,
 	apiKey: apiKeyRoutes,
 	mcp: mcpRoutes,
+	mcpApp: mcpAppRoutes,
 	mcpEndpoint: mcpEndpointRoutes,
 	mcpOAuthClients: mcpOAuthClientsRoutes,
 	sandboxSecret: sandboxSecretRoutes,

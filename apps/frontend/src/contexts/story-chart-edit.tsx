@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo } from 'react';
 import { buildStoryChartBlock } from '@nao/shared';
 import { useStoryBlockEdit } from './use-story-block-edit';
+import type { StoryBlockEditParams } from './use-story-block-edit';
 import type { displayChart } from '@nao/shared/tools';
 
 type EditableChartInput = displayChart.ChartInput | displayChart.KpiCardInput;
@@ -52,32 +53,14 @@ export function EditorStoryChartEditProvider({ onReplaceTag, children }: EditorS
 	return <StoryChartEditContext.Provider value={value}>{children}</StoryChartEditContext.Provider>;
 }
 
-interface StoryChartEditProviderProps {
-	chatId: string;
-	storySlug: string;
-	storyTitle: string;
-	storyCode: string;
-	storyVersion?: number;
+interface StoryChartEditProviderProps extends StoryBlockEditParams {
 	enabled?: boolean;
 	children: React.ReactNode;
 }
 
-export function StoryChartEditProvider({
-	chatId,
-	storySlug,
-	storyTitle,
-	storyCode,
-	storyVersion,
-	enabled = true,
-	children,
-}: StoryChartEditProviderProps) {
-	const { replaceBlock, isSaving } = useStoryBlockEdit({
-		chatId,
-		storySlug,
-		storyTitle,
-		storyCode,
-		storyVersion,
-	});
+export function StoryChartEditProvider({ enabled = true, children, ...story }: StoryChartEditProviderProps) {
+	const { replaceBlock, isSaving } = useStoryBlockEdit(story);
+	const { chatId, storySlug, standaloneStoryId } = story;
 
 	const saveChart = useCallback(
 		(rawTag: string, config: EditableChartInput) => replaceBlock(rawTag, buildStoryChartBlock(config)),
@@ -87,9 +70,14 @@ export function StoryChartEditProvider({
 	const value = useMemo<StoryChartEditHandlers | null>(
 		() =>
 			enabled
-				? { saveChart, isSaving, saveDescription: VERSION_SAVE_DESCRIPTION, story: { chatId, storySlug } }
+				? {
+						saveChart,
+						isSaving,
+						saveDescription: VERSION_SAVE_DESCRIPTION,
+						story: standaloneStoryId ? undefined : { chatId, storySlug },
+					}
 				: null,
-		[enabled, saveChart, isSaving, chatId, storySlug],
+		[enabled, saveChart, isSaving, standaloneStoryId, chatId, storySlug],
 	);
 
 	return <StoryChartEditContext.Provider value={value}>{children}</StoryChartEditContext.Provider>;

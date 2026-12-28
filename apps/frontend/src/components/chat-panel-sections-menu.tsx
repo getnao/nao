@@ -31,7 +31,7 @@ interface ChatPanelSectionsMenuProps {
 }
 
 /**
- * Right-clicking `children` lets the user pick the overview sections and drag them into the order they want.
+ * Right-clicking `children` lets the user pick the chat details sections and drag them into the order they want.
  * Alt+Up and Alt+Down move the focused section, since menus keep the keyboard on their items.
  */
 export function ChatPanelSectionsMenu({ children, onOpenChange }: ChatPanelSectionsMenuProps) {
@@ -39,7 +39,7 @@ export function ChatPanelSectionsMenu({ children, onOpenChange }: ChatPanelSecti
 		<ContextMenu onOpenChange={onOpenChange}>
 			<ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
 			<ContextMenuContent className='w-48'>
-				<ContextMenuLabel>Show in overview</ContextMenuLabel>
+				<ContextMenuLabel>Show in chat details</ContextMenuLabel>
 				<SortableSectionItems />
 			</ContextMenuContent>
 		</ContextMenu>

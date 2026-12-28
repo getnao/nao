@@ -1,4 +1,4 @@
-import { AppWindow, ArrowRight, Check, Clock3, FileText, Hammer, Play, User, Zap } from 'lucide-react';
+import { AppWindow, ArrowRight, Check, Clock3, FileText, Hammer, Mail, Play, User, Zap } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { UserGroupFeature } from '@nao/shared';
 
@@ -128,6 +128,8 @@ function FeaturePreview({ feature }: { feature: UserGroupFeature }) {
 			return <PersonalSkillsPreview />;
 		case 'sqlEditor':
 			return <SqlEditorPreview />;
+		case 'storyGuestSharing':
+			return <GuestSharingPreview />;
 	}
 }
 
@@ -246,6 +248,26 @@ function SqlEditorPreview() {
 			<div className='mt-auto flex items-center justify-between'>
 				<div className='h-1 w-10 rounded-full bg-foreground/10' />
 				<Play className='size-2.5 fill-primary text-primary' />
+			</div>
+		</div>
+	);
+}
+
+function GuestSharingPreview() {
+	return (
+		<div
+			data-testid='guest-sharing-preview'
+			className='absolute inset-0 flex items-center justify-center gap-2'
+			aria-hidden='true'
+		>
+			<div className='flex h-10 w-14 flex-col items-center justify-center gap-1 rounded-md border bg-background shadow-sm'>
+				<FileText className='size-3.5 text-primary' />
+				<div className='h-1 w-7 rounded-full bg-foreground/10' />
+			</div>
+			<ArrowRight className='size-4 text-muted-foreground' />
+			<div className='flex h-10 w-14 flex-col items-center justify-center gap-1 rounded-md border bg-background shadow-sm'>
+				<Mail className='size-3.5 text-primary' />
+				<span className='font-mono text-[8px] leading-none tracking-widest text-foreground/60'>123456</span>
 			</div>
 		</div>
 	);

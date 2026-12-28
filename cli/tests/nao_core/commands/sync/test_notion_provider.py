@@ -818,3 +818,63 @@ def test_render_document_keeps_the_body_after_the_frontmatter():
 
     assert document.startswith("---\n")
     assert document.endswith("# Heading\n\ntext\n")
+
+
+@patch("nao_core.commands.sync.providers.notion.provider.create_client")
+def test_sync_reuses_client_page_and_blocks_across_discovery_and_export(mock_create_client, tmp_path: Path):
+    root, child = ("a" * 32, "b" * 32)
+    client = mock_create_client.return_value
+
+    def retrieve_page_mock(page_id):
+        title = "Root" if page_id == root else "Child"
+        return {
+            "id": page_id,
+            "properties": {"title": {"type": "title", "title": [{"plain_text": title}]}},
+        }
+
+    def list_blocks(block_id, **_kwargs):
+        if block_id == root:
+            return {
+                "results": [
+                    {
+                        "id": "p1",
+                        "type": "paragraph",
+                        "has_children": False,
+                        "paragraph": {
+                            "rich_text": [
+                                {
+                                    "type": "text",
+                                    "plain_text": "Root body",
+                                    "href": None,
+                                    "annotations": {
+                                        "bold": False,
+                                        "italic": False,
+                                        "strikethrough": False,
+                                        "underline": False,
+                                        "code": False,
+                                        "color": "default",
+                                    },
+                                }
+                            ]
+                        },
+                    },
+                    {"id": child, "type": "child_page", "has_children": True, "child_page": {"title": "Child"}},
+                ],
+                "has_more": False,
+            }
+        return {"results": [], "has_more": False}
+
+    client.pages.retrieve.side_effect = retrieve_page_mock
+    client.blocks.children.list.side_effect = list_blocks
+
+    result = NotionSyncProvider().sync(
+        [NotionConfig(api_key="secret", pages=[root], max_depth=2)],
+        tmp_path,
+        threads=2,
+    )
+
+    assert result.items_synced == 2
+    assert mock_create_client.call_count == 1
+    assert client.pages.retrieve.call_count == 2
+    assert client.blocks.children.list.call_count == 2
+    assert "Root body" in (tmp_path / "root-aaaaaaaa.md").read_text(encoding="utf-8")

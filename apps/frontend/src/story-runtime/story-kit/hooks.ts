@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { normalizeBrandHeader, showsBrandIdentity } from '@nao/shared/story-brand-mark';
+import { STORY_MAP_TILE_LAYERS } from '@nao/shared/story-map-tiles';
 import { serializeStoryQueryInputs, storyQueryRequestKey, storySqlRequestKey } from '@nao/shared/story-query-inputs';
-import { normalizeBrandHeader, showsBrandIdentity } from '@nao/shared/story-theme';
 import {
 	getStoryTheme,
 	isEditingEnabled,
+	readInitialQueryData,
 	requestMapBoundary,
 	requestQueryData,
 	requestSql,
@@ -14,6 +16,7 @@ import { useHostRequest } from './use-host-request';
 import type { HostRequest, HostRequestResult } from './use-host-request';
 import type { MapFeatureCollection } from '@nao/shared';
 import type { StoryMapBoundary, StoryQueryResult } from '@nao/shared/story-app';
+import type { StoryMapTileLayer } from '@nao/shared/story-map-tiles';
 import type { StoryQueryFilters, StoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type { StoryTheme } from '@nao/shared/story-theme';
 
@@ -50,6 +53,7 @@ export function useQueryData(
 			source: `query:${queryId}`,
 			key: storyQueryRequestKey(queryId, inputs),
 			fetch: (fresh) => requestQueryData(queryId, { fresh, ...inputs }),
+			initialData: readInitialQueryData(queryId, inputs),
 		};
 	}, [queryId, inputsKey]);
 	return toQueryDataResult(useHostRequest(request, enabled));
@@ -112,6 +116,25 @@ export function useMapBoundary(key: string): MapBoundaryState {
 
 export function useStoryTheme(): StoryTheme | null {
 	return useSyncExternalStore(subscribeToTheme, getStoryTheme);
+}
+
+export function useMapTiles(): StoryMapTileLayer {
+	const theme = useStoryTheme();
+	return STORY_MAP_TILE_LAYERS[theme && isDarkHexColor(theme.surfaces.page) ? 'dark' : 'light'];
+}
+
+function isDarkHexColor(color: string): boolean {
+	const hex = color.trim().replace(/^#/, '');
+	const full = hex.length === 3 ? hex.replace(/./g, (ch) => ch + ch) : hex;
+	if (!/^[0-9a-f]{6}$/i.test(full)) {
+		return false;
+	}
+	const toLinear = (offset: number) => {
+		const channel = parseInt(full.slice(offset, offset + 2), 16) / 255;
+		return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+	};
+	const luminance = 0.2126 * toLinear(0) + 0.7152 * toLinear(2) + 0.0722 * toLinear(4);
+	return luminance < 0.2;
 }
 
 /** The brand to show, normalized first so a theme saved before the header rules still renders its identity. */

@@ -27,7 +27,10 @@ INSERT INTO public.orders VALUES
 
 CREATE SCHEMA another;
 
+CREATE TYPE another.tier AS ENUM ('free', 'paid');
+
 CREATE TABLE another.whatever (
 id INTEGER NOT NULL,
-price DOUBLE PRECISION NOT NULL
+price DOUBLE PRECISION NOT NULL,
+tier another.tier NOT NULL
 );

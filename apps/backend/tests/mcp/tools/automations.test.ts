@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 	upsertRecurringJob: vi.fn(),
 }));
 
-vi.mock('../../../src/env', () => ({ env: { BETA_AUTOMATIONS_ENABLED: true, BETTER_AUTH_URL: 'https://nao.test' } }));
+vi.mock('../../../src/env', () => ({ env: { AUTOMATIONS_ENABLED: true, BETTER_AUTH_URL: 'https://nao.test' } }));
 vi.mock('../../../src/db/db', () => ({ db: {} }));
 vi.mock('../../../src/handlers/automation.handler', () => ({ AUTOMATION_JOB_NAME: 'automation.run' }));
 vi.mock('../../../src/queries/mcp-endpoint.queries', () => ({

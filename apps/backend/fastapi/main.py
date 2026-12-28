@@ -1,13 +1,13 @@
 import asyncio
 import hashlib
-import math
+import json
 import os
 import secrets
 import sys
 import threading
 import time
 from collections import OrderedDict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
@@ -16,14 +16,13 @@ from pathlib import Path
 from typing import Annotated, Any, TypeVar
 
 import numpy as np
-import orjson
 import pandas as pd
 import uvicorn
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ValidationError
-from pydantic_core import to_jsonable_python
+from pydantic_core import to_json, to_jsonable_python
 from sqlglot import exp
 
 __all__ = ["BlockedRowAccessTable", "EnforcedRowSecurity", "PredicateRowAccessTable"]
@@ -493,10 +492,11 @@ class _WarehouseConnectionPool:
 
     @staticmethod
     def _pool_key(db_config: DatabaseConfig) -> tuple[Any, ...]:
-        serialized = orjson.dumps(
+        serialized = json.dumps(
             db_config.model_dump(mode="json", by_alias=True),
-            option=orjson.OPT_SORT_KEYS,
-        )
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
         digest = hashlib.sha256(serialized).hexdigest()
         return (
             type(db_config).__qualname__,
@@ -883,13 +883,15 @@ def _query_result_response(
     extra_fields: dict[str, Any] | None = None,
 ) -> Response:
     """Results can hold hundreds of thousands of rows: serialize directly to JSON and skip response model validation."""
+    rows: Iterable[Sequence[Any]]
     if isinstance(result, TabularResult):
         columns = [str(column) for column in result.columns]
-        data = [dict(zip(columns, row)) for row in result.rows]
+        rows = result.rows
     else:
         columns = [str(column) for column in result.columns]
         column_values = [_column_values(result.iloc[:, index]) for index in range(len(columns))]
-        data = [dict(zip(columns, row)) for row in zip(*column_values)]
+        rows = zip(*column_values)
+    data = [dict(zip(columns, map(_json_value, row))) for row in rows]
     payload: dict[str, Any] = {
         "data": data,
         "row_count": len(data),
@@ -897,12 +899,8 @@ def _query_result_response(
         "dialect": dialect,
     }
     if extra_fields:
-        payload.update(extra_fields)
-    content = orjson.dumps(
-        payload,
-        default=_json_fallback,
-        option=orjson.OPT_SERIALIZE_NUMPY,
-    )
+        payload.update({key: _json_value(value) for key, value in extra_fields.items()})
+    content = to_json(payload, inf_nan_mode="null")
     return Response(content=content, media_type="application/json")
 
 
@@ -916,53 +914,35 @@ def _column_values(column: pd.Series) -> list:
     return column.tolist()
 
 
-def _json_fallback(value: object):
-    converted = _convert_value(value)
-    if converted is value:
-        return to_jsonable_python(value)
-    return converted
-
-
-def _convert_value(v: object):
-    """Convert a DataFrame cell to a JSON-serializable Python type."""
-    if v is None:
+def _json_value(value: object) -> Any:
+    """Convert SQL result values while preserving the response's date and binary formats."""
+    if value is None or type(value) in (str, int, bool, float):
+        return value
+    if isinstance(value, dict):
+        return {key: _json_value(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_json_value(item) for item in value]
+    if value is pd.NA or value is pd.NaT:
         return None
-
-    # Handle float NaN / Infinity early (common in pandas output)
-    if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
-        return None
-
-    # Handle pandas NA / NaT sentinels
-    if v is pd.NA or v is pd.NaT:
-        return None
-
-    # Numpy scalar types
-    if isinstance(v, np.bool_):
-        return bool(v)
-    if isinstance(v, np.integer):
-        return int(v)
-    if isinstance(v, np.floating):
-        val = float(v)
-        return None if math.isnan(val) or math.isinf(val) else val
-    if isinstance(v, np.ndarray):
-        return v.tolist()
-
-    # Python / DB types that aren't JSON-serializable by default
-    if isinstance(v, Decimal):
-        if v.is_nan() or v.is_infinite():
-            return None
-        return float(v)
-    if isinstance(v, (datetime, date)):
-        return v.isoformat()
-    if isinstance(v, bytes):
-        return v.decode("utf-8", errors="replace")
-
-    # Catch-all for remaining numpy scalars (e.g. np.str_, np.bytes_)
-    item_method = getattr(v, "item", None)
-    if callable(item_method):
-        return item_method()
-
-    return v
+    if isinstance(value, Decimal):
+        return float(value) if value.is_finite() else None
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    if isinstance(value, np.datetime64):
+        return None if np.isnat(value) else np.datetime_as_string(value)
+    if isinstance(value, np.ndarray):
+        if value.ndim == 0:
+            return _json_value(value[()])
+        return [_json_value(item) for item in value]
+    if isinstance(value, np.floating):
+        return float(value)
+    if isinstance(value, np.generic):
+        item = value.item()
+        if not isinstance(item, np.generic):
+            return _json_value(item)
+    return to_jsonable_python(value, inf_nan_mode="null")
 
 
 def require_internal_secret(

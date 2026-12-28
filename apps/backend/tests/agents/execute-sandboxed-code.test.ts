@@ -19,6 +19,7 @@ const sandbox = vi.hoisted(() => {
 		boxes: [] as { exec: ReturnType<typeof vi.fn> }[],
 		housekeepingExec: vi.fn(),
 		codeExec: vi.fn(),
+		copyIn: vi.fn(),
 		resolveSecrets: vi.fn(),
 		ExecError,
 		TimeoutError,
@@ -38,7 +39,7 @@ vi.mock('../../src/services/sandbox-runtime', () => ({
 				return sandbox.codeExec(this, command, codeArgs, env);
 			});
 			installPackages = vi.fn();
-			copyIn = vi.fn();
+			copyIn = vi.fn((hostPath: string, sandboxPath: string) => sandbox.copyIn(hostPath, sandboxPath));
 			copyOut = vi.fn();
 			run = vi.fn(() => {
 				throw new Error('run() bypasses env injection and must not be used');
@@ -61,6 +62,7 @@ vi.mock('../../src/services/storage/user-files', () => ({ readUserFileBytes: vi.
 
 import sandboxTool from '../../src/agents/tools/execute-sandboxed-code';
 import { getImagesByChatId } from '../../src/queries/image.queries';
+import { getQueryResult } from '../../src/services/query-result.service';
 
 const SECRET_VALUE = 'sk-live-0123456789abcdef';
 
@@ -71,6 +73,7 @@ beforeEach(() => {
 	vi.useFakeTimers();
 	vi.clearAllMocks();
 	sandbox.boxes.splice(0);
+	sandbox.copyIn.mockReset();
 	sandbox.housekeepingExec.mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 });
 	sandbox.resolveSecrets.mockResolvedValue([]);
 	onCodeRun((code) => code);
@@ -231,6 +234,27 @@ describe('execute sandboxed code pooling', () => {
 
 		const afterExpiry = await runSandbox({ sandbox_id: first.sandbox_id, code: 'print(3)' });
 		expect(afterExpiry.stderr).toContain('expired');
+	});
+});
+
+describe('execute_sandboxed_code data files', () => {
+	it.each([
+		['LF', '\n'],
+		['CR', '\r'],
+		['CRLF', '\r\n'],
+	])('quotes query result cells that contain a %s line break', async (_name, lineBreak) => {
+		const memo = `A${lineBreak}B`;
+		const copiedFiles = new Map<string, string>();
+		vi.mocked(getQueryResult).mockResolvedValueOnce({ columns: ['id', 'memo'], data: [{ id: '0007', memo }] });
+		sandbox.copyIn.mockImplementation((hostPath: string, sandboxPath: string) => {
+			if (fs.statSync(hostPath).isFile()) {
+				copiedFiles.set(sandboxPath, fs.readFileSync(hostPath, 'utf-8'));
+			}
+		});
+
+		await runSandbox({ code: 'print(1)', data_files: [{ query_id: 'query_1', filename: 'invoices.csv' }] });
+
+		expect(copiedFiles.get('/root/invoices.csv')).toBe(`id,memo\n0007,"${memo}"`);
 	});
 });
 

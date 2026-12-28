@@ -1,15 +1,15 @@
 import { formatHex, interpolate } from 'culori';
 import { useCallback, useMemo, useState } from 'react';
 
-import { DEFAULT_COLORS, labelize, sortByDateKey } from './chart-builder';
+import { labelize, sortByDateKey } from './chart-builder';
 import type { ChartConfig } from './chart-tooltip';
-import { isPieChart, isStackedChartType } from './chart-types';
+import { isPieChart, isStackedChartType, SERIES_COLORS, seriesColorAt } from './chart-types';
 import { toFiniteNumber } from './chart-values';
 import { parseCssColor } from './color';
 import { resolveDataKey } from './map';
 import type * as displayChart from './tools/display-chart';
 
-export const SERIES_COLORS = DEFAULT_COLORS.map((_, index) => `var(--chart-${index + 1})`);
+export { SERIES_COLORS, seriesColorAt };
 
 export const OTHER_BREAKDOWN_VALUE = 'Other';
 
@@ -28,10 +28,6 @@ export interface ChartBreakdownInput {
 	series: displayChart.SeriesConfig[];
 	breakdownKey?: string;
 	breakdownLimit?: number;
-}
-
-export function seriesColorAt(index: number): string {
-	return SERIES_COLORS[index % SERIES_COLORS.length];
 }
 
 /** Pie slices already come from the x axis, and scatter points must stay individual observations. */

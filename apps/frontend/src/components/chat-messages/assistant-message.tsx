@@ -73,7 +73,12 @@ export const AssistantMessage = memo(
 		}
 
 		return (
-			<AssistantMessageProvider isSettled={isSettled} startedAt={startedAt} durationMs={durationMs}>
+			<AssistantMessageProvider
+				messageId={message.id}
+				isSettled={isSettled}
+				startedAt={startedAt}
+				durationMs={durationMs}
+			>
 				<div className={cn('group px-3 flex flex-col gap-2 bg-transparent')}>
 					<MessageParts parts={messageParts} />
 

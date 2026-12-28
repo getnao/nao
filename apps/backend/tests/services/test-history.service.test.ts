@@ -335,6 +335,25 @@ describe('getTestHistory', () => {
 		});
 	});
 
+	it('diffs the rows of a run with the tolerances it ran with, not the current ones', async () => {
+		await insertRun('run-1', LATEST_RUN_AT, 'completed', [['revenue.yml', 'hash-revenue', true]]);
+		const tolerances = { ...DEFAULT_TEST_COMPARISON_TOLERANCES, rtol: 0.2 };
+		await db
+			.update(s.testRun)
+			.set({
+				plan: { tests: [], verificationModel: null, tolerances, variants: ['production'], draftFolder: null },
+			})
+			.execute();
+		await db
+			.update(s.testRunResult)
+			.set({ details: storedRows([{ month: 'jan', total: 90 }]) })
+			.execute();
+
+		const [run] = await getTestHistory(PROJECT_ID, 'revenue.yml', DEFAULT_TEST_COMPARISON_TOLERANCES);
+
+		expect(run.results[0].dataDiff).toMatchObject({ tolerances, rows: [{ statuses: ['match', 'close'] }] });
+	});
+
 	it('diffs the rows of each attempt with the changes against the same attempt on production', async () => {
 		await insertRun(
 			'run-1',

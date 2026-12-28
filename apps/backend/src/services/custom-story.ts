@@ -17,10 +17,11 @@ import * as storyQueries from '../queries/story.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
 import * as storyThemeQueries from '../queries/story-theme.queries';
 import { isViewableStoryFile } from '../utils/story-file-path';
+import { extractStoryNarrativeIds } from '../utils/story-kit-narratives';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { storyHasLocalState, storyUsesState } from '../utils/story-state-usage';
 import { CustomStoryQueryNotAllowedError, listCustomStoryQueryIds } from './custom-story-query-access';
-import type { RefreshResult, ViewerStoryRequest } from './live-story';
+import type { RefreshResult, StoryViewerOptions, ViewerStoryRequest } from './live-story';
 import {
 	blankViewerNarratives,
 	createOwnerExecutionContext,
@@ -33,7 +34,6 @@ import {
 	resolveStoryQueryScope,
 } from './live-story';
 import { compileSemanticQuery, type SemanticQuery } from './semantic-layer.service';
-import { assertStoryFiltersEnabled } from './story-filters';
 import { executeSavedStoryQueryWithInputs, executeStoryQueryWithInputs } from './story-query-inputs';
 import { loadStorySqlQueries, type StoryQueryOrigin } from './story-sql-queries';
 
@@ -58,18 +58,18 @@ export interface CustomStoryVersionView {
 	hasLocalState: boolean;
 }
 
-interface CustomStoryDataOptions {
+interface CustomStoryDataOptions extends StoryViewerOptions {
 	/** Serve the stored data of a story awaiting its background refresh, instead of refreshing inline. */
 	deferRefresh?: boolean;
 	rerun?: StoryQueryRerun;
 	storyVersionId?: string;
-	viewerUserId?: string;
 }
 
 /** Filters and parameters a viewer chose: the query re-runs with them, as that viewer, instead of reading stored rows. */
 export interface StoryQueryRerun {
 	inputs?: StoryQueryInputs;
 	viewerId: string;
+	rowSecurityUserId?: string;
 }
 
 export interface CustomStoryFileSummary {
@@ -151,8 +151,7 @@ export async function getStandaloneCustomStoryQueryData(
 	const version = await getStandaloneVersionRow(storyId, versionNumber);
 	await assertQueryReferencedByVersion(version.id, queryId);
 	if (options.rerun && hasStoryQueryInputs(options.rerun.inputs)) {
-		assertStoryFiltersEnabled();
-		return runSavedStoryQueryWithInputs(story, queryId, options.rerun.inputs, options.rerun.viewerId);
+		return runSavedStoryQueryWithInputs(story, queryId, options.rerun.inputs, options.rerun);
 	}
 	if (!story.isLive) {
 		return requireCachedQueryData(await storyQueries.getStoryDataCacheByStoryId(storyId), queryId);
@@ -227,25 +226,25 @@ export async function getCustomStoryQueryData(
 ): Promise<StoryQueryResult> {
 	const story = await getCustomStory(chatId, storySlug);
 	if (options.rerun && hasStoryQueryInputs(options.rerun.inputs)) {
-		assertStoryFiltersEnabled();
-		return runStoryQueryWithInputs({ id: story.id, chatId }, queryId, options.rerun.inputs, options.rerun.viewerId);
+		return runStoryQueryWithInputs({ id: story.id, chatId }, queryId, options.rerun.inputs, options.rerun);
 	}
-	const viewerUserId = await resolveRestrictedViewerId(chatId, options.viewerUserId);
+	const viewerUserId = await resolveRestrictedViewerId(chatId, options);
 	if (viewerUserId) {
 		return getViewerCustomStoryQueryData(story, queryId, {
 			chatId,
 			slug: storySlug,
 			storyVersionId: options.storyVersionId,
 			viewerUserId,
+			rowSecurityUserId: options.rowSecurityUserId,
 		});
 	}
 	if (!story.isLive) {
-		return (await getChatQueryData(chatId, queryId)) ?? runStoryQuery(story, queryId);
+		return (await getChatQueryData(chatId, queryId)) ?? runStoryQuery(story, queryId, options);
 	}
 	return getLiveCustomStoryQueryData(story, queryId, {
 		deferRefresh: options.deferRefresh,
 		readFallback: () => getChatQueryData(chatId, queryId),
-		runQuery: () => runStoryQuery(story, queryId),
+		runQuery: () => runStoryQuery(story, queryId, options),
 		refresh: () => refreshOnce(`${chatId}:${storySlug}`, () => refreshStoryData(chatId, storySlug)),
 	});
 }
@@ -292,7 +291,7 @@ async function getViewerCustomStoryQueryData(
 			? null
 			: await loadViewerStorySnapshot(request, (cache) => isCacheFresh(story, cache)).catch(() => null);
 	const result = snapshot?.queryData[queryId];
-	return result ? requireAccessibleStoryQuery(result) : runStoryQuery(story, queryId, request.viewerUserId);
+	return result ? requireAccessibleStoryQuery(result) : runStoryQuery(story, queryId, request);
 }
 
 function requireAccessibleStoryQuery(result: StoryQueryResult & { accessDenied?: true }): StoryQueryResult {
@@ -308,9 +307,13 @@ async function getChatQueryData(chatId: string, queryId: string): Promise<StoryQ
 }
 
 /** A chat story reads its query from its chat, or else from the SQL saved with it, like its live refresh. */
-async function runStoryQuery(story: DBStory, queryId: string, viewerUserId?: string): Promise<StoryQueryResult> {
+async function runStoryQuery(
+	story: DBStory,
+	queryId: string,
+	{ viewerUserId, rowSecurityUserId }: StoryViewerOptions = {},
+): Promise<StoryQueryResult> {
 	try {
-		return await executeStoryLiveQuery(story, queryId, viewerUserId ? { viewerUserId } : {});
+		return await executeStoryLiveQuery(story, queryId, { viewerUserId, rowSecurityUserId });
 	} catch (error) {
 		throw toQueryExecutionError(error);
 	}
@@ -334,11 +337,11 @@ async function runSavedStoryQueryWithInputs(
 	story: DBStory,
 	queryId: string,
 	inputs: StoryQueryInputs,
-	viewerId: string,
+	{ viewerId, rowSecurityUserId }: StoryQueryRerun,
 ): Promise<StoryQueryResult> {
 	let result: Awaited<ReturnType<typeof executeSavedStoryQueryWithInputs>>;
 	try {
-		result = await executeSavedStoryQueryWithInputs(story, queryId, inputs, { viewerId });
+		result = await executeSavedStoryQueryWithInputs(story, queryId, inputs, { viewerId, rowSecurityUserId });
 	} catch (error) {
 		throw toQueryExecutionError(error);
 	}
@@ -361,10 +364,13 @@ async function runStoryQueryWithInputs(
 	story: { id: string; chatId: string },
 	queryId: string,
 	inputs: StoryQueryInputs,
-	viewerId: string,
+	{ viewerId, rowSecurityUserId }: StoryQueryRerun,
 ): Promise<StoryQueryResult> {
 	try {
-		const { data, columns } = await executeStoryQueryWithInputs(story, queryId, inputs, { viewerId });
+		const { data, columns } = await executeStoryQueryWithInputs(story, queryId, inputs, {
+			viewerId,
+			rowSecurityUserId,
+		});
 		return { data, columns };
 	} catch (error) {
 		throw toQueryExecutionError(error);
@@ -381,13 +387,14 @@ export async function getCustomStoryNarratives(
 	options: CustomStoryDataOptions = {},
 ): Promise<StoryNarratives> {
 	const story = await getCustomStory(chatId, storySlug);
-	const viewerUserId = await resolveRestrictedViewerId(chatId, options.viewerUserId);
+	const viewerUserId = await resolveRestrictedViewerId(chatId, options);
 	if (viewerUserId) {
 		return getViewerCustomStoryNarratives(story, {
 			chatId,
 			slug: storySlug,
 			storyVersionId: options.storyVersionId,
 			viewerUserId,
+			rowSecurityUserId: options.rowSecurityUserId,
 		});
 	}
 	if (!story.isLive) {
@@ -460,9 +467,30 @@ export async function getStoredCustomStoryQueryDataByStoryId(
 	);
 }
 
-/** The narratives already saved for the story, without refreshing it. */
+/** The saved rows of one query the story's latest version uses, without running or refreshing anything. */
+export async function getStoredCustomStoryQueryData(storyId: string, queryId: string): Promise<StoryQueryResult> {
+	const version = await storyQueries.getLatestVersionByStoryId(storyId);
+	if (!version) {
+		throw new CustomStoryNotFoundError();
+	}
+	await assertQueryReferencedByVersion(version.id, queryId);
+	const { [queryId]: result } = await getStoredCustomStoryQueryDataByStoryId(storyId, [queryId]);
+	if (!result) {
+		throw new CustomStoryQueryNotFoundError(queryId);
+	}
+	return result;
+}
+
+/**
+ * The narratives already saved for the story, without refreshing it. Publishing leaves a live story's cache untouched,
+ * so a narrative removed from the latest version is dropped here rather than served until the next refresh.
+ */
 export async function getStoredCustomStoryNarrativesByStoryId(storyId: string): Promise<StoryNarratives> {
 	const story = await getCustomStoryById(storyId);
+	return keepLatestVersionNarratives(story.id, await readStoredNarratives(story));
+}
+
+async function readStoredNarratives(story: DBStory): Promise<StoryNarratives> {
 	if (story.chatId && !story.isLive) {
 		return getFrozenNarratives(story.id);
 	}
@@ -470,6 +498,18 @@ export async function getStoredCustomStoryNarrativesByStoryId(storyId: string): 
 		return {};
 	}
 	return (await storyQueries.getStoryDataCacheByStoryId(story.id))?.analysisResults ?? {};
+}
+
+async function keepLatestVersionNarratives(storyId: string, narratives: StoryNarratives): Promise<StoryNarratives> {
+	if (Object.keys(narratives).length === 0) {
+		return narratives;
+	}
+	const version = await storyQueries.getLatestVersionByStoryId(storyId);
+	if (!version) {
+		return {};
+	}
+	const narrativeIds = new Set(extractStoryNarrativeIds(await storyFileQueries.listVersionFiles(version.id)));
+	return Object.fromEntries(Object.entries(narratives).filter(([id]) => narrativeIds.has(id)));
 }
 
 async function getFrozenNarratives(storyId: string): Promise<StoryNarratives> {
@@ -485,22 +525,24 @@ export async function getSharedCustomStoryQueryData(
 	versionNumber: number | undefined,
 	viewerUserId: string,
 	inputs?: StoryQueryInputs,
+	rowSecurityUserId?: string,
 ): Promise<StoryQueryResult> {
 	const version = await getCustomStoryVersionRow(chatId, storySlug, versionNumber);
 	await assertQueryReferencedByVersion(version.id, queryId);
 	return getCustomStoryQueryData(chatId, storySlug, queryId, {
-		rerun: { inputs, viewerId: viewerUserId },
+		rerun: { inputs, viewerId: viewerUserId, rowSecurityUserId },
 		storyVersionId: version.id,
 		viewerUserId,
+		rowSecurityUserId,
 	});
 }
 
 export function getSharedCustomStoryNarratives(
 	chatId: string,
 	storySlug: string,
-	viewerUserId: string,
+	viewer: StoryViewerOptions,
 ): Promise<StoryNarratives> {
-	return getCustomStoryNarratives(chatId, storySlug, { viewerUserId });
+	return getCustomStoryNarratives(chatId, storySlug, viewer);
 }
 
 export async function getCustomStoryQuerySql(chatId: string, storySlug: string, queryId: string): Promise<string> {
@@ -706,7 +748,7 @@ async function refreshStandaloneStoryOnce(story: DBStory, cache: DBStoryDataCach
 }
 
 export async function getActiveThemeForStory(storyId: string): Promise<StoryThemePair | null> {
-	if (!env.BETA_CUSTOM_STORIES_ENABLED) {
+	if (!env.CUSTOM_STORIES_ENABLED) {
 		return null;
 	}
 	const projectId = await storyQueries.getStoryProjectId(storyId);
@@ -714,5 +756,5 @@ export async function getActiveThemeForStory(storyId: string): Promise<StoryThem
 }
 
 export async function getActiveThemeForProject(projectId: string): Promise<StoryThemePair | null> {
-	return env.BETA_CUSTOM_STORIES_ENABLED ? storyThemeQueries.getActiveStoryTheme(projectId) : null;
+	return env.CUSTOM_STORIES_ENABLED ? storyThemeQueries.getActiveStoryTheme(projectId) : null;
 }

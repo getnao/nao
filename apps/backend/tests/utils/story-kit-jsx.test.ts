@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
 	appendKitBlock,
 	applyKitBlockChange,
+	findLayoutFile,
 	injectDataTableFormats,
+	listKitVisuals,
+	matchesKitBlock,
 	parseKitSource,
 	StoryKitJsxEditError,
 } from '../../src/utils/story-kit-jsx';
@@ -31,6 +34,15 @@ describe('applyKitBlockChange', () => {
 		const edited = editFirstBlock({ set: {}, unset: ['format'] });
 
 		expect(edited).toContain('<KpiCard queryId="query_1" title="Revenue" />');
+	});
+
+	it('writes an object prop that the block is still found by on the next edit', () => {
+		const settings = { palette: 'warm', steps: [{ label: 'Volume', visible: true }] };
+		const edited = editFirstBlock({ set: { settings }, unset: [] });
+		const element = parseKitSource('app.jsx', edited)!.elements[0];
+
+		const props = { queryId: 'query_1', title: 'Revenue', format: 'currency', settings };
+		expect(matchesKitBlock(element, { component: 'KpiCard', props })).toBe(true);
 	});
 });
 
@@ -189,6 +201,50 @@ export default function App() {
 	});
 });
 
+describe('findLayoutFile', () => {
+	const rendering = (element: string, imports: string) =>
+		`${imports}\n\nexport default function Component() {\n\treturn ${element};\n}\n`;
+
+	it.each([
+		[
+			'follows a component the entry only renders to its file',
+			rendering('<Report />', "import Report from './report';"),
+			rendering('<Deck />', "import Deck from '../slides';"),
+			'slides/index.jsx',
+		],
+		[
+			'keeps the entry when the component wraps the blocks',
+			rendering('<Report><h1>Sales</h1></Report>', "import Report from './report';"),
+			rendering('<main />', ''),
+			'app.jsx',
+		],
+		[
+			'stops on components that render each other',
+			rendering('<Report />', "import Report from './report';"),
+			rendering('<App />', "import App from '../app';"),
+			'app.jsx',
+		],
+	])('%s', (_case, app, report, expected) => {
+		const files = [
+			{ path: 'app.jsx', content: app },
+			{ path: 'report/index.jsx', content: report },
+			{ path: 'slides/index.jsx', content: rendering('<main></main>', '') },
+		];
+
+		expect(findLayoutFile(files, files[0]).path).toBe(expected);
+	});
+
+	it.each([
+		['./report', ['report.js', 'report.jsx', 'report/index.jsx'], 'report.jsx'],
+		['./report/index.jsx', ['report.jsx', 'report/index.jsx'], 'report/index.jsx'],
+	])('follows %s to the file the story builder renders', (module, paths, expected) => {
+		const entry = { path: 'app.jsx', content: rendering('<Report />', `import Report from '${module}';`) };
+		const files = [entry, ...paths.map((path) => ({ path, content: rendering('<main></main>', '') }))];
+
+		expect(findLayoutFile(files, entry).path).toBe(expected);
+	});
+});
+
 describe('injectDataTableFormats', () => {
 	const FORMATS = { q1: { revenue: { type: 'color-scale' as const, color: '#ff0000' } } };
 	const appWith = (tables: string) =>
@@ -217,5 +273,57 @@ describe('injectDataTableFormats', () => {
 		const source = appWith(table);
 
 		expect(injectDataTableFormats('app.jsx', source, FORMATS)).toBe(source);
+	});
+});
+
+describe('listKitVisuals', () => {
+	it('lists the visuals of the page in order, with their kind and literal title', () => {
+		const source = `import { Block, BarChart, DataTable, KpiCard, LineChart, PointMap } from '@nao/story-kit';
+import * as Kit from '@nao/story-kit';
+import { BarChart as RechartsBar } from 'recharts';
+
+export default function Page({ label }) {
+	return (
+		<>
+			<KpiCard queryId="q" title="Revenue" valueKey="revenue" />
+			<BarChart queryId="q" title="By region" horizontal />
+			<LineChart queryId="q" title={label} area stacked />
+			<Kit.Chart queryId="q" title="Share" type="donut" />
+			<DataTable queryId="q" title="Orders" />
+			<PointMap queryId="q" title="Stores" />
+			<Block kind="funnel" queryId="q" title="Signup funnel">
+				<RechartsBar data={[]} />
+			</Block>
+			<Block kind="heatmap" queryId="q" title="Orders by hour" />
+			<Block kind="kpi" queryId="q" title="Active users">
+				<KpiCard queryId="q" title="Inside the block" valueKey="users" />
+			</Block>
+			<p>Not a visual</p>
+		</>
+	);
+}`;
+
+		expect(listKitVisuals('app.jsx', source)).toEqual([
+			{ title: 'Revenue', kind: 'kpi_card' },
+			{ title: 'By region', kind: 'horizontal_bar' },
+			{ kind: 'stacked_area' },
+			{ title: 'Share', kind: 'donut' },
+			{ title: 'Orders', kind: 'table' },
+			{ title: 'Stores', kind: 'map' },
+			{ title: 'Signup funnel', kind: 'chart' },
+			{ title: 'Orders by hour', kind: 'chart' },
+			{ title: 'Active users', kind: 'kpi_card' },
+		]);
+	});
+
+	it.each([
+		{
+			code: `import { BarChart } from 'recharts';\nexport default () => <BarChart data={[]} />;`,
+			reason: 'Recharts',
+		},
+		{ code: 'export default () => <Chart type="bar" />;', reason: 'a component of the page itself' },
+		{ code: 'export default () => <Chart', reason: 'code that does not parse' },
+	])('ignores $reason', ({ code }) => {
+		expect(listKitVisuals('app.jsx', code)).toEqual([]);
 	});
 });

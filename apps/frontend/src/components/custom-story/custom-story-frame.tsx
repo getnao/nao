@@ -6,8 +6,8 @@ import {
 	isStoryLinkUrl,
 	STORY_CONNECT_MESSAGE,
 	STORY_FORWARDED_KEYS,
-	STORY_RUNTIME_PATH,
 } from '@nao/shared/story-app';
+import { storyThemeStyles } from '@nao/shared/story-document';
 import { hasStoryQueryInputs, storyQueryRequestKey, storySqlRequestKey } from '@nao/shared/story-query-inputs';
 import { randomUUID } from '@nao/shared/utils';
 import { useQueryClient } from '@tanstack/react-query';
@@ -25,12 +25,14 @@ import {
 	runStorySql,
 	stateOptions,
 } from './story-data-options';
-import { buildStoryFrameDocument } from './story-frame-document';
+import { buildStoryFrameDocument, storyRuntimeLocation } from './story-frame-document';
 import { rememberRequestAnswer } from './story-request-answers';
 import { useStoryStateRecorder } from './use-story-state-recorder';
 import type {
 	StoryApp,
 	StoryBlockEditPayload,
+	StoryBlockMenuRequest,
+	StoryChartSettingsSave,
 	StoryElementCitation,
 	StoryFrameMessage,
 	StoryHostMessage,
@@ -41,14 +43,15 @@ import type {
 import type { StoryModelRequest } from '@nao/shared/story-models';
 import type { StoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type { StoryTheme } from '@nao/shared/story-theme';
+import type { StoryBlockReference } from '@nao/shared/types';
 
 import type { CustomStoryDataSource } from './story-data-options';
-import type { StoryRuntimeLocation } from './story-frame-document';
+import { placeBlockMenu, StoryBlockMenu } from '@/components/story-block-menu';
 import { useDateFormat } from '@/hooks/use-date-format';
 import { useSession } from '@/lib/auth-client';
 import { getAppWideShortcuts, isTypingTarget } from '@/lib/keyboard-shortcuts';
 import { readBlockAsk, readStoryElementAsk } from '@/lib/story-element-ask';
-import { downloadCsv, downloadXlsx, tableToCsv, tableToTsv } from '@/lib/table-export';
+import { exportStoryTable, tableToTsv } from '@/lib/table-export';
 import { cn } from '@/lib/utils';
 import { isStoryRequestFresh, useStoryHighlightRequest } from '@/stores/story-highlight';
 
@@ -58,8 +61,6 @@ export interface CustomStoryRuntimeError {
 	source?: 'runtime' | 'console';
 }
 
-const MAX_EXPORT_FILENAME_LENGTH = 100;
-
 interface CustomStoryFrameProps {
 	dataSource: CustomStoryDataSource;
 	app: StoryApp;
@@ -68,6 +69,8 @@ interface CustomStoryFrameProps {
 	editable?: boolean;
 	onEditBlock?: (request: StoryBlockEditPayload) => void;
 	onEditTableFormat?: (request: StoryTableFormatEditRequest) => void;
+	/** Publishes a version with the new `settings` of a chart plugin's block. */
+	onSaveChartSettings?: (request: StoryChartSettingsSave) => Promise<void>;
 	onAsk?: (citation: StoryElementCitation) => void;
 	isSelectingElements?: boolean;
 	onReady?: () => void;
@@ -87,10 +90,15 @@ export interface StoryStateControls {
 
 /**
  * Story SQL and filtered reruns read rows with the viewer's own access, which other viewers may not have: once a
- * story has read some, it can no longer write the state every viewer reads.
+ * story has read some, it can no longer write the state or the chart settings every viewer reads.
  */
 const SHARED_STATE_AFTER_VIEWER_ROWS_MESSAGE =
 	'This story read data with your own access, so it cannot change the state other viewers see until it is reloaded.';
+
+const CHART_SETTINGS_AFTER_VIEWER_ROWS_MESSAGE =
+	'This story read data with your own access, so it cannot save chart settings other viewers see until it is reloaded.';
+
+const CHART_SETTINGS_READONLY_MESSAGE = 'This story cannot be changed from here.';
 
 const NAVIGATED_AWAY_MESSAGE = 'The story tried to navigate away from its frame and was stopped.';
 
@@ -102,6 +110,7 @@ export function CustomStoryFrame({
 	editable = false,
 	onEditBlock,
 	onEditTableFormat,
+	onSaveChartSettings,
 	onAsk,
 	isSelectingElements = false,
 	onReady,
@@ -117,6 +126,7 @@ export function CustomStoryFrame({
 	const portRef = useRef<MessagePort | null>(null);
 	const hasReadViewerRowsRef = useRef(false);
 	const [navigatedAway, setNavigatedAway] = useState(false);
+	const [menu, setMenu] = useState<StoryBlockMenuRequest | null>(null);
 	const queryClient = useQueryClient();
 	const viewerId = useSession().data?.user.id ?? '';
 	const dateFormat = useDateFormat();
@@ -154,7 +164,7 @@ export function CustomStoryFrame({
 
 	const syncThemeOnReady = useEffectEvent(() => {
 		if (theme !== bootTheme) {
-			reply({ type: 'nao-story:theme', theme });
+			reply({ type: 'nao-story:theme', theme, css: storyThemeStyles(theme) });
 		}
 	});
 
@@ -250,6 +260,16 @@ export function CustomStoryFrame({
 		[dataSource, queryClient, reply],
 	);
 
+	const askForEdit = useCallback(
+		(block: StoryBlockReference) => {
+			const ask = readBlockAsk(block);
+			if (ask) {
+				onAsk?.({ ...ask, intent: 'edit' });
+			}
+		},
+		[onAsk],
+	);
+
 	const answerChartPlugin = useCallback(
 		async (requestId: string, chartType: string) => {
 			try {
@@ -260,6 +280,30 @@ export function CustomStoryFrame({
 			}
 		},
 		[dataSource, queryClient, reply],
+	);
+
+	const answerChartSettingsSave = useCallback(
+		async (requestId: string, request: StoryChartSettingsSave) => {
+			if (!editable || !onSaveChartSettings) {
+				reply({ type: 'nao-story:chart-settings-error', requestId, message: CHART_SETTINGS_READONLY_MESSAGE });
+				return;
+			}
+			if (hasReadViewerRowsRef.current) {
+				reply({
+					type: 'nao-story:chart-settings-error',
+					requestId,
+					message: CHART_SETTINGS_AFTER_VIEWER_ROWS_MESSAGE,
+				});
+				return;
+			}
+			try {
+				await onSaveChartSettings(request);
+				reply({ type: 'nao-story:chart-settings-saved', requestId });
+			} catch (error) {
+				reply({ type: 'nao-story:chart-settings-error', requestId, message: describeError(error) });
+			}
+		},
+		[editable, onSaveChartSettings, reply],
 	);
 
 	const answerMapBoundary = useCallback(
@@ -352,7 +396,7 @@ export function CustomStoryFrame({
 					break;
 				case 'nao-story:export-table':
 					if (isUserGesture()) {
-						exportTable(message, dateFormat);
+						exportStoryTable(message, dateFormat);
 					}
 					break;
 				case 'nao-story:edit-block':
@@ -376,10 +420,18 @@ export function CustomStoryFrame({
 						});
 					}
 					break;
+				case 'nao-story:save-chart-settings':
+					void answerChartSettingsSave(message.requestId, {
+						block: message.block,
+						settings: message.settings,
+					});
+					break;
+				case 'nao-story:block-menu':
+					setMenu(placeBlockMenu(message, iframeRef.current));
+					break;
 				case 'nao-story:ask-block': {
-					const ask = editable ? readBlockAsk(message.block) : null;
-					if (ask) {
-						onAsk?.({ ...ask, intent: 'edit' });
+					if (editable) {
+						askForEdit(message.block);
 					}
 					break;
 				}
@@ -429,6 +481,7 @@ export function CustomStoryFrame({
 		return () => window.removeEventListener('message', handleMessage);
 	}, [
 		answerChartPlugin,
+		answerChartSettingsSave,
 		answerMapBoundary,
 		answerImage,
 		answerModel,
@@ -437,6 +490,7 @@ export function CustomStoryFrame({
 		answerQuery,
 		answerQuerySql,
 		answerSql,
+		askForEdit,
 		channel,
 		connectPort,
 		dateFormat,
@@ -467,7 +521,7 @@ export function CustomStoryFrame({
 
 	useEffect(() => {
 		if (isFrameReadyRef.current) {
-			reply({ type: 'nao-story:theme', theme });
+			reply({ type: 'nao-story:theme', theme, css: storyThemeStyles(theme) });
 		}
 	}, [theme, reply]);
 
@@ -506,7 +560,7 @@ export function CustomStoryFrame({
 	}
 
 	return (
-		<div className='flex h-full flex-col'>
+		<div className='relative flex h-full flex-col'>
 			{!usesState && stateControls?.hasLocalState && onRememberState && (
 				<RememberStateHeader onRemember={onRememberState} />
 			)}
@@ -519,6 +573,15 @@ export function CustomStoryFrame({
 				srcDoc={srcDoc}
 				onLoad={handleLoad}
 				className={cn('block min-h-0 w-full flex-1 border-0 bg-transparent', className)}
+			/>
+			<StoryBlockMenu
+				request={menu}
+				onClose={() => setMenu(null)}
+				loadSql={async (queryId) =>
+					(await queryClient.fetchQuery(querySqlOptions(dataSource, queryId))).sqlQuery
+				}
+				onEdit={editable ? onEditBlock : undefined}
+				onAsk={editable && onAsk ? askForEdit : undefined}
 			/>
 		</div>
 	);
@@ -614,36 +677,8 @@ function storySlugOf(dataSource: CustomStoryDataSource): string | undefined {
 	return 'storySlug' in dataSource ? dataSource.storySlug : undefined;
 }
 
-function storyRuntimeLocation(): StoryRuntimeLocation {
-	const origin = window.location.origin;
-	return import.meta.env.DEV
-		? { baseUrl: `${origin}/src/story-runtime/`, extension: '.ts' }
-		: { baseUrl: `${origin}${STORY_RUNTIME_PATH}/`, extension: '.js' };
-}
-
 function isUserGesture(): boolean {
 	return navigator.userActivation?.isActive ?? false;
-}
-
-function exportTable(
-	{ format, filename, columns, rows }: Extract<StoryFrameMessage, { type: 'nao-story:export-table' }>,
-	dateFormat: ReturnType<typeof useDateFormat>,
-) {
-	const safeName = toSafeFilename(filename);
-	if (format === 'csv') {
-		downloadCsv(`${safeName}.csv`, tableToCsv(columns, rows, dateFormat));
-	} else {
-		void downloadXlsx(`${safeName}.xlsx`, columns, rows, dateFormat);
-	}
-}
-
-function toSafeFilename(name: string): string {
-	const safe = name
-		.replace(/[^\p{L}\p{N} ._-]+/gu, '_')
-		.replace(/^[.\s]+/, '')
-		.slice(0, MAX_EXPORT_FILENAME_LENGTH)
-		.trim();
-	return safe || 'table';
 }
 
 function describeError(error: unknown): string {

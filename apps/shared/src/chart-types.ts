@@ -16,6 +16,26 @@ export const BUILTIN_CHART_TYPES = [
 	'radar',
 ] as const;
 
+export const DEFAULT_COLORS = [
+	'#104e64',
+	'#f54900',
+	'#009689',
+	'#ffb900',
+	'#fe9a00',
+	'#ff6467',
+	'#8851eb',
+	'#345fcf',
+	'#23a136',
+	'#d259bc',
+	'#00afcb',
+];
+
+export const SERIES_COLORS = DEFAULT_COLORS.map((_, index) => `var(--chart-${index + 1})`);
+
+export function seriesColorAt(index: number): string {
+	return SERIES_COLORS[index % SERIES_COLORS.length];
+}
+
 export type ChartType = (typeof BUILTIN_CHART_TYPES)[number];
 
 const STACKED_CHART_TYPES = new Set<ChartType>([
@@ -72,6 +92,23 @@ export function isPercentStackedChartType(type: string): boolean {
 
 export function isHorizontalBarChart(type: string): type is ChartType {
 	return isBuiltinChartType(type) && HORIZONTAL_BAR_CHART_TYPES.has(type);
+}
+
+export function barChartType(stacked: boolean, horizontal: boolean, percent: boolean): ChartType {
+	if (horizontal) {
+		return percent ? 'horizontal_bar_100' : 'horizontal_bar';
+	}
+	if (stacked) {
+		return percent ? 'stacked_bar_100' : 'stacked_bar';
+	}
+	return 'bar';
+}
+
+export function lineChartType(area: boolean, stacked: boolean, percent: boolean): ChartType {
+	if (stacked) {
+		return percent ? 'stacked_area_100' : 'stacked_area';
+	}
+	return area ? 'area' : 'line';
 }
 
 export function clampChartHeight(height: number): number {

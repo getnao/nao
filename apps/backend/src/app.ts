@@ -451,6 +451,17 @@ app.get('/api/auth/.well-known/openid-configuration', relayOpenIdConfigMetadata)
 app.get('/.well-known/oauth-authorization-server', relayAuthServerMetadata);
 app.get('/.well-known/openid-configuration', relayOpenIdConfigMetadata);
 
+app.get('/.well-known/openai-apps-challenge', async (_request, reply) => {
+	if (!env.OPENAI_APPS_CHALLENGE_TOKEN) {
+		return reply.status(404).send();
+	}
+
+	return reply
+		.header('Content-Type', 'text/plain; charset=utf-8')
+		.header('Cache-Control', 'no-store')
+		.send(env.OPENAI_APPS_CHALLENGE_TOKEN);
+});
+
 /**
  * Tests the API connection
  */
@@ -640,7 +651,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 		uniqueKey: CONTEXT_BRANCH_CLEANUP_JOB_NAME,
 	});
 
-	if (env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED) {
+	if (env.CONTEXT_RECOMMENDATIONS_ENABLED) {
 		registerJob(CONTEXT_RECOMMENDATIONS_JOB_NAME, contextRecommendationsHandler, {
 			resolveScope: resolveContextRecommendationsScope,
 		});

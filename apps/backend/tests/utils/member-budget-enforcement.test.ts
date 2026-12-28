@@ -159,6 +159,7 @@ describe('group shared budget enforcement', () => {
 				spendUsd: 300,
 				limitUsd: 1000,
 				resetLabel: 'on Sunday, November 1',
+				period: 'month',
 			},
 		});
 	});

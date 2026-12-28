@@ -70,6 +70,16 @@ export async function fetchAttachmentSize(path: string): Promise<number> {
 	return size;
 }
 
+/** Works for a `data:` URL and for a sent image served by the backend, which both carry their media type. */
+export async function fetchFileFromUrl(url: string, name: string): Promise<File> {
+	const response = await fetch(url);
+	if (!response.ok) {
+		throw new Error(`Could not load ${name}`);
+	}
+	const blob = await response.blob();
+	return new File([blob], name, { type: blob.type });
+}
+
 export async function downloadAttachment(path: string): Promise<void> {
 	triggerDownload(fileNameOf(path), await fetchAttachment(path));
 }
