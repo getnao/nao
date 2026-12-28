@@ -17,6 +17,7 @@ export const systemRoutes = {
 		enableUserSignup: await isUserSignupAvailable(),
 		enableConversationFeedbackPrompt: env.ENABLE_CONVERSATION_FEEDBACK_PROMPT,
 		emailVerificationEnabled: env.NAO_MODE === 'cloud' && emailService.isEnabled(),
+		adminModeEnabled: env.ADMIN_MODE_ENABLED,
 		automationsEnabled: env.AUTOMATIONS_ENABLED,
 		contextRecommendationsEnabled: env.CONTEXT_RECOMMENDATIONS_ENABLED,
 		betaSubagentsEnabled: env.BETA_SUBAGENTS_ENABLED,
