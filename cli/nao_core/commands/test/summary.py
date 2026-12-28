@@ -1,7 +1,7 @@
 """Aggregation of test run results, shared by the CLI output and the results server."""
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -160,6 +160,55 @@ def with_model_summaries(data: dict[str, Any]) -> dict[str, Any]:
     if data.get("by_model"):
         return data
     return {**data, "by_model": [asdict(summary) for summary in summarize_by_model(data.get("results") or [])]}
+
+
+def summarize_trends(result_files: Sequence[Any]) -> dict[str, Any]:
+    """Accuracy and tokens of each saved run, oldest first, overall, per model and per test.
+
+    A run that covered only some tests still counts; its `total` explains a jump in its rates.
+    A file that is not a result object with a list of result records is left out.
+    """
+    valid_files = [data for data in result_files if _is_result_file(data)]
+    ordered = sorted(valid_files, key=lambda data: str(data.get("timestamp") or ""))
+    overall = [_trend_point(data, data.get("results") or []) for data in ordered]
+    return {
+        "overall": [point for point in overall if point["total"]],
+        "by_model": _trend_series(ordered, lambda run: str(run.get("model") or UNKNOWN_MODEL)),
+        "by_test": _trend_series(ordered, lambda run: str(run.get("name") or "")),
+    }
+
+
+def _is_result_file(data: Any) -> bool:
+    if not isinstance(data, Mapping):
+        return False
+    results = data.get("results", [])
+    return isinstance(results, list) and all(isinstance(run, Mapping) for run in results)
+
+
+def _trend_series(
+    ordered: Sequence[Mapping[str, Any]], key_of: Callable[[Mapping[str, Any]], str]
+) -> dict[str, list[dict[str, Any]]]:
+    series: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for data in ordered:
+        grouped: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+        for run in data.get("results") or []:
+            grouped[key_of(run)].append(run)
+        for key, runs in grouped.items():
+            series[key].append(_trend_point(data, runs))
+    return dict(series)
+
+
+def _trend_point(data: Mapping[str, Any], runs: Runs) -> dict[str, Any]:
+    total = len(runs)
+    passed = sum(1 for run in runs if run.get("passed"))
+    strict_passed = sum(1 for run in runs if run.get("strict_passed", run.get("passed")))
+    return {
+        "timestamp": data.get("timestamp"),
+        "total": total,
+        "pass_rate": round(passed / total * 100, 1) if total else 0.0,
+        "strict_pass_rate": round(strict_passed / total * 100, 1) if total else 0.0,
+        "avg_tokens": round(_sum(runs, "tokens") / total) if total else 0,
+    }
 
 
 def _summarize_model(model: str, runs: Runs) -> ModelSummary:
