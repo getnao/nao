@@ -6,7 +6,7 @@ import type { App } from '../app';
 import { noProjectMessage } from '../env';
 import { sessionOrApiKeyAuthMiddleware } from '../middleware/auth';
 import { getUserRoleInProject } from '../queries/project.queries';
-import { testAgentService } from '../services/test-agent.service';
+import { countClarifications, testAgentService } from '../services/test-agent.service';
 import { evaluateTestAttempt, type TestAttemptEvaluation } from '../services/test-evaluation.service';
 import {
 	checksToTestFields,
@@ -74,6 +74,7 @@ export const testRoutes = async (app: App) => {
 						path: parsed.path,
 						name: parsed.name,
 						prompt: parsed.prompt,
+						hint: parsed.hint,
 						checks: testDefinitionToChecks(parsed),
 					});
 				}
@@ -92,6 +93,7 @@ export const testRoutes = async (app: App) => {
 			schema: {
 				body: z.object({
 					prompt: z.string(),
+					hint: z.string().trim().min(1).optional(),
 					model: llmSelectedModelSchema.extend({ reasoningEffort: activeEffortSchema.optional() }).optional(),
 					sql: z.string().optional(),
 					databaseId: z.string().optional(),
@@ -109,7 +111,7 @@ export const testRoutes = async (app: App) => {
 		async (request, reply) => {
 			const projectId = request.project?.id;
 			const userId = request.user.id;
-			const { prompt, sql, databaseId, assertions, checks, comparison, meta } = request.body;
+			const { prompt, hint, sql, databaseId, assertions, checks, comparison, meta } = request.body;
 
 			const costs = meta?.costs;
 
@@ -134,7 +136,7 @@ export const testRoutes = async (app: App) => {
 
 			try {
 				const parsedChecks = checks ? checksToTestFields(checks) : { sql, databaseId, assertions };
-				const result = await testAgentService.runTest(projectId, userId, prompt, model, costs);
+				const result = await testAgentService.runTest(projectId, userId, prompt, model, costs, hint);
 				const { toolCalls, verification, verdict } = await evaluateTestAttempt({
 					projectId,
 					userId,
@@ -148,6 +150,7 @@ export const testRoutes = async (app: App) => {
 					model,
 					text: result.text,
 					toolCalls,
+					clarifications: countClarifications(result),
 					usage: result.usage,
 					cost: result.cost,
 					finishReason: result.finishReason,

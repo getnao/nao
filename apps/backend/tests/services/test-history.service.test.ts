@@ -525,6 +525,7 @@ function testDefinition(path: string, hash: string): TestDefinition {
 		path,
 		name: path,
 		prompt: 'prompt',
+		hint: null,
 		sql: null,
 		databaseId: null,
 		assertions: [],

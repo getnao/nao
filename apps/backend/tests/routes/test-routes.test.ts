@@ -47,6 +47,7 @@ vi.mock('../../src/services/test-agent.service', () => ({
 	TestAgentService: class TestAgentService {
 		static extractToolCalls = mocks.extractToolCalls;
 	},
+	countClarifications: () => 0,
 	testAgentService: {
 		runTest: mocks.runTest,
 		runJudge: mocks.runJudge,
@@ -123,7 +124,7 @@ describe('test routes', () => {
 			{
 				body: options.schema.body.parse({
 					files: [
-						{ path: 'valid.yml', content: 'prompt: Revenue\nsql: select 1' },
+						{ path: 'valid.yml', content: 'prompt: Revenue\nhint: Net of refunds\nsql: select 1' },
 						{ path: 'invalid.yml', content: 'name: Missing prompt' },
 					],
 				}),
@@ -137,6 +138,7 @@ describe('test routes', () => {
 					path: 'valid.yml',
 					name: 'valid',
 					prompt: 'Revenue',
+					hint: 'Net of refunds',
 					checks: [{ type: 'data', sql: 'select 1' }],
 				},
 			],
@@ -391,6 +393,7 @@ describe('test routes', () => {
 			'Question',
 			{ provider: 'openai', modelId: 'gpt-4.1' },
 			undefined,
+			undefined,
 		);
 		expect(mocks.retrieveProjectById).not.toHaveBeenCalled();
 		expect(mocks.executeQuery).not.toHaveBeenCalled();
@@ -411,6 +414,7 @@ describe('test routes', () => {
 			'Question',
 			{ provider: 'openai', modelId: 'gpt-5', reasoningEffort: 'high' },
 			undefined,
+			undefined,
 		);
 	});
 
@@ -425,6 +429,7 @@ describe('test routes', () => {
 			'user-id',
 			'Question',
 			{ provider: 'openai', modelId: 'openai/gpt-5.2' },
+			undefined,
 			undefined,
 		);
 		expect(reply.send).toHaveBeenCalledWith(

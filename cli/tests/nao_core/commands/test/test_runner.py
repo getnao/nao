@@ -334,6 +334,15 @@ def test_client_sends_checks_and_comparison_without_none_values(monkeypatch):
     assert default_payload["comparison"] == {"rtol": 1e-5, "atol": 1e-8}
 
 
+def test_client_sends_the_hint_and_reads_how_many_questions_the_agent_asked(monkeypatch):
+    client, session = _client_answering(monkeypatch, clarifications=2)
+
+    result = client.run_test(_case("orders", hint="Only paid orders"))
+
+    assert session.post.call_args.kwargs["json"]["hint"] == "Only paid orders"
+    assert result.clarifications == 2
+
+
 def test_client_parses_the_server_verdict(monkeypatch):
     test_case = NaoTestCase(name="orders", prompt="p1", file_path=Path("tests/orders.yml"), checks=[])
     checks = [{"type": "judge", "status": "passed", "message": "clear"}]

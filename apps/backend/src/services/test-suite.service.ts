@@ -24,6 +24,7 @@ const testFileSchema = z
 	.object({
 		name: z.string().trim().min(1).nullish(),
 		prompt: z.string().trim().min(1),
+		hint: z.string().trim().min(1).nullish(),
 		sql: z.string().nullish(),
 		database: z.string().trim().min(1).nullish(),
 		assertions: z.array(testAssertionSchema).nullish(),
@@ -221,6 +222,7 @@ export function parseTestContent(relativePath: string, content: string): TestDef
 		path: relativePath,
 		name: test.name ?? path.basename(relativePath, path.extname(relativePath)),
 		prompt: test.prompt,
+		hint: test.hint ?? null,
 		...fields,
 		databaseId: fields.databaseId ?? test.database ?? null,
 		tags: [...new Set(test.tags ?? [])],

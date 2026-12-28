@@ -44,12 +44,22 @@ def test_discover_tests_uses_backend_validated_fields(tmp_path):
     cases = discover_tests(
         tmp_path,
         lambda files: {
-            "tests": [{"path": "revenue.yml", "name": "Revenue", "prompt": "total revenue", "checks": checks}],
+            "tests": [
+                {
+                    "path": "revenue.yml",
+                    "name": "Revenue",
+                    "prompt": "total revenue",
+                    "hint": "Net of refunds",
+                    "checks": checks,
+                }
+            ],
             "invalidFiles": [],
         },
     )
 
-    assert cases == [NaoTestCase(name="Revenue", prompt="total revenue", file_path=test_file, checks=checks)]
+    assert cases == [
+        NaoTestCase(name="Revenue", prompt="total revenue", file_path=test_file, checks=checks, hint="Net of refunds")
+    ]
     assert cases[0].reference_sql == "select 1"
 
 

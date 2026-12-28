@@ -25,6 +25,9 @@ function renderTranscript(messages: ModelMessage[]): string {
 }
 
 function renderMessage(message: ModelMessage): string[] {
+	if (message.role === 'user') {
+		return typeof message.content === 'string' ? [`User reply: ${message.content}`] : [];
+	}
 	if (message.role !== 'assistant' && message.role !== 'tool') {
 		return [];
 	}

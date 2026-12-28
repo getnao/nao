@@ -505,6 +505,7 @@ function testDefinition(path: string, tags: string[]) {
 		path,
 		name: path,
 		prompt: 'prompt',
+		hint: null,
 		sql: null,
 		databaseId: null,
 		assertions: [],

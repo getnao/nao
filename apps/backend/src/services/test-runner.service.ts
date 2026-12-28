@@ -674,6 +674,7 @@ async function runAttempt(
 			{
 				billingAccessVerifiedProjectId: run.projectId,
 				abortSignal,
+				...(test.hint && { hint: test.hint }),
 				...(variant === 'draft' && plan.draftFolder && { contextFolder: plan.draftFolder }),
 			},
 		);
