@@ -14,6 +14,7 @@ import {
 	StoryTableEmbed as LiveTableEmbed,
 	StoryTableSkeleton,
 } from '@/components/story-embeds';
+import { EmptyStoryTabHint } from '@/components/side-panel/story-preview-tabs-bar';
 import { StoryFilterBar, StoryFilterBarPlaceholder } from '@/components/story-filter-bar';
 import { StoryThemeProvider } from '@/components/story-theme-provider';
 import {
@@ -238,6 +239,7 @@ export const StoryPreview = memo(function StoryPreview({
 						renderMap={renderMap}
 					/>
 					{pendingBlock && <PendingStoryBlockSkeleton block={pendingBlock} />}
+					{!isStreaming && !code.trim() && <EmptyStoryTabHint />}
 				</div>
 			</StoryThemeProvider>
 		</StoryQuerySqlProvider>
