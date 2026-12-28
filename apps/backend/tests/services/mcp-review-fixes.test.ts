@@ -17,7 +17,7 @@ import * as projectQueries from '../../src/queries/project.queries';
 import { normalizeReturnTo, resultPage } from '../../src/routes/mcp-oauth';
 import { McpArgsValidationError, McpService, mcpService } from '../../src/services/mcp';
 import * as mcpOAuthService from '../../src/services/mcp-oauth';
-import { extractToolsFromOpenApi } from '../../src/services/mcp-openapi';
+import { buildMcpOpenApiDocument, extractToolsFromOpenApi } from '../../src/services/mcp-openapi';
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -50,6 +50,16 @@ describe('MCP OpenAPI extraction', () => {
 		});
 
 		expect(tools).toEqual([{ name: 'search', description: 'Search' }]);
+	});
+
+	it.each([true, false, undefined])('keeps what the server declares about a tool: readOnly %s', (readOnly) => {
+		const document = buildMcpOpenApiDocument({
+			serverName: 'linear',
+			transport: 'http',
+			tools: [{ name: 'search', inputSchema: { type: 'object' }, readOnly }],
+		});
+
+		expect(extractToolsFromOpenApi(JSON.parse(JSON.stringify(document)))[0].readOnly).toBe(readOnly);
 	});
 });
 
@@ -231,6 +241,30 @@ describe('MCP discovery ownership', () => {
 		});
 
 		expect(discoveryUserId).toBeUndefined();
+	});
+});
+
+describe('MCP tool call refused by the provider', () => {
+	it('marks the sign-in as expired and asks the user to connect again', async () => {
+		vi.spyOn(mcpOAuthService, 'getValidAccessToken').mockResolvedValue('revoked-token');
+		const expire = vi.spyOn(mcpOAuthQueries, 'expireMcpUserToken').mockResolvedValue();
+		const service = new McpService() as unknown as {
+			_withHttpClient: () => Promise<unknown>;
+			_callToolOAuth: (opts: Record<string, unknown>) => Promise<unknown>;
+		};
+		vi.spyOn(service, '_withHttpClient').mockRejectedValue(new Error('HTTP 401 Unauthorized'));
+
+		await expect(
+			service._callToolOAuth({
+				projectId: 'project',
+				userId: 'user',
+				server: 'linear',
+				tool: 'search',
+				args: {},
+				config: { url: new URL('https://mcp.example.com') },
+			}),
+		).rejects.toBeInstanceOf(mcpOAuthService.McpAuthRequiredError);
+		expect(expire).toHaveBeenCalledWith('user', 'project', 'linear');
 	});
 });
 

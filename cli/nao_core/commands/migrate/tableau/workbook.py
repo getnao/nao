@@ -1,10 +1,12 @@
 import math
 import re
+import shutil
+from copy import copy
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import cast
 from xml.etree import ElementTree
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 from .utils import normalize
 
@@ -51,16 +53,174 @@ def parse_workbook(workbook: Path | bytes, dashboard_name: str | None = None) ->
     placed_worksheets = {
         worksheet for dashboard in all_dashboards for worksheet in cast(list[str], dashboard["worksheets"])
     }
+    calculated_fields, calculated_field_warnings = extract_calculated_fields(workbook_element)
 
     return {
         "worksheets": worksheets,
+        "hidden_worksheets": hidden_worksheet_names(workbook_element, worksheets),
+        "calculated_fields": calculated_fields,
+        "custom_sql": extract_custom_sql(workbook_element),
         "worksheet_visualizations": [parse_worksheet_visualization(worksheet) for worksheet in worksheet_elements],
         "dashboards": dashboards,
         "skipped_worksheets": [
             name for name in worksheets if name not in (selected_worksheets if dashboard_name else placed_worksheets)
         ],
-        "warnings": build_warnings(all_dashboards, worksheet_names),
+        "warnings": [*build_warnings(all_dashboards, worksheet_names), *calculated_field_warnings],
     }
+
+
+def hidden_worksheet_names(workbook: ElementTree.Element, worksheets: list[str]) -> list[str]:
+    hidden = {
+        name
+        for window in section_children(workbook, "windows", "window")
+        if attribute(window, "class").lower() == "worksheet"
+        and boolean_attribute(window, "hidden") is True
+        and (name := attribute(window, "name"))
+    }
+    return [worksheet for worksheet in worksheets if worksheet in hidden]
+
+
+def extract_calculated_fields(
+    workbook: ElementTree.Element,
+) -> tuple[list[dict[str, object]], list[str]]:
+    parents = {child: parent for parent in workbook.iter() for child in parent}
+    definitions: dict[
+        tuple[str, str],
+        dict[str, tuple[dict[str, object], dict[str, int]]],
+    ] = {}
+
+    for column in descendants_named(workbook, "column"):
+        if "param-domain-type" in column.attrib:
+            continue
+        calculation = next(iter(descendants_named(column, "calculation")), None)
+        formula = calculation.attrib.get("formula", "") if calculation is not None else ""
+        field = attribute(column, "name")
+        if not field or not formula.strip():
+            continue
+
+        data_source = ancestor_data_source(column, parents)
+        explicit_caption = attribute(column, "caption")
+        definition = compact(
+            {
+                "field": field,
+                "caption": explicit_caption or None,
+                "formula": formula,
+                "data_type": attribute(column, "datatype") or None,
+                "role": attribute(column, "role") or None,
+                "data_source": data_source,
+                "definition_locations": [calculated_field_location(column, parents)],
+            }
+        )
+        key = ((data_source or "").casefold(), field.casefold())
+        richness = sum(
+            bool(value)
+            for value in (
+                explicit_caption,
+                data_source,
+                attribute(column, "datatype"),
+                attribute(column, "role"),
+            )
+        )
+        formulas = definitions.setdefault(key, {})
+        if formula not in formulas:
+            formulas[formula] = (
+                definition,
+                {name: richness for name in definition if name != "definition_locations"},
+            )
+            continue
+
+        existing, field_scores = formulas[formula]
+        existing_locations = cast(list[str], existing["definition_locations"])
+        existing["definition_locations"] = unique(
+            [
+                *existing_locations,
+                *cast(list[str], definition["definition_locations"]),
+            ]
+        )
+        for name, value in definition.items():
+            if name == "definition_locations":
+                continue
+            if richness > field_scores.get(name, -1):
+                existing[name] = value
+                field_scores[name] = richness
+
+    warnings = [
+        (
+            f"Calculated field {next(iter(formulas.values()))[0]['field']} "
+            f"in data source {next(iter(formulas.values()))[0].get('data_source', 'unknown')} "
+            f"has {len(formulas)} conflicting formulas; all definitions were preserved."
+        )
+        for formulas in definitions.values()
+        if len(formulas) > 1
+    ]
+    calculated_fields = [definition for formulas in definitions.values() for definition, _ in formulas.values()]
+    for definition in calculated_fields:
+        definition.setdefault("caption", field_display_name(str(definition["field"])))
+
+    return (
+        calculated_fields,
+        warnings,
+    )
+
+
+def calculated_field_location(
+    column: ElementTree.Element,
+    parents: dict[ElementTree.Element, ElementTree.Element],
+) -> str:
+    worksheet = closest_ancestor(column, "worksheet", parents)
+    if worksheet is not None:
+        return f"worksheet: {attribute(worksheet, 'name') or '(unnamed)'}"
+
+    dashboard = closest_ancestor(column, "dashboard", parents)
+    if dashboard is not None:
+        return f"dashboard: {attribute(dashboard, 'name') or '(unnamed)'}"
+
+    return "datasource" if closest_ancestor(column, "datasource", parents) is not None else "workbook"
+
+
+def extract_custom_sql(workbook: ElementTree.Element) -> list[dict[str, object]]:
+    parents = {child: parent for parent in workbook.iter() for child in parent}
+    definitions: list[dict[str, object]] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    for relation in descendants_named(workbook, "relation"):
+        if attribute(relation, "type").lower() != "text":
+            continue
+        sql = "".join(relation.itertext()).strip()
+        if not sql:
+            continue
+
+        data_source = ancestor_data_source(relation, parents)
+        name = attribute(relation, "name")
+        key = (data_source or "", name, sql)
+        if key in seen:
+            continue
+        seen.add(key)
+        definitions.append(
+            compact(
+                {
+                    "data_source": data_source,
+                    "name": name or None,
+                    "sql": sql,
+                }
+            )
+        )
+
+    return definitions
+
+
+def ancestor_data_source(
+    element: ElementTree.Element,
+    parents: dict[ElementTree.Element, ElementTree.Element],
+) -> str | None:
+    dependencies = closest_ancestor(element, "datasource-dependencies", parents)
+    if dependencies is not None:
+        return attribute(dependencies, "datasource") or None
+
+    data_source = closest_ancestor(element, "datasource", parents)
+    if data_source is None:
+        return None
+    return attribute(data_source, "name") or attribute(data_source, "caption") or None
 
 
 def select_dashboards(
@@ -112,17 +272,69 @@ def read_workbook_xml(data: bytes) -> bytes:
         return data
 
     with ZipFile(BytesIO(data)) as archive:
-        definitions = [
-            entry
-            for entry in archive.infolist()
-            if entry.filename.lower().endswith(".twb")
-            and "data" not in {part.lower() for part in PurePosixPath(entry.filename).parts}
-            and entry.file_size <= MAX_DEFINITION_BYTES
-        ]
-        definitions.sort(key=lambda entry: (len(PurePosixPath(entry.filename).parts), entry.filename))
-        if not definitions:
-            raise ValueError("No .twb definition was found inside this .twbx archive.")
-        return archive.read(definitions[0])
+        return archive.read(workbook_definition_entry(archive))
+
+
+def unhide_worksheets(data: bytes, worksheet_names: list[str]) -> bytes:
+    requested = set(worksheet_names)
+    if not requested:
+        return data
+
+    xml_bytes = read_workbook_xml(data)
+    try:
+        root = ElementTree.fromstring(xml_bytes)
+    except ElementTree.ParseError as error:
+        raise ValueError("The Tableau workbook contains invalid XML.") from error
+
+    workbook = next((element for element in root.iter() if local_name(element) == "workbook"), None)
+    if workbook is None:
+        raise ValueError("This file does not contain a Tableau <workbook> definition.")
+
+    unhidden: set[str] = set()
+    for window in section_children(workbook, "windows", "window"):
+        name = attribute(window, "name")
+        if attribute(window, "class").lower() == "worksheet" and name in requested:
+            window.attrib.pop("hidden", None)
+            unhidden.add(name)
+
+    missing = requested - unhidden
+    if missing:
+        names = ", ".join(sorted(missing))
+        raise ValueError(f"Could not unhide Tableau worksheet windows: {names}.")
+
+    updated_xml = ElementTree.tostring(
+        root,
+        encoding="utf-8",
+        xml_declaration=xml_bytes.lstrip().startswith(b"<?xml"),
+    )
+    if data[:4] != b"PK\x03\x04":
+        return updated_xml
+
+    output = BytesIO()
+    with ZipFile(BytesIO(data)) as source, ZipFile(output, "w") as destination:
+        definition = workbook_definition_entry(source)
+        for entry in source.infolist():
+            with destination.open(copy(entry), "w") as target:
+                if entry.filename == definition.filename:
+                    target.write(updated_xml)
+                else:
+                    with source.open(entry) as packaged_file:
+                        shutil.copyfileobj(packaged_file, target)
+    return output.getvalue()
+
+
+def workbook_definition_entry(archive: ZipFile) -> ZipInfo:
+    definitions = [
+        entry
+        for entry in archive.infolist()
+        if entry.filename.lower().endswith(".twb")
+        and "data" not in {part.lower() for part in PurePosixPath(entry.filename).parts}
+        and entry.file_size <= MAX_DEFINITION_BYTES
+    ]
+    definitions.sort(key=lambda entry: (len(PurePosixPath(entry.filename).parts), entry.filename))
+    if not definitions:
+        raise ValueError("No .twb definition was found inside this .twbx archive.")
+    return definitions[0]
 
 
 def parse_worksheet_visualization(
@@ -416,13 +628,27 @@ def parse_control(
     worksheet_names: set[str],
 ) -> dict[str, object]:
     name = attribute(zone, "name")
+    control_type = "filter" if zone_type(zone) == "filter" else "parameter"
+    display_mode = attribute(zone, "mode").lower()
     return compact(
         {
-            "type": "filter" if zone_type(zone) == "filter" else "parameter",
+            "type": control_type,
             "field": attribute(zone, "param") or None,
             "worksheet": name if name in worksheet_names else None,
+            "display_mode": display_mode or None,
+            "selection_mode": control_selection_mode(control_type, display_mode),
         }
     )
+
+
+def control_selection_mode(control_type: str, display_mode: str) -> str | None:
+    if control_type == "parameter":
+        return "single"
+    if display_mode in {"list", "dropdown"}:
+        return "single"
+    if display_mode in {"checklist", "checkdropdown"}:
+        return "multiple"
+    return None
 
 
 def worksheet_name(zone: ElementTree.Element, worksheet_names: set[str]) -> str:

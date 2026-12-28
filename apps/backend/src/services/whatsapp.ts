@@ -2,6 +2,7 @@ import { createMemoryState } from '@chat-adapter/state-memory';
 import { createRedisState } from '@chat-adapter/state-redis';
 import { createWhatsAppAdapter } from '@chat-adapter/whatsapp';
 import { stripAssistantTags } from '@nao/shared';
+import { buildImageUrl } from '@nao/shared/attachments';
 import { isQueryResultPart, type QueryResultPartType } from '@nao/shared/execute-sql-parts';
 import { displayChart } from '@nao/shared/tools';
 import type { LlmSelectedModel } from '@nao/shared/types';
@@ -21,7 +22,6 @@ import { getUser, getUserByMessagingProviderCode } from '../queries/user.queries
 import { UIChat, UIMessage, UIMessagePart } from '../types/chat';
 import { ConversationContext, StreamState, ToolCallEntry } from '../types/messaging-provider';
 import { createChatTitle } from '../utils/ai';
-import { buildImageUrl } from '../utils/image';
 import { logger } from '../utils/logger';
 import {
 	createWhatsappMapLink,

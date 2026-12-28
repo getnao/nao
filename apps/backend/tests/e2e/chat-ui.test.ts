@@ -6,6 +6,7 @@ import {
 	signInThroughLoginPage,
 	submitAuthForm,
 	useE2eBrowser,
+	waitForChatPath,
 	waitForPath,
 } from '../helpers/e2e-browser';
 import { type E2eClient, type E2eMember, useE2eStack } from '../helpers/e2e-server';
@@ -14,6 +15,7 @@ const stack = useE2eStack();
 const browser = useE2eBrowser();
 const owner = { email: 'owner@e2e.test', password: 'owner-password-1234', name: 'Owner' };
 const GENERATED_TITLE = 'E2E background answer';
+const PHONE_VIEWPORT = { width: 390, height: 480 };
 
 let ownerClient: E2eClient;
 let member: E2eMember;
@@ -56,7 +58,17 @@ it('signs in, charts the answer to a question, and shows it again after a reload
 	);
 
 	expect(await revealHighlightedSqlQuery(page)).toBe(
-		'SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status',
+		[
+			'SELECT',
+			'  status,',
+			'  count(*) AS orders',
+			'FROM',
+			'  orders',
+			'GROUP BY',
+			'  status',
+			'ORDER BY',
+			'  status',
+		].join('\n'),
 	);
 });
 
@@ -129,7 +141,7 @@ describe('sharing', () => {
 		const held = stack.llm.hold();
 		await sendChatMessage(page, 'A private question');
 		await held.reached;
-		await page.waitForFunction(() => /^\/[0-9a-f-]{36}$/.test(location.pathname));
+		await waitForChatPath(page);
 
 		const link = await shareOpenChat(page);
 		held.release();
@@ -152,14 +164,14 @@ describe('sharing', () => {
 	});
 });
 
-describe('overview', () => {
+describe('chat details', () => {
 	it('moves its section menu to a right-click made while the menu is open', async () => {
 		const { page } = browser;
 		await openNewChat(page);
-		const overview = await page.$('[aria-label^="Overview"]');
-		const box = await overview?.boundingBox();
+		const chatDetails = await page.$('[aria-label^="Chat details"]');
+		const box = await chatDetails?.boundingBox();
 		if (!box) {
-			throw new Error('Overview pill did not render');
+			throw new Error('Chat details pill did not render');
 		}
 
 		const y = box.y + box.height / 2;
@@ -170,12 +182,31 @@ describe('overview', () => {
 	});
 });
 
+describe('on a phone', () => {
+	it('scrolls the home page down to its stories and keeps the menu on screen', async () => {
+		const { page } = browser;
+		await ownerClient.ask({ text: 'Make a story of the orders per status' });
+		await page.setViewport(PHONE_VIEWPORT);
+		await signInThroughLoginPage(page, stack.server.baseUrl, owner);
+		const story = await page.waitForSelector('a[href^="/stories/"]');
+
+		await page.mouse.move(PHONE_VIEWPORT.width / 2, PHONE_VIEWPORT.height / 2);
+		await page.mouse.wheel({ deltaY: PHONE_VIEWPORT.height });
+		await expect.poll(() => story?.isIntersectingViewport({ threshold: 1 })).toBe(true);
+
+		const menuButton = await page.waitForSelector('button[aria-label="Open menu"]');
+		expect(await menuButton?.isIntersectingViewport({ threshold: 1 })).toBe(true);
+		await menuButton?.click();
+		await page.waitForSelector('button[aria-label="New chat"]', { visible: true });
+	});
+});
+
 async function openNewChat(page: Page): Promise<string> {
 	const { chatId } = await ownerClient.ask({ text: 'A private question' });
 	await signInThroughLoginPage(page, stack.server.baseUrl, owner);
 	await page.goto(`${stack.server.baseUrl}/${chatId}`);
 	await page.waitForSelector(`input[value="${GENERATED_TITLE}"]`);
-	await page.waitForSelector('[aria-label^="Overview"]');
+	await page.waitForSelector('[aria-label^="Chat details"]');
 	return chatId;
 }
 
@@ -283,5 +314,7 @@ async function revealHighlightedSqlQuery(page: Page): Promise<string> {
 	await sqlElement.hover();
 	await page.locator('button[title="View query"]').click();
 	await page.waitForSelector('pre.sql-query-display span[style*="--shiki-light"]');
-	return page.evaluate(() => document.querySelector('pre.sql-query-display')?.textContent?.trim() ?? '');
+	return page.evaluate(
+		() => document.querySelector<HTMLElement>('pre.sql-query-display code')?.innerText.trim() ?? '',
+	);
 }

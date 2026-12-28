@@ -29,7 +29,11 @@ class ComparisonConfig(BaseModel):
 
     rtol: float = Field(default=1e-5, ge=0, description="Relative tolerance used to compare numeric values")
     atol: float = Field(default=1e-8, ge=0, description="Absolute tolerance used to compare numeric values")
-    decimals: int = Field(default=2, ge=0, description="Decimals kept when rounding float values before comparing")
+    decimals: int = Field(
+        default=2,
+        ge=0,
+        description="Decimals kept when rounding float values before comparing, keeping at least as many significant digits",
+    )
 
 
 class TestModelConfig(BaseModel):

@@ -1,7 +1,7 @@
 import { memo, useMemo } from 'react';
 import { Link } from '@tanstack/react-router';
 import { ThumbsDown, ThumbsUp } from 'lucide-react';
-import { filterSupersededExecuteSqlParts } from '@nao/shared/execute-sql-parts';
+import { filterSupersededExecuteSqlParts, isQueryResultPart } from '@nao/shared/execute-sql-parts';
 import { UserMessageBubble } from './user-message';
 import type { StickToBottomContext } from 'use-stick-to-bottom';
 import type { ForkMetadata, MessageModel, UIMessage } from '@nao/backend/chat';
@@ -39,6 +39,7 @@ export function ChatMessagesReadonly({
 	messageModels,
 	showTimestamps = false,
 	renderAllMessages = false,
+	showQueryDataCopies = false,
 }: {
 	messages: UIMessage[];
 	className?: string;
@@ -50,14 +51,21 @@ export function ChatMessagesReadonly({
 	showTimestamps?: boolean;
 	/** Mounts every turn up front, for views that look up their elements across the whole chat. */
 	renderAllMessages?: boolean;
+	/** Shows the query data copied into the chat to feed its stories, which its owner never sees. */
+	showQueryDataCopies?: boolean;
 }) {
-	const messageGroups = useMemo(() => groupMessages(filterSupersededExecuteSqlParts(messages)), [messages]);
+	const messageGroups = useMemo(() => {
+		const shownMessages = showQueryDataCopies ? messages : messages.filter((m) => !isQueryDataCopy(m));
+		return groupMessages(filterSupersededExecuteSqlParts(shownMessages));
+	}, [messages, showQueryDataCopies]);
 
 	const citation = useMemo(() => {
 		if (!forkMetadata?.selectionText || forkMetadata.selectionStart == null || forkMetadata.selectionEnd == null) {
 			return null;
 		}
-		const isForkedMessage = [...messages].reverse().find((m: UIMessage) => m.isForked === true);
+		const isForkedMessage = [...messages]
+			.reverse()
+			.find((m: UIMessage) => m.isForked === true && !isQueryDataCopy(m));
 		if (!isForkedMessage) {
 			return null;
 		}
@@ -200,6 +208,11 @@ const MessageBlockReadonly = ({
 /** Forked messages are copies stamped with the fork time, so their timestamps say nothing about the original chat. */
 function hasOriginalTimestamp(message: UIMessage): boolean {
 	return !message.isForked;
+}
+
+/** Query results copied in without a conversation, so a story of the chat keeps its data. */
+function isQueryDataCopy(message: UIMessage): boolean {
+	return message.isForked === true && message.parts.length > 0 && message.parts.every(isQueryResultPart);
 }
 
 const UserMessageReadonly = memo(({ message, showTimestamp }: { message: UIMessage; showTimestamp: boolean }) => {

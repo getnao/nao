@@ -1,10 +1,10 @@
 # =============================================================================
 # STAGE 1: Base image with common dependencies
 # =============================================================================
-FROM node:24-slim AS base
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS base
 WORKDIR /app
 
-RUN npm install -g bun
+RUN npm install -g bun@1.4.5
 
 # =============================================================================
 # STAGE 2: JS dependency installer for the frontend build

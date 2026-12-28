@@ -59,16 +59,19 @@ import type {
 	MapPoint,
 	NumericDomain,
 } from '@nao/shared';
+import type { StoryMapBoundary } from '@nao/shared/story-app';
 import type { displayMap } from '@nao/shared/tools';
 import type { DataDrivenPropertyValueSpecification } from 'maplibre-gl';
 import type { Ref } from 'react';
 
 import { Skeleton } from '@/components/ui/skeleton';
+import { useInlinedMapBoundaries } from '@/contexts/inlined-map-boundaries';
 import { useMapSlot } from '@/hooks/use-map-slot';
 import { getMapStyle, isMapStyleDark, MAP_STYLE_LIGHT, resolveStyleUrl, useMapStyle } from '@/hooks/use-map-style';
 import { getActiveProjectId } from '@/lib/active-project';
 import { resolveCssVariableColor } from '@/lib/css-color';
 import { maplibregl } from '@/lib/maplibre';
+import { getMcpAppAuthorizationHeader, getMcpAppProjectId } from '@/lib/mcp-app-session';
 import { trpc } from '@/main';
 
 const POINTS_SOURCE_ID = 'query-points';
@@ -134,9 +137,10 @@ export default memo(function MapView({
 	const isBubble = config.map_type === 'scatter_bubble';
 	const isLines = config.map_type === 'lines';
 
+	const inlinedBoundaries = useInlinedMapBoundaries();
 	const { data: fetchedBoundaries = NO_BOUNDARIES } = useQuery({
 		...trpc.project.getMapBoundaries.queryOptions(),
-		enabled: injectedBoundaries === undefined,
+		enabled: injectedBoundaries === undefined && inlinedBoundaries === undefined,
 	});
 	const customBoundaries = injectedBoundaries ?? fetchedBoundaries;
 	const resolvedBoundary = useMemo(() => {
@@ -154,7 +158,7 @@ export default memo(function MapView({
 		const key = config.region_boundaries;
 		const custom = customBoundaries.find((s) => s.key === key);
 		if (custom) {
-			const projectId = boundaryProjectId ?? getActiveProjectId();
+			const projectId = boundaryProjectId ?? getMcpAppProjectId() ?? getActiveProjectId();
 			const url = projectId ? `/api/map-boundaries/${projectId}/${key}` : custom.url;
 			return { url, joinProps: [custom.joinProperty] };
 		}
@@ -175,7 +179,13 @@ export default memo(function MapView({
 		customBoundaries,
 		boundaryProjectId,
 	]);
-	const boundaries = useBoundaries(resolvedBoundary?.url);
+	const inlinedBoundary = useMemo(
+		() => (isChoropleth ? findInlinedBoundary(inlinedBoundaries, config) : null),
+		[isChoropleth, inlinedBoundaries, config],
+	);
+	const fetchedBoundary = useBoundaries(inlinedBoundary ? undefined : resolvedBoundary?.url);
+	const boundaries = inlinedBoundary?.geojson ?? fetchedBoundary;
+	const joinProps = inlinedBoundary ? inlinedBoundary.joinProps : resolvedBoundary?.joinProps;
 	const choroplethEntries = useMemo(
 		() => (isChoropleth ? buildChoroplethEntries(rows, config) : []),
 		[isChoropleth, rows, config],
@@ -187,15 +197,9 @@ export default memo(function MapView({
 	const regions = useMemo<FeatureCollection>(
 		() =>
 			isChoropleth
-				? buildRegionFeatures(
-						choroplethEntries,
-						config,
-						boundaries,
-						choroplethScale,
-						resolvedBoundary?.joinProps,
-					)
+				? buildRegionFeatures(choroplethEntries, config, boundaries, choroplethScale, joinProps)
 				: emptyCollection(),
-		[isChoropleth, choroplethEntries, config, boundaries, choroplethScale, resolvedBoundary],
+		[isChoropleth, choroplethEntries, config, boundaries, choroplethScale, joinProps],
 	);
 	const sizeDomain = useMemo(
 		() =>
@@ -754,6 +758,19 @@ function pointRadiusExpression(config: displayMap.Input): DataDrivenPropertyValu
 	return config.radius ?? DEFAULT_MARKER_RADIUS;
 }
 
+function findInlinedBoundary(
+	inlinedBoundaries: Record<string, StoryMapBoundary> | undefined,
+	config: displayMap.Input,
+): { geojson: FeatureCollection; joinProps?: string[] } | null {
+	if (config.boundaries_url) {
+		const boundary = inlinedBoundaries?.[config.boundaries_url];
+		const joinProps = config.boundaries_join_property ? [config.boundaries_join_property] : undefined;
+		return boundary ? { geojson: boundary.geojson, joinProps } : null;
+	}
+	const boundary = config.region_boundaries ? inlinedBoundaries?.[config.region_boundaries] : undefined;
+	return boundary ? { geojson: boundary.geojson, joinProps: boundary.joinProperties } : null;
+}
+
 const boundaryCache = new Map<string, Promise<FeatureCollection | null>>();
 
 function useBoundaries(url: string | undefined): FeatureCollection | null {
@@ -779,12 +796,17 @@ function useBoundaries(url: string | undefined): FeatureCollection | null {
 function loadBoundaries(url: string): Promise<FeatureCollection | null> {
 	let promise = boundaryCache.get(url);
 	if (!promise) {
-		promise = fetch(url)
+		promise = fetch(url, { headers: boundaryRequestHeaders(url) })
 			.then((response) => (response.ok ? (response.json() as Promise<FeatureCollection>) : null))
 			.catch(() => null);
 		boundaryCache.set(url, promise);
 	}
 	return promise;
+}
+
+/** Only nao's own boundary routes get the app session: a built-in set comes from another site. */
+function boundaryRequestHeaders(url: string): Record<string, string> {
+	return url.startsWith('/api/') ? getMcpAppAuthorizationHeader() : {};
 }
 
 function buildRegionFeatures(

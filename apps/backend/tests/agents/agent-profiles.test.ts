@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	assertProjectCloudBillingAccess: vi.fn(),
@@ -26,6 +26,12 @@ import { authorizeAgentRun } from '../../src/services/agent-run';
 import type { AgentRequest } from '../../src/types/chat';
 
 describe('agent profiles', () => {
+	const initialAdminMode = env.ADMIN_MODE_ENABLED;
+
+	afterEach(() => {
+		env.ADMIN_MODE_ENABLED = initialAdminMode;
+	});
+
 	beforeEach(() => {
 		mocks.assertProjectCloudBillingAccess.mockReset().mockResolvedValue(undefined);
 		mocks.getUserRoleInProject.mockReset();
@@ -50,6 +56,19 @@ describe('agent profiles', () => {
 			expect(run.profile).toBe(profile);
 		},
 	);
+
+	it('refuses an admin mode message when admin mode is turned off', async () => {
+		env.ADMIN_MODE_ENABLED = false;
+		mocks.getUserRoleInProject.mockResolvedValue('admin');
+
+		await expect(
+			authorizeAgentRun({
+				userId: 'user-1',
+				currentProject: { id: 'project-1' } as never,
+				body: { message: { text: 'Hello' }, mode: 'default', adminMode: true } as AgentRequest,
+			}),
+		).rejects.toThrow('Admin mode is turned off');
+	});
 
 	it('keeps the example agent to the Jaffle Shop data on top of the analytics agent', () => {
 		expect(exampleAgent.tools).toBe(analyticsAgent.tools);
@@ -95,8 +114,8 @@ describe('agent profiles', () => {
 		{ isEnabled: true, label: 'gives' },
 		{ isEnabled: false, label: 'keeps out' },
 	])('$label the Context Hub agent the recommendations when they are enabled: $isEnabled', async ({ isEnabled }) => {
-		const wasEnabled = env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED;
-		env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED = isEnabled;
+		const wasEnabled = env.CONTEXT_RECOMMENDATIONS_ENABLED;
+		env.CONTEXT_RECOMMENDATIONS_ENABLED = isEnabled;
 		try {
 			const profile = contextEditorAgent({
 				editor: { id: 'user-1', name: 'Ada', email: 'ada@example.com' },
@@ -112,7 +131,7 @@ describe('agent profiles', () => {
 			expect('apply_recommendation' in tools).toBe(isEnabled);
 			expect(profile.promptAppendix?.includes('list_recommendations')).toBe(isEnabled);
 		} finally {
-			env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED = wasEnabled;
+			env.CONTEXT_RECOMMENDATIONS_ENABLED = wasEnabled;
 		}
 	});
 

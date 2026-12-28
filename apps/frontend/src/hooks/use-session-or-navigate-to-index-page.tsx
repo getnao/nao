@@ -1,9 +1,9 @@
-import { useEffect } from 'react';
-import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
+import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
+import { useEffect } from 'react';
 
-import { useSession } from '@/lib/auth-client';
 import { useAuthRoute } from '@/hooks/use-auth-route';
+import { useSession } from '@/lib/auth-client';
 import { getSafeRedirectPath } from '@/lib/safe-redirect';
 import { trpc } from '@/main';
 
@@ -26,7 +26,10 @@ export const useSessionOrNavigateToIndexPage = () => {
 		}
 
 		const canStayUnauthenticated =
-			PUBLIC_AUTH_ROUTES.includes(pathname) || (pathname === '/signup' && isUserSignupEnabled);
+			PUBLIC_AUTH_ROUTES.includes(pathname) ||
+			pathname.startsWith('/embed') ||
+			pathname.startsWith('/shared-story') ||
+			(pathname === '/signup' && isUserSignupEnabled);
 
 		if (!session.data && !canStayUnauthenticated) {
 			const redirect = getSafeRedirectPath(`${pathname}${searchStr ?? ''}`) ?? undefined;

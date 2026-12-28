@@ -7,8 +7,6 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Collection
 
-import orjson
-
 from nao_core.text_files import read_text
 
 COLUMN_CATALOG_VERSION = 1
@@ -50,7 +48,7 @@ def load_column_catalog(path: Path) -> Schemas:
             return cached[1]
 
     try:
-        document = _read_catalog_document(path)
+        document = json.loads(read_text(path).removeprefix("\ufeff"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return {}
     if not isinstance(document, dict):
@@ -64,14 +62,6 @@ def load_column_catalog(path: Path) -> Schemas:
         while len(_CATALOG_CACHE) > _MAX_CATALOG_CACHE_ENTRIES:
             _CATALOG_CACHE.popitem(last=False)
     return parsed
-
-
-def _read_catalog_document(path: Path) -> Any:
-    """Parse UTF-8 quickly, falling back to the locale encoding of catalogs older versions wrote on Windows."""
-    try:
-        return orjson.loads(path.read_bytes().removeprefix(b"\xef\xbb\xbf"))
-    except orjson.JSONDecodeError:
-        return json.loads(read_text(path))
 
 
 def write_column_catalog(path: Path, schemas: Schemas) -> None:

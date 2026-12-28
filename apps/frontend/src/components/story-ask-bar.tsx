@@ -4,6 +4,8 @@ import type { UIMessage } from '@nao/backend/chat';
 
 import { AskBar } from '@/components/ask-bar';
 import { useAgentContext, useAgentMessagesGetter, useAgentMessagesSelector } from '@/contexts/agent.provider';
+import { askHostAboutStory } from '@/lib/mcp-app-host';
+import { useMcpAppHost } from '@/lib/mcp-app-session';
 import { hasStoryEdit, isOutdatedByEdit, readStoryEdit } from '@/lib/story-edit-refresh';
 import { trpc } from '@/main';
 import {
@@ -16,17 +18,37 @@ import { getShownStoryFiltersRequestBody } from '@/stores/shown-story-filters';
 
 export const STORY_ASK_BAR_INSET = '6rem';
 
-export function StoryAskBar({
-	storyId,
-	canEdit,
-	isInputHidden = false,
-	onChatChange,
-}: {
+type StoryAskBarProps = {
 	storyId: string;
 	canEdit: boolean;
 	isInputHidden?: boolean;
 	onChatChange?: (chatId: string | null) => void;
-}) {
+};
+
+/** Inside an MCP client's app view, questions go to the client's own assistant, which edits with nao's tools. */
+export function StoryAskBar(props: StoryAskBarProps) {
+	const host = useMcpAppHost();
+	if (!host) {
+		return <StoryAskBarContent {...props} />;
+	}
+	return host.canAsk ? <HostStoryAskBar {...props} /> : null;
+}
+
+function HostStoryAskBar({ storyId, canEdit, isInputHidden }: StoryAskBarProps) {
+	return (
+		<AskBar
+			placeholder={canEdit ? 'Ask a question, edit story' : 'Ask a question about the story'}
+			isInputHidden={isInputHidden}
+			isAsking={false}
+			hasAskFailed={false}
+			submitLabel='Ask in the conversation'
+			canAttachImages={false}
+			onSend={(message) => askHostAboutStory(storyId, message)}
+		/>
+	);
+}
+
+function StoryAskBarContent({ storyId, canEdit, isInputHidden = false, onChatChange }: StoryAskBarProps) {
 	const [handedOverQuestion] = useState(() => getHandedOverQuestion(storyId));
 	const queryClient = useQueryClient();
 	const askMutation = useMutation(

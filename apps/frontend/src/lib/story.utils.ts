@@ -11,6 +11,18 @@ export interface StorySummary {
 	title: string;
 }
 
+/** Message stories keep their order; a story saved to the chat without a tool call is added after them. */
+export function mergeStorySummaries(
+	messageStories: StorySummary[],
+	savedStories: { storySlug: string; title: string }[],
+): StorySummary[] {
+	const storiesBySlug = new Map(messageStories.map((story) => [story.id, story]));
+	for (const story of savedStories) {
+		storiesBySlug.set(story.storySlug, { id: story.storySlug, title: story.title });
+	}
+	return Array.from(storiesBySlug.values());
+}
+
 export interface StoryDraft {
 	id: string;
 	title: string;

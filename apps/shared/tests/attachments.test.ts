@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	ATTACHMENT_ACCEPT,
+	buildImageUrl,
 	documentMediaType,
 	fileExtension,
+	getImageIdFromUrl,
 	isBinaryDocument,
 	isImageMediaType,
 	toSafeFileName,
@@ -47,6 +49,20 @@ describe('isImageMediaType', () => {
 		expect(isImageMediaType('image/png')).toBe(true);
 		expect(isImageMediaType('image/svg+xml')).toBe(false);
 		expect(isImageMediaType('text/csv')).toBe(false);
+	});
+});
+
+describe('getImageIdFromUrl', () => {
+	const imageId = '6f96ebbc-5a0f-46b3-9d46-a92816f40ea3';
+
+	it.each([
+		['a stored image', buildImageUrl(imageId), imageId],
+		['an image still being sent', 'data:image/png;base64,iVBORw0KGgo=', undefined],
+		['another path that ends with an id', `/api/i/${imageId}`, undefined],
+		['an id in uppercase', buildImageUrl(imageId.toUpperCase()), undefined],
+		['36 characters that are not a UUID', `/i/${'-'.repeat(36)}`, undefined],
+	])('reads the id of %s', (_case, url, expected) => {
+		expect(getImageIdFromUrl(url)).toBe(expected);
 	});
 });
 

@@ -15,7 +15,7 @@ import { logger } from '../utils/logger';
  */
 export const automationWebhookRoutes = async (app: App) => {
 	app.post('/automations/:automationId/run', async (request, reply) => {
-		if (!env.BETA_AUTOMATIONS_ENABLED) {
+		if (!env.AUTOMATIONS_ENABLED) {
 			return reply.status(404).send({ error: 'Automations are disabled on this instance.' });
 		}
 

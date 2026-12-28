@@ -30,7 +30,7 @@ describe('SqlQueryDisplay', () => {
 
 		const { container } = render(<SqlQueryDisplay query='  SELECT 42  ' />);
 
-		expect(container.textContent).toBe('SELECT 42');
+		expect(container.querySelector('code')?.textContent).toBe('SELECT 42');
 
 		await waitFor(() => {
 			const firstToken = container.querySelector('code span span');
@@ -46,8 +46,9 @@ describe('SqlQueryDisplay', () => {
 	it('evicts the oldest highlighted query once the cache is full', async () => {
 		mocks.tokenizeSql.mockImplementation(async (code: string) => [[{ content: code, style: {} }]]);
 		const queries = Array.from({ length: MAX_CACHED_SQL_QUERIES + 1 }, (_, index) => `SELECT ${index} AS evicted`);
-		for (const query of queries) {
+		for (const [index, query] of queries.entries()) {
 			render(<SqlQueryDisplay query={query} />);
+			await waitFor(() => expect(mocks.tokenizeSql).toHaveBeenCalledTimes(index + 1));
 			await act(async () => {});
 			cleanup();
 		}
@@ -56,7 +57,28 @@ describe('SqlQueryDisplay', () => {
 		render(<SqlQueryDisplay query={queries.at(-1)!} />);
 		render(<SqlQueryDisplay query={queries[0]} />);
 
+		await waitFor(() => expect(mocks.tokenizeSql).toHaveBeenCalled());
+		await act(async () => {});
 		expect(mocks.tokenizeSql).toHaveBeenCalledTimes(1);
-		expect(mocks.tokenizeSql).toHaveBeenCalledWith(queries[0]);
+		expect(mocks.tokenizeSql).toHaveBeenCalledWith('SELECT\n  0 AS evicted');
+	});
+
+	it.each([
+		['formats', 'select a, b from t', 'SELECT\n  a,\n  b\nFROM\n  t'],
+		[
+			'keeps templated SQL as written',
+			"select a from t where d >= '{{ start }}'",
+			"select a from t where d >= '{{ start }}'",
+		],
+	])('%s the query and numbers its lines', async (_, query, shownQuery) => {
+		mocks.tokenizeSql.mockImplementation(async (code: string) =>
+			code.split('\n').map((line) => [{ content: line, style: {} }]),
+		);
+
+		const { container } = render(<SqlQueryDisplay query={query} />);
+
+		await waitFor(() => expect(mocks.tokenizeSql).toHaveBeenCalledWith(shownQuery));
+		const lineNumbers = shownQuery.split('\n').map((_line, index) => index + 1);
+		await waitFor(() => expect(container.querySelector('[aria-hidden]')?.textContent).toBe(lineNumbers.join('')));
 	});
 });

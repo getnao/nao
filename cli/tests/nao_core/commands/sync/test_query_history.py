@@ -215,3 +215,19 @@ class TestComputeTableUsage:
         assert len(stats["schema1.users"].top_queries) > 0
         top_sql, top_count = stats["schema1.users"].top_queries[0]
         assert top_count == 5
+
+    def test_deduplicates_sql_and_parses_each_unique_query_once(self):
+        join_sql = "SELECT * FROM public.users u JOIN public.orders o ON u.id = o.user_id"
+        queries = [join_sql] * 10 + ["  " + join_sql + "\n"] * 5
+        selected = [("public", "users"), ("public", "orders")]
+
+        import sqlglot
+
+        with patch("sqlglot.parse", wraps=sqlglot.parse) as mock_parse:
+            stats = compute_table_usage(queries, selected)
+
+        assert mock_parse.call_count == 1
+        assert stats["public.users"].usage_count == 15
+        assert stats["public.orders"].usage_count == 15
+        assert dict(stats["public.users"].common_joins) == {"public.orders": 15}
+        assert stats["public.users"].top_queries == [(join_sql, 15)]

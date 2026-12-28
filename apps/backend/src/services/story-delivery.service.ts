@@ -12,7 +12,7 @@ import * as storyQueries from '../queries/story.queries';
 import * as storyDeliveryQueries from '../queries/story-delivery.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import { logger } from '../utils/logger';
-import { notifyStorySubscriptionAdded } from './notification.service';
+import { askAdminsToReviewRowSecurity, notifyStorySubscriptionAdded } from './notification.service';
 import {
 	assertAudienceIncludes,
 	assertAudienceIncludesProject,
@@ -175,7 +175,7 @@ export async function updateStoryDelivery(
 				settings.recipientGroupIds,
 			);
 			const addedUserIds = recipientIds.filter((id) => id !== owner.id && !previousRecipientIds.has(id));
-			await notifyStorySubscribers(story.id, projectId, owner.name, addedUserIds);
+			await notifyStorySubscribers(story.id, projectId, owner, addedUserIds);
 		};
 		await bestEffortNotify().catch((error) => {
 			logger.error(`Failed to notify story subscribers: ${String(error)}`, {
@@ -251,7 +251,7 @@ export async function teardownStoryDelivery(storyId: string): Promise<void> {
 async function notifyStorySubscribers(
 	storyId: string,
 	projectId: string,
-	ownerName: string,
+	owner: { id: string; name: string },
 	addedUserIds: string[],
 ): Promise<void> {
 	if (addedUserIds.length === 0) {
@@ -261,23 +261,35 @@ async function notifyStorySubscribers(
 	if (!version) {
 		return;
 	}
-	await grantSpecificShareAccess(storyId, projectId, addedUserIds);
+	if (await grantSpecificShareAccess(storyId, projectId, addedUserIds, owner.id)) {
+		askAdminsToReviewRowSecurity({ projectId, requesterId: owner.id, storyIds: [storyId] });
+	}
 	await notifyStorySubscriptionAdded({
 		projectId,
 		storyId,
 		storyTitle: version.title,
-		ownerName,
+		ownerName: owner.name,
 		addedUserIds,
 	});
 }
 
-async function grantSpecificShareAccess(storyId: string, projectId: string, userIds: string[]): Promise<void> {
+async function grantSpecificShareAccess(
+	storyId: string,
+	projectId: string,
+	userIds: string[],
+	actorId: string,
+): Promise<boolean> {
 	const access = await sharedStoryQueries.getStoryShareAccess(storyId, projectId);
 	if (access?.visibility !== 'specific') {
-		return;
+		return false;
 	}
 	const missing = userIds.filter((id) => !access.recipientUserIds.includes(id));
-	await sharedStoryQueries.addSharedStoryAllowedUsers(access.shareId, missing);
+	if (missing.length === 0) {
+		return false;
+	}
+	const actorRole = await projectQueries.getUserRoleInProject(projectId, actorId);
+	const share = { id: access.shareId, storyId, projectId };
+	return sharedStoryQueries.addSharedStoryAllowedUsers(share, missing, { isAdmin: actorRole === 'admin' });
 }
 
 /**

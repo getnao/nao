@@ -216,12 +216,12 @@ describe('ProjectUsersTable member management', () => {
 	});
 
 	it.each([
-		{ betaAutomationsEnabled: true, offered: true },
-		{ betaAutomationsEnabled: false, offered: false },
+		{ automationsEnabled: true, offered: true },
+		{ automationsEnabled: false, offered: false },
 	])(
-		'offers to transfer automations only when automations are enabled ($betaAutomationsEnabled)',
-		({ betaAutomationsEnabled, offered }) => {
-			mocks.useQuery.mockReturnValue({ data: { naoMode: 'self-hosted', betaAutomationsEnabled } });
+		'offers to transfer automations only when automations are enabled ($automationsEnabled)',
+		({ automationsEnabled, offered }) => {
+			mocks.useQuery.mockReturnValue({ data: { naoMode: 'self-hosted', automationsEnabled } });
 			renderTable();
 
 			openProjectUserActions();

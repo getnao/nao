@@ -727,6 +727,43 @@ llm:
         assert "pip install 'nao-core[anthropic]'" in output
         assert "uv pip install 'nao-core[anthropic]'" in output
 
+    def test_debug_runs_database_and_llm_checks_concurrently(self, create_config):
+        import threading
+
+        create_config("""\
+project_name: test-project
+databases:
+  - name: db_one
+    type: postgres
+    host: localhost
+    port: 5432
+    database: db1
+    user: u
+    password: p
+llm:
+  providers:
+    - provider: openai
+      api_key: sk-test-key
+""")
+        barrier = threading.Barrier(2, timeout=5)
+
+        def check_db(_self):
+            barrier.wait()
+            return True, "DB ok"
+
+        def check_llm(_cfg):
+            barrier.wait()
+            return True, "LLM ok"
+
+        with (
+            patch("nao_core.config.databases.postgres.PostgresConfig.check_connection", check_db),
+            patch("nao_core.commands.debug.check_llm_connection", check_llm),
+        ):
+            calls = _run_debug()
+
+        assert any("db_one" in call for call in calls)
+        assert any("openai" in call for call in calls)
+
 
 @contextmanager
 def _patched_client(client_path: str, models: list):

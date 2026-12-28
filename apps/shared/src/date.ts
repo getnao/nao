@@ -31,6 +31,13 @@ export function getNextPeriodStart(period: CalendarPeriod): Date {
 	}
 }
 
+/** How much of the current period has gone by, from 0 at its start to 1 when it resets. */
+export function getPeriodElapsedRatio(period: CalendarPeriod): number {
+	const start = getCurrentPeriodStart(period).getTime();
+	const end = getNextPeriodStart(period).getTime();
+	return (Date.now() - start) / (end - start);
+}
+
 export const DATE_FORMAT_PRESETS = ['european', 'american', 'iso', 'custom'] as const;
 export type DateFormatPreset = (typeof DATE_FORMAT_PRESETS)[number];
 

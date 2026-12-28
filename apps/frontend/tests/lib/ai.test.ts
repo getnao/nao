@@ -181,6 +181,40 @@ const createQueryPart = (toolCallId: string): UIMessagePart =>
 		output: { row_count: 1 },
 	}) as unknown as UIMessagePart;
 
+const createPagePart = (type: 'tool-page_preview' | 'tool-page_render', errors: string[] = []): UIMessagePart =>
+	({
+		type,
+		toolCallId: `${type}-${errors.length}`,
+		state: 'output-available',
+		input: {},
+		output: { _version: '1', errors },
+	}) as unknown as UIMessagePart;
+
+describe('inline pages', () => {
+	const note = { type: 'text', text: 'This renders correctly.', state: 'done' } as UIMessagePart;
+	const noteAsWork = { type: 'reasoning', text: 'This renders correctly.', state: 'done' };
+	const query = createQueryPart('call-1');
+	const preview = createPagePart('tool-page_preview');
+	const failedPreview = createPagePart('tool-page_preview', ['boom']);
+	const page = createPagePart('tool-page_render');
+
+	it.each(['focused', 'compact'] as const)(
+		'leaves only the page of a checked one, with the note before it among the work (%s)',
+		(density) => {
+			const [work, ...rest] = groupToolCalls([query, preview, note, page], density);
+
+			expect(work).toMatchObject({ parts: [query, noteAsWork] });
+			expect(rest).toEqual([page]);
+		},
+	);
+
+	it('keeps a preview that found issues, and one still running, among the work', () => {
+		expect(groupToolCalls([failedPreview, preview], 'compact')).toEqual([
+			{ type: 'tool-group', parts: [failedPreview, preview] },
+		]);
+	});
+});
+
 describe('story actions', () => {
 	it('keeps the card on the latest action and turns earlier ones on the same story into status lines', () => {
 		const created = createStoryPart('call-1');

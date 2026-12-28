@@ -17,10 +17,7 @@ import { readProjectFile } from '../utils/project-file';
 /**
  * Reads user-defined rules from the project's rules file, RULES.md unless nao_config.yaml sets `rules_file`
  */
-export function getUserRules(
-	projectFolder: string,
-	groupAccess: UserRulesGroupAccess = { enforced: false },
-): string | undefined {
+export function getUserRules(projectFolder: string, groupAccess: UserRulesGroupAccess): string | undefined {
 	const rulesFile = extractRulesFile(projectFolder);
 
 	if (!existsSync(join(projectFolder, rulesFile))) {

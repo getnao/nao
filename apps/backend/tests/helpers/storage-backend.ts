@@ -43,7 +43,7 @@ export function useStorageBackend(backend: 'none' | 'local' | 's3', localPath?: 
 
 /** Custom stories stay disabled so the file tools never reach the `/stories` mount and its database. */
 export function useStorageBackendWithoutStories(backend: 'none' | 'local' | 's3', localPath?: string): void {
-	process.env.BETA_CUSTOM_STORIES_ENABLED = 'false';
+	process.env.CUSTOM_STORIES_ENABLED = 'false';
 	useStorageBackend(backend, localPath);
 }
 

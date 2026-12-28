@@ -8,6 +8,8 @@ import {
 	CalendarOff,
 	CircleDollarSign,
 	ExternalLink,
+	Globe,
+	Link2Off,
 	Loader2,
 	X,
 } from 'lucide-react';
@@ -18,6 +20,7 @@ import type { StoryAdminAction, StoryMonitoringRow } from '@nao/backend/story-mo
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
 import { CostLimitPopover } from '@/components/story-monitoring-kpis';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import { DEFAULT_USAGE_SEARCH } from '@/components/settings/usage-route-search';
 import { useContentCenteredStyle } from '@/hooks/use-sidebar-content-offset';
 import { cn } from '@/lib/utils';
@@ -85,6 +88,32 @@ export function StoryAdminActions({ story }: { story: StoryMonitoringRow }) {
 	);
 }
 
+/** Lets an admin turn on the public link of any story of the project, private ones included, or turn it off. */
+export function PublicLinkSwitch({ story }: { story: StoryMonitoringRow }) {
+	const queryClient = useQueryClient();
+	const setPublicLink = useMutation(
+		trpc.storyShare.setPublicLink.mutationOptions({ onSuccess: () => invalidateStoryQueries(queryClient) }),
+	);
+	const isBlocked = story.status === 'archived' && !story.hasPublicLink;
+	const problem =
+		setPublicLink.error?.message ?? (isBlocked ? 'Restore this story before turning on its public link.' : '');
+	return (
+		<span
+			title={problem}
+			className='inline-flex items-center gap-1.5 whitespace-nowrap'
+			onClick={(event) => event.stopPropagation()}
+		>
+			<Switch
+				aria-label={`Public link of ${story.title}`}
+				checked={story.hasPublicLink}
+				disabled={isBlocked || setPublicLink.isPending}
+				onCheckedChange={(enabled) => setPublicLink.mutate({ storyId: story.id, enabled })}
+			/>
+			{setPublicLink.isError && <span className='text-xs text-destructive'>Failed</span>}
+		</span>
+	);
+}
+
 /** Floating bar that applies one change to every checked story of the Monitoring grid. */
 export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitoringRow[]; onClear: () => void }) {
 	const centeredStyle = useContentCenteredStyle();
@@ -101,6 +130,8 @@ export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitor
 	const applyAndWait = (action: StoryAdminAction) => update.mutateAsync({ storyIds, action });
 	const hasArchived = stories.some((story) => story.status === 'archived');
 	const hasUnarchived = stories.some((story) => story.status !== 'archived');
+	const hasPublicLink = stories.some((story) => story.hasPublicLink);
+	const canPublish = stories.some((story) => !story.hasPublicLink && story.status !== 'archived');
 	return (
 		<div
 			style={centeredStyle}
@@ -137,6 +168,20 @@ export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitor
 			{hasArchived && (
 				<BulkButton icon={ArchiveRestore} disabled={isDisabled} onClick={() => apply({ type: 'restore' })}>
 					Restore
+				</BulkButton>
+			)}
+			{canPublish && (
+				<BulkButton icon={Globe} disabled={isDisabled} onClick={() => apply({ type: 'enable_public_link' })}>
+					Turn on public link
+				</BulkButton>
+			)}
+			{hasPublicLink && (
+				<BulkButton
+					icon={Link2Off}
+					disabled={isDisabled}
+					onClick={() => apply({ type: 'disable_public_link' })}
+				>
+					Turn off public link
 				</BulkButton>
 			)}
 			<Button

@@ -79,18 +79,26 @@ def test_check_dataframe_comma_formatted_numbers_still_detect_mismatch():
     assert msg == "values differ"
 
 
-def test_check_dataframe_rounds_to_two_decimals():
+@pytest.mark.parametrize(
+    ("actual", "expected", "should_pass"),
+    [
+        (1.234, 1.231, True),
+        (0.00361, 0.0036, True),
+        (0.0036, 0.0012, False),
+        (0.0036, 0.0037, False),
+    ],
+)
+def test_check_dataframe_rounds_to_two_decimals_and_two_significant_digits(actual, expected, should_pass):
     verification = VerificationResult(
-        data=[{"value": 1.234, "label": "a"}],
-        expectedData=[{"value": 1.231, "label": "a"}],
+        data=[{"value": actual, "label": "a"}],
+        expectedData=[{"value": expected, "label": "a"}],
         expectedColumns=["value", "label"],
     )
 
     passed, msg, comparison = check_dataframe(verification)
 
-    assert passed is True
-    assert msg in {"match", "match (approximate)"}
-    assert comparison is None
+    assert passed is should_pass
+    assert (msg in {"match", "match (approximate)"}) is should_pass
 
 
 def test_check_dataframe_reports_the_verification_error_when_no_data_was_produced():

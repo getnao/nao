@@ -84,6 +84,18 @@ describe('parallel route guards', () => {
 		await expect(requireAdvancedSettingsAccess('/settings/project')).rejects.toBeDefined();
 	});
 
+	it.each(['/settings/account', '/settings/connectors', '/settings/notifications'])(
+		'opens %s to users without advanced settings',
+		async (page) => {
+			mockQueries({
+				'project.getCurrent': { userRole: 'user' },
+				'userGroup.effectiveAccess': { canSeeAdvancedSettings: false },
+			});
+
+			await expect(requireAdvancedSettingsAccess(page)).resolves.toBeUndefined();
+		},
+	);
+
 	it('checks admin role and non-cloud mode in parallel', async () => {
 		mockQueries({
 			'project.getCurrent': { userRole: 'admin' },

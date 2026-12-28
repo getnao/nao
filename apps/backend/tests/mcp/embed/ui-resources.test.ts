@@ -28,7 +28,9 @@ describe('registerNaoMcpApps', () => {
 
 		const { contents } = await client.readResource({ uri: STORY_APP_URI });
 
-		expect(contents[0]._meta?.ui).toMatchObject({ preferredDisplayMode: 'fullscreen' });
+		const html = 'text' in contents[0] ? contents[0].text : '';
+		expect(html).toContain("requestDisplayMode({ mode: 'fullscreen' })");
+		expect(html).toContain("method: 'ui/request-display-mode'");
 	});
 
 	it('serves an app shell whose inline script parses', async () => {

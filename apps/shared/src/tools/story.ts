@@ -35,6 +35,12 @@ export const InputSchema = z.object({
 		.describe(
 			'Only for "create" with format "custom": the initial draft files. Omit to start from the story-kit starter app (nao.json, app.jsx, app.css).',
 		),
+	page: z
+		.string()
+		.optional()
+		.describe(
+			'Only for "create": the preview_id of an inline page of this chat. The story is a custom one whose draft is the page\'s app.jsx, so "format" and "files" are not needed; "publish" it next.',
+		),
 	code: z
 		.string()
 		.optional()

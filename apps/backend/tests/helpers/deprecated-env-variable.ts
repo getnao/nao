@@ -10,6 +10,7 @@ interface DeprecatedEnvVariableMigration {
 	canonicalValue: string;
 	deprecatedValue: string;
 	ignoredDeprecatedValue: string;
+	parse?: (value: string) => unknown;
 }
 
 /** Requires the calling test file to mock `dotenv`, so only `process.env` feeds each fresh env import. */
@@ -20,6 +21,7 @@ export function describeDeprecatedEnvVariableMigration({
 	canonicalValue,
 	deprecatedValue,
 	ignoredDeprecatedValue,
+	parse = (value) => value,
 }: DeprecatedEnvVariableMigration): void {
 	const deprecationWarning = `${deprecatedName} is deprecated; use ${canonicalName} instead. Support for the old name will be removed in a future release.`;
 
@@ -39,7 +41,7 @@ export function describeDeprecatedEnvVariableMigration({
 
 			const { env: parsedEnv } = await import('../../src/env');
 
-			expect(parsedEnv[canonicalName]).toBe(canonicalValue);
+			expect(parsedEnv[canonicalName]).toBe(parse(canonicalValue));
 			expect(console.warn).not.toHaveBeenCalled();
 		});
 
@@ -48,7 +50,7 @@ export function describeDeprecatedEnvVariableMigration({
 
 			const { env: parsedEnv } = await import('../../src/env');
 
-			expect(parsedEnv[canonicalName]).toBe(deprecatedValue);
+			expect(parsedEnv[canonicalName]).toBe(parse(deprecatedValue));
 			expect(console.warn).toHaveBeenCalledWith(deprecationWarning);
 		});
 
@@ -58,7 +60,7 @@ export function describeDeprecatedEnvVariableMigration({
 
 			const { env: parsedEnv } = await import('../../src/env');
 
-			expect(parsedEnv[canonicalName]).toBe(canonicalValue);
+			expect(parsedEnv[canonicalName]).toBe(parse(canonicalValue));
 			expect(console.warn).toHaveBeenCalledWith(
 				`${deprecationWarning} ${deprecatedName} is ignored because ${canonicalName} is set.`,
 			);
