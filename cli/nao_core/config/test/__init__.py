@@ -112,6 +112,10 @@ class TestConfig(BaseModel):
         ge=1,
         description="Number of times to run each test case, used to compute pass@k and pass^k",
     )
+    output_dir: str | None = Field(
+        default=None,
+        description="Folder `nao test` saves results to, relative to the project or absolute, `tests/outputs` by default",
+    )
     comparison: ComparisonConfig = Field(
         default_factory=ComparisonConfig, description="Tolerances used when comparing results to the expected data"
     )
