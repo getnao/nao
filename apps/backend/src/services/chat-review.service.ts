@@ -1,12 +1,14 @@
 import type { ChatReviewVerdict, UserRole } from '@nao/shared/types';
 import { isDataTeamRole } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
+import { Effect } from 'effect';
 
 import type { DBChatReview } from '../db/abstractSchema';
 import * as chatQueries from '../queries/chat.queries';
 import type { ChatReviewItem, ChatReviewWithChat } from '../queries/chat-review.queries';
 import * as chatReviewQueries from '../queries/chat-review.queries';
 import * as projectQueries from '../queries/project.queries';
+import { fromPromise, runInBackground } from '../utils/effect-runtime';
 import { logger } from '../utils/logger';
 import { resolveSeatedProjectRole } from './cloud-billing-access.service';
 import { notifyChatReviewDecided, notifyChatReviewRequested, withdrawChatReview } from './notification.service';
@@ -45,13 +47,17 @@ export async function requestChatReview(params: {
 		throw new TRPCError({ code: 'CONFLICT', message: 'This answer already waits for a review.' });
 	}
 
-	notifyChatReviewRequested({
-		projectId: subject.projectId,
-		review,
-		chatTitle: subject.chatTitle,
-		requesterName: params.requester.name,
-		reviewerIds,
-	}).catch((error) => logNotificationFailure(error, subject.projectId));
+	runInBackground(
+		fromPromise(() =>
+			notifyChatReviewRequested({
+				projectId: subject.projectId,
+				review,
+				chatTitle: subject.chatTitle,
+				requesterName: params.requester.name,
+				reviewerIds,
+			}),
+		).pipe(Effect.catch((error) => Effect.sync(() => logNotificationFailure(error, subject.projectId)))),
+	);
 	return review;
 }
 
