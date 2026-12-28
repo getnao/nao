@@ -669,7 +669,10 @@ export const useAgent = ({
 			}
 
 			await switchMessageVersionMutation.mutateAsync({ chatId: targetChatId, messageId });
-			await queryClient.invalidateQueries({ queryKey: trpc.chat.get.queryKey({ chatId: targetChatId }) });
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: trpc.chat.get.queryKey({ chatId: targetChatId }) }),
+				queryClient.invalidateQueries({ queryKey: trpc.chat.listGrouped.pathKey() }),
+			]);
 		},
 		[switchMessageVersionMutation.mutateAsync, queryClient], // eslint-disable-line
 	);
