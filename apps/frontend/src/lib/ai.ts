@@ -749,6 +749,18 @@ export const getMessageDocuments = (message: UIMessage): { path: string; mediaTy
 		}));
 };
 
+/** Attachments are numbered rather than keyed by URL, since an image URL can hold a whole `data:` payload. */
+export const getAttachmentRevealTargetId = (messageId: string, kind: 'image' | 'document', index: number): string => {
+	return `${messageId}:${kind}-${index}`;
+};
+
+export const getAttachmentRevealTargetIds = (message: UIMessage): string[] => {
+	return [
+		...getMessageImages(message).map((_, index) => getAttachmentRevealTargetId(message.id, 'image', index)),
+		...getMessageDocuments(message).map((_, index) => getAttachmentRevealTargetId(message.id, 'document', index)),
+	];
+};
+
 export const extractDocumentPathsFromMessage = (message: UIMessage): string[] => {
 	return getMessageDocuments(message).map((document) => document.path);
 };

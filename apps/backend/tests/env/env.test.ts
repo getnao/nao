@@ -3,9 +3,14 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { describeDeprecatedEnvVariableMigration } from '../helpers/deprecated-env-variable';
 import { TEST_STRIPE_CONFIG, TEST_STRIPE_ENV } from '../helpers/stripe-config';
+
+vi.mock('dotenv', () => ({
+	default: { config: vi.fn() },
+}));
 
 const contextSources = ['local', 'git', 'api'] as const;
 const cloudCompatibleContextSources = ['local', 'api'] as const;
@@ -173,4 +178,22 @@ function createIsolatedBackendDirectory() {
 	mkdirSync(backendDirectory, { recursive: true });
 
 	return { backendDirectory, temporaryDirectory };
+}
+
+const deprecatedFeatureFlags = [
+	['Automations', 'AUTOMATIONS_ENABLED'],
+	['Context recommendations', 'CONTEXT_RECOMMENDATIONS_ENABLED'],
+	['Custom stories', 'CUSTOM_STORIES_ENABLED'],
+] as const;
+
+for (const [feature, canonicalName] of deprecatedFeatureFlags) {
+	describeDeprecatedEnvVariableMigration({
+		title: `${feature} flag environment migration`,
+		canonicalName,
+		deprecatedName: `BETA_${canonicalName}`,
+		canonicalValue: 'false',
+		deprecatedValue: 'false',
+		ignoredDeprecatedValue: 'true',
+		parse: (value) => value === 'true',
+	});
 }

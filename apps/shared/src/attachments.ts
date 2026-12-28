@@ -74,6 +74,17 @@ export const isImageMediaType = (mediaType: string): mediaType is ImageMediaType
 	return (ALLOWED_IMAGE_MEDIA_TYPES as readonly string[]).includes(mediaType);
 };
 
+/** Stored image ids are lowercase UUIDs, so anything else cannot name a stored image. */
+export const IMAGE_ID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const STORED_IMAGE_URL_PATTERN = new RegExp(`^/i/(${IMAGE_ID_PATTERN})$`);
+
+/** Where the server hands out a stored image, which only messages already saved have. */
+export const buildImageUrl = (imageId: string): string => `/i/${imageId}`;
+
+export const getImageIdFromUrl = (url: string): string | undefined => {
+	return STORED_IMAGE_URL_PATTERN.exec(url)?.[1];
+};
+
 /** The accepted extension of a file name, or undefined when nao does not handle that kind of file. */
 export const documentExtension = (fileName: string): DocumentExtension | undefined => {
 	const extension = fileExtension(fileName);

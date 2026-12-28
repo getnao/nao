@@ -31,6 +31,7 @@ import { useStoryStateRecorder } from './use-story-state-recorder';
 import type {
 	StoryApp,
 	StoryBlockEditPayload,
+	StoryBlockMenuRequest,
 	StoryChartSettingsSave,
 	StoryElementCitation,
 	StoryFrameMessage,
@@ -42,8 +43,10 @@ import type {
 import type { StoryModelRequest } from '@nao/shared/story-models';
 import type { StoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type { StoryTheme } from '@nao/shared/story-theme';
+import type { StoryBlockReference } from '@nao/shared/types';
 
 import type { CustomStoryDataSource } from './story-data-options';
+import { placeBlockMenu, StoryBlockMenu } from '@/components/story-block-menu';
 import { useDateFormat } from '@/hooks/use-date-format';
 import { useSession } from '@/lib/auth-client';
 import { getAppWideShortcuts, isTypingTarget } from '@/lib/keyboard-shortcuts';
@@ -123,6 +126,7 @@ export function CustomStoryFrame({
 	const portRef = useRef<MessagePort | null>(null);
 	const hasReadViewerRowsRef = useRef(false);
 	const [navigatedAway, setNavigatedAway] = useState(false);
+	const [menu, setMenu] = useState<StoryBlockMenuRequest | null>(null);
 	const queryClient = useQueryClient();
 	const viewerId = useSession().data?.user.id ?? '';
 	const dateFormat = useDateFormat();
@@ -254,6 +258,16 @@ export function CustomStoryFrame({
 			}
 		},
 		[dataSource, queryClient, reply],
+	);
+
+	const askForEdit = useCallback(
+		(block: StoryBlockReference) => {
+			const ask = readBlockAsk(block);
+			if (ask) {
+				onAsk?.({ ...ask, intent: 'edit' });
+			}
+		},
+		[onAsk],
 	);
 
 	const answerChartPlugin = useCallback(
@@ -412,10 +426,12 @@ export function CustomStoryFrame({
 						settings: message.settings,
 					});
 					break;
+				case 'nao-story:block-menu':
+					setMenu(placeBlockMenu(message, iframeRef.current));
+					break;
 				case 'nao-story:ask-block': {
-					const ask = editable ? readBlockAsk(message.block) : null;
-					if (ask) {
-						onAsk?.({ ...ask, intent: 'edit' });
+					if (editable) {
+						askForEdit(message.block);
 					}
 					break;
 				}
@@ -474,6 +490,7 @@ export function CustomStoryFrame({
 		answerQuery,
 		answerQuerySql,
 		answerSql,
+		askForEdit,
 		channel,
 		connectPort,
 		dateFormat,
@@ -543,7 +560,7 @@ export function CustomStoryFrame({
 	}
 
 	return (
-		<div className='flex h-full flex-col'>
+		<div className='relative flex h-full flex-col'>
 			{!usesState && stateControls?.hasLocalState && onRememberState && (
 				<RememberStateHeader onRemember={onRememberState} />
 			)}
@@ -556,6 +573,15 @@ export function CustomStoryFrame({
 				srcDoc={srcDoc}
 				onLoad={handleLoad}
 				className={cn('block min-h-0 w-full flex-1 border-0 bg-transparent', className)}
+			/>
+			<StoryBlockMenu
+				request={menu}
+				onClose={() => setMenu(null)}
+				loadSql={async (queryId) =>
+					(await queryClient.fetchQuery(querySqlOptions(dataSource, queryId))).sqlQuery
+				}
+				onEdit={editable ? onEditBlock : undefined}
+				onAsk={editable && onAsk ? askForEdit : undefined}
 			/>
 		</div>
 	);

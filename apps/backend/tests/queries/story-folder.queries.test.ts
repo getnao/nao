@@ -5,7 +5,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { getStoryShareAccess, listUserSharedStories } from '../../src/queries/shared-story.queries';
+import {
+	getSharedStoryGuest,
+	getSharedStoryInfo,
+	getStoryShareAccess,
+	listUserSharedStories,
+	replaceSharedStoryGuests,
+} from '../../src/queries/shared-story.queries';
 import { canUserAccessStory } from '../../src/queries/story.queries';
 import { getByStoryId } from '../../src/queries/story-delivery.queries';
 import type { FolderAudience, FolderViewer } from '../../src/queries/story-folder.queries';
@@ -26,6 +32,7 @@ import {
 	unarchiveFolders,
 	withProjectFolderLock,
 } from '../../src/queries/story-folder.queries';
+import { getStoryPublicLinkToken } from '../../src/queries/story-public-link.queries';
 import { failInsertsInto } from '../helpers/in-memory-db';
 
 vi.mock('../../src/db/db', async () => {
@@ -67,6 +74,8 @@ describe('team folders', () => {
 
 	beforeEach(async () => {
 		await db.delete(s.storyDelivery);
+		await db.delete(s.storyPublicLink);
+		await db.delete(s.activity);
 		await db.delete(s.sharedStory);
 		await db.delete(s.storyFolderItem);
 		await db.delete(s.storyFolder);
@@ -120,6 +129,32 @@ describe('team folders', () => {
 		expect(await visibleFolderNames(viewerOf(OUTSIDER_ID))).toEqual([]);
 	});
 
+	it.each([
+		{ isAdmin: false, before: 'approved', pendingReviewStoryIds: [STORY_ID], afterWiderMove: 'pending' },
+		{ isAdmin: true, before: 'approved', pendingReviewStoryIds: [], afterWiderMove: 'approved' },
+		{ isAdmin: true, before: 'pending', pendingReviewStoryIds: [STORY_ID], afterWiderMove: 'pending' },
+	] as const)(
+		"asks an admin again for the owner's row-level data rights only when a move reaches new people (admin: $isAdmin, $before)",
+		async ({ isAdmin, before, pendingReviewStoryIds, afterWiderMove }) => {
+			const open = await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'Open' });
+			const sales = await createFolder({
+				ownerId: OWNER_ID,
+				projectId: PROJECT_ID,
+				name: 'Sales',
+				groupIds: [GROUP_ID],
+			});
+			const options = { storyOwnerId: OWNER_ID, projectId: PROJECT_ID, actor: { id: OWNER_ID, isAdmin } };
+			await moveStoryToFolder(STORY_ID, open.id, options);
+			await db.update(s.sharedStory).set({ rowSecurityBypass: before });
+
+			expect(await moveStoryToFolder(STORY_ID, sales.id, options)).toEqual([]);
+			expect(await rowSecurityBypass()).toBe(before);
+
+			expect(await moveStoryToFolder(STORY_ID, open.id, options)).toEqual(pendingReviewStoryIds);
+			expect(await rowSecurityBypass()).toBe(afterWiderMove);
+		},
+	);
+
 	it('keeps an archived team folder with its group when the group saves its folders', async () => {
 		const sales = await createFolder({
 			ownerId: OWNER_ID,
@@ -129,7 +164,7 @@ describe('team folders', () => {
 		});
 		await archiveFolders(PROJECT_ID, [sales.id]);
 
-		await setGroupTeamFolders(PROJECT_ID, GROUP_ID, [], ADMIN_ID);
+		await setGroupTeamFolders(PROJECT_ID, GROUP_ID, [], { id: ADMIN_ID, isAdmin: true });
 		await unarchiveFolders(OWNER_ID, PROJECT_ID, [sales.id]);
 
 		expect(await visibleFolderNames(viewerOf(OUTSIDER_ID))).toEqual([]);
@@ -172,6 +207,53 @@ describe('team folders', () => {
 
 		await moveStoryToFolder(STORY_ID, privateRoot, placement);
 		expect(await getStoryShareAccess(STORY_ID, PROJECT_ID)).toBeNull();
+	});
+
+	it.each([
+		{ from: 'the open folders', groupIds: undefined },
+		{ from: 'a team folder', groupIds: [GROUP_ID] },
+	])('keeps the guests of a story moved from $from into a private folder', async ({ groupIds }) => {
+		const source = groupIds
+			? (await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'Sales', groupIds })).id
+			: null;
+		const placement = { storyOwnerId: OWNER_ID, projectId: PROJECT_ID };
+		await moveStoryToFolder(STORY_ID, source, placement);
+		const [share] = await db.select().from(s.sharedStory).where(eq(s.sharedStory.storyId, STORY_ID));
+		const [guest] = await replaceSharedStoryGuests(share.id, ['ada@example.com'], OWNER_ID);
+		await turnOnPublicLink();
+
+		await moveStoryToFolder(STORY_ID, await ensurePrivateRoot(OWNER_ID, PROJECT_ID), placement);
+
+		expect(await getStoryShareAccess(STORY_ID, PROJECT_ID)).toMatchObject({
+			visibility: 'specific',
+			allowedUserIds: [],
+			allowedGroupIds: [],
+		});
+		expect(await getSharedStoryGuest(guest.id)).toMatchObject({ email: 'ada@example.com' });
+		expect(await canUserAccessStory(STORY_ID, MEMBER_ID)).toBe(false);
+		expect(await getStoryPublicLinkToken(STORY_ID)).toBe('public-token');
+	});
+
+	it.each([
+		{ from: 'the open folders', groupIds: undefined },
+		{ from: 'a team folder', groupIds: [GROUP_ID] },
+	])('turns off the public link of a story moved from $from into a private folder', async ({ groupIds }) => {
+		const source = groupIds
+			? (await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'Sales', groupIds })).id
+			: null;
+		const placement = { storyOwnerId: OWNER_ID, projectId: PROJECT_ID };
+		await moveStoryToFolder(STORY_ID, source, placement);
+		await turnOnPublicLink();
+
+		await moveStoryToFolder(STORY_ID, await ensurePrivateRoot(OWNER_ID, PROJECT_ID), placement);
+
+		expect(await getStoryPublicLinkToken(STORY_ID)).toBeNull();
+		expect(
+			await db
+				.select({ userId: s.activity.userId, storyId: s.activity.storyId })
+				.from(s.activity)
+				.where(eq(s.activity.type, 'story.public_link_disabled')),
+		).toEqual([{ userId: OWNER_ID, storyId: STORY_ID }]);
 	});
 
 	it('lists the stories of an archived team folder only to its groups and admins', async () => {
@@ -293,7 +375,7 @@ describe('team folders', () => {
 			change: 'move',
 			run: async (parentId: string) => {
 				const emea = await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'EMEA' });
-				await moveFolder(OWNER_ID, PROJECT_ID, emea.id, parentId);
+				await moveFolder({ id: OWNER_ID, isAdmin: false }, PROJECT_ID, emea.id, parentId);
 			},
 		},
 	])('refuses to $change a folder into a team folder archived while waiting', async ({ run }) => {
@@ -327,9 +409,9 @@ describe('team folders', () => {
 			parentId: parent.id,
 		});
 
-		await expect(setGroupTeamFolders(PROJECT_ID, GROUP_ID, [parent.id, child.id], ADMIN_ID)).rejects.toThrow(
-			TeamFolderError,
-		);
+		await expect(
+			setGroupTeamFolders(PROJECT_ID, GROUP_ID, [parent.id, child.id], { id: ADMIN_ID, isAdmin: true }),
+		).rejects.toThrow(TeamFolderError);
 	});
 
 	it('refuses to move a folder holding a team folder out of the open folders, and the team folder keeps its groups', async () => {
@@ -343,7 +425,7 @@ describe('team folders', () => {
 		});
 		const privateRoot = await ensurePrivateRoot(MEMBER_ID, PROJECT_ID);
 
-		await expect(moveFolder(MEMBER_ID, PROJECT_ID, parent.id, privateRoot)).rejects.toThrow(
+		await expect(moveFolder({ id: MEMBER_ID, isAdmin: false }, PROJECT_ID, parent.id, privateRoot)).rejects.toThrow(
 			'contains a team folder',
 		);
 		expect(await visibleFolderNames(viewerOf(OUTSIDER_ID))).toEqual(['Parent']);
@@ -394,6 +476,16 @@ async function folderAndShareState() {
 		share: await getStoryShareAccess(STORY_ID, PROJECT_ID),
 		teamFolderIds: await listGroupFolderIds(GROUP_ID),
 	};
+}
+
+async function rowSecurityBypass() {
+	return (await getSharedStoryInfo(STORY_ID, PROJECT_ID))?.rowSecurityBypass;
+}
+
+async function turnOnPublicLink(): Promise<void> {
+	await db
+		.insert(s.storyPublicLink)
+		.values({ storyId: STORY_ID, projectId: PROJECT_ID, token: 'public-token', createdByUserId: ADMIN_ID });
 }
 
 async function archivedSharedStoryIds(userId: string): Promise<string[]> {

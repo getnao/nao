@@ -69,6 +69,7 @@ export function PluginChartBlock({
 			description={description}
 			className={className}
 			style={style}
+			source={source}
 		>
 			<BlockState data={source}>
 				{(rows) =>

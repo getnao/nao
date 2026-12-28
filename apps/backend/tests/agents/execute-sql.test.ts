@@ -20,6 +20,8 @@ vi.mock('../../src/services/local-query.service', () => ({
 }));
 
 import executeSqlTool, { executeQuery } from '../../src/agents/tools/execute-sql';
+import { queryAppDb } from '../../src/agents/tools/query-app-db';
+import { env } from '../../src/env';
 import { getExecuteSqlPartByQueryIdInChat, updateExecuteSqlPart } from '../../src/queries/execute-sql.queries';
 import { hasFeature, LICENSE_FEATURES } from '../../src/services/license.service';
 import type { WarehouseTableAccess } from '../../src/services/user-group-context-access.service';
@@ -32,6 +34,25 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+});
+
+describe('execute_sql in admin mode', () => {
+	const initialAdminMode = env.ADMIN_MODE_ENABLED;
+
+	afterEach(() => {
+		env.ADMIN_MODE_ENABLED = initialAdminMode;
+	});
+
+	it('runs on the app database only while admin mode is turned on', async () => {
+		vi.mocked(queryAppDb).mockResolvedValue({ _version: '1', columns: ['n'], rows: [{ n: 1 }], rowCount: 1 });
+		const run = () => executeQuery({ sql_query: 'SELECT 1 AS n' }, createToolContext({ adminMode: true }));
+
+		await expect(run()).resolves.toMatchObject({ data: [{ n: 1 }] });
+
+		env.ADMIN_MODE_ENABLED = false;
+		await expect(run()).rejects.toThrow('Admin mode is turned off');
+		expect(queryAppDb).toHaveBeenCalledOnce();
+	});
 });
 
 describe('execute_sql excluded-column enforcement', () => {

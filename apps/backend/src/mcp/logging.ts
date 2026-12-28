@@ -49,6 +49,7 @@ export const TOOL_MODE_MAP: Record<string, (keyof McpEndpointSettings)[]> = {
 	list_stories: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	get_story: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	archive_story: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
+	unarchive_story: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	delete_story: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	list_story_folders: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	move_story: ['subAgentModeEnabled', 'contextLayerModeEnabled'],

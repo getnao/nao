@@ -19,7 +19,7 @@ export function contextEditorAgent({
 	editor: { id: string; name: string; email: string };
 	shown: DescribedContextHubPage;
 }): AgentProfile {
-	const hasRecommendations = env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED;
+	const hasRecommendations = env.CONTEXT_RECOMMENDATIONS_ENABLED;
 	const hasGraph = env.BETA_CONTEXT_GRAPH_ENABLED;
 	return {
 		source: 'contextEditor',

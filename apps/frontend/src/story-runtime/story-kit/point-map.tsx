@@ -63,7 +63,7 @@ export function PointMap(props: PointMapProps) {
 	const source = useBlockData({ queryId, data, sql, databaseId, filters, params });
 
 	return (
-		<Block kind='point-map' queryId={queryId} style={style} {...block}>
+		<Block kind='point-map' queryId={queryId} style={style} source={source} {...block}>
 			<BlockState data={source} emptyMessage='No rows to place on the map.'>
 				{(rows, columns) => {
 					const keys = resolveKeys(rows, columns, { latitudeKey, longitudeKey, sizeKey, labelKey });

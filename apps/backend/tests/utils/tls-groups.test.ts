@@ -238,6 +238,14 @@ describe('TLS key exchange', () => {
 		},
 	);
 
+	it('requires OpenSSL 3.5.0 or newer', () => {
+		expect(compareVersions(process.versions.openssl, '3.5.0')).toBeGreaterThanOrEqual(0);
+	});
+
+	it('negotiates X25519MLKEM768 with a default Node TLS connection', async () => {
+		expect(await negotiatedDefaultNodeGroup(temporaryFolder('nao-tls-'))).toBe(HYBRID_GROUP);
+	});
+
 	it('prefers X25519MLKEM768 and keeps P-384 as the only classical group', () => {
 		expect(TLS_GROUP_LIST).toBe('X25519MLKEM768:P-384');
 		expect(postgresSsl(true)).toEqual({ rejectUnauthorized: false, ecdhCurve: TLS_GROUP_LIST });
@@ -362,6 +370,14 @@ async function negotiatedGroup(directory: string, groupList?: string, serverGrou
 		},
 	);
 	return handshakeThroughProxy(server, (proxyPort) => connectWithBun(proxyPort, directory, groupList), groupList);
+}
+
+async function negotiatedDefaultNodeGroup(directory: string): Promise<string> {
+	const { key, cert } = writeCertificate(directory);
+	const server = tls.createServer({ key, cert }, (socket) => {
+		socket.end();
+	});
+	return handshakeThroughProxy(server, (proxyPort) => connectWithNode(proxyPort));
 }
 
 async function postgresNegotiatedGroup(directory: string, groupList: string): Promise<string> {
@@ -623,6 +639,37 @@ function createStarttlsSmtpServer(key: Buffer, cert: Buffer, serverGroups: strin
 			}
 		});
 	});
+}
+
+function connectWithNode(port: number): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const client = tls.connect(
+			{
+				host: '127.0.0.1',
+				port,
+				servername: 'localhost',
+				rejectUnauthorized: false,
+			},
+			() => {
+				client.end();
+				resolve();
+			},
+		);
+		client.on('error', reject);
+	});
+}
+
+function compareVersions(actual: string, minimum: string): number {
+	const actualParts = actual.split('.').map((part) => Number.parseInt(part, 10));
+	const minimumParts = minimum.split('.').map((part) => Number.parseInt(part, 10));
+	const length = Math.max(actualParts.length, minimumParts.length);
+	for (let index = 0; index < length; index += 1) {
+		const difference = (actualParts[index] ?? 0) - (minimumParts[index] ?? 0);
+		if (difference !== 0) {
+			return difference;
+		}
+	}
+	return 0;
 }
 
 function writeCertificate(directory: string): { key: Buffer; cert: Buffer } {

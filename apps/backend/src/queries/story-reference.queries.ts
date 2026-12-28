@@ -1,5 +1,5 @@
 import { STORY_REFERENCE_TAG } from '@nao/shared';
-import type { StoryFormat } from '@nao/shared/types';
+import type { RowSecurityBypassStatus, StoryFormat } from '@nao/shared/types';
 import {
 	aliasedTable,
 	and,
@@ -43,6 +43,7 @@ export type ReferenceableStory = ReferenceableStoryListing & {
 	versionId: string;
 	version: number;
 	code: string;
+	rowSecurityBypass: RowSecurityBypassStatus | null;
 };
 
 export type ReferenceableStoryFilters = {
@@ -81,6 +82,7 @@ export async function listReferenceableStories(
 			versionId: s.storyVersion.id,
 			version: s.storyVersion.version,
 			code: s.storyVersion.code,
+			rowSecurityBypass: s.sharedStory.rowSecurityBypass,
 		})
 		.from(s.story)
 		.leftJoin(s.chat, eq(s.story.chatId, s.chat.id))

@@ -30,22 +30,27 @@ describe('setSpaHeaders', () => {
 		await app.close();
 	});
 
-	it.each(['/', '/chat/123', '/settings/usage?tab=members'])('only lets nao frame the app page %s', async (url) => {
-		const response = await app.inject({ method: 'GET', url });
-
-		expect(response.statusCode).toBe(200);
-		expect(response.headers['content-security-policy']).toBe("frame-ancestors 'self'");
-	});
-
-	it.each(['/embed/story/story-1?token=abc', '/embed/chart/chart-1', '/embed/map/map-1'])(
-		'lets any MCP host frame the embed page %s',
+	it.each(['/', '/chat/123', '/settings/usage?tab=members', '/app-viewer'])(
+		'only lets nao frame the app page %s',
 		async (url) => {
 			const response = await app.inject({ method: 'GET', url });
 
 			expect(response.statusCode).toBe(200);
-			expect(response.headers['content-security-policy']).toBeUndefined();
+			expect(response.headers['content-security-policy']).toBe("frame-ancestors 'self'");
 		},
 	);
+
+	it.each([
+		'/embed/story/story-1?token=abc',
+		'/embed/chart/chart-1',
+		'/embed/map/map-1',
+		'/app-view/stories/story-1',
+	])('lets any MCP host frame the embed page %s', async (url) => {
+		const response = await app.inject({ method: 'GET', url });
+
+		expect(response.statusCode).toBe(200);
+		expect(response.headers['content-security-policy']).toBeUndefined();
+	});
 
 	it.each(['/assets/app.js', '/story-runtime/chunks/client-abc.js'])(
 		'caches hashed build assets forever without a framing policy (%s)',

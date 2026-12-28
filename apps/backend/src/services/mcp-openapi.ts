@@ -5,12 +5,18 @@ import { sanitizeTools } from '../utils/tools';
 export interface OpenApiToolInfo {
 	name: string;
 	description?: string;
+	/** What the server declares about the tool, absent when it declares nothing. */
+	readOnly?: boolean;
 }
 
-export interface McpToolDefinition {
-	name: string;
-	description?: string;
+export interface McpToolDefinition extends OpenApiToolInfo {
 	inputSchema: unknown;
+}
+
+interface OpenApiOperation {
+	operationId?: string;
+	description?: string;
+	'x-mcp-read-only'?: boolean;
 }
 
 export interface McpOpenApiDocument {
@@ -47,6 +53,7 @@ export function buildMcpOpenApiDocument(opts: {
 				operationId: tool.name,
 				summary: tool.name,
 				description: tool.description ?? '',
+				...(tool.readOnly !== undefined && { 'x-mcp-read-only': tool.readOnly }),
 				requestBody: {
 					required: true,
 					content: {
@@ -96,9 +103,13 @@ export function extractToolsFromOpenApi(doc: unknown): OpenApiToolInfo[] {
 		if (!path.startsWith('/tools/')) {
 			continue;
 		}
-		const post = (operation as { post?: { operationId?: string; description?: string } })?.post;
+		const post = (operation as { post?: OpenApiOperation })?.post;
 		if (post?.operationId) {
-			tools.push({ name: post.operationId, description: post.description || undefined });
+			tools.push({
+				name: post.operationId,
+				description: post.description || undefined,
+				readOnly: post['x-mcp-read-only'],
+			});
 		}
 	}
 	return tools;

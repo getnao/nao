@@ -22,13 +22,14 @@ import { StoryAskBar } from '@/components/story-ask-bar';
 import { StoryPageHeader } from '@/components/story-page-header';
 import { Spinner } from '@/components/ui/spinner';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
+import { StoryBlockEditProviders } from '@/contexts/story-block-edit-providers';
 import { SelectionProvider } from '@/contexts/text-selection';
 import { requestAskAboutCode, requestAskAboutElement, requestAskAboutSelection } from '@/stores/ask-bar';
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
 import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
 import { useOnAskRequest } from '@/hooks/use-on-ask-request';
 import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh';
-import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
+import { useCloseViewsWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { useStoryPageEditor } from '@/hooks/use-story-page-editor';
 import { useStoryVersionQueryData } from '@/hooks/use-story-version-query-data';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
@@ -37,7 +38,7 @@ import { trpc } from '@/main';
 
 type StandaloneStory = inferRouterOutputs<TrpcRouter>['story']['getStandalone'];
 
-export function StandaloneStoryPage({ storyId }: { storyId: string }) {
+export function StandaloneStoryPage({ storyId, isReadonly = false }: { storyId: string; isReadonly?: boolean }) {
 	const storyQuery = useQuery(trpc.story.getStandalone.queryOptions({ storyId }));
 	const story = storyQuery.data;
 
@@ -53,10 +54,18 @@ export function StandaloneStoryPage({ storyId }: { storyId: string }) {
 		return <StoryAccessError error={storyQuery.error} onRetry={() => storyQuery.refetch()} />;
 	}
 
-	return <StandaloneStoryView storyId={storyId} story={story} />;
+	return <StandaloneStoryView storyId={storyId} story={story} isReadonly={isReadonly} />;
 }
 
-function StandaloneStoryView({ storyId, story }: { storyId: string; story: StandaloneStory }) {
+function StandaloneStoryView({
+	storyId,
+	story,
+	isReadonly,
+}: {
+	storyId: string;
+	story: StandaloneStory;
+	isReadonly: boolean;
+}) {
 	const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
 	const [isLiveSettingsOpen, setIsLiveSettingsOpen] = useState(false);
 	const [isSelectingElements, setIsSelectingElements] = useElementSelectionMode();
@@ -96,7 +105,7 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 
 	const isArchived = Boolean(story.archivedAt);
 	const isAskInputHidden = editor.viewMode === 'edit';
-	const canSelectElements = !isArchived && editor.viewMode === 'preview';
+	const canSelectElements = !isReadonly && !isArchived && editor.viewMode === 'preview';
 	useOnAskRequest(() => {
 		if (isAskInputHidden) {
 			editor.setViewMode('preview');
@@ -104,11 +113,11 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 	});
 	const [questionChatId, setQuestionChatId] = useState<string | null>(null);
 	const presence = useStoryEditSession({
-		target: { storyId },
-		isEditing: editor.viewMode !== 'preview' || editor.isCodeDirty,
+		target: isReadonly ? null : { storyId },
+		isEditing: !isReadonly && (editor.viewMode !== 'preview' || editor.isCodeDirty),
 		conversationChatId: questionChatId,
 	});
-	useCloseWhenUneditable(presence.canEdit || editor.isCodeDirty, () => {
+	useCloseViewsWhenUneditable(presence.canEdit || editor.isCodeDirty, () => {
 		if (editor.viewMode !== 'preview') {
 			editor.setViewMode('preview');
 		}
@@ -118,39 +127,35 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 		<div className='relative flex flex-col flex-1 h-full overflow-hidden bg-background min-w-0'>
 			<StoryPageHeader
 				title={story.title}
-				storyChat={{
-					storyId,
-					isOwner: true,
-					canChat: !isArchived,
-				}}
-				canDuplicate={!isArchived}
+				storyChat={isReadonly ? undefined : { storyId, isOwner: true, canChat: !isArchived }}
+				canDuplicate={!isReadonly && !isArchived}
 				viewedVersionNumber={editor.versionNav.storedVersionNumber || undefined}
 				download={{ storyId, isOwner: true, versionNumber: editor.versionNav.storedVersionNumber || undefined }}
 				storyId={storyId}
-				canRename
+				canRename={!isReadonly}
 				live={{
 					isLive: live.isLive,
 					cachedAt: story.cachedAt,
 					lastRefreshFailure: story.lastRefreshFailure,
 					isRefreshing: live.isRefreshing,
 					isUpdating: live.isUpdating,
-					onRefresh: live.handleRefreshData,
-					onOpenSettings: () => setIsLiveSettingsOpen(true),
+					onRefresh: isReadonly ? undefined : live.handleRefreshData,
+					onOpenSettings: isReadonly ? undefined : () => setIsLiveSettingsOpen(true),
 				}}
 				isShared={sharing.isShared}
-				onShare={() => sharing.setIsShareDialogOpen(true)}
-				onOpenAnalytics={() => setIsAnalyticsOpen(true)}
+				onShare={isReadonly ? undefined : () => sharing.setIsShareDialogOpen(true)}
+				onOpenAnalytics={isReadonly ? undefined : () => setIsAnalyticsOpen(true)}
 				viewModeControls={{
 					viewMode: editor.viewMode,
 					onViewModeChange: editor.setViewMode,
-					canEdit: !isArchived,
+					canEdit: !isReadonly && !isArchived,
 					isCodeDirty: editor.isCodeDirty,
 					isCodeValid: editor.isCodeValid,
 					onSave: editor.handleSave,
 					onCancel: editor.handleCancel,
 					isSaving: editor.isSaving,
 					saveError: editor.saveError,
-					isEditLocked: !presence.canEdit,
+					isEditLocked: isReadonly || !presence.canEdit,
 				}}
 				versionControls={{
 					currentVersion: editor.versionNav.currentVersion,
@@ -158,11 +163,11 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 					versionDate: editor.versionNav.versionDate,
 					isViewingLatest: editor.versionNav.isViewingLatest,
 					onSelectVersion: editor.versionNav.goToVersion,
-					onRestore: editor.handleRestore,
-					isRestoreDisabled: !presence.canEdit,
+					onRestore: isReadonly ? undefined : editor.handleRestore,
+					isRestoreDisabled: isReadonly || !presence.canEdit,
 				}}
 				elementSelection={
-					isArchived
+					isReadonly || isArchived
 						? undefined
 						: {
 								isSelecting: canSelectElements && isSelectingElements,
@@ -172,7 +177,7 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 				}
 			/>
 
-			<StoryEditPresenceBanner presence={presence} />
+			{!isReadonly && <StoryEditPresenceBanner presence={presence} />}
 
 			<div className='relative flex min-h-0 flex-1 flex-col'>
 				<SelectionProvider key={storyId}>
@@ -180,9 +185,9 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 						editor={editor}
 						queryData={queryData}
 						theme={storyTheme}
-						isReadOnly={!presence.canEdit}
+						isReadOnly={isReadonly || !presence.canEdit}
 						onAskAboutCode={
-							isArchived
+							isReadonly || isArchived
 								? undefined
 								: (selection) => requestAskAboutCode(selection, { storySlug: story.slug })
 						}
@@ -190,31 +195,48 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 							<>
 								<HighlightBubble
 									onAsk={(selection) => requestAskAboutSelection(selection, story.slug)}
-									disabled={isArchived}
+									disabled={isReadonly || isArchived}
 								/>
 								<StoryElementPicker
 									isPicking={canSelectElements && isSelectingElements}
 									storySlug={story.slug}
 									onPick={(ask) => requestAskAboutElement(ask, story.slug)}
 								>
-									<StandaloneStoryContent
-										code={editor.codeDraft}
-										queryData={queryData}
-										theme={storyTheme}
-										storyId={storyId}
-										chatId={story.chatId}
+									<StoryBlockEditProviders
+										enabled={
+											!isReadonly &&
+											!isArchived &&
+											editor.versionNav.isViewingLatest &&
+											editor.versionNav.storedVersionNumber > 0 &&
+											presence.canEditBlocks &&
+											!editor.isCodeDirty
+										}
+										standaloneStoryId={storyId}
+										chatId=''
 										storySlug={story.slug}
-										cacheSchedule={live.isLive ? live.cacheSchedule : null}
-										isViewingLatest={editor.versionNav.isViewingLatest}
-										filtersEnabled={editor.versionNav.isViewingLatest && !editor.isCodeDirty}
-										isDataPending={isQueryDataPending}
-									/>
+										storyTitle={story.title}
+										storyCode={editor.code}
+										storyVersion={editor.versionNav.storedVersionNumber}
+									>
+										<StandaloneStoryContent
+											code={editor.codeDraft}
+											queryData={queryData}
+											theme={storyTheme}
+											storyId={storyId}
+											chatId={story.chatId}
+											storySlug={story.slug}
+											cacheSchedule={live.isLive ? live.cacheSchedule : null}
+											isViewingLatest={editor.versionNav.isViewingLatest}
+											filtersEnabled={editor.versionNav.isViewingLatest && !editor.isCodeDirty}
+											isDataPending={isQueryDataPending}
+										/>
+									</StoryBlockEditProviders>
 								</StoryElementPicker>
 							</>
 						}
 					/>
 
-					{!isArchived && (
+					{!isReadonly && !isArchived && (
 						<StoryAskBar
 							storyId={storyId}
 							canEdit
@@ -225,11 +247,13 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 				</SelectionProvider>
 			</div>
 
-			<ShareDialog
-				open={sharing.isShareDialogOpen}
-				onOpenChange={sharing.setIsShareDialogOpen}
-				target={{ kind: 'standalone-story', storyId }}
-			/>
+			{!isReadonly && (
+				<ShareDialog
+					open={sharing.isShareDialogOpen}
+					onOpenChange={sharing.setIsShareDialogOpen}
+					target={{ kind: 'standalone-story', storyId }}
+				/>
+			)}
 
 			<StoryMonitoringDialog open={isAnalyticsOpen} onOpenChange={setIsAnalyticsOpen} storyId={storyId} />
 

@@ -1,3 +1,4 @@
+import type { ChatPanelSection } from '@nao/shared/types';
 import { CHAT_PANEL_SECTIONS, SIDEBAR_MODES, TOOL_CALL_DENSITIES } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
@@ -32,6 +33,14 @@ import {
 	protectedProcedure,
 	publicProcedure,
 } from './trpc';
+
+const CHAT_PANEL_SECTIONS_BEFORE_TRACKING: ChatPanelSection[] = [
+	'queries',
+	'files',
+	'stories',
+	'contextWindow',
+	'budget',
+];
 
 export const userRoutes = {
 	hasUsers: publicProcedure.query(async () => {
@@ -146,7 +155,10 @@ export const userRoutes = {
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {
-			return toPublicUserPreferences(await userPreferenceQueries.updateUserPreferences(ctx.user.id, input));
+			const update = input.chatPanelSections
+				? { ...input, knownChatPanelSections: [...CHAT_PANEL_SECTIONS] }
+				: input;
+			return toPublicUserPreferences(await userPreferenceQueries.updateUserPreferences(ctx.user.id, update));
 		}),
 
 	getGithubStarPrompt: protectedProcedure.query(async ({ ctx }) => {
@@ -194,9 +206,26 @@ export const userRoutes = {
 
 function toPublicUserPreferences(
 	preferences: StoredUserPreferences,
-): Omit<StoredUserPreferences, 'supportRequestSentAt'> {
-	const { supportRequestSentAt: _, ...publicPreferences } = preferences;
-	return publicPreferences;
+): Omit<StoredUserPreferences, 'supportRequestSentAt' | 'knownChatPanelSections'> {
+	const { supportRequestSentAt: _, knownChatPanelSections, ...publicPreferences } = preferences;
+	if (!publicPreferences.chatPanelSections) {
+		return publicPreferences;
+	}
+	return {
+		...publicPreferences,
+		chatPanelSections: withSectionsAddedSince(publicPreferences.chatPanelSections, knownChatPanelSections),
+	};
+}
+
+/** Sections released after the user saved theirs are shown, since they never had the chance to hide them. */
+function withSectionsAddedSince(
+	sections: ChatPanelSection[],
+	knownSections: readonly ChatPanelSection[] = CHAT_PANEL_SECTIONS_BEFORE_TRACKING,
+): ChatPanelSection[] {
+	const addedSections = CHAT_PANEL_SECTIONS.filter(
+		(section) => !knownSections.includes(section) && !sections.includes(section),
+	);
+	return [...sections, ...addedSections];
 }
 
 async function resolveDiscordLinkRequest(token: string): Promise<DiscordLinkTokenPayload> {
