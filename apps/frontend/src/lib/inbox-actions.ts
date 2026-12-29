@@ -7,6 +7,7 @@ import {
 import type { RowSecurityReviewNotificationPayload } from '@nao/shared/types';
 
 import type { AutomationFeedItem, NotificationFeedItem } from '@/components/automations-feed';
+import { feedEvents, isFeedItemUnread } from '@/lib/inbox-folds';
 
 export function getRowSecurityReview(item: AutomationFeedItem): RowSecurityReviewNotificationPayload | null {
 	if (item.kind !== 'notification') {
@@ -33,6 +34,18 @@ export function isWaitingAction(item: AutomationFeedItem): item is NotificationF
 	return item.kind === 'notification' && isWaitingNotification(item.notification);
 }
 
-export function waitingActionItems(items: AutomationFeedItem[]): NotificationFeedItem[] {
-	return items.filter(isWaitingAction);
+/**
+ * A row waits when one of its events does. An automation waits once its latest run failed, until a run works again,
+ * which is why `items` are sorted newest first.
+ */
+export function waitingActionItems(items: AutomationFeedItem[]): AutomationFeedItem[] {
+	const seenAutomationIds = new Set<string>();
+	return items.filter((item) => {
+		if (item.kind === 'notification') {
+			return feedEvents(item).some(isWaitingAction);
+		}
+		const isLatestRun = !seenAutomationIds.has(item.run.automationId);
+		seenAutomationIds.add(item.run.automationId);
+		return isLatestRun && item.run.status === 'failed' && isFeedItemUnread(item);
+	});
 }
