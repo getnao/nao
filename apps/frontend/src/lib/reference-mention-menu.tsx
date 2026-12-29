@@ -228,7 +228,12 @@ function buildChatTrees(
 	origins: Map<string, MentionOrigin>,
 ): { roots: MentionOption[]; leaves: MentionOption[] } {
 	const branches = [
-		{ id: CHARTS_ROOT_ID, label: 'Charts', icon: chartIcon, children: charts.map(toChartOption) },
+		{
+			id: CHARTS_ROOT_ID,
+			label: 'Charts',
+			icon: chartIcon,
+			children: charts.filter((chart) => !chart.isInPage).map(toChartOption),
+		},
 		{ id: QUERIES_ROOT_ID, label: 'Queries', icon: queryIcon, children: queries.map(toQueryOption) },
 		{
 			id: FILES_ROOT_ID,

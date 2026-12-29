@@ -1,6 +1,6 @@
 import './styles.css';
 import { StrictMode } from 'react';
-import { createTRPCClient, httpBatchStreamLink, loggerLink } from '@trpc/client';
+import { createTRPCClient, httpBatchStreamLink, httpLink, loggerLink, splitLink } from '@trpc/client';
 import { createTRPCOptionsProxy } from '@trpc/tanstack-react-query';
 import { RouterProvider, createRouter } from '@tanstack/react-router';
 import ReactDOM from 'react-dom/client';
@@ -23,6 +23,7 @@ import { trackPageUnload } from './lib/page-unload';
 import { reloadOnStaleChunkError } from './lib/stale-chunk-reload';
 import { routeTree } from './routeTree.gen';
 import reportWebVitals from './reportWebVitals';
+import type { Operation } from '@trpc/client';
 import type { TrpcRouter } from '@nao/backend/trpc';
 
 reloadOnStaleChunkError();
@@ -73,6 +74,9 @@ const activeOrganizationRecovery = createActiveOrganizationRecovery({
 	invalidateRouter: () => void router.invalidate(),
 });
 
+/** A streamed response sends its headers before the procedure runs, so a procedure setting a cookie needs a plain one. */
+const COOKIE_SETTING_PROCEDURES = new Set(['storyGuest.verifyCode']);
+
 /** TRPC client for typed requests to the backend */
 export const trpcClient = createTRPCClient<TrpcRouter>({
 	links: [
@@ -80,26 +84,36 @@ export const trpcClient = createTRPCClient<TrpcRouter>({
 			enabled: (opts) => import.meta.env.DEV || (opts.direction === 'down' && opts.result instanceof Error),
 		}),
 		activeOrganizationRecovery.link,
-		httpBatchStreamLink({
-			url: '/api/trpc',
-			transformer: superjson,
-			maxURLLength: 4000,
-			headers({ opList }) {
-				const activeProjectId = getActiveProjectId();
-				const activeOrganizationId = getActiveOrganizationId();
-				activeOrganizationRecovery.trackRequests(
-					opList.map((operation) => operation.id),
-					{ organizationId: activeOrganizationId, projectId: activeProjectId },
-				);
-				return {
-					...getMcpAppAuthorizationHeader(),
-					...getProjectRequestHeaders(),
-					...(activeOrganizationId ? { 'x-nao-organization-id': activeOrganizationId } : {}),
-				};
-			},
+		splitLink({
+			condition: (operation) => COOKIE_SETTING_PROCEDURES.has(operation.path),
+			true: httpLink({
+				url: '/api/trpc',
+				transformer: superjson,
+				headers: ({ op }) => getRequestHeaders([op]),
+			}),
+			false: httpBatchStreamLink({
+				url: '/api/trpc',
+				transformer: superjson,
+				maxURLLength: 4000,
+				headers: ({ opList }) => getRequestHeaders(opList),
+			}),
 		}),
 	],
 });
+
+function getRequestHeaders(operations: Operation[]) {
+	const activeProjectId = getActiveProjectId();
+	const activeOrganizationId = getActiveOrganizationId();
+	activeOrganizationRecovery.trackRequests(
+		operations.map((operation) => operation.id),
+		{ organizationId: activeOrganizationId, projectId: activeProjectId },
+	);
+	return {
+		...getMcpAppAuthorizationHeader(),
+		...getProjectRequestHeaders(),
+		...(activeOrganizationId ? { 'x-nao-organization-id': activeOrganizationId } : {}),
+	};
+}
 
 /** TRPC proxy that uses the trpc and query client */
 export const trpc = createTRPCOptionsProxy<TrpcRouter>({

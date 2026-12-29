@@ -322,6 +322,31 @@ describe('a page shown in a chat', () => {
 		expect(await updateShownPage(shown, { ...output, code: 'overlapping edit' })).toBe(false);
 		expect((await getShownPage(page))?.toolOutput).toMatchObject({ code: 'edited' });
 	});
+
+	it('lists the charts of a page saved before pages carried them when it is loaded', async () => {
+		const code = `import { KpiCard } from '@nao/story-kit';
+export default () => <KpiCard queryId="query_1" title="Revenue" />;`;
+		const part = {
+			type: 'tool-page_render',
+			toolCallId: 'functions.page_render:1',
+			state: 'output-available',
+			input: { title: 'Sales', preview_id: 'page-without-charts' },
+			output: { ...output, code },
+		} as UIMessagePart;
+		await upsertMessage({
+			id: 'page-without-charts',
+			chatId,
+			role: 'assistant',
+			parts: [part],
+			stopReason: 'stop',
+		});
+
+		const [chat] = await getChat(chatId);
+		for (const messages of [chat?.messages, await getChatMessages(chatId)]) {
+			const page = messages?.find((message) => message.id === 'page-without-charts')?.parts[0];
+			expect(page).toMatchObject({ output: { charts: [{ title: 'Revenue', kind: 'kpi_card' }] } });
+		}
+	});
 });
 
 describe('story calls saved without a story id', () => {

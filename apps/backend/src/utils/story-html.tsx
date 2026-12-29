@@ -67,6 +67,7 @@ import {
 	formatDateValue,
 	resolveDateFormatPattern,
 } from '@nao/shared/date';
+import { isHostReadStoryImage } from '@nao/shared/story-image';
 import { STORY_MAP_TILE_LAYERS } from '@nao/shared/story-map-tiles';
 import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock, Segment } from '@nao/shared/story-segments';
 import {
@@ -86,6 +87,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { generateChartImage, renderChartToSvg } from '../components/generate-chart';
 import type { EmailAttachment } from '../types/email';
 import { svgToPng } from './generate-chart';
+import { parseImageDataUrl } from './image';
 import { getCachedBoundary, setCachedBoundary } from './map-boundary-cache';
 import { loadBoundarySet } from './map-boundary-resolve';
 import { parseAndValidateGeoJson, safeFetch } from './safe-fetch';
@@ -113,7 +115,6 @@ import {
 } from './story-export-palette';
 
 const WORLD_BACKDROP_KEY = 'world_countries';
-
 const MAX_TABLE_ROWS = 10;
 
 const DOC_MAX_WIDTH = 900;
@@ -155,22 +156,26 @@ const StaticMapsContext = createContext<boolean>(false);
 
 interface EmailImageSink {
 	images: EmailAttachment[];
-	add(png: Buffer): string;
+	cidsBySource: Map<string, string>;
+	add(image: Buffer, contentType?: string): string;
 }
 
 function createEmailImageSink(): EmailImageSink {
 	const images: EmailAttachment[] = [];
 	return {
 		images,
-		add(png: Buffer): string {
+		cidsBySource: new Map(),
+		add(image: Buffer, contentType = 'image/png'): string {
 			const cid = `story-img-${images.length}`;
-			images.push({ filename: `${cid}.png`, content: png, contentType: 'image/png', cid });
+			const extension = contentType.replace(/^image\/|\+xml$/g, '');
+			images.push({ filename: `${cid}.${extension}`, content: image, contentType, cid });
 			return cid;
 		},
 	};
 }
 
 const EmailImageSinkContext = createContext<EmailImageSink | null>(null);
+const StoryImagesContext = createContext<Record<string, string>>({});
 
 export async function generateStoryHtml(
 	story: StoryInput,
@@ -196,16 +201,18 @@ export async function generateStoryHtml(
 				<StaticMapsContext.Provider value={staticMaps}>
 					<InlinedBoundariesContext.Provider value={inlinedBoundaries}>
 						<BasemapContext.Provider value={basemaps}>
-							<StoryDocument
-								title={story.title}
-								loadMapLibre={hasMap && !staticMaps}
-								loadLeaflet={hasMap && staticMaps}
-							>
-								{segments.map((seg, i) => (
-									<StorySegment key={i} segment={seg} queryData={queryData} />
-								))}
-								<StoryFooter />
-							</StoryDocument>
+							<StoryImagesContext.Provider value={story.images ?? {}}>
+								<StoryDocument
+									title={story.title}
+									loadMapLibre={hasMap && !staticMaps}
+									loadLeaflet={hasMap && staticMaps}
+								>
+									{segments.map((seg, i) => (
+										<StorySegment key={i} segment={seg} queryData={queryData} />
+									))}
+									<StoryFooter />
+								</StoryDocument>
+							</StoryImagesContext.Provider>
 						</BasemapContext.Provider>
 					</InlinedBoundariesContext.Provider>
 				</StaticMapsContext.Provider>
@@ -228,7 +235,7 @@ export async function generateStoryEmailHtml(
 	theme?: StoryThemePair | null,
 ): Promise<StoryEmailHtml> {
 	const segments = splitCodeIntoSegments(flattenStoryTabs(story.code));
-	return generateEmailSegmentsHtml(segments, queryData, dateFormat, customBoundaries, theme);
+	return generateEmailSegmentsHtml(segments, queryData, dateFormat, customBoundaries, theme, story.images);
 }
 
 /** Draws one parsed chart or map to a PNG, legend included, for exports that cannot carry the HTML around it. */
@@ -299,6 +306,7 @@ async function generateEmailSegmentsHtml(
 	dateFormat?: DateFormatSettings | null,
 	customBoundaries?: CustomBoundarySet[],
 	theme?: StoryThemePair | null,
+	images: Record<string, string> = {},
 ): Promise<StoryEmailHtml> {
 	const resolvedDateFormat = dateFormat ?? { ...DEFAULT_DATE_FORMAT_SETTINGS };
 	const palette = storyExportPalette(theme);
@@ -313,12 +321,14 @@ async function generateEmailSegmentsHtml(
 					<InlinedBoundariesContext.Provider value={inlinedBoundaries}>
 						<BasemapContext.Provider value={basemaps}>
 							<EmailImageSinkContext.Provider value={sink}>
-								<div style={emailContainerStyle(palette)}>
-									{segments.map((seg, i) => (
-										<StorySegment key={i} segment={seg} queryData={queryData} />
-									))}
-									<StoryFooter />
-								</div>
+								<StoryImagesContext.Provider value={images}>
+									<div style={emailContainerStyle(palette)}>
+										{segments.map((seg, i) => (
+											<StorySegment key={i} segment={seg} queryData={queryData} />
+										))}
+										<StoryFooter />
+									</div>
+								</StoryImagesContext.Provider>
 							</EmailImageSinkContext.Provider>
 						</BasemapContext.Provider>
 					</InlinedBoundariesContext.Provider>
@@ -533,17 +543,55 @@ function StorySegment({ segment, queryData }: { segment: Segment; queryData: Que
 	}
 }
 
-const safeRenderer = new Renderer();
-safeRenderer.html = () => '';
-
 function MarkdownBlock({ content }: { content: string }) {
 	const emailSink = useContext(EmailImageSinkContext);
 	const palette = useContext(PaletteContext);
-	const html = marked.parse(content, { async: false, renderer: safeRenderer }) as string;
+	const images = useContext(StoryImagesContext);
+	const renderer = safeMarkdownRenderer((src) => exportImageSource(src, images, emailSink));
+	const html = marked.parse(content, { async: false, renderer }) as string;
 	if (emailSink) {
 		return <div dangerouslySetInnerHTML={{ __html: inlineMarkdownStyles(html, palette) }} />;
 	}
 	return <div className='nao-md' dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function safeMarkdownRenderer(resolveImageSource: (src: string) => string | null): Renderer {
+	const renderer = new Renderer();
+	renderer.html = () => '';
+	renderer.image = (image) => {
+		const href = resolveImageSource(image.href);
+		return href === null ? '' : Renderer.prototype.image.call(renderer, { ...image, href });
+	};
+	return renderer;
+}
+
+/**
+ * The images nao reads for the viewer are embedded as it read them, and left out when it could not, never shown broken.
+ * An email attaches each image once, however often the story shows it.
+ */
+function exportImageSource(
+	src: string,
+	images: Record<string, string>,
+	emailSink: EmailImageSink | null,
+): string | null {
+	const dataUri = images[src];
+	if (!dataUri) {
+		return isHostReadStoryImage(src) ? null : src;
+	}
+	if (!emailSink) {
+		return dataUri;
+	}
+	const attachedCid = emailSink.cidsBySource.get(src);
+	if (attachedCid) {
+		return `cid:${attachedCid}`;
+	}
+	const image = parseImageDataUrl(dataUri);
+	if (!image) {
+		return dataUri;
+	}
+	const cid = emailSink.add(image.data, image.mediaType);
+	emailSink.cidsBySource.set(src, cid);
+	return `cid:${cid}`;
 }
 
 function markdownEmailStyles(palette: StoryExportPalette): Record<string, string> {
@@ -564,6 +612,7 @@ function markdownEmailStyles(palette: StoryExportPalette): Record<string, string
 		th: `padding:8px 12px;text-align:left;font-weight:500;color:${palette.tableHeaderText};border-bottom:1px solid ${palette.tableBorder};background:${palette.tableHeaderBackground}`,
 		td: `padding:4px 12px;font-size:11px;line-height:20px;border-bottom:1px solid ${palette.tableDivider}`,
 		a: `color:${palette.link}`,
+		img: 'max-width:100%;height:auto;border-radius:4px;margin:8px 0',
 	};
 }
 

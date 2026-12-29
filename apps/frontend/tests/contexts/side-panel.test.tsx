@@ -8,7 +8,7 @@ import { SidePanelProvider, useSidePanel, useSidePanelActions } from '@/contexts
 function GuardedStoryOpen({ guard, storySlug }: { guard: (continueChange: () => void) => void; storySlug: string }) {
 	const sidePanel = useSidePanel();
 	useEffect(() => sidePanel.registerBeforeChange(guard), [guard, sidePanel]);
-	return <button onClick={() => sidePanel.open(<div />, storySlug)}>Open Story</button>;
+	return <button onClick={() => sidePanel.open(<div />, { slug: storySlug, chatId: 'chat-2' })}>Open Story</button>;
 }
 
 const stableSetters = { setCurrentStorySlug: vi.fn(), setCurrentStoryTabIndex: vi.fn() };
@@ -18,6 +18,7 @@ function renderProvider(children: React.ReactNode, currentStorySlug: string | nu
 		<SidePanelProvider
 			isVisible={currentStorySlug !== null}
 			currentStorySlug={currentStorySlug}
+			currentStoryChatId={null}
 			setCurrentStorySlug={stableSetters.setCurrentStorySlug}
 			currentStoryTabIndex={0}
 			setCurrentStoryTabIndex={stableSetters.setCurrentStoryTabIndex}
@@ -62,6 +63,7 @@ describe('SidePanelProvider', () => {
 			<SidePanelProvider
 				isVisible
 				currentStorySlug='story-a'
+				currentStoryChatId={null}
 				setCurrentStorySlug={vi.fn()}
 				currentStoryTabIndex={0}
 				setCurrentStoryTabIndex={vi.fn()}
@@ -78,6 +80,6 @@ describe('SidePanelProvider', () => {
 		expect(open).not.toHaveBeenCalled();
 
 		continueChange();
-		expect(open).toHaveBeenCalledWith(expect.anything(), storySlug);
+		expect(open).toHaveBeenCalledWith(expect.anything(), { slug: storySlug, chatId: 'chat-2' });
 	});
 });

@@ -314,6 +314,26 @@ describe('quick questions on a story', () => {
 		});
 	});
 
+	it('keeps the newer rows of the story chat over the older rows a question was forked with', async () => {
+		const linkedStory = await resolveLinkedStory({
+			userId: OWNER_ID,
+			projectId: PROJECT_ID,
+			forkMetadata: questionMetadata(),
+		});
+		const sqlQuery = 'select label, value from orders';
+		await insertQuery(QUESTION_CHAT_ID, 'query_rerun', sqlQuery, { ranAt: new Date(10), value: 1 });
+		await insertQuery(ORIGIN_CHAT_ID, 'query_rerun', sqlQuery, { ranAt: new Date(20), value: 2 });
+
+		await runStoryTool(
+			{ action: 'replace', id: STORY_ID, code: `${ORIGINAL_CODE}<table query_id="query_rerun" />\n` },
+			{ chatId: QUESTION_CHAT_ID, userId: OWNER_ID, linkedStory },
+		);
+
+		expect(await getLatestSqlQueryDataByIds(ORIGIN_CHAT_ID, new Set(['query_rerun']))).toEqual({
+			query_rerun: { columns: ['label', 'value'], data: [{ label: 'a', value: 2 }] },
+		});
+	});
+
 	it('copies a semantic query to the story chat as a semantic query, so the story keeps compiling it', async () => {
 		const linkedStory = await resolveLinkedStory({
 			userId: OWNER_ID,
@@ -537,9 +557,14 @@ async function insertSemanticQuery(chatId: string, queryId: string) {
 	} as typeof s.messagePart.$inferInsert);
 }
 
-async function insertQuery(chatId: string, queryId: string, sqlQuery: string) {
+async function insertQuery(
+	chatId: string,
+	queryId: string,
+	sqlQuery: string,
+	{ ranAt, value = 1 }: { ranAt?: Date; value?: number } = {},
+) {
 	const messageId = `${chatId}-${queryId}`;
-	await db.insert(s.chatMessage).values({ id: messageId, chatId, role: 'assistant' });
+	await db.insert(s.chatMessage).values({ id: messageId, chatId, role: 'assistant', createdAt: ranAt });
 	await db.insert(s.messagePart).values({
 		messageId,
 		order: 0,
@@ -549,6 +574,6 @@ async function insertQuery(chatId: string, queryId: string, sqlQuery: string) {
 		queryId,
 		toolState: 'output-available',
 		toolInput: { sql_query: sqlQuery },
-		toolOutput: { id: queryId, columns: ['label', 'value'], data: [{ label: 'a', value: 1 }], row_count: 1 },
+		toolOutput: { id: queryId, columns: ['label', 'value'], data: [{ label: 'a', value }], row_count: 1 },
 	} as typeof s.messagePart.$inferInsert);
 }

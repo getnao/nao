@@ -1,9 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { buildImageUrl, getImageIdFromUrl } from '@nao/shared/attachments';
 import { getToolName, isToolUIPart } from 'ai';
 
 import { DBMessagePart, NewMessagePart } from '../db/abstractSchema';
 import { UIMessagePart, UIToolPart } from '../types/chat';
-import { buildImageUrl } from './image';
 import { toQueryPartColumns } from './query-result-preview';
 import { isStoragePath, toStorageRelativePath, toStorageVirtualPath } from './tools';
 
@@ -65,7 +65,7 @@ export const convertUIPartToDBPart = (
 				providerMetadata: part.providerMetadata,
 			};
 		case 'file': {
-			const imageId = extractImageIdFromUrl(part.url);
+			const imageId = getImageIdFromUrl(part.url) ?? null;
 			const storagePath = imageId ? null : extractStoragePathFromUrl(part.url);
 			if (!imageId && !storagePath) {
 				return undefined;
@@ -199,13 +199,6 @@ const convertDBToolPartToUIPart = (part: DBMessagePart & { type: UIToolPart['typ
 
 	return toolPart as UIToolPart;
 };
-
-const IMAGE_URL_PATTERN = /^\/i\/([a-f0-9-]+)$/;
-
-function extractImageIdFromUrl(url: string): string | null {
-	const match = url.match(IMAGE_URL_PATTERN);
-	return match?.[1] ?? null;
-}
 
 /** A file kept in permanent storage carries its virtual `/home/…` path as its URL. */
 function extractStoragePathFromUrl(url: string): string | null {

@@ -74,7 +74,19 @@ export type StoryTableBlockInput = Pick<displayChart.TableInput, 'query_id' | 't
 	limit?: number;
 };
 
-export function buildStoryTableBlock(input: StoryTableBlockInput): string {
+export function buildStoryTableBlock(table: StoryTableBlockInput | displayChart.TableInput): string {
+	const input: StoryTableBlockInput =
+		'chart_type' in table
+			? {
+					query_id: table.query_id,
+					title: table.title,
+					columns: table.columns?.map(({ key }) => key),
+					column_labels: Object.fromEntries(
+						table.columns?.flatMap(({ key, label }) => (label ? [[key, label]] : [])) ?? [],
+					),
+					conditional_formats: table.conditional_formats,
+				}
+			: table;
 	const titleAttr =
 		input.title != null && input.title !== '' ? ` title="${escapeDoubleQuotedStoryAttr(input.title)}"` : '';
 	const columnsAttr = input.columns?.length

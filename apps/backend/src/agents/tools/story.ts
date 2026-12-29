@@ -7,10 +7,12 @@ import { renderToModelOutput, StoryOutput } from '../../components/tool-outputs'
 import type { DBStory } from '../../db/abstractSchema';
 import { runStepsInTransaction } from '../../db/query-steps';
 import { getDisplayChartTableFormatsForChat } from '../../queries/chart-image';
+import type { UpsertedMessage } from '../../queries/chat.queries';
 import * as storyQueries from '../../queries/story.queries';
 import type { StoryFileInput } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
 import * as storyFolderQueries from '../../queries/story-folder.queries';
+import * as storyImageQueries from '../../queries/story-image.queries';
 import {
 	getLatestCustomStoryVersionByStoryId,
 	getStoredCustomStoryQueryDataByStoryId,
@@ -28,9 +30,15 @@ import { getQueryResult } from '../../services/query-result.service';
 import { describeSemanticLayerCached } from '../../services/semantic-layer.service';
 import { acquireStoryEditLock, StoryEditLockedError } from '../../services/story-edit-lock.service';
 import { checkClassicStoryData, checkCustomStoryRender, getStoryRefreshErrors } from '../../services/story-errors';
-import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
+import {
+	describeBlockedStoryImages,
+	describeUnknownStoryAttachments,
+	findBlockedMarkdownImageSources,
+	findBlockedStoryImageSources,
+	findStoryAttachmentsToLink,
+} from '../../services/story-image';
 import { customStoryAuthoringError, isCustomStoriesEnabled } from '../../services/story-mount';
-import { copyQueriesToStoryChat } from '../../services/story-question';
+import { buildStoryChatQueryCopy, saveStoryVersionAdditionsSteps } from '../../services/story-question';
 import {
 	getSavedStoryTemplateWarnings,
 	getStoryTemplateWarnings,
@@ -76,6 +84,7 @@ export function buildStoryToolDescription({
 		'Charts are embedded via <chart query_id="..." chart_type="..." x_axis_key="..." series=\'[...]\' title="..." /> (add height="200..2000" in px only when the user explicitly asks for a custom height).',
 		'For kpi_card charts you may add comparison_mode="percentage|variation|absolute" to show a period-over-period change pill; this requires the query to return at least two time-ordered rows (one per period) for the metric, and kpi_card does not need x_axis_key.',
 		'SQL result tables are embedded via <table query_id="..." title="..." />, never as Markdown tables, so readers can see the SQL behind them. Add columns="a, b" to show some result columns in that order and limit="10" to show the first rows. Story tables keep the conditional formatting of the display_chart table with the same query_id, so they can be colored like in the chat.',
+		'Images in classic stories are markdown: ![alt](attachment://<id>) shows an image the user attached in this conversation (each one is followed by its link), and ![alt](gs://bucket/path.png), s3:// or https:// shows a file from a readable source of the project, the only images a story can show. Wrap a link holding spaces in <...>.',
 		...(mapsEnabled
 			? [
 					'Maps are embedded via <map query_id="..." map_type="..." title="..." /> with the same column attributes as display_map:',
@@ -284,6 +293,10 @@ async function createClassicStory(input: story.Input, slug: string, context: Too
 	}
 
 	const code = await carryOverTableFormatting(input.code, chatId);
+	const images = await classicStoryImages(null, code, context);
+	if ('error' in images) {
+		return fail(slug, `Story "${title}" was not created. ${images.error}`);
+	}
 	const version = await runStepsInTransaction(function* () {
 		const created = yield* storyQueries.createStoryVersionSteps({
 			chatId,
@@ -295,6 +308,7 @@ async function createClassicStory(input: story.Input, slug: string, context: Too
 			...agentProvenance(context),
 		});
 		yield* storyFolderQueries.saveStoryInPrivateRootSteps(userId, projectId, created.storyId);
+		yield* storyImageQueries.linkStoryImagesSteps(created.storyId, images.imageIds);
 		return created;
 	});
 	const created = { id: version.storyId, chatId, slug, isLive: false, cacheSchedule: null };
@@ -354,16 +368,25 @@ async function saveClassicVersion(
 	change: { code: string; action: 'update' | 'replace' },
 ): Promise<story.Output> {
 	const { slug } = existingStory;
+	const images = await classicStoryImages(existingStory.id, change.code, context);
+	if ('error' in images) {
+		return fail(slug, `Story "${existingStory.title}" was not saved. ${images.error}`, latest);
+	}
 	const chatId = await ensureStoryChat(existingStory, context);
+	const queryCopy = await storyChatQueryCopy(context, chatId, extractQueryIds(change.code));
 	try {
-		const version = await storyQueries.createStoryVersion({
-			chatId,
-			slug,
-			title: latest.title,
-			...change,
-			source: 'assistant',
-			basedOnVersion: latest.version,
-			...agentProvenance(context),
+		const version = await runStepsInTransaction(function* () {
+			const saved = yield* storyQueries.createStoryVersionSteps({
+				chatId,
+				slug,
+				title: latest.title,
+				...change,
+				source: 'assistant',
+				basedOnVersion: latest.version,
+				...agentProvenance(context),
+			});
+			yield* saveStoryVersionAdditionsSteps(saved.storyId, { imageIds: images.imageIds, queryCopy });
+			return saved;
 		});
 		return classicResult({ ...existingStory, chatId }, version, context);
 	} catch (error) {
@@ -378,6 +401,23 @@ async function saveClassicVersion(
 	}
 }
 
+/** Like "publish" for a custom story, saving refuses the markdown images no viewer of the story could see. */
+async function classicStoryImages(
+	storyId: string | null,
+	code: string,
+	context: ToolContext,
+): Promise<{ imageIds: string[] } | { error: string }> {
+	const blockedImages = await findBlockedMarkdownImageSources(context.projectId, code);
+	if (blockedImages.length > 0) {
+		return { error: describeBlockedStoryImages(blockedImages) };
+	}
+	const attachments = await findStoryAttachmentsToLink(storyId, context.chatId, [code]);
+	if (attachments.unknownSources.length > 0) {
+		return { error: describeUnknownStoryAttachments(attachments.unknownSources) };
+	}
+	return { imageIds: attachments.imageIds };
+}
+
 async function classicResult(
 	savedStory: StoryDataSource & { chatId: string },
 	version: { version: number; code: string; title: string },
@@ -385,7 +425,7 @@ async function classicResult(
 ): Promise<story.Output> {
 	const { slug: id, chatId: storyChatId } = savedStory;
 	const queryIds = extractQueryIds(version.code);
-	await rememberEditedStory(context, storyChatId, id, version.title, queryIds);
+	rememberStoryOfThisChat(context, storyChatId, id, version.title);
 	const renderErrors = await checkClassicStoryData(
 		savedStory,
 		version.code,
@@ -585,21 +625,30 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 			);
 		}
 
+		const contents = draft.map((file) => file.content);
 		const queryData = await draftQueryResults(existingStory.id, draft, context);
-		const blockedImages = await findBlockedStoryImageSources(
-			context.projectId,
-			draft.map((file) => file.content),
-			queryData,
-		);
+		const blockedImages = await findBlockedStoryImageSources(context.projectId, contents, queryData);
 		if (blockedImages.length > 0) {
 			return fail(existingStory.slug, blockedImagesError(existingStory.slug, blockedImages), published);
 		}
+		const attachments = await findStoryAttachmentsToLink(existingStory.id, context.chatId, contents);
+		if (attachments.unknownSources.length > 0) {
+			return fail(
+				existingStory.slug,
+				`Story "${existingStory.slug}" was not published. ${describeUnknownStoryAttachments(attachments.unknownSources)}`,
+				published,
+			);
+		}
 
 		await carryOverDataTableFormatting(existingStory.id, draft, context.chatId);
-		const result = await publishCustomStoryDraft(existingStory, context, {
-			source: 'assistant',
-			...agentProvenance(context),
-		});
+		const storyChatId = await ensureStoryChat(existingStory, context);
+		const queryCopy = await storyChatQueryCopy(context, storyChatId, extractCustomStoryQueryIds(draft));
+		const result = await publishCustomStoryDraft(
+			existingStory,
+			context,
+			{ source: 'assistant', ...agentProvenance(context) },
+			{ imageIds: attachments.imageIds, queryCopy },
+		);
 		if (!result.ok) {
 			return {
 				...fail(
@@ -612,13 +661,7 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 				build_errors: result.buildErrors.map(redactSecrets),
 			};
 		}
-		await rememberEditedStory(
-			context,
-			await ensureStoryChat(existingStory, context),
-			existingStory.slug,
-			existingStory.title,
-			extractCustomStoryQueryIds(draft),
-		);
+		rememberStoryOfThisChat(context, storyChatId, existingStory.slug, existingStory.title);
 		const renderErrors = await checkCustomStoryRender(existingStory.id, queryData);
 		return {
 			...customResult(existingStory.slug, { title: existingStory.title, version: result.version }, result.files),
@@ -743,19 +786,20 @@ async function storyBoardReports(context: ToolContext, code: string): Promise<{ 
 	}
 }
 
-/** Only stories of this chat are its artifacts; another chat's story needs the queries its new version uses. */
-async function rememberEditedStory(
-	context: ToolContext,
-	storyChatId: string,
-	id: string,
-	title: string,
-	queryIds: Set<string>,
-): Promise<void> {
+/** Only stories of this chat are its artifacts. */
+function rememberStoryOfThisChat(context: ToolContext, storyChatId: string, id: string, title: string): void {
 	if (storyChatId === context.chatId) {
 		rememberStoryArtifact(context, id, title);
-		return;
 	}
-	await copyQueriesToStoryChat(context, storyChatId, queryIds);
+}
+
+/** Another chat's story needs the queries its new version uses, saved with that version. */
+async function storyChatQueryCopy(
+	context: ToolContext,
+	storyChatId: string,
+	queryIds: Set<string>,
+): Promise<UpsertedMessage | null> {
+	return storyChatId === context.chatId ? null : buildStoryChatQueryCopy(context, storyChatId, queryIds);
 }
 
 function agentProvenance(context: ToolContext): storyQueries.VersionProvenance {

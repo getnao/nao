@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 		DEFAULT_USER_ROLE: 'user',
 		ENABLE_USER_LOGIN: true,
 		ENABLE_USER_SIGNUP: true,
+		GOOGLE_AUTH_DOMAINS: undefined as string | undefined,
 		GOOGLE_CLIENT_ID: 'google-client',
 		GOOGLE_CLIENT_SECRET: 'google-secret',
 		MODE: 'test',
@@ -186,6 +187,8 @@ interface CapturedAuthOptions {
 describe('Cloud Google organization enrollment', () => {
 	beforeEach(() => {
 		mocks.env.NAO_MODE = 'cloud';
+		mocks.env.ENABLE_USER_SIGNUP = true;
+		mocks.env.GOOGLE_AUTH_DOMAINS = undefined;
 		updateAuth();
 		mocks.addOrgMemberIfMissing.mockReset();
 		mocks.betterAuth.mockReset().mockReturnValue({});
@@ -364,6 +367,28 @@ describe('Cloud Google organization enrollment', () => {
 				source: 'system',
 				context: { email: 'probe@maildrop.cc', provider: 'google' },
 			});
+		}
+	});
+
+	it.each([
+		['refuses a stranger', undefined, null, false],
+		['accepts a member of an organization domain', undefined, { id: 'matched-org' }, true],
+		['accepts an address on the deployment allowlist', 'acme.io', null, true],
+	])('%s with Google when cloud signup is off', async (_name, authDomains, organization, accepted) => {
+		mocks.env.ENABLE_USER_SIGNUP = false;
+		mocks.env.GOOGLE_AUTH_DOMAINS = authDomains;
+		mocks.findOrganizationByEmailDomain.mockResolvedValue(organization);
+		const options = await getAuthOptions();
+
+		const creation = options.databaseHooks.user.create.before(
+			{ email: 'someone@acme.io' },
+			{ params: { id: 'google' } },
+		);
+
+		if (accepted) {
+			await expect(creation).resolves.toBe(true);
+		} else {
+			await expect(creation).rejects.toThrow('FORBIDDEN');
 		}
 	});
 

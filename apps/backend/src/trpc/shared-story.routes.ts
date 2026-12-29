@@ -74,6 +74,7 @@ import {
 } from '../services/story-filters';
 import { readStoryImages } from '../services/story-image';
 import { readStoryMapBoundary } from '../services/story-map-boundary';
+import { setStoryPublicLink } from '../services/story-public-link.service';
 import { assertStoryCanRefresh } from '../services/story-refresh.service';
 import {
 	assertCanManageStoryShare,
@@ -352,7 +353,9 @@ export const sharedStoryRoutes = {
 
 	getCustomStoryImages: shareAccessProcedure
 		.input(z.object({ storyId: z.string(), sources: requestedStoryImages }))
-		.query(({ ctx, input }) => readStoryImages(ctx.resource.projectId, input.sources)),
+		.query(({ ctx, input }) =>
+			readStoryImages({ id: ctx.resource.storyId, projectId: ctx.resource.projectId }, input.sources),
+		),
 
 	getCustomStoryState: shareAccessProcedure.input(z.object({ storyId: z.string() })).query(async ({ ctx }) => {
 		const shared = ctx.resource;
@@ -616,6 +619,7 @@ export const sharedStoryRoutes = {
 				projectRole: z.enum(SHARE_ROLES).default('viewer'),
 				users: z.array(shareGrantInput).default([]),
 				groups: z.array(shareGrantInput).default([]),
+				guests: z.array(z.string().trim().toLowerCase().email().max(320)).default([]),
 				notify: z.boolean().default(false),
 				folderId: z.string().nullable().optional(),
 				bypassRowSecurity: z.boolean().optional(),
@@ -638,6 +642,13 @@ export const sharedStoryRoutes = {
 		.mutation(async ({ input, ctx }) => {
 			const { story, actor } = await loadManagedStory(input.storyId, ctx);
 			await reviewRowSecurityBypass(story, actor, input.isApproved, input.note, input.audienceLabel);
+		}),
+
+	setPublicLink: projectProtectedProcedure
+		.input(z.object({ storyId: z.string(), enabled: z.boolean() }))
+		.mutation(async ({ input, ctx }) => {
+			const { story, actor } = await loadManagedStory(input.storyId, ctx);
+			return { publicLinkToken: await setStoryPublicLink(story, actor, input.enabled) };
 		}),
 
 	togglePin: adminProtectedProcedure.input(z.object({ storyId: z.string() })).mutation(async ({ input, ctx }) => {
@@ -667,7 +678,7 @@ export const sharedStoryRoutes = {
 		if (ctx.resource.userId !== ctx.user.id && ctx.userRole !== 'admin') {
 			throw new TRPCError({ code: 'FORBIDDEN', message: 'Only the creator or an admin can delete this.' });
 		}
-		await unshareStory(ctx.resource);
+		await unshareStory(ctx.resource, ctx.user.id);
 	}),
 
 	download: shareAccessProcedure
@@ -729,6 +740,7 @@ export const sharedStoryRoutes = {
 				queryData,
 				displaySettings?.dateFormat,
 				theme,
+				shared.storyId,
 			);
 		}),
 };

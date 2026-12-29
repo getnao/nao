@@ -3,6 +3,7 @@ import type { executeSql } from '@nao/shared/tools';
 import { executeSql as schemas, LOCAL_DATABASE_ID } from '@nao/shared/tools';
 
 import { ExecuteSqlOutput, renderToModelOutput } from '../../components/tool-outputs';
+import { env } from '../../env';
 import {
 	EXECUTE_SEMANTIC_QUERY_TOOL_NAME,
 	getExecuteSqlPartByQueryIdInChat,
@@ -153,6 +154,9 @@ async function executeAppDbQuery(
 	context: ToolContext | ChatlessToolContext,
 	{ queryId, sqlQuery }: SameTurnQueryOptions,
 ): Promise<executeSql.Output> {
+	if (!env.ADMIN_MODE_ENABLED) {
+		throw new Error('Admin mode is turned off on this server.');
+	}
 	const { columns, rows } = await queryAppDb(context.projectId, effectiveSql);
 	const id = queryId ?? (`query_${crypto.randomUUID().slice(0, 8)}` as const);
 	context.queryResults.set(id, { columns, data: rows, sqlQuery });

@@ -14,10 +14,25 @@ export const RATE_LIMITS = {
 	deploy: { max: 20, windowMs: HOUR_MS },
 	'api-key-create': { max: 10, windowMs: HOUR_MS },
 	'llm-config-write': { max: 60, windowMs: HOUR_MS },
+	'guest-otp-request': { max: 5, windowMs: 10 * MINUTE_MS },
+	'guest-otp-verify': { max: 10, windowMs: 10 * MINUTE_MS },
+	'guest-otp-request-ip': { max: 50, windowMs: 10 * MINUTE_MS },
+	'guest-otp-verify-ip': { max: 100, windowMs: 10 * MINUTE_MS },
 } as const satisfies Record<string, { max: number; windowMs: number }>;
 export type RateLimitBucket = keyof typeof RATE_LIMITS;
 
 export type RateLimitMode = 'off' | 'shadow' | 'enforce';
+
+/**
+ * Public one-time codes stay blocked even when the rest of the app is in shadow or off. One IP can be a whole office,
+ * so its caps sit well above a single guest's.
+ */
+const ENFORCED_BUCKETS: ReadonlySet<RateLimitBucket> = new Set([
+	'guest-otp-request',
+	'guest-otp-verify',
+	'guest-otp-request-ip',
+	'guest-otp-verify-ip',
+]);
 
 export class RateLimitExceededError extends HandlerError {
 	constructor(readonly retryAfterSeconds: number) {
@@ -40,7 +55,7 @@ let callsSincePrune = 0;
  * throws. Counters live in memory, so they restart with the process.
  */
 export function consumeRateLimit(bucket: RateLimitBucket, key: string, userId?: string): void {
-	const mode = getRateLimitMode();
+	const mode = rateLimitModeFor(bucket);
 	if (mode === 'off') {
 		return;
 	}
@@ -61,6 +76,10 @@ export function consumeRateLimit(bucket: RateLimitBucket, key: string, userId?: 
 /** Shadow mode by default on nao Cloud, so limits are tuned on real traffic before they block anyone. */
 export function getRateLimitMode(): RateLimitMode {
 	return env.NAO_RATE_LIMIT_MODE ?? (env.NAO_MODE === 'cloud' ? 'shadow' : 'off');
+}
+
+function rateLimitModeFor(bucket: RateLimitBucket): RateLimitMode {
+	return ENFORCED_BUCKETS.has(bucket) ? 'enforce' : getRateLimitMode();
 }
 
 export function resetRateLimits(): void {

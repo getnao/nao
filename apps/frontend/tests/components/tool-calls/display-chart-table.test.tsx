@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from '../../helpers/deferred';
 import { createTestQueryClient } from '../../helpers/query-client';
 import type { ComponentProps, ReactNode } from 'react';
+import type { ResolvedStory } from '@/hooks/use-mentioned-stories';
 import { DisplayChartTable } from '@/components/tool-calls/display-chart-table';
 
 const mocks = vi.hoisted(() => ({
@@ -21,11 +22,6 @@ vi.mock('@/main', () => ({
 				mutationOptions: () => ({ mutationFn: mocks.updateChart }),
 			},
 		},
-		story: {
-			createVersion: {
-				mutationOptions: () => ({ mutationFn: vi.fn() }),
-			},
-		},
 	},
 }));
 
@@ -36,7 +32,23 @@ vi.mock('@/contexts/agent.provider', () => ({
 }));
 
 vi.mock('@/hooks/use-chat-id', () => ({ useChatId: () => 'chat-1' }));
-vi.mock('@/hooks/use-story-ids', () => ({ useStoryIds: () => [] }));
+vi.mock('@/hooks/use-mentioned-stories', () => ({
+	useEditableChatStories: (): ResolvedStory[] => [
+		{
+			storyId: 'story-1',
+			chatId: 'chat-1',
+			slug: 'customers',
+			title: 'Customers',
+			format: 'custom',
+			appKind: 'react',
+			summary: { segments: [] },
+			isOwner: true,
+			canEdit: true,
+			isArchived: false,
+			projectId: 'project-1',
+		},
+	],
+}));
 vi.mock('@/hooks/use-source-query', () => ({
 	useSourceQuery: () => ({
 		sourceData: {
@@ -46,20 +58,9 @@ vi.mock('@/hooks/use-source-query', () => ({
 		isLoadingRows: false,
 	}),
 }));
-vi.mock('@/hooks/use-append-custom-story-block', () => ({
-	useAppendCustomStoryBlock: () => ({
-		mutate: vi.fn(),
-		error: undefined,
-		isPending: false,
-	}),
+vi.mock('@/components/add-to-story-menu', () => ({
+	AddChartToStoryMenu: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock('@/contexts/side-panel', () => ({
-	useSidePanelActions: () => ({
-		open: vi.fn(),
-		getState: () => ({ isVisible: false }),
-	}),
-}));
-vi.mock('@/components/side-panel/lazy-story-viewer', () => ({ LazyStoryViewer: () => null }));
 vi.mock('@/components/tool-calls/lazy-edit-dialogs', () => ({ LazyTableFormatEditDialog: () => null }));
 vi.mock('@/components/data-table-card', () => ({
 	DataTableCard: ({
@@ -118,14 +119,18 @@ describe('DisplayChartTable', () => {
 			.mockImplementationOnce(() => secondSave.promise);
 
 		renderTable();
+		const addToStory = screen.getByRole('button', { name: 'Add to story' });
+		expect(addToStory).toHaveProperty('disabled', false);
 		fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
 		await waitFor(() => expect(mocks.updateChart).toHaveBeenCalledTimes(1));
+		expect(addToStory).toHaveProperty('disabled', true);
 
 		fireEvent.click(screen.getByRole('button', { name: 'Reorder' }));
 		expect(mocks.updateChart).toHaveBeenCalledTimes(1);
 
 		firstSave.resolve();
 		await waitFor(() => expect(mocks.updateChart).toHaveBeenCalledTimes(2));
+		expect(addToStory).toHaveProperty('disabled', true);
 		expect(mocks.updateChart.mock.calls[1]?.[0].config.columns).toEqual([
 			{ key: 'revenue' },
 			{ key: 'customer_id', label: 'Customer ID' },
@@ -136,6 +141,7 @@ describe('DisplayChartTable', () => {
 		]);
 
 		secondSave.resolve();
+		await waitFor(() => expect(addToStory).toHaveProperty('disabled', false));
 	});
 
 	it('reverts to the initial configured subset and labels', async () => {

@@ -1,5 +1,5 @@
 import { replaceChartAndQueryReferences, toChartMentionId, toQueryMentionId } from '@nao/shared';
-import type { pageRender } from '@nao/shared/tools';
+import { pageRender } from '@nao/shared/tools';
 import type {
 	ChatFilterType,
 	ChatGroupBy,
@@ -56,6 +56,7 @@ import {
 } from '../utils/chat-list';
 import { convertDBPartToUIPart, mapUIPartsToDBParts } from '../utils/chat-message-part-mappings';
 import { toContainsLikePattern } from '../utils/like-pattern';
+import { listKitVisuals } from '../utils/story-kit-jsx';
 import { getErrorMessage } from '../utils/utils';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIdsOfMember } from './locked-user-groups';
@@ -223,7 +224,7 @@ export const getChat = async (
 		return [];
 	}
 
-	const messages = await withStoryIds(chatId, aggregateChatMessagParts(result));
+	const messages = await withStoryIds(chatId, withPageCharts(aggregateChatMessagParts(result)));
 	const versionInfoMap = await buildVersionInfoMap(chatId);
 	const messagesWithVersions = messages.map((message) =>
 		versionInfoMap.has(message.id) ? { ...message, versionInfo: versionInfoMap.get(message.id) } : message,
@@ -427,7 +428,34 @@ export const getChatMessages = async (
 	opts: { queryResultPreviews?: boolean } = {},
 ): Promise<UIMessage[]> => {
 	const result = await selectActiveMessageRows(chatId, opts);
-	return withStoryIds(chatId, aggregateChatMessagParts(result));
+	return withStoryIds(chatId, withPageCharts(aggregateChatMessagParts(result)));
+};
+
+type PageRenderToolPart = Extract<UIMessagePart, { type: 'tool-page_render'; state: 'output-available' }>;
+
+/** Pages shown before they carried their charts list them from their code. */
+const withPageCharts = (messages: UIMessage[]): UIMessage[] => {
+	if (!messages.some((message) => message.parts.some(isPagePartWithoutCharts))) {
+		return messages;
+	}
+	return messages.map((message) => ({
+		...message,
+		parts: message.parts.map((part) => (isPagePartWithoutCharts(part) ? withPageChartsOf(part) : part)),
+	}));
+};
+
+const withPageChartsOf = (part: PageRenderToolPart): PageRenderToolPart => {
+	const charts = listKitVisuals(pageRender.PAGE_ENTRY_PATH, part.output.code ?? '');
+	return { ...part, output: { ...part.output, charts } };
+};
+
+const isPagePartWithoutCharts = (part: UIMessagePart): part is PageRenderToolPart => {
+	return (
+		part.type === 'tool-page_render' &&
+		part.state === 'output-available' &&
+		!!part.output.code &&
+		!part.output.charts
+	);
 };
 
 type StoryToolPart = Extract<UIMessagePart, { type: 'tool-story'; state: 'output-available' }>;
@@ -814,7 +842,7 @@ function remapChartMentions(part: NewMessagePart, idMap: Map<string, string>): N
 	return { ...part, text };
 }
 
-type UpsertedMessage = Omit<UIMessage, 'id'> & {
+export type UpsertedMessage = Omit<UIMessage, 'id'> & {
 	id?: string;
 	chatId: string;
 	senderUserId?: string;
@@ -836,7 +864,7 @@ export const upsertMessage = async (
 	return runStepsInTransaction(() => upsertMessageSteps(message, options));
 };
 
-function* upsertMessageSteps(
+export function* upsertMessageSteps(
 	message: UpsertedMessage,
 	options: UpsertMessageOptions = {},
 ): Steps<{ messageId: string }> {

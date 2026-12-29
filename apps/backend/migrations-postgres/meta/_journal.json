@@ -946,6 +946,20 @@
       "when": 1797937072887,
       "tag": "0134_share_row_security_bypass",
       "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "7",
+      "when": 1797944845020,
+      "tag": "0135_add_story_image",
+      "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1798149452976,
+      "tag": "0136_shared_story_guest",
+      "breakpoints": true
     }
   ]
 }

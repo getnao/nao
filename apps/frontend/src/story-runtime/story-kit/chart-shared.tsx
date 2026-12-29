@@ -1,4 +1,4 @@
-import { buildChart, labelize } from '@nao/shared/chart-builder';
+import { buildChart, labelize, sortByDateKey } from '@nao/shared/chart-builder';
 import {
 	applyBreakdown,
 	buildSeriesChartConfig,
@@ -98,7 +98,7 @@ export function ChartBlock({
 				{(rows) =>
 					resolved && (
 						<ChartBody
-							rows={toChartRows(rows, resolved, resolveXAxisType(chartType, options.xAxisType))}
+							rows={toChartRows(rows, resolved, chartType, options.xAxisType)}
 							chartType={chartType}
 							xAxisKey={resolved.xAxisKey}
 							series={toSeriesConfigs(resolved.series, options)}
@@ -253,10 +253,12 @@ function resolveXAxisType(chartType: ChartType, xAxisType: ChartOptions['xAxisTy
 	return chartType === 'scatter' ? 'number' : 'category';
 }
 
+/** Rows come in query order, so a date axis is sorted to read left to right like the chat's charts. */
 function toChartRows(
 	rows: Row[],
 	{ xAxisKey, series }: { xAxisKey: string; series: { key: string }[] },
-	xAxisType: 'number' | 'category',
+	chartType: ChartType,
+	xAxisType: ChartOptions['xAxisType'],
 ): Row[] {
 	const chartRows = rows.map((row) => {
 		const next: Row = { ...row };
@@ -265,7 +267,10 @@ function toChartRows(
 		}
 		return next;
 	});
-	return xAxisType === 'number' ? withNumericValues(chartRows, [xAxisKey]) : chartRows;
+	if (xAxisType === 'date') {
+		return sortByDateKey(chartRows, xAxisKey);
+	}
+	return resolveXAxisType(chartType, xAxisType) === 'number' ? withNumericValues(chartRows, [xAxisKey]) : chartRows;
 }
 
 function seriesColorLookup(series: displayChart.SeriesConfig[]): (key: string, index: number) => string {

@@ -95,6 +95,7 @@ describe('previewInlinePage', () => {
 		expect(findPreviewedPage('chat-1', preview_id!)).toEqual({
 			app: { kind: 'react', bundle: expect.any(String) },
 			code: PAGE,
+			charts: [],
 			heights: [
 				[344, 410],
 				[720, 320],
@@ -191,11 +192,12 @@ describe('editInlinePageBlock', () => {
 		vi.mocked(chatQueries.updateShownPage).mockReset().mockResolvedValue(true);
 	});
 
-	it('stores the page rebuilt from its changed code, with its new heights', async () => {
+	it('stores the page rebuilt from its changed code, with its new heights and charts', async () => {
 		const output = await editInlinePageBlock(edit);
 
 		expect(output.code).toContain('<Chart queryId="query_sales" type="line" x="month" y="amount" />');
 		expect(output.app?.bundle).toContain('"line"');
+		expect(output.charts).toEqual([{ kind: 'line' }]);
 		expect(output.heights).toEqual([
 			[344, 410],
 			[720, 320],
