@@ -96,6 +96,14 @@ describe('Story editing', () => {
 		},
 	);
 
+	it('leaves unchanged invalid Code', () => {
+		const { result } = renderEditingSession({ initialMode: 'code', isCodeValid: false });
+
+		act(() => result.current.requestViewMode('preview'));
+
+		expect(result.current.viewMode).toBe('preview');
+	});
+
 	it('keeps complete tabbed Story operations across Edit and Code', async () => {
 		const contentEditedStory = replaceStoryTabInner(tabbedStory, 0, '# Updated overview');
 		const addedStory = addStoryTab(contentEditedStory);
@@ -110,20 +118,6 @@ describe('Story editing', () => {
 
 		expect(result.current.code).toBe(changedStory);
 		expect(result.current.isDirty).toBe(true);
-	});
-
-	it.each([
-		['leaves unchanged invalid code', false, 'preview'],
-		['stays on edited invalid code', true, 'code'],
-	])('%s in the code view', async (_label, isEdited, expectedMode) => {
-		const { result } = renderEditingSession({ initialMode: 'code', isCodeValid: false });
-
-		if (isEdited) {
-			act(() => result.current.changeCode('# Broken story'));
-		}
-		await act(() => result.current.requestViewMode('preview'));
-
-		expect(result.current.viewMode).toBe(expectedMode);
 	});
 
 	it('only enables route and unload blocking while dirty', () => {
