@@ -1,5 +1,5 @@
 import { DEFAULT_COLORS } from '@nao/shared';
-import { type StoryTheme, type StoryThemePair, storyThemeToCssVars } from '@nao/shared/story-theme';
+import { frameBorderWidth, type StoryTheme, type StoryThemePair, storyThemeToCssVars } from '@nao/shared/story-theme';
 
 export interface StoryExportPalette {
 	page: string;
@@ -14,8 +14,10 @@ export interface StoryExportPalette {
 	popover: string;
 	link: string;
 	tableBackground: string;
+	tableFrame: string;
+	tableFrameWidth: number;
 	tableBorder: string;
-	tableBorderWidth: number;
+	tableHeaderRuleWidth: number;
 	tableHeaderBackground: string;
 	tableHeaderText: string;
 	tableDivider: string;
@@ -42,8 +44,10 @@ export const DEFAULT_EXPORT_PALETTE: StoryExportPalette = {
 	popover: '#ffffff',
 	link: '#4F46E5',
 	tableBackground: 'rgba(255,255,255,0.5)',
+	tableFrame: '#e5e7eb',
+	tableFrameWidth: 1,
 	tableBorder: '#e5e7eb',
-	tableBorderWidth: 1,
+	tableHeaderRuleWidth: 1,
 	tableHeaderBackground: '#fafafa',
 	tableHeaderText: 'rgba(0,0,0,0.5)',
 	tableDivider: 'rgba(0,0,0,0.05)',
@@ -74,8 +78,10 @@ function paletteFromTheme(theme: StoryTheme): StoryExportPalette {
 		popover: theme.block.background,
 		link: theme.accent.color,
 		tableBackground: theme.table.background,
+		tableFrame: theme.block.borderColor,
+		tableFrameWidth: frameBorderWidth(theme),
 		tableBorder: theme.table.borderColor,
-		tableBorderWidth: theme.table.borderWidth,
+		tableHeaderRuleWidth: theme.table.borderWidth,
 		tableHeaderBackground: theme.table.headerBackground,
 		tableHeaderText: theme.table.headerText,
 		tableDivider: theme.table.borderColor,
