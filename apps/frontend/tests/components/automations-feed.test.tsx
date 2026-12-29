@@ -3,9 +3,11 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { notificationFeedItem, rowSecurityRequestItem } from '../helpers/notification-feed-item';
+import { automationRunItem, notificationFeedItem, rowSecurityRequestItem } from '../helpers/notification-feed-item';
+import type { ReactNode } from 'react';
 import { AutomationsFeed } from '@/components/automations-feed';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { foldFeedItems } from '@/lib/inbox-folds';
 
 vi.mock('@/components/tool-calls/display-chart', () => ({
 	ChartDisplay: () => null,
@@ -17,6 +19,10 @@ vi.mock('@/components/story-embeds', () => ({
 }));
 vi.mock('@/components/story-rendering', () => ({
 	SegmentList: () => null,
+}));
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
 }));
 vi.mock('@tanstack/react-query', async (importOriginal) => {
 	const actual = await importOriginal<object>();
@@ -214,6 +220,35 @@ describe('AutomationsFeed', () => {
 			'Refresh failed: Revenue · table missing',
 			'timeout',
 		]);
+	});
+
+	it('opens the report of an earlier run folded into the row', () => {
+		const [row] = foldFeedItems([
+			automationRunItem('latest-run'),
+			{
+				...automationRunItem('earlier-run', {}, '2026-11-05T09:00:00Z'),
+				output: { text: 'Revenue fell 12%', charts: [] },
+			},
+		]);
+		render(
+			<TooltipProvider>
+				<AutomationsFeed
+					layout='rows'
+					items={[row]}
+					isLoading={false}
+					hasAutomations
+					canCreateAutomation={false}
+				/>
+			</TooltipProvider>,
+		);
+		fireEvent.click(screen.getByText('automation-1'));
+		const earlier = within(screen.getByRole('heading', { name: 'Earlier' }).closest('section')!);
+
+		expect(screen.queryAllByText('Revenue fell 12%')).toHaveLength(1);
+
+		fireEvent.click(earlier.getByRole('button', { expanded: false }));
+
+		expect(screen.queryAllByText('Revenue fell 12%')).toHaveLength(2);
 	});
 });
 

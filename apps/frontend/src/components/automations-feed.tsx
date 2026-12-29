@@ -695,10 +695,34 @@ function ItemDetail({
 	hideHeader?: boolean;
 	layout?: 'pane' | 'review';
 }) {
+	const detail = <EventDetail item={item} actions={actions} hideHeader={hideHeader} layout={layout} />;
+	const earlierEvents = listEarlierEvents(item);
+	if (earlierEvents.length === 0) {
+		return detail;
+	}
+	return (
+		<div className='flex flex-col gap-8'>
+			{detail}
+			<EarlierEvents leadTitle={getItemSummary(item).title} events={earlierEvents} actions={actions} />
+		</div>
+	);
+}
+
+function EventDetail({
+	item,
+	actions,
+	hideHeader,
+	layout = 'pane',
+}: {
+	item: AutomationFeedItem;
+	actions: FeedActions;
+	hideHeader: boolean;
+	layout?: 'pane' | 'review';
+}) {
 	const isUnread = isFeedItemUnread(item);
 	const readToggle = <ReadToggleButton isUnread={isUnread} onToggle={() => actions.onSetRead?.(item, isUnread)} />;
-	const detail =
-		item.kind === 'notification' ? (
+	if (item.kind === 'notification') {
+		return (
 			<NotificationDetail
 				item={item}
 				onOpen={actions.onOpenNotification}
@@ -709,46 +733,69 @@ function ItemDetail({
 				reviewError={actions.reviewError?.itemId === item.id ? actions.reviewError.message : undefined}
 				layout={layout}
 			/>
-		) : (
-			<AutomationRunDetail
-				item={item}
-				hideHeader={hideHeader}
-				readToggle={readToggle}
-				isCancelling={actions.cancellingRunId === item.run.id}
-				onCancel={actions.onCancelRun ? () => actions.onCancelRun?.(item.run.id) : undefined}
-			/>
 		);
-
-	const earlierEvents = listEarlierEvents(item);
-	if (earlierEvents.length === 0) {
-		return detail;
 	}
 	return (
-		<div className='flex flex-col gap-8'>
-			{detail}
-			<EarlierEvents leadTitle={getItemSummary(item).title} events={earlierEvents} />
-		</div>
+		<AutomationRunDetail
+			item={item}
+			hideHeader={hideHeader}
+			readToggle={readToggle}
+			isCancelling={actions.cancellingRunId === item.run.id}
+			onCancel={actions.onCancelRun ? () => actions.onCancelRun?.(item.run.id) : undefined}
+		/>
 	);
 }
 
-type EarlierEvent = { id: string; at: Date; title: string; preview: ReactNode };
+type EarlierEvent = { id: string; at: Date; title: string; preview: ReactNode; event?: AutomationFeedItem };
 
-function EarlierEvents({ leadTitle, events }: { leadTitle: string; events: EarlierEvent[] }) {
+/** Each earlier event opens in place, so a folded run's own report and a long error stay readable. */
+function EarlierEvents({
+	leadTitle,
+	events,
+	actions,
+}: {
+	leadTitle: string;
+	events: EarlierEvent[];
+	actions: FeedActions;
+}) {
+	const [expandedId, setExpandedId] = useState<string | null>(null);
 	return (
 		<section className='flex flex-col gap-2'>
 			<h3 className='text-xs font-medium tracking-wide text-muted-foreground uppercase'>Earlier</h3>
 			<ul className='flex flex-col divide-y rounded-lg border'>
-				{events.map(({ id, at, title, preview }) => (
-					<li key={id} className='flex items-center gap-3 px-3 py-2 text-sm'>
-						<time className='shrink-0 text-xs text-muted-foreground tabular-nums'>
-							{formatRequestWhen(at)}
-						</time>
-						<div className='min-w-0 flex-1 truncate text-muted-foreground [&_p]:inline'>
-							{title !== leadTitle && <span className='font-medium text-foreground'>{title} · </span>}
-							{preview}
-						</div>
-					</li>
-				))}
+				{events.map(({ id, at, title, preview, event }) => {
+					const isExpanded = id === expandedId;
+					return (
+						<li key={id} className='text-sm'>
+							<button
+								type='button'
+								aria-expanded={isExpanded}
+								onClick={() => setExpandedId(isExpanded ? null : id)}
+								className='flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-accent/50'
+							>
+								<time className='shrink-0 text-xs text-muted-foreground tabular-nums'>
+									{formatRequestWhen(at)}
+								</time>
+								<div
+									className={cn(
+										'min-w-0 flex-1 text-muted-foreground [&_p]:inline',
+										!isExpanded && 'truncate',
+									)}
+								>
+									{title !== leadTitle && (
+										<span className='font-medium text-foreground'>{title} · </span>
+									)}
+									{preview}
+								</div>
+							</button>
+							{isExpanded && event && (
+								<div className='border-t px-3 py-4'>
+									<EventDetail item={event} actions={actions} hideHeader />
+								</div>
+							)}
+						</li>
+					);
+				})}
 			</ul>
 		</section>
 	);
@@ -758,7 +805,7 @@ function EarlierEvents({ leadTitle, events }: { leadTitle: string; events: Earli
 function listEarlierEvents(item: AutomationFeedItem): EarlierEvent[] {
 	const foldedEvents = (item.folded ?? []).map((event) => {
 		const { title, preview } = getItemSummary(event);
-		return { id: event.id, at: new Date(event.startedAt), title, preview };
+		return { id: event.id, at: new Date(event.startedAt), title, preview, event };
 	});
 	const payload = item.kind === 'notification' ? (item.notification.payload as StoryProblemProgress | null) : null;
 	const keptFailures = (payload?.earlierFailures ?? []).map((failure) => ({
