@@ -13,6 +13,7 @@ import {
 } from '../services/update-semantic-query';
 import { previewSqlQueryInChat, updateSqlQueryInChat } from '../services/update-sql';
 import { canRoleUseAdminMode } from '../utils/admin-mode';
+import { isOpenProject } from '../utils/open-projects';
 import { cloudBillingCanSendProcedure, cloudBillingMiddleware, protectedProcedure } from './trpc';
 import { assertUserGroupFeatureForTrpc } from './user-group-feature-access';
 
@@ -44,7 +45,8 @@ const storedQueryProcedure = protectedProcedure.input(storedQueryInput).use(asyn
 });
 
 const runStoredQueryProcedure = storedQueryProcedure.use(({ ctx: { existingSqlQuery, userRole }, next }) => {
-	if (userRole === 'viewer') {
+	const canChatAsViewer = existingSqlQuery !== null && isOpenProject(existingSqlQuery.projectId);
+	if (userRole === 'viewer' && !canChatAsViewer) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'Viewers cannot perform this action' });
 	}
 	if (existingSqlQuery?.adminMode && !canRoleUseAdminMode(userRole)) {

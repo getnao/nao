@@ -248,7 +248,7 @@ async function releaseLease(owner: postgres.Sql, leaseId: string): Promise<void>
 
 /**
  * The extended protocol takes a single statement and a view only takes a SELECT, so nothing else gets through.
- * The view numbers its columns because a query may return several with the same name. Returns the original names.
+ * The view numbers its columns because a query may return several with the same name.
  */
 async function parseIntoView(tx: postgres.TransactionSql, sql: string): Promise<string[]> {
 	const singleStatement = { simple: false } as postgres.UnsafeQueryOptions;
