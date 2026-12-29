@@ -21,12 +21,12 @@ export function useStoryEditTransitions({
 			if (targetMode === viewMode || isSaving) {
 				return;
 			}
-			if (viewMode === 'code' && !isCodeValid) {
+			if (viewMode === 'code' && isDirty && !isCodeValid) {
 				return;
 			}
 			setViewMode(targetMode);
 		},
-		[isCodeValid, isSaving, setViewMode, viewMode],
+		[isCodeValid, isDirty, isSaving, setViewMode, viewMode],
 	);
 
 	const requestCancel = useCallback(() => {

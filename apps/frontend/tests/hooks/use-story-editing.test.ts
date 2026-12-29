@@ -112,6 +112,20 @@ describe('Story editing', () => {
 		expect(result.current.isDirty).toBe(true);
 	});
 
+	it.each([
+		['leaves unchanged invalid code', false, 'preview'],
+		['stays on edited invalid code', true, 'code'],
+	])('%s in the code view', async (_label, isEdited, expectedMode) => {
+		const { result } = renderEditingSession({ initialMode: 'code', isCodeValid: false });
+
+		if (isEdited) {
+			act(() => result.current.changeCode('# Broken story'));
+		}
+		await act(() => result.current.requestViewMode('preview'));
+
+		expect(result.current.viewMode).toBe(expectedMode);
+	});
+
 	it('only enables route and unload blocking while dirty', () => {
 		expect(getStoryNavigationBlockerOptions(false)).toMatchObject({
 			disabled: true,
