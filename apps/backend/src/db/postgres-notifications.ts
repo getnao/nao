@@ -1,6 +1,7 @@
 import postgres from 'postgres';
 
 import { env } from '../env';
+import { postgresSsl } from '../utils/tls-groups';
 import dbConfig, { Dialect } from './dbConfig';
 
 export interface DatabaseNotifications {
@@ -17,7 +18,7 @@ export const databaseNotifications: DatabaseNotifications | null =
 	dbConfig.dialect === Dialect.Postgres ? createPostgresNotifications() : null;
 
 function createPostgresNotifications(): DatabaseNotifications {
-	const sql = postgres(dbConfig.dbUrl, { ssl: env.DB_SSL ? 'require' : undefined, max: 2 });
+	const sql = postgres(dbConfig.dbUrl, { ssl: postgresSsl(env.DB_SSL), max: 2 });
 	return {
 		listen: async (channel, onNotify) => {
 			await sql.listen(channel, onNotify);

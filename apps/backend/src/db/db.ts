@@ -5,6 +5,7 @@ import { EnhancedQueryLogger } from 'drizzle-query-logger';
 import postgres from 'postgres';
 
 import { env } from '../env';
+import { postgresSsl } from '../utils/tls-groups';
 import dbConfig, { Dialect } from './dbConfig';
 import * as pgSchema from './pg-schema';
 import * as sqliteSchema from './sqlite-schema';
@@ -13,8 +14,7 @@ const logger = env.DB_QUERY_LOGGING ? new EnhancedQueryLogger() : undefined;
 
 function createDb() {
 	if (dbConfig.dialect === Dialect.Postgres) {
-		const ssl = env.DB_SSL ? 'require' : undefined;
-		const sql = postgres(dbConfig.dbUrl, { ssl });
+		const sql = postgres(dbConfig.dbUrl, { ssl: postgresSsl(env.DB_SSL) });
 		return drizzlePostgres(sql, { schema: pgSchema, logger });
 	} else {
 		const sqlite = new Sqlite(dbConfig.dbUrl);
