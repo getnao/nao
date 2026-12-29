@@ -470,8 +470,8 @@ export async function resolveStoryProblem(storyId: string, kind: StoryProblemKin
 /**
  * A broken story is one item per person: each failure updates it, keeping the last ones it replaces, and brings it
  * back unread on top. Only a problem that starts, or starts again once resolved, reaches email and Slack, so an hourly
- * failure is not an hourly email.
- * What explains a failure, like an automatic fix, updates the item without counting as another failure.
+ * failure is not an hourly email. An item from before failures were counted was never resolved, so it starts a new
+ * problem. What explains a failure, like an automatic fix, updates the item without counting as another failure.
  */
 async function reportStoryProblem(
 	kind: StoryProblemKind,
@@ -482,7 +482,7 @@ async function reportStoryProblem(
 	await withKeyedLock(`story-problem:${kind}:${storyId}:${input.userId}`, async () => {
 		const existing = await notificationQueries.findStoryProblem(input.userId, storyId, kind);
 		const previous = existing?.payload as StoryProblemProgress | undefined;
-		const isOngoing = Boolean(previous && !previous.resolvedAt);
+		const isOngoing = Boolean(previous?.failures && !previous.resolvedAt);
 		const failures = previous?.failures ?? 1;
 		const payload = {
 			...input.payload,

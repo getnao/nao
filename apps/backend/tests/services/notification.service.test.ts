@@ -500,6 +500,13 @@ describe('story problems', () => {
 			earlierFailures: undefined,
 			emails: 1,
 		},
+		{
+			case: 'reopens by email an item from before failures were counted, as it may have worked since',
+			previous: {},
+			failures: 1,
+			earlierFailures: undefined,
+			emails: 1,
+		},
 	])('$case', async ({ previous, failures, earlierFailures, emails }) => {
 		mocks.findStoryProblem.mockResolvedValue(problem(previous));
 
