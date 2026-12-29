@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import s, { NewNotification } from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { listNotifications } from '../../src/queries/notification.queries';
+import { findStoryProblem, listNotifications, listOpenStoryProblems } from '../../src/queries/notification.queries';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDb } = await import('../helpers/in-memory-db');
@@ -25,7 +25,12 @@ const OLDER_NOTIFICATIONS: Array<Pick<NewNotification, 'id' | 'category' | 'payl
 	},
 	{ id: 'unread-problem', category: 'story_health' },
 	{ id: 'read-problem', category: 'story_health', readAt: new Date() },
-	{ id: 'failed-refresh', category: 'story_refresh', payload: { status: 'failed' } },
+	{ id: 'failed-refresh', category: 'story_refresh', payload: { status: 'failed', storyId: 'story-1' } },
+	{
+		id: 'resolved-failed-refresh',
+		category: 'story_refresh',
+		payload: { status: 'failed', storyId: 'story-1', resolvedAt: '2026-01-01T00:00:00.000Z' },
+	},
 	{ id: 'refreshed', category: 'story_refresh', payload: { status: 'refreshed' } },
 	{ id: 'shared', category: 'shared' },
 ];
@@ -59,6 +64,14 @@ describe('listNotifications', () => {
 			'unread-problem',
 			'read-pending-review',
 			'pending-review',
+		]);
+	});
+
+	it("finds the user's latest problem with a story, and every open one to resolve", async () => {
+		expect((await findStoryProblem(USER_ID, 'story-1', 'refresh'))?.id).toBe('resolved-failed-refresh');
+		expect(await findStoryProblem(USER_ID, 'story-1', 'delivery')).toBeNull();
+		expect((await listOpenStoryProblems('story-1', 'refresh')).map((notification) => notification.id)).toEqual([
+			'failed-refresh',
 		]);
 	});
 });

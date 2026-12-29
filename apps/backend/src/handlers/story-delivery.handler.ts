@@ -8,7 +8,6 @@ import {
 
 import type { DBScheduledJob, DBStory, DBStoryDelivery } from '../db/abstractSchema';
 import * as activityQueries from '../queries/activity.queries';
-import * as notificationQueries from '../queries/notification.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as scheduledJobQueries from '../queries/scheduled-job.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
@@ -23,6 +22,7 @@ import {
 	NotificationChannelDeliveryError,
 	notifyStoryDeliveryFailed,
 	notifyUsers,
+	resolveStoryProblem,
 } from '../services/notification.service';
 import type { JobScope } from '../services/scheduler.service';
 import { borrowsOwnerRows } from '../services/shared-story.service';
@@ -166,7 +166,10 @@ async function loadRefreshDeliveryContext(storyId: string, refreshCron: string |
 	return deliversOnRefresh ? loadDeliveryContext(storyId) : null;
 }
 
-/** Keeps each send as a `story.delivered` activity with what every channel reached, and alerts the owner on failure. */
+/**
+ * Keeps each send as a `story.delivered` activity with what every channel reached, and alerts the owner on failure
+ * until a send works again.
+ */
 async function recordDelivery(context: DeliveryContext, send: () => Promise<DeliveryOutcome>): Promise<void> {
 	const activity = await startDeliveryActivity(context);
 	let outcome: DeliveryOutcome;
@@ -184,6 +187,9 @@ async function recordDelivery(context: DeliveryContext, send: () => Promise<Deli
 	await activityQueries
 		.completeActivity(activity.id, summarizeDelivery(context, outcome))
 		.catch((recordError) => logRecordError(context, recordError));
+	await resolveStoryProblem(context.story.id, 'delivery').catch((resolveError) =>
+		logRecordError(context, resolveError),
+	);
 }
 
 /** Losing the history of a send must not fail it, or the retry would send it again. */
@@ -235,7 +241,7 @@ function describeDeliveryFailure(error: unknown): string {
 
 async function alertOwnerOfFailedDelivery({ story, projectId }: DeliveryContext, errorMessage: string): Promise<void> {
 	const ownerId = story.userId ?? (await storyQueries.getStoryOwnerId(story.id));
-	if (!ownerId || (await notificationQueries.hasStoryHealthAlert(ownerId, story.id, 'delivery'))) {
+	if (!ownerId) {
 		return;
 	}
 	await notifyStoryDeliveryFailed({

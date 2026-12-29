@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { notificationFeedItem, rowSecurityRequestItem } from '../helpers/notification-feed-item';
+import { automationRunItem, notificationFeedItem, rowSecurityRequestItem } from '../helpers/notification-feed-item';
 import { isPendingApproverRequest, waitingActionItems } from '@/lib/inbox-actions';
+import { foldFeedItems } from '@/lib/inbox-folds';
 
 describe('waitingActionItems', () => {
 	it('keeps pending requests for the approver, and unread problems, and drops everything else', () => {
@@ -31,5 +32,30 @@ describe('waitingActionItems', () => {
 			'pending-admin',
 			'pending-admin-read',
 		]);
+	});
+
+	it('waits on an automation until a run works again, and on a folded row while one of its events waits', () => {
+		const items = foldFeedItems([
+			automationRunItem('broken-latest', { automationId: 'broken', status: 'failed' }),
+			automationRunItem('broken-earlier', { automationId: 'broken', status: 'failed' }),
+			automationRunItem('fixed-latest', { automationId: 'fixed' }),
+			automationRunItem('fixed-earlier', { automationId: 'fixed', status: 'failed' }),
+			automationRunItem('read-broken', { automationId: 'read', status: 'failed', readAt: new Date() }),
+			notificationFeedItem('read-failure', {
+				category: 'story_refresh',
+				payload: { status: 'failed', storyId: 'story-1' },
+				readAt: new Date(),
+			}),
+			notificationFeedItem('unread-failure', {
+				category: 'story_refresh',
+				payload: { status: 'failed', storyId: 'story-1' },
+			}),
+			notificationFeedItem('resolved-failure', {
+				category: 'story_refresh',
+				payload: { status: 'failed', storyId: 'story-2', resolvedAt: '2026-11-05T11:00:00Z' },
+			}),
+		]);
+
+		expect(waitingActionItems(items).map((item) => item.id)).toEqual(['broken-latest', 'read-failure']);
 	});
 });
