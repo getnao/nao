@@ -608,8 +608,8 @@ function markdownEmailStyles(palette: StoryExportPalette): Record<string, string
 		blockquote: `border-left:3px solid ${palette.strongBorder};padding-left:16px;margin:12px 0;color:${palette.muted}`,
 		pre: `background:${palette.sunken};padding:16px;border-radius:8px;overflow-x:auto;font-size:12px;${monospace}`,
 		code: `background:${palette.sunken};padding:2px 6px;border-radius:4px;font-size:12px;${monospace}`,
-		table: `width:100%;border-collapse:collapse;margin:8px 0;font-size:12px;border:${palette.tableBorderWidth}px solid ${palette.tableBorder};background:${palette.tableBackground}`,
-		th: `padding:8px 12px;text-align:left;font-weight:500;color:${palette.tableHeaderText};border-bottom:1px solid ${palette.tableBorder};background:${palette.tableHeaderBackground}`,
+		table: `width:100%;border-collapse:collapse;margin:8px 0;font-size:12px;border:${palette.tableFrameWidth}px solid ${palette.tableFrame};background:${palette.tableBackground}`,
+		th: `padding:8px 12px;text-align:left;font-weight:500;color:${palette.tableHeaderText};border-bottom:${palette.tableHeaderRuleWidth}px solid ${palette.tableBorder};background:${palette.tableHeaderBackground}`,
 		td: `padding:4px 12px;font-size:11px;line-height:20px;border-bottom:1px solid ${palette.tableDivider}`,
 		a: `color:${palette.link}`,
 		img: 'max-width:100%;height:auto;border-radius:4px;margin:8px 0',
@@ -923,7 +923,7 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 		fontWeight: 500,
 		whiteSpace: 'nowrap',
 		color: palette.tableHeaderText,
-		borderBottom: `1px solid ${palette.tableBorder}`,
+		borderBottom: `${palette.tableHeaderRuleWidth}px solid ${palette.tableBorder}`,
 	});
 
 	const tdStyle = (col: string): React.CSSProperties => ({
@@ -947,7 +947,7 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 				style={{
 					overflow: 'auto',
 					borderRadius: 8,
-					border: `${palette.tableBorderWidth}px solid ${palette.tableBorder}`,
+					border: `${palette.tableFrameWidth}px solid ${palette.tableFrame}`,
 					background: palette.tableBackground,
 				}}
 			>
@@ -2018,9 +2018,9 @@ code{background:${palette.sunken};padding:2px 6px;border-radius:4px;font-size:12
 pre{background:${palette.sunken};padding:16px;border-radius:8px;overflow-x:auto;font-size:12px;font-family:source-code-pro,Menlo,Monaco,Consolas,monospace}
 blockquote{border-left:3px solid ${palette.strongBorder};padding-left:16px;margin:12px 0;color:${palette.muted}}
 a{color:${palette.link}}
-.nao-md table{width:100%;border-collapse:separate;border-spacing:0;margin:8px 0;font-size:12px;border:${palette.tableBorderWidth}px solid ${palette.tableBorder};border-radius:8px;overflow:hidden;background:${palette.tableBackground}}
+.nao-md table{width:100%;border-collapse:separate;border-spacing:0;margin:8px 0;font-size:12px;border:${palette.tableFrameWidth}px solid ${palette.tableFrame};border-radius:8px;overflow:hidden;background:${palette.tableBackground}}
 .nao-md thead{background:${palette.tableHeaderBackground}}
-.nao-md th{padding:8px 12px;text-align:left;font-weight:500;white-space:nowrap;color:${palette.tableHeaderText};border-bottom:1px solid ${palette.tableBorder}}
+.nao-md th{padding:8px 12px;text-align:left;font-weight:500;white-space:nowrap;color:${palette.tableHeaderText};border-bottom:${palette.tableHeaderRuleWidth}px solid ${palette.tableBorder}}
 .nao-md td{padding:4px 12px;font-family:source-code-pro,Menlo,Monaco,Consolas,monospace;font-size:11px;line-height:20px;white-space:nowrap;border-bottom:1px solid ${palette.tableDivider}}
 .nao-md tr:last-child td{border-bottom:none}
 svg{max-width:100%;height:auto}

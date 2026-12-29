@@ -342,8 +342,8 @@ export function hasFlatBlocks(theme: StoryTheme): boolean {
 	return contrastRatio(theme.block.background, theme.surfaces.page) < FLAT_BLOCK_STEP;
 }
 
-/** Filter panels and tabs follow the block border, but keep a hairline when flat blocks would leave them invisible. */
-function frameBorderWidth(theme: StoryTheme): number {
+/** Filter panels, tabs and table cards follow the block border, but keep a hairline when flat blocks would leave them invisible. */
+export function frameBorderWidth(theme: StoryTheme): number {
 	return hasFlatBlocks(theme)
 		? Math.max(theme.block.borderWidth, MIN_FLAT_FRAME_BORDER_WIDTH)
 		: theme.block.borderWidth;
