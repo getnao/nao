@@ -290,6 +290,9 @@ export const organization = sqliteTable('organization', {
 	wrappedEnabled: integer('wrapped_enabled', { mode: 'boolean' }).default(true).notNull(),
 	/** Set from the cloud backoffice: the organization is hidden and every background run stops. */
 	deactivatedAt: integer('deactivated_at', { mode: 'timestamp_ms' }),
+	cleanupNoticeId: text('cleanup_notice_id').unique(),
+	cleanupDeadlineAt: integer('cleanup_deadline_at', { mode: 'timestamp_ms' }),
+	cleanupCancelledAt: integer('cleanup_cancelled_at', { mode: 'timestamp_ms' }),
 
 	createdAt: integer('created_at', { mode: 'timestamp_ms' })
 		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)

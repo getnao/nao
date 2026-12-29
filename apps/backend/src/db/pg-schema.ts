@@ -280,6 +280,9 @@ export const organization = pgTable('organization', {
 	wrappedEnabled: boolean('wrapped_enabled').default(true).notNull(),
 	/** Set from the cloud backoffice: the organization is hidden and every background run stops. */
 	deactivatedAt: timestamp('deactivated_at'),
+	cleanupNoticeId: text('cleanup_notice_id').unique(),
+	cleanupDeadlineAt: timestamp('cleanup_deadline_at'),
+	cleanupCancelledAt: timestamp('cleanup_cancelled_at'),
 
 	createdAt: timestamp('created_at').defaultNow().notNull(),
 	updatedAt: timestamp('updated_at')

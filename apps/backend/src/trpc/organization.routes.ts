@@ -42,6 +42,8 @@ const orgAdminOnlyProcedure = orgAdminProcedure.use(async ({ ctx, next }) => {
 	return next({ ctx });
 });
 
+const workspaceCleanupNoticeInput = z.object({ noticeId: z.uuid() });
+
 export const organizationRoutes = {
 	listForCurrentUser: protectedProcedure.query(async ({ ctx }) => {
 		return orgQueries.listUserOrgMemberships(ctx.user.id);
@@ -52,6 +54,20 @@ export const organizationRoutes = {
 		name: ctx.org.name,
 		role: ctx.orgRole,
 	})),
+
+	getWorkspaceCleanupNotice: protectedProcedure
+		.input(workspaceCleanupNoticeInput)
+		.query(async ({ input, ctx }) => orgQueries.getWorkspaceCleanupNotice(input.noticeId, ctx.user.id)),
+
+	cancelWorkspaceCleanup: protectedProcedure.input(workspaceCleanupNoticeInput).mutation(async ({ input, ctx }) => {
+		if (!(await orgQueries.cancelWorkspaceCleanup(input.noticeId, ctx.user.id))) {
+			throw new TRPCError({
+				code: 'NOT_FOUND',
+				message: 'No cancellable workspace cleanup notice was found.',
+			});
+		}
+		return { cancelled: true };
+	}),
 
 	rename: orgAdminOnlyProcedure
 		.input(z.object({ name: z.string().trim().min(1).max(100) }))

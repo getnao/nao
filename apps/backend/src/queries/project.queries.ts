@@ -245,7 +245,7 @@ async function activeProjectsFilter(): Promise<SQL | undefined> {
 	return and(notDeactivatedProjectsFilter(), await selfHostedServedProjectsFilter());
 }
 
-function notDeactivatedProjectsFilter(): SQL | undefined {
+export function notDeactivatedProjectsFilter(): SQL | undefined {
 	return and(
 		isNull(s.project.deactivatedAt),
 		notExists(

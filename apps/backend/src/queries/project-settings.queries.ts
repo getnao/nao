@@ -1,5 +1,5 @@
 import type { LlmSelectedModel } from '@nao/shared/types';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 import s, { type DBProject } from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -7,6 +7,7 @@ import dbConfig, { Dialect } from '../db/dbConfig';
 import { lockForUpdate } from '../db/lock-for-update';
 import { llmProviderSchema } from '../types/llm';
 import { takeFirstOrThrow } from '../utils/queries';
+import { notDeactivatedProjectsFilter } from './project.queries';
 
 /** The provider settings blobs on `project` that hold more than one writer-editable field. */
 export type ProjectMessagingSettingsKey =
@@ -28,7 +29,12 @@ export const updateProjectSettings = async <K extends ProjectMessagingSettingsKe
 	projectId: string,
 	key: K,
 	build: (existing: DBProject[K]) => DBProject[K] | undefined,
+	options?: { activeOnly: boolean },
 ): Promise<DBProject> => {
+	const updateFilter = and(
+		eq(s.project.id, projectId),
+		options?.activeOnly ? notDeactivatedProjectsFilter() : undefined,
+	);
 	const updateValues = (project: DBProject): { [P in K]: DBProject[P] } | undefined => {
 		const settings = build(project[key]);
 		return settings === undefined ? undefined : ({ [key]: settings } as { [P in K]: DBProject[P] });
@@ -45,10 +51,8 @@ export const updateProjectSettings = async <K extends ProjectMessagingSettingsKe
 				if (!values) {
 					return project;
 				}
-				return takeFirstOrThrow(
-					tx.update(s.project).set(values).where(eq(s.project.id, projectId)).returning().execute(),
-					`Project not found: ${projectId}`,
-				);
+				const [updated] = await tx.update(s.project).set(values).where(updateFilter).returning().execute();
+				return updated ?? project;
 			})();
 		}
 
@@ -60,7 +64,7 @@ export const updateProjectSettings = async <K extends ProjectMessagingSettingsKe
 		if (!values) {
 			return current;
 		}
-		return tx.update(s.project).set(values).where(eq(s.project.id, projectId)).returning().get() ?? current;
+		return tx.update(s.project).set(values).where(updateFilter).returning().get() ?? current;
 	});
 };
 

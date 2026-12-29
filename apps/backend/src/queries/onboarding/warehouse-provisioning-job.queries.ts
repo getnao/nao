@@ -2,8 +2,9 @@ import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, notInArray, or, type
 
 import type { DBWarehouseProvisioningJob, NewWarehouseProvisioningJob } from '../../db/abstractSchema';
 import s from '../../db/abstractSchema';
-import { db } from '../../db/db';
+import { db, type DBExecutor } from '../../db/db';
 import dbConfig, { Dialect } from '../../db/dbConfig';
+import { type Steps, write } from '../../db/query-steps';
 import type { WarehouseProvisioningStatus } from '../../types/onboarding/warehouse-provisioning';
 
 export type WarehouseProvisioningJobChanges = Partial<
@@ -150,7 +151,26 @@ export async function cancelWarehouseProvisioningJob(
 	jobId: string,
 	error: string,
 ): Promise<DBWarehouseProvisioningJob | null> {
-	const [cancelled] = await db
+	const [cancelled] = await cancelProvisioningJobs(db, eq(s.warehouseProvisioningJob.id, jobId), error, new Date())
+		.returning()
+		.execute();
+	return cancelled ?? null;
+}
+
+export function* clearOrganizationWarehouseProvisioningCredentialsSteps(orgId: string, now: Date): Steps<void> {
+	const job = s.warehouseProvisioningJob;
+	const inOrganization = eq(job.orgId, orgId);
+	yield* write((tx) => cancelProvisioningJobs(tx, inOrganization, 'Workspace deactivated', now));
+	yield* write((tx) =>
+		tx
+			.update(job)
+			.set({ encryptedCredentials: null, updatedAt: now })
+			.where(and(inOrganization, isNotNull(job.encryptedCredentials))),
+	);
+}
+
+function cancelProvisioningJobs(executor: DBExecutor, where: SQL, error: string, now: Date) {
+	return executor
 		.update(s.warehouseProvisioningJob)
 		.set({
 			status: 'cancelled',
@@ -158,19 +178,10 @@ export async function cancelWarehouseProvisioningJob(
 			steps: appendStep('cancelled'),
 			error,
 			encryptedCredentials: null,
-			finishedAt: new Date(),
-			updatedAt: new Date(),
+			finishedAt: now,
+			updatedAt: now,
 		})
-		.where(
-			and(
-				eq(s.warehouseProvisioningJob.id, jobId),
-				notInArray(s.warehouseProvisioningJob.status, ['ready', 'failed', 'cancelled']),
-			),
-		)
-		.returning()
-		.execute();
-
-	return cancelled ?? null;
+		.where(and(where, notInArray(s.warehouseProvisioningJob.status, ['ready', 'failed', 'cancelled'])));
 }
 
 export async function claimWarehouseProvisioningJob(

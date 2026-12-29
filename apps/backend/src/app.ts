@@ -54,6 +54,7 @@ import {
 } from './handlers/story-delivery.handler';
 import { resolveStoryRefreshScope, storyRefreshHandler } from './handlers/story-refresh.handler';
 import { STRIPE_WEBHOOK_PROCESS_JOB_NAME, stripeWebhookProcessHandler } from './handlers/stripe-webhook.handler';
+import { WORKSPACE_CLEANUP_JOB_NAME, workspaceCleanupHandler } from './handlers/workspace-cleanup.handler';
 import { flushTelemetry, requestTracingEnabled } from './instrumentation';
 import { mcpServerRoutes } from './mcp/routes';
 import { recordTrpcRequestError, registerRequestLogging, requestLoggingOptions } from './middleware/request-logging';
@@ -581,6 +582,13 @@ export const startServer = async (opts: { port: number; host: string }) => {
 		name: INVITATION_CLEANUP_JOB_NAME,
 		cron: '0 3 * * *',
 		uniqueKey: INVITATION_CLEANUP_JOB_NAME,
+	});
+
+	registerJob(WORKSPACE_CLEANUP_JOB_NAME, workspaceCleanupHandler);
+	await ensureRecurring({
+		name: WORKSPACE_CLEANUP_JOB_NAME,
+		cron: '0 * * * *',
+		uniqueKey: WORKSPACE_CLEANUP_JOB_NAME,
 	});
 
 	registerJob(AUTOMATION_JOB_NAME, automationHandler, { resolveScope: resolveAutomationScope });

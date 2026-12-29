@@ -97,21 +97,27 @@ export const applySlackTransportSettings = async (data: {
 	signingSecret: string;
 	transportMode: SlackTransportMode;
 	appToken: string;
-}): Promise<void> => {
-	await updateProjectSettings(data.projectId, 'slackSettings', (existing) => ({
-		slackBotToken: data.botToken,
-		slackSigningSecret: data.signingSecret,
-		slackTransportMode: data.transportMode,
-		slackAppToken: data.appToken,
-		slackSettingsSource: 'env',
-		slackllmProvider: existing?.slackllmProvider ?? '',
-		slackllmModelId: existing?.slackllmModelId ?? '',
-		slackllmConfigId: existing?.slackllmConfigId,
-		autoCreateUsersEnabled: existing?.autoCreateUsersEnabled ?? false,
-		autoCreateUsersDomains: existing?.autoCreateUsersDomains ?? [],
-		slackReplyMode: toSlackReplyMode(existing?.slackReplyMode),
-		slackDmThreadsEnabled: existing?.slackDmThreadsEnabled,
-	}));
+}): Promise<DBProject['slackSettings']> => {
+	const project = await updateProjectSettings(
+		data.projectId,
+		'slackSettings',
+		(existing) => ({
+			slackBotToken: data.botToken,
+			slackSigningSecret: data.signingSecret,
+			slackTransportMode: data.transportMode,
+			slackAppToken: data.appToken,
+			slackSettingsSource: 'env',
+			slackllmProvider: existing?.slackllmProvider ?? '',
+			slackllmModelId: existing?.slackllmModelId ?? '',
+			slackllmConfigId: existing?.slackllmConfigId,
+			autoCreateUsersEnabled: existing?.autoCreateUsersEnabled ?? false,
+			autoCreateUsersDomains: existing?.autoCreateUsersDomains ?? [],
+			slackReplyMode: toSlackReplyMode(existing?.slackReplyMode),
+			slackDmThreadsEnabled: existing?.slackDmThreadsEnabled,
+		}),
+		{ activeOnly: true },
+	);
+	return project.slackSettings;
 };
 
 export const updateProjectSlackModel = async (

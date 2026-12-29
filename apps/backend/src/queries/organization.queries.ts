@@ -1,14 +1,15 @@
 import type { MemberStatus, UserRole } from '@nao/shared/types';
-import { and, asc, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, eq, exists, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 
 import s, { DBOrganization, DBOrgMember, NewOrganization, NewOrgMember } from '../db/abstractSchema';
-import { db } from '../db/db';
-import { rows, runStepsInTransaction, write } from '../db/query-steps';
+import { db, type DBExecutor } from '../db/db';
+import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import { env } from '../env';
 import { getActiveProjectPaths } from '../services/multi-project.service';
 import { OrgRole } from '../types/organization';
 import { getConfiguredProjectPaths, getProjectNameFromPath } from '../utils/project-paths';
 import { isDomainCoveredBy } from '../utils/utils';
+import { clearOrganizationWarehouseProvisioningCredentialsSteps } from './onboarding/warehouse-provisioning-job.queries';
 import * as projectQueries from './project.queries';
 import * as ssoProviderQueries from './sso-provider.queries';
 import * as userQueries from './user.queries';
@@ -22,6 +23,176 @@ export const getOrganizationBySlug = async (slug: string): Promise<DBOrganizatio
 	const [org] = await db.select().from(s.organization).where(eq(s.organization.slug, slug)).execute();
 	return org ?? null;
 };
+
+export const getWorkspaceCleanupNotice = async (noticeId: string, userId: string) => {
+	const org = s.organization;
+	const [result] = await db
+		.select({
+			organizationName: org.name,
+			deadlineAt: org.cleanupDeadlineAt,
+			cancelledAt: org.cleanupCancelledAt,
+		})
+		.from(org)
+		.where(workspaceCleanupNoticeForAdmin(noticeId, userId))
+		.execute();
+	if (!result?.deadlineAt) {
+		return null;
+	}
+
+	const { organizationName, deadlineAt, cancelledAt } = result;
+	const status = cancelledAt ? 'cancelled' : deadlineAt.getTime() <= Date.now() ? 'expired' : 'pending';
+	return { organizationName, deadlineAt, status };
+};
+
+export const cancelWorkspaceCleanup = async (noticeId: string, userId: string): Promise<boolean> => {
+	const now = new Date();
+	const org = s.organization;
+	const adminNotice = workspaceCleanupNoticeForAdmin(noticeId, userId);
+	const [updated] = await db
+		.update(org)
+		.set({ cleanupCancelledAt: now, updatedAt: org.updatedAt })
+		.where(and(adminNotice, isNull(org.cleanupCancelledAt), gt(org.cleanupDeadlineAt, now)))
+		.returning({ id: org.id })
+		.execute();
+	if (updated) {
+		return true;
+	}
+
+	const [cancelled] = await db
+		.select({ id: org.id })
+		.from(org)
+		.where(and(adminNotice, isNotNull(org.cleanupCancelledAt)))
+		.execute();
+	return !!cancelled;
+};
+
+export async function cleanupExpiredWorkspaces(now = new Date()): Promise<void> {
+	const org = s.organization;
+	const expired = and(
+		isNotNull(org.cleanupNoticeId),
+		lte(org.cleanupDeadlineAt, now),
+		isNull(org.cleanupCancelledAt),
+		isNull(org.deactivatedAt),
+	);
+	const candidates = await db.select({ id: org.id, noticeId: org.cleanupNoticeId }).from(org).where(expired);
+	const failures: Error[] = [];
+
+	for (const { id, noticeId } of candidates) {
+		if (!noticeId) {
+			continue;
+		}
+		try {
+			await runStepsInTransaction(function* () {
+				const [claimed] = yield* rows((tx) =>
+					tx
+						.update(org)
+						.set({
+							deactivatedAt: now,
+							cleanupNoticeId: null,
+							cleanupDeadlineAt: null,
+							googleClientId: null,
+							googleClientSecret: null,
+						})
+						.where(and(eq(org.id, id), eq(org.cleanupNoticeId, noticeId), expired))
+						.returning({ id: org.id }),
+				);
+				if (!claimed) {
+					return;
+				}
+
+				yield* purgeWorkspaceCredentials(claimed.id, now);
+			});
+		} catch (error) {
+			failures.push(new Error(`Workspace cleanup failed for organization ${id}`, { cause: error }));
+		}
+	}
+
+	if (failures.length > 0) {
+		throw new AggregateError(failures, `Workspace cleanup failed for ${failures.length} organization(s)`);
+	}
+}
+
+function* purgeWorkspaceCredentials(orgId: string, now: Date): Steps<void> {
+	const project = s.project;
+	const projectIds = (tx: DBExecutor) => tx.select({ id: project.id }).from(project).where(eq(project.orgId, orgId));
+	for (const table of [
+		s.sandboxSecret,
+		s.projectWarehouseCredentials,
+		s.mcpUserToken,
+		s.mcpOAuthClient,
+		s.mcpAppSession,
+	]) {
+		yield* write((tx) => tx.delete(table).where(inArray(table.projectId, projectIds(tx))));
+	}
+
+	yield* clearOrganizationWarehouseProvisioningCredentialsSteps(orgId, now);
+	const llm = s.projectLlmConfig;
+	yield* write((tx) =>
+		tx
+			.update(llm)
+			.set({
+				apiKey: '',
+				credentials: null,
+				disabledAt: sql`coalesce(${llm.disabledAt}, ${sql.param(now, llm.disabledAt)})`,
+			})
+			.where(and(inArray(llm.projectId, projectIds(tx)), eq(llm.credentialSource, 'database'))),
+	);
+	yield* write((tx) =>
+		tx
+			.update(s.projectDecisionConfig)
+			.set({ apiKey: null, credentials: null })
+			.where(inArray(s.projectDecisionConfig.projectId, projectIds(tx))),
+	);
+	yield* write((tx) =>
+		tx
+			.update(s.contextRecommendationConfig)
+			.set({ encryptedGithubAccessToken: null })
+			.where(inArray(s.contextRecommendationConfig.projectId, projectIds(tx))),
+	);
+
+	yield* write((tx) => tx.delete(s.apiKey).where(eq(s.apiKey.orgId, orgId)));
+	const [sso] = yield* rows((tx) =>
+		tx
+			.delete(s.ssoProvider)
+			.where(eq(s.ssoProvider.organizationId, orgId))
+			.returning({ id: s.ssoProvider.providerId }),
+	);
+	if (sso) {
+		yield* ssoProviderQueries.clearProviderAccountTokensSteps(sso.id);
+	}
+
+	yield* write((tx) =>
+		tx
+			.update(project)
+			.set({
+				envVars: {},
+				slackSettings: null,
+				teamsSettings: null,
+				telegramSettings: null,
+				mattermostSettings: null,
+				discordSettings: null,
+				whatsappSettings: null,
+			})
+			.where(eq(project.orgId, orgId)),
+	);
+}
+
+function workspaceCleanupNoticeForAdmin(noticeId: string, userId: string) {
+	const org = s.organization;
+	return and(
+		eq(org.cleanupNoticeId, noticeId),
+		isNotNull(org.cleanupDeadlineAt),
+		isNull(org.deactivatedAt),
+		exists(
+			db
+				.select({ userId: s.orgMember.userId })
+				.from(s.orgMember)
+				.where(
+					and(eq(s.orgMember.orgId, org.id), eq(s.orgMember.userId, userId), eq(s.orgMember.role, 'admin')),
+				),
+		),
+	);
+}
 
 export const getEarliestOrganizationAdmin = async (
 	orgId: string,
