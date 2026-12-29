@@ -199,6 +199,14 @@ export type SharedNotificationPayload = {
 export type StoryProblemProgress = {
 	failures?: number;
 	resolvedAt?: string;
+	/** What the item said before its latest failure, newest first. */
+	earlierFailures?: StoryProblemFailure[];
+};
+
+export type StoryProblemFailure = {
+	failedAt: string;
+	title: string;
+	body: string | null;
 };
 
 export type StoryRefreshNotificationPayload = StoryProblemProgress & {

@@ -4,6 +4,7 @@ import type {
 	SharedNotificationPayload,
 	ShareRole,
 	StoryHealthNotificationPayload,
+	StoryProblemFailure,
 	StoryProblemProgress,
 	StoryRefreshNotificationPayload,
 	StorySubscriptionNotificationPayload,
@@ -32,6 +33,8 @@ import { describeError, logger } from '../utils/logger';
 import { storyPath } from '../utils/story-links';
 import { notificationChannels } from './notification-channels';
 import { resolveDeliverySubscriberIds } from './story-recipients';
+
+const EARLIER_FAILURES_KEPT = 10;
 
 const sharedItemPaths: Record<SharedItemLabel, (itemId: string) => string> = {
 	story: (storyId) => storyPath(storyId),
@@ -465,8 +468,9 @@ export async function resolveStoryProblem(storyId: string, kind: StoryProblemKin
 }
 
 /**
- * A broken story is one item per person: each failure updates it and brings it back unread on top. Only a problem
- * that starts, or starts again once resolved, reaches email and Slack, so an hourly failure is not an hourly email.
+ * A broken story is one item per person: each failure updates it, keeping the last ones it replaces, and brings it
+ * back unread on top. Only a problem that starts, or starts again once resolved, reaches email and Slack, so an hourly
+ * failure is not an hourly email.
  * What explains a failure, like an automatic fix, updates the item without counting as another failure.
  */
 async function reportStoryProblem(
@@ -484,6 +488,11 @@ async function reportStoryProblem(
 			...input.payload,
 			failures: !isNewFailure ? failures : isOngoing ? failures + 1 : 1,
 			resolvedAt: isNewFailure ? undefined : (input.payload.resolvedAt ?? previous?.resolvedAt),
+			earlierFailures: !isNewFailure
+				? previous?.earlierFailures
+				: isOngoing && existing
+					? keepEarlierFailure(existing, previous?.earlierFailures)
+					: undefined,
 		};
 		if (!existing) {
 			await notify({ ...input, payload });
@@ -502,6 +511,14 @@ async function reportStoryProblem(
 		const outsideChannels = (input.channels ?? NOTIFICATION_CHANNELS).filter((channel) => channel !== 'in_app');
 		await notify({ ...input, payload, channels: outsideChannels });
 	});
+}
+
+function keepEarlierFailure(
+	problem: DBNotification,
+	earlierFailures: StoryProblemFailure[] = [],
+): StoryProblemFailure[] {
+	const failure = { failedAt: problem.createdAt.toISOString(), title: problem.title, body: problem.body };
+	return [failure, ...earlierFailures].slice(0, EARLIER_FAILURES_KEPT);
 }
 
 function formatUsd(value: number): string {

@@ -1,3 +1,4 @@
+import type { StoryProblemProgress } from '@nao/shared/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -457,6 +458,12 @@ describe('withdrawRowSecurityReviews', () => {
 });
 
 describe('story problems', () => {
+	const EARLIEST_FAILURE = {
+		failedAt: '2026-12-28T08:00:00.000Z',
+		title: 'Refresh failed: Revenue',
+		body: 'timeout',
+	};
+
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mocks.getUser.mockResolvedValue({ id: 'owner-1', name: 'Ada', email: 'ada@example.com' });
@@ -477,18 +484,23 @@ describe('story problems', () => {
 
 	it.each([
 		{
-			case: 'counts a failure in a row on the same item, without another email',
-			previous: { failures: 2 },
+			case: 'counts a failure in a row on the same item, keeping what it said before, without another email',
+			previous: { failures: 2, earlierFailures: [EARLIEST_FAILURE] },
 			failures: 3,
+			earlierFailures: [
+				{ failedAt: '2026-12-28T09:00:00.000Z', title: 'Refresh failed: Revenue', body: 'table missing' },
+				EARLIEST_FAILURE,
+			],
 			emails: 0,
 		},
 		{
-			case: 'reopens the same item by email for a story that breaks again',
-			previous: { failures: 4, resolvedAt: '2026-12-27T10:00:00.000Z' },
+			case: 'reopens the same item by email for a story that breaks again, without its old failures',
+			previous: { failures: 4, resolvedAt: '2026-12-27T10:00:00.000Z', earlierFailures: [EARLIEST_FAILURE] },
 			failures: 1,
+			earlierFailures: undefined,
 			emails: 1,
 		},
-	])('$case', async ({ previous, failures, emails }) => {
+	])('$case', async ({ previous, failures, earlierFailures, emails }) => {
 		mocks.findStoryProblem.mockResolvedValue(problem(previous));
 
 		await failRefresh();
@@ -496,7 +508,7 @@ describe('story problems', () => {
 		expect(mocks.updateNotification).toHaveBeenCalledWith('problem-1', {
 			title: 'Scheduled refresh failed: Revenue',
 			body: 'column renamed',
-			payload: expect.objectContaining({ failures, resolvedAt: undefined }),
+			payload: expect.objectContaining({ failures, resolvedAt: undefined, earlierFailures }),
 			readAt: null,
 			createdAt: expect.any(Date),
 		});
@@ -552,9 +564,12 @@ describe('story problems', () => {
 		});
 	}
 
-	function problem(progress: { failures?: number; resolvedAt?: string }) {
+	function problem(progress: StoryProblemProgress) {
 		return {
 			id: 'problem-1',
+			title: 'Refresh failed: Revenue',
+			body: 'table missing',
+			createdAt: new Date('2026-12-28T09:00:00.000Z'),
 			payload: { kind: 'story_refresh', storyId: 'story-1', status: 'failed', ...progress },
 		};
 	}
