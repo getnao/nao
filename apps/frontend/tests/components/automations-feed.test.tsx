@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { rowSecurityRequestItem } from '../helpers/notification-feed-item';
+import { notificationFeedItem, rowSecurityRequestItem } from '../helpers/notification-feed-item';
 import { AutomationsFeed } from '@/components/automations-feed';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
@@ -169,6 +169,51 @@ describe('AutomationsFeed', () => {
 		expect(screen.getByText(/to share this story/).textContent).toBe(
 			'Marc asked to share this story with their data rights.',
 		);
+	});
+
+	it('lists under Earlier the failures a story problem kept before it works again', () => {
+		render(
+			<TooltipProvider>
+				<AutomationsFeed
+					layout='split'
+					items={[
+						notificationFeedItem('problem-1', {
+							category: 'story_refresh',
+							title: 'Scheduled refresh failed: Revenue',
+							body: 'column renamed',
+							payload: {
+								kind: 'story_refresh',
+								storyId: 'story-1',
+								status: 'failed',
+								failures: 3,
+								resolvedAt: '2026-11-05T12:00:00Z',
+								earlierFailures: [
+									{
+										failedAt: '2026-11-05T09:00:00Z',
+										title: 'Refresh failed: Revenue',
+										body: 'table missing',
+									},
+									{
+										failedAt: '2026-11-05T08:00:00Z',
+										title: 'Scheduled refresh failed: Revenue',
+										body: 'timeout',
+									},
+								],
+							},
+						}),
+					]}
+					isLoading={false}
+					hasAutomations={false}
+					canCreateAutomation={false}
+				/>
+			</TooltipProvider>,
+		);
+
+		const earlier = within(screen.getByRole('heading', { name: 'Earlier' }).closest('section')!);
+		expect(earlier.getAllByRole('listitem').map((row) => row.querySelector('div')?.textContent)).toEqual([
+			'Refresh failed: Revenue · table missing',
+			'timeout',
+		]);
 	});
 });
 

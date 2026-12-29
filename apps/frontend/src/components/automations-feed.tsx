@@ -719,40 +719,55 @@ function ItemDetail({
 			/>
 		);
 
-	if (!item.folded) {
+	const earlierEvents = listEarlierEvents(item);
+	if (earlierEvents.length === 0) {
 		return detail;
 	}
 	return (
 		<div className='flex flex-col gap-8'>
 			{detail}
-			<FoldedEvents item={item} />
+			<EarlierEvents leadTitle={getItemSummary(item).title} events={earlierEvents} />
 		</div>
 	);
 }
 
-function FoldedEvents({ item }: { item: AutomationFeedItem }) {
-	const leadTitle = getItemSummary(item).title;
+type EarlierEvent = { id: string; at: Date; title: string; preview: ReactNode };
+
+function EarlierEvents({ leadTitle, events }: { leadTitle: string; events: EarlierEvent[] }) {
 	return (
 		<section className='flex flex-col gap-2'>
 			<h3 className='text-xs font-medium tracking-wide text-muted-foreground uppercase'>Earlier</h3>
 			<ul className='flex flex-col divide-y rounded-lg border'>
-				{item.folded?.map((event) => {
-					const { title, preview } = getItemSummary(event);
-					return (
-						<li key={event.id} className='flex items-center gap-3 px-3 py-2 text-sm'>
-							<time className='shrink-0 text-xs text-muted-foreground tabular-nums'>
-								{formatRequestWhen(new Date(event.startedAt))}
-							</time>
-							<div className='min-w-0 flex-1 truncate text-muted-foreground [&_p]:inline'>
-								{title !== leadTitle && <span className='font-medium text-foreground'>{title} · </span>}
-								{preview}
-							</div>
-						</li>
-					);
-				})}
+				{events.map(({ id, at, title, preview }) => (
+					<li key={id} className='flex items-center gap-3 px-3 py-2 text-sm'>
+						<time className='shrink-0 text-xs text-muted-foreground tabular-nums'>
+							{formatRequestWhen(at)}
+						</time>
+						<div className='min-w-0 flex-1 truncate text-muted-foreground [&_p]:inline'>
+							{title !== leadTitle && <span className='font-medium text-foreground'>{title} · </span>}
+							{preview}
+						</div>
+					</li>
+				))}
 			</ul>
 		</section>
 	);
+}
+
+/** The events folded into the row, and the failures a story problem kept as it was updated, newest first. */
+function listEarlierEvents(item: AutomationFeedItem): EarlierEvent[] {
+	const foldedEvents = (item.folded ?? []).map((event) => {
+		const { title, preview } = getItemSummary(event);
+		return { id: event.id, at: new Date(event.startedAt), title, preview };
+	});
+	const payload = item.kind === 'notification' ? (item.notification.payload as StoryProblemProgress | null) : null;
+	const keptFailures = (payload?.earlierFailures ?? []).map((failure) => ({
+		id: `${item.id}:${failure.failedAt}`,
+		at: new Date(failure.failedAt),
+		title: failure.title,
+		preview: <p>{failure.body}</p>,
+	}));
+	return [...keptFailures, ...foldedEvents].sort((first, second) => second.at.getTime() - first.at.getTime());
 }
 
 function describeFold(item: AutomationFeedItem): string | null {
@@ -1365,7 +1380,10 @@ function ProblemSentence({
 	if (resolvedAt) {
 		return (
 			<p>
-				<span className='font-medium text-foreground'>Works again.</span> {notification.body}
+				<span className='font-medium text-foreground'>
+					{failures > 1 ? `Works again after ${failures} failures in a row.` : 'Works again.'}
+				</span>{' '}
+				{notification.body}
 			</p>
 		);
 	}
