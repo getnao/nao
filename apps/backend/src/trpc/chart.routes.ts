@@ -1,5 +1,5 @@
 import { isBuiltinChartType } from '@nao/shared/chart-types';
-import { displayChart } from '@nao/shared/tools';
+import { displayChart, executeSql } from '@nao/shared/tools';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
@@ -14,7 +14,8 @@ import { logger } from '../utils/logger';
 import { projectProtectedProcedure, protectedProcedure } from './trpc';
 
 const tableSourceProcedure = protectedProcedure
-	.input(z.object({ toolCallId: z.string(), sourceToolCallId: z.string(), revision: z.number().optional() }))
+	.input(z.object({ toolCallId: z.string(), sourceToolCallId: z.string() }))
+	.input(executeSql.OutputSchema.pick({ revision: true }))
 	.use(async ({ input, ctx, next }) => {
 		const owner = await getChartOwnerInfo(input.toolCallId);
 		if (!owner || !(await canUserViewChatContent(owner.chatId, owner.projectId, ctx.user.id))) {
@@ -27,6 +28,12 @@ const tableSourceProcedure = protectedProcedure
 		const query = await getStoredTableQuery(owner.chatId, config.query_id);
 		if (!query || query.toolCallId !== input.sourceToolCallId) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: 'Table query not found.' });
+		}
+		if (query.revision !== input.revision) {
+			throw new TRPCError({
+				code: 'CONFLICT',
+				message: 'The table query has changed. Refresh the chat to see its latest results.',
+			});
 		}
 		return next({ ctx: { tableOwner: owner, tableConfig: config, tableQuery: query } });
 	});

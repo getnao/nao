@@ -231,6 +231,8 @@ class ExecuteSQLResponse(BaseModel):
     dialect: str | None = None
     non_finite_value_counts: list[tuple[str, int]]
     non_finite_row_indexes: list[tuple[str, list[int]]]
+    exact_column_sums: list[tuple[str, str]]
+    approximate_column_sums: list[tuple[str, str]]
 
 
 class TableTotalsOptionsRequest(StrictRequestModel):
@@ -253,8 +255,9 @@ class TableTotalsRequest(ExecuteSQLRequest):
 
 
 class TableTotalsResult(BaseModel):
-    count: int
-    sums: list[tuple[str, int | float | None]]
+    count: str
+    sums: list[tuple[str, str | None]]
+    approximate_columns: list[str]
 
 
 class ValidateSQLResponse(BaseModel):

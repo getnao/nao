@@ -1233,6 +1233,35 @@ def test_execute_sql_simple_duckdb(duckdb_project_folder):
     assert response.json()["non_finite_value_counts"] == []
 
 
+@pytest.mark.parametrize(("projection", "payload"), [("1::VARIANT", 1), ("[1::VARIANT]", [1])])
+def test_execute_sql_preserves_decimals_with_duckdb_variant_columns(duckdb_project_folder, projection, payload):
+    response = TestClient(app, headers=INTERNAL_HEADERS).post(
+        "/execute_sql",
+        json={
+            "sql": (
+                f"SELECT amount, {projection} AS payload "
+                "FROM (VALUES (123456789012345.67::DECIMAL(20, 2)), (0.01::DECIMAL(20, 2))) AS t(amount) "
+                "ORDER BY amount"
+            ),
+            "nao_project_folder": duckdb_project_folder,
+            "table_access": UNENFORCED_TABLE_ACCESS,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert_sql_result(
+        result,
+        row_count=2,
+        columns=["amount", "payload"],
+        expected_data=[
+            {"amount": 0.01, "payload": payload},
+            {"amount": 123456789012345.67, "payload": payload},
+        ],
+    )
+    assert dict(result["exact_column_sums"])["amount"] == "123456789012345.68"
+
+
 def test_query_result_marks_nan_when_raw_rows_keep_it_distinct_from_null():
     result = main.TabularResult(columns=["amount"], rows=[(None,), (float("nan"),), (0,)])
 
@@ -1241,16 +1270,48 @@ def test_query_result_marks_nan_when_raw_rows_keep_it_distinct_from_null():
     assert output["non_finite_value_counts"] == [["amount", 1]]
     assert output["non_finite_row_indexes"] == [["amount", [1]]]
     assert output["data"] == [{"amount": None}, {"amount": None}, {"amount": 0}]
+    assert output["exact_column_sums"] == [["amount", "0"]]
 
 
-def test_execute_sql_tracks_non_finite_numbers_beyond_the_preview(duckdb_project_folder):
+def test_query_result_keeps_exact_and_approximate_sums_separate():
+    result = main.TabularResult(
+        columns=["count", "money", "approximate", "empty", "numeric_text"],
+        rows=[
+            (9007199254740991, main.Decimal("123456789012345678901234567890.67"), 1, None, "1.25"),
+            (2, main.Decimal("0.01"), 0.2, None, "3.75"),
+            (None, None, float("inf"), None, None),
+        ],
+    )
+
+    output = json.loads(main._query_result_response(result, "postgres").body)
+
+    assert dict(output["exact_column_sums"]) == {
+        "count": "9007199254740993",
+        "money": "123456789012345678901234567890.68",
+    }
+    assert dict(output["approximate_column_sums"]) == {"approximate": "1.2"}
+    assert dict(output["non_finite_value_counts"]) == {"approximate": 1}
+
+
+@pytest.mark.parametrize(
+    ("amount_type", "extra_projection"),
+    [
+        ("DOUBLE", ""),
+        ("FLOAT", ", 1.25::DECIMAL(20, 2) AS price"),
+        ("DOUBLE", ", 1::VARIANT AS payload"),
+        ("DOUBLE", ", union_value(number := 1) AS payload"),
+    ],
+)
+def test_execute_sql_tracks_non_finite_numbers_beyond_the_preview(duckdb_project_folder, amount_type, extra_projection):
     response = TestClient(app, headers=INTERNAL_HEADERS).post(
         "/execute_sql",
         json={
             "sql": (
-                "SELECT CASE WHEN i = 117 THEN NULL WHEN i = 118 THEN 'NaN'::DOUBLE "
-                "WHEN i = 119 THEN 'Infinity'::DOUBLE ELSE 1 END AS amount "
-                "FROM range(120) AS t(i) ORDER BY i"
+                "SELECT (CASE WHEN i = 117 THEN NULL WHEN i = 118 THEN 'NaN'::DOUBLE "
+                "WHEN i = 119 THEN 'Infinity'::DOUBLE ELSE 1.25 END)"
+                f"::{amount_type} AS amount, "
+                f"(CASE WHEN i = 117 THEN NULL ELSE 1.25 END)::{amount_type} AS nullable_amount"
+                f"{extra_projection} FROM range(120) AS t(i) ORDER BY i"
             ),
             "nao_project_folder": duckdb_project_folder,
             "table_access": UNENFORCED_TABLE_ACCESS,
@@ -1258,9 +1319,11 @@ def test_execute_sql_tracks_non_finite_numbers_beyond_the_preview(duckdb_project
     )
     assert response.status_code == 200, response.text
     output = response.json()
-    assert output["non_finite_row_indexes"] == [["amount", [119]]]
-    assert output["data"][99] == {"amount": 1.0}
-    assert output["data"][117:] == [{"amount": None}] * 3
+    assert output["non_finite_row_indexes"] == [["amount", [118, 119]]]
+    assert output["non_finite_value_counts"] == [["amount", 2]]
+    assert output["approximate_column_sums"] == [["amount", "146.25"], ["nullable_amount", "148.75"]]
+    assert output["data"][99]["amount"] == 1.25
+    assert [row["amount"] for row in output["data"][117:]] == [None] * 3
 
 
 @pytest.fixture
@@ -1334,10 +1397,14 @@ def test_table_totals_options_uses_saved_query_metadata_without_running_sql(
     }
 
 
+@pytest.mark.parametrize("amount_type", ["DECIMAL(20, 2)", "DOUBLE"])
 @pytest.mark.parametrize(
     ("sql", "extra_columns"),
     [
-        ('SELECT id, amount AS "Net amount", rate FROM main.orders WHERE id <= 120 ORDER BY id LIMIT 100', []),
+        (
+            'SELECT id, amount AS "Net amount", rate FROM main.orders WHERE id <= 120 ORDER BY id LIMIT 100',
+            [],
+        ),
         (
             "SELECT id, amount AS \"Net amount\", rate, CASE WHEN id <= 60 THEN 'Paid' ELSE 'Unpaid' END AS status "
             "FROM main.orders WHERE id <= 120 ORDER BY id LIMIT 100",
@@ -1358,9 +1425,19 @@ def test_table_totals_options_uses_saved_query_metadata_without_running_sql(
     ],
 )
 def test_table_totals_reuses_synced_semantic_measures(
-    duckdb_project_with_orders: Path, sql: str, extra_columns: list[str]
+    duckdb_project_with_orders: Path,
+    sql: str,
+    extra_columns: list[str],
+    amount_type: str,
 ):
     project = duckdb_project_with_orders
+    approximate = amount_type == "DOUBLE"
+    first_amount, last_amount = ("0.25", "0.125") if approximate else ("123456789012345.67", "0.01")
+    with duckdb.connect(str(project / "test.duckdb")) as connection:
+        connection.execute(f"ALTER TABLE orders ALTER COLUMN amount TYPE {amount_type}")
+        connection.execute(
+            f"UPDATE orders SET amount = CASE WHEN id = 1 THEN {first_amount} WHEN id = 120 THEN {last_amount} ELSE 0 END"
+        )
     config_path = project / "nao_config.yaml"
     config = yaml.safe_load(config_path.read_text())
     config["semantic_layer"] = {"manifest_path": "unused.json", "database": "test-duckdb"}
@@ -1392,12 +1469,30 @@ def test_table_totals_reuses_synced_semantic_measures(
     }
 
     client = TestClient(app, headers=INTERNAL_HEADERS)
+    detail = client.post(
+        "/execute_sql",
+        json={
+            "sql": sql,
+            "nao_project_folder": str(project),
+            "database_id": "test-duckdb",
+            "table_access": UNENFORCED_TABLE_ACCESS,
+        },
+    )
+    assert detail.status_code == 200, detail.text
+    exact_sums = dict(detail.json()["exact_column_sums"])
+    approximate_sums = dict(detail.json()["approximate_column_sums"])
+    assert exact_sums.get("Net amount") == (None if approximate else first_amount)
+    assert approximate_sums.get("Net amount") == (first_amount if approximate else None)
     options = client.post("/table_totals_options", json=request)
     assert options.status_code == 200, options.text
     assert options.json() == {"summable_columns": ["Net amount"], "can_total_all_matching_rows": True}
     summary = client.post("/table_totals", json={**request, "table_access": UNENFORCED_TABLE_ACCESS})
     assert summary.status_code == 200, summary.text
-    assert summary.json() == {"count": 120, "sums": [["Net amount", 120]]}
+    assert summary.json() == {
+        "count": "120",
+        "sums": [["Net amount", "0.375" if approximate else "123456789012345.68"]],
+        "approximate_columns": ["Net amount"] if approximate else [],
+    }
     assert config_path.read_text() == config_text
 
 
@@ -1455,8 +1550,9 @@ def test_table_totals_aggregates_one_summary_with_saved_filters_and_current_row_
         )
     assert summary.status_code == 200, summary.text
     assert summary.json() == {
-        "count": 120,
-        "sums": [["Order count", 120]],
+        "count": "120",
+        "sums": [["Order count", "120"]],
+        "approximate_columns": [],
     }
     execute.assert_called_once()
 

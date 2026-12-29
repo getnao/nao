@@ -165,7 +165,9 @@ export const customStoryViewerRoutes = {
 
 	getNarratives: viewerProcedure.query(async ({ ctx, input }) => {
 		try {
-			return await getSharedCustomStoryNarratives(ctx.viewer.chatId, input.storySlug, ctx.user.id);
+			return await getSharedCustomStoryNarratives(ctx.viewer.chatId, input.storySlug, {
+				viewerUserId: ctx.user.id,
+			});
 		} catch (error) {
 			throw toCustomStoryTrpcError(error);
 		}
@@ -179,9 +181,13 @@ export const customStoryViewerRoutes = {
 		.input(z.object({ key: mapBoundaryKey }))
 		.query(({ ctx, input }) => readCustomStoryMapBoundary(ctx.viewer.chatId, input.storySlug, input.key)),
 
-	getImages: viewerProcedure
-		.input(z.object({ sources: requestedStoryImages }))
-		.query(({ ctx, input }) => readStoryImages(ctx.viewer.projectId, input.sources)),
+	getImages: viewerProcedure.input(z.object({ sources: requestedStoryImages })).query(async ({ ctx, input }) => {
+		const story = await storyQueries.getStoryByChatAndSlug(ctx.viewer.chatId, input.storySlug);
+		if (!story) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
+		}
+		return readStoryImages({ id: story.id, projectId: ctx.viewer.projectId }, input.sources);
+	}),
 
 	download: viewerProcedure
 		.input(z.object({ format: z.enum(DOWNLOAD_FORMATS), html: storySnapshotHtml, versionNumber }))

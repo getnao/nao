@@ -74,12 +74,27 @@ export type StoryTableBlockInput = Pick<displayChart.TableInput, 'query_id' | 't
 	limit?: number;
 };
 
-export function buildStoryTableBlock(input: StoryTableBlockInput): string {
+export function buildStoryTableBlock(table: StoryTableBlockInput | displayChart.TableInput): string {
+	const input: StoryTableBlockInput =
+		'chart_type' in table
+			? {
+					query_id: table.query_id,
+					title: table.title,
+					columns: table.columns?.map(({ key }) => key),
+					column_labels: Object.fromEntries(
+						table.columns?.flatMap(({ key, label }) => (label ? [[key, label]] : [])) ?? [],
+					),
+					conditional_formats: table.conditional_formats,
+				}
+			: table;
 	const titleAttr =
 		input.title != null && input.title !== '' ? ` title="${escapeDoubleQuotedStoryAttr(input.title)}"` : '';
-	const columnsAttr = input.columns?.length
-		? ` columns="${escapeDoubleQuotedStoryAttr(input.columns.join(', '))}"`
-		: '';
+	const { columns } = input;
+	const columnsAttr = !columns?.length
+		? ''
+		: columns.some((column) => /[,\r\n]/.test(column) || column.trim() !== column)
+			? ` columns_json='${escapeSingleQuotedStoryAttr(JSON.stringify(columns))}'`
+			: ` columns="${escapeDoubleQuotedStoryAttr(columns.join(', '))}"`;
 	const columnLabelsAttr =
 		input.column_labels && Object.keys(input.column_labels).length > 0
 			? ` column_labels='${escapeSingleQuotedStoryAttr(JSON.stringify(input.column_labels))}'`

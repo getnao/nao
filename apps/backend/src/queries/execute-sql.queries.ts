@@ -1,5 +1,5 @@
 import { executeSemanticQuery, executeSql } from '@nao/shared/tools';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, max, sql } from 'drizzle-orm';
 
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -169,7 +169,10 @@ export async function getStoredTableQuery(chatId: string, queryId: string) {
 		dbConfig.dialect === Dialect.Postgres ? sql`${output} - 'data'` : sql`json_remove(${output}, '$.data')`
 	).mapWith(s.messagePart.toolOutput);
 	const [row] = await selectLatestQueryPartInChat(chatId, queryId, metadata);
-	const result = row?.toolOutput as Pick<executeSql.Output, 'id' | 'columns' | 'dialect'> | null | undefined;
+	const result = row?.toolOutput as
+		| Pick<executeSql.Output, 'id' | 'columns' | 'dialect' | 'revision'>
+		| null
+		| undefined;
 	if (!row?.toolCallId || !row.toolName || result?.id !== queryId || !Array.isArray(result.columns)) {
 		return null;
 	}
@@ -177,6 +180,7 @@ export async function getStoredTableQuery(chatId: string, queryId: string) {
 	const { sqlQuery, databaseId } = readStoredSql(row.toolName, row.toolInput, result);
 	return {
 		toolCallId: row.toolCallId,
+		revision: result.revision,
 		sqlQuery,
 		databaseId,
 		columns: result.columns,
@@ -298,6 +302,39 @@ export async function getLatestSqlQueryDataByChats(
 	return dataByChat;
 }
 
+/** When each query last ran in each chat; a forked copy counts as run when the chat was forked. */
+export async function getLatestSqlQueryRunTimesByChats(
+	queryIdsByChat: Map<string, Set<string>>,
+): Promise<Map<string, Record<string, number>>> {
+	const allQueryIds = new Set([...queryIdsByChat.values()].flatMap((ids) => [...ids]));
+	if (allQueryIds.size === 0) {
+		return new Map();
+	}
+	const rows = await db
+		.select({ chatId: s.chatMessage.chatId, queryId: s.messagePart.queryId, ranAt: max(s.chatMessage.createdAt) })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				inArray(s.chatMessage.chatId, [...queryIdsByChat.keys()]),
+				isNull(s.chatMessage.supersededAt),
+				isQueryToolPart(),
+				messagePartQueryIdIn(allQueryIds),
+			),
+		)
+		.groupBy(s.chatMessage.chatId, s.messagePart.queryId)
+		.execute();
+
+	const runTimesByChat = new Map<string, Record<string, number>>();
+	for (const { chatId, queryId, ranAt } of rows) {
+		if (!queryId || !ranAt || !queryIdsByChat.get(chatId)?.has(queryId)) {
+			continue;
+		}
+		runTimesByChat.set(chatId, { ...runTimesByChat.get(chatId), [queryId]: ranAt.getTime() });
+	}
+	return runTimesByChat;
+}
+
 async function loadLatestExecuteSqlParts(chatIds: string[], queryIds: Set<string>) {
 	return db
 		.select({
@@ -319,6 +356,25 @@ async function loadLatestExecuteSqlParts(chatIds: string[], queryIds: Set<string
 		)
 		.orderBy(asc(s.chatMessage.createdAt), asc(s.messagePart.createdAt), asc(s.messagePart.order))
 		.execute();
+}
+
+/** Whether an admin ran a query against the app database anywhere in the chat. */
+export async function hasAppDatabaseQueryInChat(chatId: string): Promise<boolean> {
+	const [part] = await db
+		.select({ id: s.messagePart.id })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				eq(s.chatMessage.chatId, chatId),
+				eq(s.chatMessage.source, 'admin'),
+				isNull(s.chatMessage.supersededAt),
+				isQueryToolPart(),
+			),
+		)
+		.limit(1)
+		.execute();
+	return part !== undefined;
 }
 
 export async function getLatestSqlQueriesByIds(

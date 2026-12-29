@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
 
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, render, renderHook } from '@testing-library/react';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { useRef } from 'react';
 import { TRPCClientError } from '@trpc/client';
-import { beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest';
 import { createTestQueryClient } from '../helpers/query-client';
 import type { UIMessage } from '@nao/backend/chat';
 import type { StoryQueryResult } from '@nao/shared/story-app';
 import type { ReactNode } from 'react';
+import type { InlinePageEdit } from '@/components/inline-page-edit-dialog';
 import { InlinePageFrame, useChatQueryData } from '@/components/inline-page-frame';
+import { chatPendingCitationStore } from '@/stores/chat-pending-citation';
 
 const mocks = vi.hoisted(() => ({
 	isRunning: false,
@@ -21,6 +24,16 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/contexts/agent.provider', () => ({
 	useAgentRunning: () => mocks.isRunning,
 	useAgentMessagesGetter: () => () => mocks.messages,
+	useAgentMessagesSelector: (
+		select: (messages: UIMessage[]) => UIMessage[],
+		isEqual: (left: UIMessage[], right: UIMessage[]) => boolean,
+	) => {
+		const selected = useRef(mocks.messages);
+		if (!isEqual(selected.current, mocks.messages)) {
+			selected.current = mocks.messages;
+		}
+		return select(selected.current);
+	},
 }));
 vi.mock('@/contexts/theme.provider', () => ({ useIsDarkMode: () => false }));
 vi.mock('@/hooks/use-active-story-theme', () => ({ useActiveStoryTheme: () => null }));
@@ -64,6 +77,8 @@ function renderUseChatQueryData() {
 	);
 	return renderHook(() => useChatQueryData('chat-1'), { wrapper });
 }
+
+afterEach(cleanup);
 
 describe('useChatQueryData', () => {
 	beforeEach(() => {
@@ -139,6 +154,34 @@ describe('InlinePageFrame', () => {
 		expect(mocks.fetchRows).toHaveBeenCalledTimes(1);
 	});
 
+	it.each([
+		{ change: 'the SQL of a query it reads changes', sql: 'select 9', revision: undefined },
+		{ change: 'a query it reads is run again', sql: undefined, revision: 1 },
+	])('starts again with the new rows only when $change', ({ sql, revision }) => {
+		const NEW_ROWS = { columns: ['total'], data: [{ total: 9 }] };
+		mocks.messages = [sqlMessage('q1', ROWS, false)];
+		const app = { kind: 'react' as const, bundle: '"q1"' };
+		const queryClient = createTestQueryClient();
+		const drawPage = () => (
+			<QueryClientProvider client={queryClient}>
+				<InlinePageFrame app={app} chatId='chat-1' title='Page' />
+			</QueryClientProvider>
+		);
+		const { rerender } = render(drawPage());
+		const showMessages = (messages: UIMessage[]) => {
+			mocks.messages = messages;
+			rerender(drawPage());
+		};
+		const { channel } = mocks;
+
+		showMessages([sqlMessage('q1', ROWS, false), sqlMessage('q2', NEW_ROWS, false)]);
+		expect(mocks.channel).toBe(channel);
+
+		showMessages([sqlMessage('q1', NEW_ROWS, false, sql, revision)]);
+		expect(mocks.channel).not.toBe(channel);
+		expect(mocks.initialQueries).toEqual({ q1: NEW_ROWS });
+	});
+
 	it('keeps the height measured in the preview until the page has drawn its rows', async () => {
 		let answer = (_rows: typeof ROWS) => {};
 		mocks.fetchRows.mockReturnValue(
@@ -179,6 +222,32 @@ describe('InlinePageFrame', () => {
 		expect(frame.className).not.toContain('opacity-0');
 	});
 
+	it('hands over the block to edit, and offers the edit only on a page that can be edited', async () => {
+		const posted = vi.spyOn(MessagePort.prototype, 'postMessage');
+		onTestFinished(() => {
+			posted.mockRestore();
+			chatPendingCitationStore.clear();
+		});
+		const onEdit = vi.fn();
+		const block = { component: 'Chart', props: { queryId: 'q1' } };
+
+		send(renderFrame([[0, 400]]), { type: 'nao-story:ready' });
+		expect(posted).toHaveBeenLastCalledWith({ type: 'nao-story:editing', enabled: false });
+
+		const frame = renderFrame([[0, 400]], '', onEdit);
+		send(frame, { type: 'nao-story:ready' });
+		expect(posted).toHaveBeenLastCalledWith({ type: 'nao-story:editing', enabled: true });
+
+		send(frame, { type: 'nao-story:edit-block', block });
+		expect(onEdit).toHaveBeenCalledWith({ kind: 'chart', request: expect.objectContaining({ block }) });
+
+		send(frame, { type: 'nao-story:ask-block', block: { kind: 'chart', title: 'Heatmap' } });
+		expect(chatPendingCitationStore.getSnapshot()).toMatchObject({
+			chatId: 'chat-1',
+			citations: [{ text: 'Heatmap', block: { kind: 'chart', title: 'Heatmap' }, intent: 'edit' }],
+		});
+	});
+
 	it('shows a page that crashed at the height of its message', () => {
 		const frame = renderFrame([[0, 400]]);
 
@@ -189,7 +258,11 @@ describe('InlinePageFrame', () => {
 	});
 });
 
-function renderFrame(heights: [number, number][], bundle = ''): HTMLIFrameElement {
+function renderFrame(
+	heights: [number, number][],
+	bundle = '',
+	onEdit?: (edit: InlinePageEdit) => void,
+): HTMLIFrameElement {
 	const view = render(
 		<QueryClientProvider client={createTestQueryClient()}>
 			<InlinePageFrame
@@ -198,13 +271,20 @@ function renderFrame(heights: [number, number][], bundle = ''): HTMLIFrameElemen
 				title='Page'
 				heights={heights}
 				fitContent
+				onEdit={onEdit}
 			/>
 		</QueryClientProvider>,
 	);
 	return view.container.querySelector('iframe')!;
 }
 
-function sqlMessage(queryId: string, result: StoryQueryResult, isPreview: boolean): UIMessage {
+function sqlMessage(
+	queryId: string,
+	result: StoryQueryResult,
+	isPreview: boolean,
+	sql = 'select 1',
+	revision?: number,
+): UIMessage {
 	return {
 		id: `msg-${queryId}`,
 		role: 'assistant',
@@ -213,13 +293,14 @@ function sqlMessage(queryId: string, result: StoryQueryResult, isPreview: boolea
 				type: 'tool-execute_sql',
 				toolCallId: `tc-${queryId}`,
 				state: 'output-available',
-				input: { sql_query: 'select 1' },
+				input: { sql_query: sql },
 				output: {
 					_version: '1',
 					id: queryId,
 					columns: result.columns,
 					data: result.data,
 					row_count: result.data.length,
+					revision,
 					...(isPreview && { is_preview: true }),
 				},
 			},

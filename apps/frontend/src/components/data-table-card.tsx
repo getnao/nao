@@ -403,6 +403,7 @@ function EditableColumnHeader({
 			<input
 				value={label}
 				style={{ width: `${Math.max(4, Math.min(14, label.length + 1))}ch` }}
+				onPointerDown={(event) => event.stopPropagation()}
 				onChange={(event) => onChange(event.target.value)}
 				onFocus={() => {
 					labelOnFocusRef.current = label;
@@ -424,6 +425,7 @@ function EditableColumnHeader({
 			<button
 				type='button'
 				onClick={header.onSort}
+				onPointerDown={(event) => event.stopPropagation()}
 				onKeyDown={(event) => event.stopPropagation()}
 				aria-label={`Sort by ${label}`}
 				className='flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/60 hover:bg-accent hover:text-foreground'

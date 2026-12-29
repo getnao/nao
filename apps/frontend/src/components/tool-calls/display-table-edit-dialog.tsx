@@ -1,5 +1,5 @@
 import { colorToHex, DEFAULT_THRESHOLD_COLOR, getColorScaleEndpoints } from '@nao/shared/conditional-formatting';
-import { formatColumnLabel, getFormattableColumnType } from '@nao/shared/story-table-utils';
+import { formatColumnLabel, getColumnLabel, getFormattableColumnType } from '@nao/shared/story-table-utils';
 import { LoaderCircle, Pipette } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 import { Button } from '../ui/button';
@@ -17,6 +17,7 @@ import type {
 	ThresholdOperator,
 } from '@nao/shared/conditional-formatting';
 import type { FormattableColumnType } from '@nao/shared/story-table-utils';
+import type { displayChart } from '@nao/shared/tools';
 
 type RuleKind = 'none' | 'color-scale' | 'threshold' | 'boolean' | 'string';
 
@@ -57,7 +58,7 @@ const TABLE_SETTINGS_TABS = [
 	{ id: 'formatting', label: 'Conditional formatting' },
 	{ id: 'totals', label: 'Totals' },
 ] as const;
-type TotalsScope = 'returned' | 'matching';
+type TotalsScope = NonNullable<displayChart.TableInput['totals_scope']>;
 
 interface TableFormatEditDialogProps extends Omit<TableFormatEditFormProps, 'onCancel' | 'onSaved'> {
 	open: boolean;
@@ -104,8 +105,8 @@ interface TableFormatEditFormProps {
 	data: Record<string, unknown>[];
 	formats: ColumnConditionalFormats;
 	showTotals?: boolean;
+	totalsScope?: TotalsScope;
 	returnedRowsLabel?: string;
-	hasMatchingTotals?: boolean;
 	isCheckingTotals?: boolean;
 	totalsOptionsError?: boolean;
 	onCalculateTotals?: () => Promise<unknown>;
@@ -123,8 +124,8 @@ function TableFormatEditForm({
 	data,
 	formats,
 	showTotals,
+	totalsScope = 'returned',
 	returnedRowsLabel,
-	hasMatchingTotals,
 	isCheckingTotals,
 	totalsOptionsError,
 	onCalculateTotals,
@@ -140,12 +141,12 @@ function TableFormatEditForm({
 	const [activeTab, setActiveTab] = useState<(typeof TABLE_SETTINGS_TABS)[number]['id']>('formatting');
 	const [formatDraft, setFormatDraft] = useState(formats);
 	const [totalsDraft, setTotalsDraft] = useState(showTotals);
-	const [scopeDraft, setScopeDraft] = useState<TotalsScope>(hasMatchingTotals ? 'matching' : 'returned');
+	const [scopeDraft, setScopeDraft] = useState(totalsScope);
 	const [selectedColumnKey, setSelectedColumnKey] = useState<string>();
 	const [error, setError] = useState<string | null>(null);
 	const matchingAvailable = Boolean(onCalculateTotals);
-	const totalsScope = matchingAvailable || isCheckingTotals ? scopeDraft : 'returned';
-	const shouldCalculate = totalsDraft && totalsScope === 'matching' && !hasMatchingTotals;
+	const isSavedMatching = showTotals && totalsScope === 'matching';
+	const shouldCalculate = totalsDraft && scopeDraft === 'matching' && !isSavedMatching;
 	const busy = Boolean(isSaving || isCalculatingTotals);
 
 	const formattableColumns = useMemo(
@@ -153,7 +154,7 @@ function TableFormatEditForm({
 			columns
 				.map((key) => ({
 					column: key,
-					label: columnLabels?.[key] ?? formatColumnLabel(key),
+					label: getColumnLabel(key, columnLabels) ?? formatColumnLabel(key),
 					type: getFormattableColumnType(data, key),
 				}))
 				.filter((entry): entry is FormattableColumn => entry.type !== null),
@@ -184,7 +185,7 @@ function TableFormatEditForm({
 			if (totalsDraft === undefined) {
 				await onSave(formatDraft);
 			} else {
-				await onSave(formatDraft, totalsDraft, totalsScope);
+				await onSave(formatDraft, totalsDraft, scopeDraft);
 			}
 		} catch (err) {
 			setError(err instanceof Error ? err.message : 'Failed to update table.');
@@ -256,7 +257,7 @@ function TableFormatEditForm({
 										<TotalsScopeOption
 											name={`${formId}-totals-scope`}
 											label='Returned rows'
-											selected={totalsScope === 'returned'}
+											selected={scopeDraft === 'returned'}
 											onSelect={() => setScopeDraft('returned')}
 											description={
 												returnedRowsLabel
@@ -266,21 +267,20 @@ function TableFormatEditForm({
 										/>
 										<TotalsScopeOption
 											name={`${formId}-totals-scope`}
-											label='All matching rows'
-											selected={totalsScope === 'matching'}
+											label='All results'
+											selected={scopeDraft === 'matching'}
 											onSelect={() => setScopeDraft('matching')}
 											disabled={!matchingAvailable}
 											description={
 												<>
-													Include all rows that match the filters, even beyond the table’s row
-													limit.
+													Include rows beyond the table’s limit, using the same filters.
 													{isCheckingTotals ? (
 														<span role='status' className='mt-1 flex items-center gap-1.5'>
 															<LoaderCircle
 																className='size-3 animate-spin'
 																aria-hidden='true'
 															/>
-															Checking whether all matching rows can be totaled…
+															Checking whether all results can be totaled…
 														</span>
 													) : totalsOptionsError ? (
 														<span role='alert' className='mt-1 block'>
@@ -288,9 +288,9 @@ function TableFormatEditForm({
 														</span>
 													) : !matchingAvailable ? (
 														<span className='mt-1 block'>
-															All matching rows is unavailable for this query.
+															Totals for all results are unavailable for this query.
 														</span>
-													) : totalsScope === 'matching' ? (
+													) : scopeDraft === 'matching' ? (
 														<span className='mt-1 block'>
 															Runs a warehouse query that may scan more data.
 														</span>
@@ -299,7 +299,7 @@ function TableFormatEditForm({
 											}
 										/>
 									</fieldset>
-									{totalsScope === 'matching' && hasMatchingTotals && onCalculateTotals && (
+									{scopeDraft === 'matching' && isSavedMatching && onCalculateTotals && (
 										<Button
 											type='button'
 											variant='outline'
@@ -323,7 +323,7 @@ function TableFormatEditForm({
 					Calculating totals in the warehouse…
 				</p>
 			)}
-			{totalsDraft && totalsScope === 'matching' && calculationError && (
+			{totalsDraft && scopeDraft === 'matching' && calculationError && (
 				<p role='alert' className='text-sm text-destructive'>
 					{calculationError}
 				</p>

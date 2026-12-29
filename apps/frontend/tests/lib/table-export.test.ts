@@ -7,6 +7,11 @@ import { downloadXlsx, tableToCsv, tableToTsv } from '@/lib/table-export';
 
 const columns = ['day', 'label'];
 const rows = [{ day: '2024-03-15', label: 'launch' }];
+const lineBreaks = [
+	['LF', '\n'],
+	['CR', '\r'],
+	['CRLF', '\r\n'],
+];
 
 describe('tableToCsv', () => {
 	it('formats ISO dates with the provided date format settings', () => {
@@ -49,6 +54,11 @@ describe('tableToCsv', () => {
 			'toString,constructor\nmethod,class',
 		);
 	});
+
+	it.each(lineBreaks)('quotes cells and headers that contain a %s line break', (_name, lineBreak) => {
+		const text = `A${lineBreak}B`;
+		expect(tableToCsv(['id', text], [{ id: '0007', [text]: text }], null)).toBe(`id,"${text}"\n0007,"${text}"`);
+	});
 });
 
 describe('tableToTsv', () => {
@@ -67,6 +77,11 @@ describe('tableToTsv', () => {
 
 	it('does not use inherited object properties as copied labels', () => {
 		expect(tableToTsv(['toString'], [{ toString: 'method' }], null, {})).toBe('toString\nmethod');
+	});
+
+	it.each(lineBreaks)('replaces a %s line break with one space', (_name, lineBreak) => {
+		const text = `A${lineBreak}B`;
+		expect(tableToTsv(['id', text], [{ id: '0007', [text]: text }], null)).toBe('id\tA B\n0007\tA B');
 	});
 });
 

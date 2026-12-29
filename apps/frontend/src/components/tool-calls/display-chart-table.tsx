@@ -1,9 +1,9 @@
+import { formatCount } from '@nao/shared';
 import { sanitizeConditionalFormats } from '@nao/shared/conditional-formatting';
-import { buildStoryTableBlock, formatCount } from '@nao/shared';
-import { appendBlockToStoryCode } from '@nao/shared/story-tabs';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FilePlus, Pencil, RotateCcw } from 'lucide-react';
+import { AddChartToStoryMenu } from '../add-to-story-menu';
 import { DataTableCard } from '../data-table-card';
 import { Button } from '../ui/button';
 import { ToolCallWrapper } from './tool-call-wrapper';
@@ -13,11 +13,8 @@ import type { displayChart } from '@nao/shared/tools';
 import type { UIMessage, UIToolPart } from '@nao/backend/chat';
 import { useAgentMessagesGetter, useAgentRunning, useOptionalAgentActions } from '@/contexts/agent.provider';
 import { useChatId } from '@/hooks/use-chat-id';
-import { useSidePanelActions } from '@/contexts/side-panel';
-import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
-import { useStoryIds } from '@/hooks/use-story-ids';
+import { useEditableChatStories } from '@/hooks/use-mentioned-stories';
 import { useSourceQuery } from '@/hooks/use-source-query';
-import { useAppendCustomStoryBlock } from '@/hooks/use-append-custom-story-block';
 import { trpc } from '@/main';
 
 const EMPTY_COLUMNS: string[] = [];
@@ -35,14 +32,13 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 	const getMessages = useAgentMessagesGetter();
 	const chatId = useChatId();
 	const queryClient = useQueryClient();
-	const { open: openSidePanel, getState: getSidePanelState } = useSidePanelActions();
 	const [isEditOpen, setIsEditOpen] = useState(false);
 	const [columnDraft, setColumnDraft] = useState<EditableTableColumn[]>([]);
 	const [pendingSaves, setPendingSaves] = useState(0);
 	const [saveError, setSaveError] = useState<string>();
 
-	const storyIds = useStoryIds();
 	const isEditable = Boolean(agent && !agent.isReadonly && !isAgentRunning);
+	const targetStories = useEditableChatStories(isEditable);
 	const pendingSavesRef = useRef(0);
 	const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 	const latestConfigRef = useRef(config);
@@ -50,6 +46,7 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 	const { sourceQuery, sourceData, isLoadingRows } = useSourceQuery(config?.query_id);
 	const sourceToolCallId = sourceQuery?.toolCallId;
 	const sourceRevision = sourceQuery?.output.revision;
+	const showMatchingTotals = config?.show_totals && config.totals_scope === 'matching';
 	const totalsSource = sourceToolCallId ? { toolCallId, sourceToolCallId, revision: sourceRevision } : undefined;
 	const totalsOptionsInput = !outputError && (config?.show_totals || isEditOpen) ? totalsSource : undefined;
 	const {
@@ -68,8 +65,13 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		calculation.variables?.toolCallId === totalsSource.toolCallId &&
 		calculation.variables.sourceToolCallId === totalsSource.sourceToolCallId &&
 		calculation.variables.revision === totalsSource.revision;
-	const matchingTotals = config?.show_totals && calculationIsCurrent ? calculation.data : undefined;
+	const matchingTotals = showMatchingTotals && calculationIsCurrent ? calculation.data : undefined;
 	const matchingValues = useMemo(() => (matchingTotals ? new Map(matchingTotals.sums) : undefined), [matchingTotals]);
+	const calculationError = calculationIsCurrent ? calculation.error?.message : undefined;
+	const calculateMatchingTotals =
+		isEditable && totalsSource && totalsOptions?.can_total_all_matching_rows
+			? () => calculation.mutateAsync(totalsSource)
+			: undefined;
 
 	const { mutateAsync: updateChart } = useMutation(
 		trpc.chart.updateConfig.mutationOptions({
@@ -77,34 +79,12 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		}),
 	);
 
-	const { mutateAsync: addToStory, isPending: isAddingToStory } = useMutation(
-		trpc.story.createVersion.mutationOptions({
-			onSuccess: (_data, variables) => {
-				queryClient.invalidateQueries({
-					queryKey: trpc.story.listVersions.queryKey({
-						chatId: variables.chatId,
-						storySlug: variables.storySlug,
-					}),
-				});
-				queryClient.invalidateQueries({ queryKey: trpc.story.listAll.queryKey() });
-				queryClient.invalidateQueries({
-					queryKey: trpc.story.getLatest.queryKey({
-						chatId: variables.chatId,
-						storySlug: variables.storySlug,
-					}),
-				});
-			},
-		}),
-	);
-	const {
-		mutate: addToCustomStory,
-		error: addToCustomStoryError,
-		isPending: isAddingToCustomStory,
-	} = useAppendCustomStoryBlock();
 	const columns = sourceData?.columns ?? EMPTY_COLUMNS;
 	const summableColumns = totalsOptions?.summable_columns;
+	const exactColumnSums = sourceData?.exact_column_sums;
+	const approximateColumnSums = sourceData?.approximate_column_sums;
+	const hasSumMetadata = Boolean(exactColumnSums || approximateColumnSums);
 	const nonFiniteValueCounts = sourceData?.non_finite_value_counts;
-	const legacyNonFiniteColumns = sourceData?.non_finite_columns;
 	const rows = (sourceData?.data as Record<string, unknown>[] | undefined) ?? EMPTY_ROWS;
 	const hasFullResult = !isLoadingRows && !sourceData?.is_preview && sourceData?.row_count === rows.length;
 	const configuredColumns = useMemo(
@@ -124,30 +104,49 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		lastPersistedConfigRef.current = config;
 	}, [config, configuredColumns]);
 	const displayedColumns = columnDraft.length > 0 ? columnDraft : configuredColumns;
+	const showReturnedTotals = config?.show_totals && !showMatchingTotals;
 	const totals = useMemo(() => {
-		if (!hasFullResult || !config?.show_totals || !summableColumns) {
+		if (!hasFullResult || !showReturnedTotals || !summableColumns || !hasSumMetadata) {
 			return undefined;
 		}
-		return sumReturnedRows(
-			rows,
-			columns.filter((key) => summableColumns.includes(key)),
-			nonFiniteValueCounts,
-			legacyNonFiniteColumns,
-		);
+		const values = new Map(exactColumnSums?.filter(([key]) => summableColumns.includes(key)));
+		const approximateColumns = new Set<string>();
+		for (const [key, total] of approximateColumnSums ?? []) {
+			if (summableColumns.includes(key) && !values.has(key)) {
+				values.set(key, total);
+				approximateColumns.add(key);
+			}
+		}
+		return {
+			values,
+			approximateColumns,
+			skippedValueCounts: new Map(nonFiniteValueCounts?.filter(([key]) => values.has(key))),
+		};
 	}, [
-		columns,
-		config?.show_totals,
+		approximateColumnSums,
+		exactColumnSums,
 		hasFullResult,
-		legacyNonFiniteColumns,
+		hasSumMetadata,
 		nonFiniteValueCounts,
-		rows,
+		showReturnedTotals,
 		summableColumns,
 	]);
 	const returnedRowTotals = displayedColumns.some(({ key }) => totals?.values.has(key)) ? totals : undefined;
 	const rowTotals =
 		matchingTotals && matchingValues
-			? { values: matchingValues, matchingRowCount: matchingTotals.count }
+			? {
+					values: matchingValues,
+					scope: 'matching' as const,
+					approximateColumns: matchingTotals.approximate_columns
+						? new Set(matchingTotals.approximate_columns)
+						: undefined,
+				}
 			: returnedRowTotals;
+	const hasUnavailableTotals = displayedColumns.some(({ key }) =>
+		showMatchingTotals
+			? matchingValues?.get(key) === null
+			: showReturnedTotals && hasFullResult && summableColumns?.includes(key) && !totals?.values.has(key),
+	);
 	const columnLabels = useMemo(
 		() =>
 			Object.fromEntries(
@@ -161,7 +160,9 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 	);
 
 	const persistConfig = useCallback(
-		(changes: Pick<displayChart.TableInput, 'columns' | 'conditional_formats' | 'show_totals'>): Promise<void> => {
+		(
+			changes: Pick<displayChart.TableInput, 'columns' | 'conditional_formats' | 'show_totals' | 'totals_scope'>,
+		): Promise<void> => {
 			const baseConfig = latestConfigRef.current ?? config;
 			if (!baseConfig) {
 				return Promise.resolve();
@@ -227,97 +228,22 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 		commitColumns(originalColumns);
 	}, [commitColumns, originalColumns]);
 
-	const handleAddToStory = useCallback(async () => {
-		const { isVisible, currentStorySlug, currentStoryTabIndex } = getSidePanelState();
-		const latestStoryId = storyIds[storyIds.length - 1];
-		const usingVisibleStory = Boolean(isVisible && currentStorySlug && storyIds.includes(currentStorySlug));
-		const targetId = usingVisibleStory ? currentStorySlug! : latestStoryId;
-		if (!targetId || !chatId || !config) {
-			return;
-		}
-
-		const data = await queryClient.fetchQuery({
-			...trpc.story.listVersions.queryOptions({ chatId, storySlug: targetId }),
-			staleTime: 0,
-		});
-		const latest = data.versions.at(-1);
-		if (!latest) {
-			return;
-		}
-
-		if (data.format === 'custom') {
-			addToCustomStory({
-				chatId,
-				storySlug: targetId,
-				versionNumber: latest.version,
-				block: {
-					component: 'DataTable',
-					props: {
-						queryId: config.query_id,
-						title: config.title || undefined,
-						columns: config.columns,
-						conditionalFormats: sanitizeConditionalFormats(config.conditional_formats),
-					},
-				},
-			});
-			if (!usingVisibleStory) {
-				openSidePanel(<LazyStoryViewer chatId={chatId} storySlug={targetId} />, targetId);
-			}
-			return;
-		}
-
-		const tableBlock = buildStoryTableBlock({
-			query_id: config.query_id,
-			title: config.title,
-			columns: config.columns?.map(({ key }) => key),
-			column_labels: columnLabels,
-			conditional_formats: config.conditional_formats,
-		});
-		const { code: newCode, tabIndex: openTabIndex } = appendBlockToStoryCode(latest.code, tableBlock, {
-			usingVisibleStory,
-			activeTabIndex: currentStoryTabIndex,
-		});
-
-		await addToStory({
-			chatId,
-			storySlug: targetId,
-			title: data.title,
-			code: newCode,
-			action: 'update',
-		});
-
-		if (!usingVisibleStory) {
-			openSidePanel(
-				<LazyStoryViewer chatId={chatId} storySlug={targetId} initialTabIndex={openTabIndex} />,
-				targetId,
-			);
-		}
-	}, [
-		storyIds,
-		getSidePanelState,
-		chatId,
-		config,
-		columnLabels,
-		queryClient,
-		addToStory,
-		addToCustomStory,
-		openSidePanel,
-	]);
 	const headerActions = useMemo(
 		() =>
 			isEditable ? (
 				<>
-					{storyIds.length > 0 && (
-						<Button
-							variant='ghost-muted'
-							size='icon-xs'
-							className='hover:rounded-full hover:bg-accent/70'
-							onClick={handleAddToStory}
-							disabled={isAddingToStory || isAddingToCustomStory || pendingSaves > 0}
-							title='Add to story'
-						>
-							<FilePlus className='size-3 text-muted-foreground/70' />
-						</Button>
+					{targetStories.length > 0 && (
+						<AddChartToStoryMenu label='Add table to' toolCallId={toolCallId} stories={targetStories}>
+							<Button
+								variant='ghost-muted'
+								size='icon-xs'
+								className='hover:rounded-full hover:bg-accent/70'
+								disabled={pendingSaves > 0}
+								title='Add to story'
+							>
+								<FilePlus className='size-3 text-muted-foreground/70' />
+							</Button>
+						</AddChartToStoryMenu>
 					)}
 					{pendingSaves > 0 && (
 						<span role='status' className='px-1 text-[10px] text-muted-foreground'>
@@ -347,16 +273,7 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 					</Button>
 				</>
 			) : null,
-		[
-			isEditable,
-			storyIds.length,
-			handleAddToStory,
-			isAddingToStory,
-			isAddingToCustomStory,
-			pendingSaves,
-			hasColumnChanges,
-			handleRevertColumns,
-		],
+		[isEditable, targetStories, toolCallId, pendingSaves, hasColumnChanges, handleRevertColumns],
 	);
 
 	if (outputError) {
@@ -368,19 +285,23 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 	}
 
 	if (!config || isLoadingRows) {
-		return <div className='my-2 text-foreground/50 text-sm'>Loading table...</div>;
+		return (
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
+				Loading table...
+			</div>
+		);
 	}
 
 	if (!sourceData?.data || sourceData.data.length === 0) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the table because the data is missing.
 			</div>
 		);
 	}
 
 	return (
-		<div className='my-2'>
+		<div className='my-2' data-replay-target-id={toolCallId}>
 			<DataTableCard
 				data={rows}
 				nonFiniteRowIndexes={hasFullResult ? sourceData.non_finite_row_indexes : undefined}
@@ -403,7 +324,44 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 				}
 			/>
 
-			{config.show_totals && !rowTotals && (
+			{showMatchingTotals && !rowTotals && !isEditOpen && (
+				<div className='mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground'>
+					{calculationError ? (
+						<span role='alert'>{calculationError}</span>
+					) : (
+						<span role='status'>
+							{calculation.isPending
+								? 'Calculating totals in the warehouse…'
+								: totalsOptionsInput && isCheckingTotals
+									? 'Checking whether all results can be totaled…'
+									: totalsOptions?.can_total_all_matching_rows
+										? 'Totals for all results haven’t been calculated.'
+										: 'Totals for all results are unavailable.'}
+						</span>
+					)}
+					{calculateMatchingTotals && (
+						<Button
+							type='button'
+							variant='outline'
+							size='sm'
+							onClick={() => void calculateMatchingTotals().catch(() => undefined)}
+							disabled={pendingSaves > 0 || calculation.isPending}
+						>
+							Recalculate totals
+						</Button>
+					)}
+				</div>
+			)}
+
+			{hasUnavailableTotals && (
+				<p className='mt-1 text-xs text-muted-foreground'>
+					{showReturnedTotals && !hasSumMetadata
+						? 'This saved result doesn’t include totals. Rerun the query to calculate them.'
+						: 'Totals aren’t available for every summable column.'}
+				</p>
+			)}
+
+			{showReturnedTotals && !rowTotals && !hasUnavailableTotals && (
 				<p className='mt-1 text-xs text-muted-foreground'>
 					{!hasFullResult
 						? 'Totals are unavailable until all returned rows are loaded.'
@@ -421,12 +379,6 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 				</div>
 			)}
 
-			{addToCustomStoryError && (
-				<div className='mt-1 text-xs text-red-400' role='alert'>
-					Could not add the table to the story: {addToCustomStoryError.message}
-				</div>
-			)}
-
 			{isEditable && isEditOpen && (
 				<LazyTableFormatEditDialog
 					open={isEditOpen}
@@ -436,21 +388,18 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 					data={rows}
 					formats={conditionalFormats}
 					showTotals={config.show_totals ?? false}
+					totalsScope={config.totals_scope}
 					returnedRowsLabel={hasFullResult ? formatCount(rows.length, 'row') : undefined}
-					hasMatchingTotals={Boolean(matchingTotals)}
 					isCheckingTotals={Boolean(totalsOptionsInput) && isCheckingTotals}
 					totalsOptionsError={totalsOptionsError}
-					onCalculateTotals={
-						totalsSource && totalsOptions?.can_total_all_matching_rows
-							? () => calculation.mutateAsync(totalsSource)
-							: undefined
-					}
+					onCalculateTotals={calculateMatchingTotals}
 					isCalculatingTotals={calculation.isPending}
-					calculationError={calculationIsCurrent ? calculation.error?.message : undefined}
+					calculationError={calculationError}
 					onSave={async (formats, showTotals, totalsScope) => {
 						await persistConfig({
 							conditional_formats: formats,
 							...(showTotals !== undefined && { show_totals: showTotals }),
+							...(totalsScope !== undefined && { totals_scope: totalsScope }),
 						});
 						if (showTotals === false || totalsScope === 'returned') {
 							calculation.reset();
@@ -462,53 +411,6 @@ export function DisplayChartTable({ config, outputError, toolCallId }: DisplayCh
 			)}
 		</div>
 	);
-}
-
-function sumReturnedRows(
-	rows: Record<string, unknown>[],
-	columns: string[],
-	nonFiniteValueCounts: [string, number][] | undefined,
-	legacyNonFiniteColumns: string[] | undefined,
-) {
-	const values = new Map<string, number>();
-	const skippedValueCounts = new Map<string, number>();
-	const recordedCounts = new Map(nonFiniteValueCounts);
-	const hasMetadata = nonFiniteValueCounts !== undefined || legacyNonFiniteColumns !== undefined;
-	for (const column of columns) {
-		if (!nonFiniteValueCounts && legacyNonFiniteColumns?.includes(column)) {
-			continue;
-		}
-		const result = sumColumn(rows, column, hasMetadata ? (recordedCounts.get(column) ?? 0) : undefined);
-		if (result) {
-			values.set(column, result.total);
-			if (result.skipped > 0) {
-				skippedValueCounts.set(column, result.skipped);
-			}
-		}
-	}
-	return { values, skippedValueCounts };
-}
-
-function sumColumn(rows: Record<string, unknown>[], column: string, serializedNonFiniteCount: number | undefined) {
-	let total: number | undefined;
-	let nulls = 0;
-	let skipped = serializedNonFiniteCount ?? 0;
-	for (const row of rows) {
-		const value = row[column];
-		if (value === null) {
-			if (serializedNonFiniteCount === undefined) {
-				return undefined;
-			}
-			nulls++;
-		} else if (typeof value === 'number' && Number.isFinite(value)) {
-			total = (total ?? 0) + value;
-		} else {
-			skipped++;
-		}
-	}
-	if (total !== undefined && Number.isFinite(total) && nulls >= (serializedNonFiniteCount ?? 0)) {
-		return { total, skipped };
-	}
 }
 
 function resolveConfiguredColumns(config: displayChart.TableInput, sourceColumns: string[]): EditableTableColumn[] {

@@ -3,6 +3,7 @@ import type { executeSql } from '@nao/shared/tools';
 import { executeSql as schemas, LOCAL_DATABASE_ID } from '@nao/shared/tools';
 
 import { ExecuteSqlOutput, renderToModelOutput } from '../../components/tool-outputs';
+import { env } from '../../env';
 import {
 	EXECUTE_SEMANTIC_QUERY_TOOL_NAME,
 	getExecuteSqlPartByQueryIdInChat,
@@ -24,6 +25,7 @@ import { queryAppDb } from './query-app-db';
 
 type SameTurnQueryOptions = {
 	queryId?: `query_${string}`;
+	revision?: string;
 	/** The SQL as written by the model, kept so same-turn story validation can read it before the part is persisted. */
 	sqlQuery: string;
 };
@@ -73,16 +75,15 @@ export async function executeQuery(
 		);
 	}
 
+	const revision = query_id ? crypto.randomUUID() : undefined;
+	const queryOptions = { queryId: query_id, sqlQuery: sql_query, revision };
 	if (context.adminMode) {
-		return withTemplateWarnings(
-			await executeAppDbQuery(effectiveSql, context, { queryId: query_id, sqlQuery: sql_query }),
-			templateWarnings,
-		);
+		return withTemplateWarnings(await executeAppDbQuery(effectiveSql, context, queryOptions), templateWarnings);
 	}
 
 	if (database_id === LOCAL_DATABASE_ID) {
 		return withTemplateWarnings(
-			await executeLocalQuery(effectiveSql, context, { queryId: query_id, sqlQuery: sql_query, saveTo: save_to }),
+			await executeLocalQuery(effectiveSql, context, { ...queryOptions, saveTo: save_to }),
 			templateWarnings,
 		);
 	}
@@ -106,6 +107,7 @@ export async function executeQuery(
 		data: data.data,
 		non_finite_row_indexes: data.non_finite_row_indexes,
 		sqlQuery: sql_query,
+		revision,
 		...(database_id && { databaseId: database_id }),
 		...(options.semanticQuery && { semanticQuery: options.semanticQuery }),
 	});
@@ -117,6 +119,7 @@ export async function executeQuery(
 			_version: '1',
 			...data,
 			id,
+			revision,
 			...(appliedLimit !== null && { applied_limit: appliedLimit }),
 		},
 		templateWarnings,
@@ -127,14 +130,14 @@ export async function executeQuery(
 async function executeLocalQuery(
 	effectiveSql: string,
 	context: ToolContext | ChatlessToolContext,
-	{ queryId, sqlQuery, saveTo }: SameTurnQueryOptions & { saveTo?: executeSql.SaveTo },
+	{ queryId, sqlQuery, revision, saveTo }: SameTurnQueryOptions & { saveTo?: executeSql.SaveTo },
 ): Promise<executeSql.Output> {
 	const {
 		result: { columns, data },
 		savedFile,
 	} = await runQueryOnLocalFiles(effectiveSql, context, saveTo);
 	const id = queryId ?? (`query_${crypto.randomUUID().slice(0, 8)}` as const);
-	context.queryResults.set(id, { columns, data, sqlQuery, databaseId: LOCAL_DATABASE_ID });
+	context.queryResults.set(id, { columns, data, sqlQuery, databaseId: LOCAL_DATABASE_ID, revision });
 	const appliedLimit = detectQueryRowLimit(effectiveSql);
 
 	return {
@@ -143,6 +146,7 @@ async function executeLocalQuery(
 		row_count: data.length,
 		columns,
 		id,
+		revision,
 		dialect: 'duckdb',
 		...(appliedLimit !== null && { applied_limit: appliedLimit }),
 		...(savedFile && { saved_file: savedFile }),
@@ -152,11 +156,14 @@ async function executeLocalQuery(
 async function executeAppDbQuery(
 	effectiveSql: string,
 	context: ToolContext | ChatlessToolContext,
-	{ queryId, sqlQuery }: SameTurnQueryOptions,
+	{ queryId, sqlQuery, revision }: SameTurnQueryOptions,
 ): Promise<executeSql.Output> {
+	if (!env.ADMIN_MODE_ENABLED) {
+		throw new Error('Admin mode is turned off on this server.');
+	}
 	const { columns, rows } = await queryAppDb(context.projectId, effectiveSql);
 	const id = queryId ?? (`query_${crypto.randomUUID().slice(0, 8)}` as const);
-	context.queryResults.set(id, { columns, data: rows, sqlQuery });
+	context.queryResults.set(id, { columns, data: rows, sqlQuery, revision });
 	const appliedLimit = detectQueryRowLimit(effectiveSql);
 	return {
 		_version: '1',
@@ -164,6 +171,7 @@ async function executeAppDbQuery(
 		row_count: rows.length,
 		columns,
 		id,
+		revision,
 		...(appliedLimit !== null && { applied_limit: appliedLimit }),
 	};
 }

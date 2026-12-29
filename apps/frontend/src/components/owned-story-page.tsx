@@ -18,6 +18,7 @@ import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-st
 import { ShareDialog } from '@/components/share-dialog';
 import { StoryPageBody } from '@/components/story-page-body';
 import { StoryAskBar } from '@/components/story-ask-bar';
+import { RowSecurityReviewBanner } from '@/components/row-security-review-banner';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
 import { ArchivedBanner } from '@/components/side-panel/story-archived-banner';
 import { StoryPageHeader } from '@/components/story-page-header';
@@ -39,10 +40,12 @@ export function OwnedStoryPage({
 	chatId,
 	storySlug,
 	isOwner,
+	isReadonly = false,
 }: {
 	chatId: string;
 	storySlug: string;
 	isOwner: boolean;
+	isReadonly?: boolean;
 }) {
 	const { data: story } = useSuspenseQuery(trpc.story.getLatest.queryOptions({ chatId, storySlug }));
 	const { running: isChatRunning } = useChatActivity(chatId);
@@ -95,9 +98,9 @@ export function OwnedStoryPage({
 		latestQueryData: story.queryData as QueryDataMap | null,
 	});
 	const isArchived = Boolean(story.archivedAt);
-	const canEditCharts = !isArchived;
+	const canEditCharts = !isReadonly && !isArchived;
 	const storyTheme = useStoryThemeForCurrentMode(story.theme);
-	const showAskBar = Boolean(storyId) && !isArchived;
+	const showAskBar = !isReadonly && Boolean(storyId) && !isArchived;
 	const isAskInputHidden = editor.viewMode === 'edit';
 	const canSelectElements = showAskBar && editor.viewMode === 'preview';
 	const askAboutElement = useCallback((ask: StoryElementAsk) => requestAskAboutElement(ask, storySlug), [storySlug]);
@@ -117,8 +120,8 @@ export function OwnedStoryPage({
 	const isEditing = editor.viewMode !== 'preview' || editor.isCodeDirty;
 	const [questionChatId, setQuestionChatId] = useState<string | null>(null);
 	const presence = useStoryEditSession({
-		target: storyId ? { storyId, chatId, storySlug } : null,
-		isEditing,
+		target: isReadonly || !storyId ? null : { storyId, chatId, storySlug },
+		isEditing: !isReadonly && isEditing,
 		conversationChatId: questionChatId,
 	});
 	useCloseViewsWhenUneditable(presence.canEdit || editor.isCodeDirty, () => {
@@ -131,8 +134,8 @@ export function OwnedStoryPage({
 		<div className='relative flex flex-col flex-1 h-full overflow-hidden bg-background min-w-0'>
 			<StoryPageHeader
 				title={story.title}
-				storyChat={{ storyId, isOwner, canEdit: true, canChat: !isArchived }}
-				canDuplicate={!isArchived}
+				storyChat={isReadonly ? undefined : { storyId, isOwner, canEdit: true, canChat: !isArchived }}
+				canDuplicate={!isReadonly && !isArchived}
 				viewedVersionNumber={editor.versionNav.storedVersionNumber || undefined}
 				live={{
 					isLive,
@@ -140,15 +143,15 @@ export function OwnedStoryPage({
 					lastRefreshFailure: story.lastRefreshFailure,
 					isRefreshing,
 					isUpdating,
-					onRefresh: isOwner ? () => handleRefreshData() : undefined,
-					onOpenSettings: isOwner ? () => setIsLiveSettingsOpen(true) : undefined,
+					onRefresh: !isReadonly && isOwner ? () => handleRefreshData() : undefined,
+					onOpenSettings: !isReadonly && isOwner ? () => setIsLiveSettingsOpen(true) : undefined,
 				}}
 				download={{ chatId, storySlug, isOwner: true }}
 				storyId={storyId}
-				canRename={isOwner && presence.canEditBlocks}
+				canRename={!isReadonly && isOwner && presence.canEditBlocks}
 				isShared={isShared}
-				onShare={isOwner ? () => setIsShareDialogOpen(true) : undefined}
-				onOpenAnalytics={isOwner ? () => setIsAnalyticsOpen(true) : undefined}
+				onShare={!isReadonly && isOwner ? () => setIsShareDialogOpen(true) : undefined}
+				onOpenAnalytics={!isReadonly && isOwner ? () => setIsAnalyticsOpen(true) : undefined}
 				viewModeControls={{
 					viewMode: editor.viewMode,
 					onViewModeChange: editor.setViewMode,
@@ -160,7 +163,7 @@ export function OwnedStoryPage({
 					onCancel: editor.handleCancel,
 					isSaving: editor.isSaving,
 					saveError: editor.saveError,
-					isEditLocked: !presence.canEdit,
+					isEditLocked: isReadonly || !presence.canEdit,
 				}}
 				versionControls={{
 					currentVersion: editor.versionNav.currentVersion,
@@ -168,8 +171,8 @@ export function OwnedStoryPage({
 					versionDate: editor.versionNav.versionDate,
 					isViewingLatest: editor.versionNav.isViewingLatest,
 					onSelectVersion: editor.versionNav.goToVersion,
-					onRestore: editor.handleRestore,
-					isRestoreDisabled: !presence.canEdit,
+					onRestore: isReadonly ? undefined : editor.handleRestore,
+					isRestoreDisabled: isReadonly || !presence.canEdit,
 				}}
 				elementSelection={
 					showAskBar
@@ -182,9 +185,10 @@ export function OwnedStoryPage({
 				}
 			/>
 
-			<StoryEditPresenceBanner presence={presence} />
+			{!isReadonly && <StoryEditPresenceBanner presence={presence} />}
+			{!isReadonly && <RowSecurityReviewBanner target={{ kind: 'story', chatId, storySlug }} />}
 
-			{story.archivedAt && isOwner && (
+			{story.archivedAt && isOwner && !isReadonly && (
 				<ArchivedBanner chatId={chatId} storySlug={storySlug} className='md:px-6' />
 			)}
 
@@ -194,7 +198,7 @@ export function OwnedStoryPage({
 						editor={editor}
 						queryData={queryData}
 						theme={storyTheme}
-						isReadOnly={!presence.canEdit}
+						isReadOnly={isReadonly || !presence.canEdit}
 						onAskAboutCode={showAskBar ? askAboutCode : undefined}
 						preview={
 							<>
@@ -248,7 +252,7 @@ export function OwnedStoryPage({
 				</SelectionProvider>
 			</div>
 
-			{isOwner && (
+			{isOwner && !isReadonly && (
 				<>
 					<LiveStorySettingsDialog
 						open={isLiveSettingsOpen}

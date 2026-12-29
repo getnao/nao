@@ -11,7 +11,7 @@ export interface ImageProps {
 	style?: CSSProperties;
 }
 
-/** An image from a `gs://`, `s3://` or `https://` source, which nao reads and hands to the story. */
+/** An image from a `gs://`, `s3://` or `https://` source or an `attachment://` chat image, which nao reads and hands to the story. */
 export function Image({ src, alt, className, style }: ImageProps) {
 	const request = useMemo(() => ({ source: src, key: `image:${src}`, fetch: () => requestImage(src) }), [src]);
 	const image = useHostRequest(request, true);

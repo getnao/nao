@@ -24,6 +24,8 @@ export const SaveToSchema = z.object({
 		),
 });
 
+export const EXACT_DECIMAL_PATTERN = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
+
 export const InputSchema = z.object({
 	sql_query: z.string().describe('The SQL query to execute'),
 	database_id: z
@@ -53,6 +55,8 @@ export const OutputSchema = z.object({
 	non_finite_columns: z.array(z.string()).optional(),
 	non_finite_value_counts: z.array(z.tuple([z.string(), z.number().int().positive()])).optional(),
 	non_finite_row_indexes: z.array(z.tuple([z.string(), z.array(z.number().int().nonnegative())])).optional(),
+	exact_column_sums: z.array(z.tuple([z.string(), z.string().regex(EXACT_DECIMAL_PATTERN)])).optional(),
+	approximate_column_sums: z.array(z.tuple([z.string(), z.string().regex(EXACT_DECIMAL_PATTERN)])).optional(),
 	/**
 	 * The row limit applied by the outermost query (LIMIT/TOP/FETCH FIRST), if any.
 	 * When `row_count` equals this value the result is likely truncated and does not
@@ -77,10 +81,9 @@ export const OutputSchema = z.object({
 		})
 		.optional(),
 	/**
-	 * Bumped in the UI each time this query id is re-run in place, so views bound to
-	 * the query can tell a fresh result from an unchanged one.
+	 * Server-issued identifier for a rerun under the same query id.
 	 */
-	revision: z.number().optional(),
+	revision: z.union([z.string().uuid(), z.number()]).optional(),
 	/**
 	 * Set on results sent to the web app when `data` only holds the first rows. `row_count`
 	 * stays the full count; the remaining rows are loaded through `chat.getQueryRows`.

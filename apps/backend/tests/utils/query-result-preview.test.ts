@@ -138,12 +138,13 @@ describe('toQueryPartColumns', () => {
 		expect(toQueryPartColumns(toolName, output)).toEqual(expected);
 	});
 
-	it('keeps full-result invalid counts but not their positions in the preview', () => {
+	it('keeps full-result sums and invalid counts but not their positions in the preview', () => {
 		const output = executeSql.OutputSchema.parse({
 			...largeOutput,
 			data: [...largeOutput.data.slice(0, QUERY_RESULT_PREVIEW_ROWS), { id: null }],
 			non_finite_value_counts: [['id', 1]],
 			non_finite_row_indexes: [['id', [QUERY_RESULT_PREVIEW_ROWS]]],
+			exact_column_sums: [['id', '9007199254740993']],
 		});
 		const { toolOutputPreview } = toQueryPartColumns('execute_sql', output);
 
@@ -152,6 +153,7 @@ describe('toQueryPartColumns', () => {
 			is_preview: true,
 			row_count: QUERY_RESULT_PREVIEW_ROWS + 1,
 			non_finite_value_counts: [['id', 1]],
+			exact_column_sums: [['id', '9007199254740993']],
 			data: largeOutput.data.slice(0, QUERY_RESULT_PREVIEW_ROWS),
 		});
 		expect(toolOutputPreview).not.toHaveProperty('non_finite_row_indexes');

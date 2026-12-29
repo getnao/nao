@@ -7,10 +7,12 @@ import { partAttributes } from './story-parts';
 import {
 	formatCellValue,
 	formatColumnLabel,
+	getColumnLabel,
 	isNumericColumn,
 	type SortDirection,
 	sortTableRows,
 } from './story-table-utils';
+import type { TableInput } from './tools/display-chart';
 
 type TableRow = Record<string, unknown>;
 
@@ -49,8 +51,9 @@ export interface TableDisplayProps {
 	data: TableRow[];
 	unreadableCells?: ReadonlyMap<TableRow, ReadonlySet<string>>;
 	rowTotals?: {
-		values: ReadonlyMap<string, number | null>;
-		matchingRowCount?: number;
+		values: ReadonlyMap<string, string | null>;
+		scope?: TableInput['totals_scope'];
+		approximateColumns?: ReadonlySet<string>;
 		skippedValueCounts?: ReadonlyMap<string, number>;
 	};
 	serverPagination?: TableServerPagination;
@@ -89,7 +92,10 @@ interface TablePaging {
 }
 
 const MAX_COLUMN_SAMPLE_ROWS = 100;
-const TOTAL_NUMBER_FORMAT = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 16 });
+const TOTAL_NUMBER_FORMAT = new Intl.NumberFormat();
+const TOTAL_DIGIT_FORMAT = new Intl.NumberFormat(undefined, { useGrouping: false });
+const TOTAL_DECIMAL_SEPARATOR =
+	TOTAL_NUMBER_FORMAT.formatToParts(0.1).find(({ type }) => type === 'decimal')?.value ?? '.';
 
 /** `nao-table-display__*` classes let surfaces without Tailwind (sandboxed custom stories) style the same markup. */
 export const TableDisplay = memo(function TableDisplay({
@@ -132,13 +138,8 @@ export const TableDisplay = memo(function TableDisplay({
 	const hasRows = data.length > 0;
 	const paging = useTablePaging(data, resolvedColumns, maxRowsBeforePagination, serverPagination);
 	const { pageData, pageIndex, pageSize, sort: activeSort } = paging;
-	const matchingRowCount = rowTotals?.matchingRowCount;
 	const totalsLabel = rowTotals
-		? `Totals: ${
-				matchingRowCount === undefined
-					? formatCount(paging.totalRows, 'returned row')
-					: formatCount(matchingRowCount, 'matching row')
-			}`
+		? `Totals: ${rowTotals.scope === 'matching' ? 'all results' : 'returned rows'}`
 		: undefined;
 	const rowCountLabel = totalsLabel ? `${formatCount(paging.totalRows, 'row')} · ${totalsLabel}` : undefined;
 
@@ -150,7 +151,7 @@ export const TableDisplay = memo(function TableDisplay({
 	);
 
 	function columnLabel(column: string) {
-		return columnLabels?.[column] ?? (humanizeColumnLabels ? formatColumnLabel(column) : column);
+		return getColumnLabel(column, columnLabels) ?? (humanizeColumnLabels ? formatColumnLabel(column) : column);
 	}
 
 	return (
@@ -302,6 +303,17 @@ export const TableDisplay = memo(function TableDisplay({
 								{resolvedColumns.map((column) => {
 									const total = rowTotals.values.get(column);
 									const skipped = rowTotals.skippedValueCounts?.get(column) ?? 0;
+									const formattedTotal = total == null ? null : formatTotal(total);
+									const totalLabel =
+										formattedTotal !== null && rowTotals.approximateColumns?.has(column) ? (
+											<span title='Approximate total'>
+												<span className='sr-only'>Approximately </span>
+												<span aria-hidden='true'>≈ </span>
+												{formattedTotal}
+											</span>
+										) : (
+											formattedTotal
+										);
 									return (
 										<td
 											key={column}
@@ -318,14 +330,14 @@ export const TableDisplay = memo(function TableDisplay({
 															<span className='rounded-full border px-1.5 py-0.5 font-sans text-[10px] leading-none font-medium'>
 																Subtotal
 															</span>
-															<span>{TOTAL_NUMBER_FORMAT.format(total)}</span>
+															<span>{totalLabel}</span>
 														</div>
 														<div className='mt-0.5 font-sans text-[11px] font-normal text-muted-foreground'>
 															{formatCount(skipped, 'unreadable value')} skipped
 														</div>
 													</>
 												) : (
-													TOTAL_NUMBER_FORMAT.format(total)
+													totalLabel
 												))}
 										</td>
 									);
@@ -362,6 +374,14 @@ export const TableDisplay = memo(function TableDisplay({
 		</div>
 	);
 });
+
+function formatTotal(value: string): string {
+	const [whole, fraction] = value.split('.');
+	const formattedWhole = TOTAL_NUMBER_FORMAT.format(whole === '-0' ? -0 : BigInt(whole));
+	return fraction
+		? `${formattedWhole}${TOTAL_DECIMAL_SEPARATOR}${fraction.replace(/\d/g, (digit) => TOTAL_DIGIT_FORMAT.format(Number(digit)))}`
+		: formattedWhole;
+}
 
 function useTablePaging(
 	data: TableRow[],

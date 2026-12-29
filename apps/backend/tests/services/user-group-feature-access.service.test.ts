@@ -41,6 +41,7 @@ describe('user group feature access service', () => {
 				automationCreation: false,
 				personalSkills: false,
 				sqlEditor: false,
+				storyGuestSharing: false,
 			},
 			toolCallDensityPolicy: {
 				defaultDensity: 'compact',
@@ -61,6 +62,7 @@ describe('user group feature access service', () => {
 			automationCreation: false,
 			personalSkills: false,
 			sqlEditor: false,
+			storyGuestSharing: false,
 		});
 		await expect(getEffectiveUserGroupAccess('project-id', 'user-id', 'user')).resolves.toMatchObject({
 			databaseAccess: { mode: 'restricted', strict: false, grants: [], patterns: [] },
@@ -131,6 +133,7 @@ describe('user group feature access service', () => {
 				automationCreation: false,
 				personalSkills: false,
 				sqlEditor: false,
+				storyGuestSharing: false,
 			},
 			restrictedFeatures: ['storyCreation', 'automationCreation'],
 		});
@@ -141,6 +144,7 @@ describe('user group feature access service', () => {
 				automationCreation: false,
 				personalSkills: false,
 				sqlEditor: false,
+				storyGuestSharing: false,
 			},
 			restrictedFeatures: ['automationCreation'],
 		});

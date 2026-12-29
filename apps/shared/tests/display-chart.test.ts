@@ -78,19 +78,35 @@ describe('display chart table configuration', () => {
 			original_columns: [{ key: 'region' }, { key: 'revenue', label: 'Revenue' }],
 			summable_columns: ['revenue'],
 			show_totals: true,
+			totals_scope: 'matching',
 		});
 
 		expect(input.columns).toEqual([{ key: 'revenue', label: 'Net revenue' }, { key: 'region' }]);
 		expect(input.original_columns).toEqual([{ key: 'region' }, { key: 'revenue', label: 'Revenue' }]);
 		expect(input).not.toHaveProperty('summable_columns');
 		expect(input.show_totals).toBe(true);
+		expect(input.totals_scope).toBe('matching');
 	});
 
-	it('rejects duplicate columns case-insensitively', () => {
+	it('preserves order and labels when columns differ only by case', () => {
+		const columns = [{ key: 'revenue', label: 'Net revenue' }, { key: 'Revenue' }];
+		const originalColumns = [{ key: 'Revenue' }, { key: 'revenue', label: 'Revenue' }];
+		const input = displayChart.InputSchema.parse({
+			query_id: 'query-1',
+			chart_type: 'table',
+			columns,
+			original_columns: originalColumns,
+		});
+
+		expect(input.columns).toEqual(columns);
+		expect(input.original_columns).toEqual(originalColumns);
+	});
+
+	it.each(['columns', 'original_columns'])('rejects exact duplicate keys in %s', (field) => {
 		const result = displayChart.InputSchema.safeParse({
 			query_id: 'query-1',
 			chart_type: 'table',
-			columns: [{ key: 'Revenue' }, { key: 'revenue' }],
+			[field]: [{ key: 'Revenue' }, { key: 'Revenue', label: 'Net revenue' }],
 		});
 
 		expect(result.success).toBe(false);

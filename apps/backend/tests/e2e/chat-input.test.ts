@@ -1,7 +1,7 @@
 import type { ElementHandle, Page } from 'puppeteer-core';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { sendChatMessage, signInThroughLoginPage, useE2eBrowser } from '../helpers/e2e-browser';
+import { sendChatMessage, signInThroughLoginPage, useE2eBrowser, waitForChatPath } from '../helpers/e2e-browser';
 import { type E2eClient, type E2eMember, useE2eStack } from '../helpers/e2e-server';
 import { readToolResults } from '../helpers/fake-llm-server';
 
@@ -144,6 +144,7 @@ describe('queue and steer', () => {
 		const held = stack.llm.hold();
 		await sendChatMessage(page, 'Count the orders, I may steer');
 		await held.reached;
+		await waitForChatPath(page);
 
 		await page.locator('.prompt-input').click();
 		await page.keyboard.type('Only count the completed ones');

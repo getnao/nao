@@ -39,14 +39,14 @@ describe('project reads through symlinks', () => {
 	it('ignores a RULES.md that links outside the project', () => {
 		symlinkSync(join(outsideFolder, 'secret.md'), join(projectFolder, 'RULES.md'));
 
-		expect(getUserRules(projectFolder)).toBeUndefined();
+		expect(getUserRules(projectFolder, unrestrictedAccess)).toBeUndefined();
 	});
 
 	it('reads a RULES.md that links to a file inside the project', () => {
 		writeFileSync(join(projectFolder, 'shared-rules.md'), 'Answer in French.\n');
 		symlinkSync(join(projectFolder, 'shared-rules.md'), join(projectFolder, 'RULES.md'));
 
-		expect(getUserRules(projectFolder)).toContain('Answer in French.');
+		expect(getUserRules(projectFolder, unrestrictedAccess)).toContain('Answer in French.');
 	});
 
 	it('ignores a columns.md that links outside the project', () => {

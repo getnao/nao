@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as SignupRouteImport } from './routes/signup'
+import { Route as SharedStoryRouteImport } from './routes/shared-story'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
@@ -22,6 +23,7 @@ import { Route as CliLoginRouteImport } from './routes/cli-login'
 import { Route as AppViewRouteImport } from './routes/app-view'
 import { Route as AnalysedRouteImport } from './routes/analysed'
 import { Route as SidebarLayoutRouteImport } from './routes/_sidebar-layout'
+import { Route as SharedStoryGuestIdRouteImport } from './routes/shared-story.$guestId'
 import { Route as SidebarLayoutSqlEditorRouteImport } from './routes/_sidebar-layout.sql-editor'
 import { Route as SidebarLayoutSettingsRouteImport } from './routes/_sidebar-layout.settings'
 import { Route as SidebarLayoutOnboardingRouteImport } from './routes/_sidebar-layout.onboarding'
@@ -33,6 +35,7 @@ import { Route as SidebarLayoutInboxIndexRouteImport } from './routes/_sidebar-l
 import { Route as SidebarLayoutFeedIndexRouteImport } from './routes/_sidebar-layout.feed.index'
 import { Route as SidebarLayoutAutomationsIndexRouteImport } from './routes/_sidebar-layout.automations.index'
 import { Route as SidebarLayoutChatLayoutIndexRouteImport } from './routes/_sidebar-layout._chat-layout.index'
+import { Route as SharedStoryPublicTokenRouteImport } from './routes/shared-story.public.$token'
 import { Route as EmbedStoryStoryIdRouteImport } from './routes/embed.story.$storyId'
 import { Route as EmbedMapMapEmbedIdRouteImport } from './routes/embed.map.$mapEmbedId'
 import { Route as EmbedChartChartEmbedIdRouteImport } from './routes/embed.chart.$chartEmbedId'
@@ -46,6 +49,7 @@ import { Route as SidebarLayoutSettingsStorageRouteImport } from './routes/_side
 import { Route as SidebarLayoutSettingsRecommendationsRouteImport } from './routes/_sidebar-layout.settings.recommendations'
 import { Route as SidebarLayoutSettingsProjectRouteImport } from './routes/_sidebar-layout.settings.project'
 import { Route as SidebarLayoutSettingsOrganizationRouteImport } from './routes/_sidebar-layout.settings.organization'
+import { Route as SidebarLayoutSettingsNotificationsRouteImport } from './routes/_sidebar-layout.settings.notifications'
 import { Route as SidebarLayoutSettingsMonitoringRouteImport } from './routes/_sidebar-layout.settings.monitoring'
 import { Route as SidebarLayoutSettingsMemoryRouteImport } from './routes/_sidebar-layout.settings.memory'
 import { Route as SidebarLayoutSettingsMcpEndpointRouteImport } from './routes/_sidebar-layout.settings.mcp-endpoint'
@@ -53,6 +57,7 @@ import { Route as SidebarLayoutSettingsLogsRouteImport } from './routes/_sidebar
 import { Route as SidebarLayoutSettingsGitRouteImport } from './routes/_sidebar-layout.settings.git'
 import { Route as SidebarLayoutSettingsEnterpriseRouteImport } from './routes/_sidebar-layout.settings.enterprise'
 import { Route as SidebarLayoutSettingsContextExplorerRouteImport } from './routes/_sidebar-layout.settings.context-explorer'
+import { Route as SidebarLayoutSettingsConnectorsRouteImport } from './routes/_sidebar-layout.settings.connectors'
 import { Route as SidebarLayoutSettingsAppearanceRouteImport } from './routes/_sidebar-layout.settings.appearance'
 import { Route as SidebarLayoutSettingsAccountRouteImport } from './routes/_sidebar-layout.settings.account'
 import { Route as SidebarLayoutAutomationsNewRouteImport } from './routes/_sidebar-layout.automations.new'
@@ -104,6 +109,11 @@ const WrappedRoute = WrappedRouteImport.update({
 const SignupRoute = SignupRouteImport.update({
   id: '/signup',
   path: '/signup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SharedStoryRoute = SharedStoryRouteImport.update({
+  id: '/shared-story',
+  path: '/shared-story',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
@@ -159,6 +169,11 @@ const AnalysedRoute = AnalysedRouteImport.update({
 const SidebarLayoutRoute = SidebarLayoutRouteImport.update({
   id: '/_sidebar-layout',
   getParentRoute: () => rootRouteImport,
+} as any)
+const SharedStoryGuestIdRoute = SharedStoryGuestIdRouteImport.update({
+  id: '/$guestId',
+  path: '/$guestId',
+  getParentRoute: () => SharedStoryRoute,
 } as any)
 const SidebarLayoutSqlEditorRoute = SidebarLayoutSqlEditorRouteImport.update({
   id: '/sql-editor',
@@ -218,6 +233,11 @@ const SidebarLayoutChatLayoutIndexRoute =
     path: '/',
     getParentRoute: () => SidebarLayoutChatLayoutRoute,
   } as any)
+const SharedStoryPublicTokenRoute = SharedStoryPublicTokenRouteImport.update({
+  id: '/public/$token',
+  path: '/public/$token',
+  getParentRoute: () => SharedStoryRoute,
+} as any)
 const EmbedStoryStoryIdRoute = EmbedStoryStoryIdRouteImport.update({
   id: '/story/$storyId',
   path: '/story/$storyId',
@@ -292,6 +312,12 @@ const SidebarLayoutSettingsOrganizationRoute =
     path: '/organization',
     getParentRoute: () => SidebarLayoutSettingsRoute,
   } as any)
+const SidebarLayoutSettingsNotificationsRoute =
+  SidebarLayoutSettingsNotificationsRouteImport.update({
+    id: '/notifications',
+    path: '/notifications',
+    getParentRoute: () => SidebarLayoutSettingsRoute,
+  } as any)
 const SidebarLayoutSettingsMonitoringRoute =
   SidebarLayoutSettingsMonitoringRouteImport.update({
     id: '/monitoring',
@@ -332,6 +358,12 @@ const SidebarLayoutSettingsContextExplorerRoute =
   SidebarLayoutSettingsContextExplorerRouteImport.update({
     id: '/context-explorer',
     path: '/context-explorer',
+    getParentRoute: () => SidebarLayoutSettingsRoute,
+  } as any)
+const SidebarLayoutSettingsConnectorsRoute =
+  SidebarLayoutSettingsConnectorsRouteImport.update({
+    id: '/connectors',
+    path: '/connectors',
     getParentRoute: () => SidebarLayoutSettingsRoute,
   } as any)
 const SidebarLayoutSettingsAppearanceRoute =
@@ -599,17 +631,20 @@ export interface FileRoutesByFullPath {
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/shared-story': typeof SharedStoryRouteWithChildren
   '/signup': typeof SignupRoute
   '/wrapped': typeof WrappedRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/settings': typeof SidebarLayoutSettingsRouteWithChildren
   '/sql-editor': typeof SidebarLayoutSqlEditorRoute
+  '/shared-story/$guestId': typeof SharedStoryGuestIdRoute
   '/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
   '/automations/new': typeof SidebarLayoutAutomationsNewRoute
   '/settings/account': typeof SidebarLayoutSettingsAccountRoute
   '/settings/appearance': typeof SidebarLayoutSettingsAppearanceRoute
+  '/settings/connectors': typeof SidebarLayoutSettingsConnectorsRoute
   '/settings/context-explorer': typeof SidebarLayoutSettingsContextExplorerRoute
   '/settings/enterprise': typeof SidebarLayoutSettingsEnterpriseRoute
   '/settings/git': typeof SidebarLayoutSettingsGitRoute
@@ -617,6 +652,7 @@ export interface FileRoutesByFullPath {
   '/settings/mcp-endpoint': typeof SidebarLayoutSettingsMcpEndpointRoute
   '/settings/memory': typeof SidebarLayoutSettingsMemoryRoute
   '/settings/monitoring': typeof SidebarLayoutSettingsMonitoringRouteWithChildren
+  '/settings/notifications': typeof SidebarLayoutSettingsNotificationsRoute
   '/settings/organization': typeof SidebarLayoutSettingsOrganizationRouteWithChildren
   '/settings/project': typeof SidebarLayoutSettingsProjectRouteWithChildren
   '/settings/recommendations': typeof SidebarLayoutSettingsRecommendationsRoute
@@ -630,6 +666,7 @@ export interface FileRoutesByFullPath {
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
+  '/shared-story/public/$token': typeof SharedStoryPublicTokenRoute
   '/automations/': typeof SidebarLayoutAutomationsIndexRoute
   '/feed/': typeof SidebarLayoutFeedIndexRoute
   '/inbox/': typeof SidebarLayoutInboxIndexRoute
@@ -685,22 +722,26 @@ export interface FileRoutesByTo {
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/shared-story': typeof SharedStoryRouteWithChildren
   '/signup': typeof SignupRoute
   '/wrapped': typeof WrappedRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/sql-editor': typeof SidebarLayoutSqlEditorRoute
+  '/shared-story/$guestId': typeof SharedStoryGuestIdRoute
   '/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
   '/automations/new': typeof SidebarLayoutAutomationsNewRoute
   '/settings/account': typeof SidebarLayoutSettingsAccountRoute
   '/settings/appearance': typeof SidebarLayoutSettingsAppearanceRoute
+  '/settings/connectors': typeof SidebarLayoutSettingsConnectorsRoute
   '/settings/context-explorer': typeof SidebarLayoutSettingsContextExplorerRoute
   '/settings/enterprise': typeof SidebarLayoutSettingsEnterpriseRoute
   '/settings/git': typeof SidebarLayoutSettingsGitRoute
   '/settings/logs': typeof SidebarLayoutSettingsLogsRoute
   '/settings/mcp-endpoint': typeof SidebarLayoutSettingsMcpEndpointRoute
   '/settings/memory': typeof SidebarLayoutSettingsMemoryRoute
+  '/settings/notifications': typeof SidebarLayoutSettingsNotificationsRoute
   '/settings/recommendations': typeof SidebarLayoutSettingsRecommendationsRoute
   '/settings/storage': typeof SidebarLayoutSettingsStorageRoute
   '/settings/usage': typeof SidebarLayoutSettingsUsageRouteWithChildren
@@ -712,6 +753,7 @@ export interface FileRoutesByTo {
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
+  '/shared-story/public/$token': typeof SharedStoryPublicTokenRoute
   '/automations': typeof SidebarLayoutAutomationsIndexRoute
   '/feed': typeof SidebarLayoutFeedIndexRoute
   '/inbox': typeof SidebarLayoutInboxIndexRoute
@@ -766,6 +808,7 @@ export interface FileRoutesById {
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/shared-story': typeof SharedStoryRouteWithChildren
   '/signup': typeof SignupRoute
   '/wrapped': typeof WrappedRoute
   '/_sidebar-layout/_chat-layout': typeof SidebarLayoutChatLayoutRouteWithChildren
@@ -773,11 +816,13 @@ export interface FileRoutesById {
   '/_sidebar-layout/onboarding': typeof SidebarLayoutOnboardingRoute
   '/_sidebar-layout/settings': typeof SidebarLayoutSettingsRouteWithChildren
   '/_sidebar-layout/sql-editor': typeof SidebarLayoutSqlEditorRoute
+  '/shared-story/$guestId': typeof SharedStoryGuestIdRoute
   '/_sidebar-layout/_chat-layout/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/_sidebar-layout/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
   '/_sidebar-layout/automations/new': typeof SidebarLayoutAutomationsNewRoute
   '/_sidebar-layout/settings/account': typeof SidebarLayoutSettingsAccountRoute
   '/_sidebar-layout/settings/appearance': typeof SidebarLayoutSettingsAppearanceRoute
+  '/_sidebar-layout/settings/connectors': typeof SidebarLayoutSettingsConnectorsRoute
   '/_sidebar-layout/settings/context-explorer': typeof SidebarLayoutSettingsContextExplorerRoute
   '/_sidebar-layout/settings/enterprise': typeof SidebarLayoutSettingsEnterpriseRoute
   '/_sidebar-layout/settings/git': typeof SidebarLayoutSettingsGitRoute
@@ -785,6 +830,7 @@ export interface FileRoutesById {
   '/_sidebar-layout/settings/mcp-endpoint': typeof SidebarLayoutSettingsMcpEndpointRoute
   '/_sidebar-layout/settings/memory': typeof SidebarLayoutSettingsMemoryRoute
   '/_sidebar-layout/settings/monitoring': typeof SidebarLayoutSettingsMonitoringRouteWithChildren
+  '/_sidebar-layout/settings/notifications': typeof SidebarLayoutSettingsNotificationsRoute
   '/_sidebar-layout/settings/organization': typeof SidebarLayoutSettingsOrganizationRouteWithChildren
   '/_sidebar-layout/settings/project': typeof SidebarLayoutSettingsProjectRouteWithChildren
   '/_sidebar-layout/settings/recommendations': typeof SidebarLayoutSettingsRecommendationsRoute
@@ -798,6 +844,7 @@ export interface FileRoutesById {
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
+  '/shared-story/public/$token': typeof SharedStoryPublicTokenRoute
   '/_sidebar-layout/_chat-layout/': typeof SidebarLayoutChatLayoutIndexRoute
   '/_sidebar-layout/automations/': typeof SidebarLayoutAutomationsIndexRoute
   '/_sidebar-layout/feed/': typeof SidebarLayoutFeedIndexRoute
@@ -856,17 +903,20 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/login'
     | '/reset-password'
+    | '/shared-story'
     | '/signup'
     | '/wrapped'
     | '/context-hub'
     | '/onboarding'
     | '/settings'
     | '/sql-editor'
+    | '/shared-story/$guestId'
     | '/$chatId'
     | '/automations/$automationId'
     | '/automations/new'
     | '/settings/account'
     | '/settings/appearance'
+    | '/settings/connectors'
     | '/settings/context-explorer'
     | '/settings/enterprise'
     | '/settings/git'
@@ -874,6 +924,7 @@ export interface FileRouteTypes {
     | '/settings/mcp-endpoint'
     | '/settings/memory'
     | '/settings/monitoring'
+    | '/settings/notifications'
     | '/settings/organization'
     | '/settings/project'
     | '/settings/recommendations'
@@ -887,6 +938,7 @@ export interface FileRouteTypes {
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
+    | '/shared-story/public/$token'
     | '/automations/'
     | '/feed/'
     | '/inbox/'
@@ -942,22 +994,26 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/login'
     | '/reset-password'
+    | '/shared-story'
     | '/signup'
     | '/wrapped'
     | '/context-hub'
     | '/onboarding'
     | '/sql-editor'
+    | '/shared-story/$guestId'
     | '/$chatId'
     | '/automations/$automationId'
     | '/automations/new'
     | '/settings/account'
     | '/settings/appearance'
+    | '/settings/connectors'
     | '/settings/context-explorer'
     | '/settings/enterprise'
     | '/settings/git'
     | '/settings/logs'
     | '/settings/mcp-endpoint'
     | '/settings/memory'
+    | '/settings/notifications'
     | '/settings/recommendations'
     | '/settings/storage'
     | '/settings/usage'
@@ -969,6 +1025,7 @@ export interface FileRouteTypes {
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
+    | '/shared-story/public/$token'
     | '/automations'
     | '/feed'
     | '/inbox'
@@ -1022,6 +1079,7 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/login'
     | '/reset-password'
+    | '/shared-story'
     | '/signup'
     | '/wrapped'
     | '/_sidebar-layout/_chat-layout'
@@ -1029,11 +1087,13 @@ export interface FileRouteTypes {
     | '/_sidebar-layout/onboarding'
     | '/_sidebar-layout/settings'
     | '/_sidebar-layout/sql-editor'
+    | '/shared-story/$guestId'
     | '/_sidebar-layout/_chat-layout/$chatId'
     | '/_sidebar-layout/automations/$automationId'
     | '/_sidebar-layout/automations/new'
     | '/_sidebar-layout/settings/account'
     | '/_sidebar-layout/settings/appearance'
+    | '/_sidebar-layout/settings/connectors'
     | '/_sidebar-layout/settings/context-explorer'
     | '/_sidebar-layout/settings/enterprise'
     | '/_sidebar-layout/settings/git'
@@ -1041,6 +1101,7 @@ export interface FileRouteTypes {
     | '/_sidebar-layout/settings/mcp-endpoint'
     | '/_sidebar-layout/settings/memory'
     | '/_sidebar-layout/settings/monitoring'
+    | '/_sidebar-layout/settings/notifications'
     | '/_sidebar-layout/settings/organization'
     | '/_sidebar-layout/settings/project'
     | '/_sidebar-layout/settings/recommendations'
@@ -1054,6 +1115,7 @@ export interface FileRouteTypes {
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
+    | '/shared-story/public/$token'
     | '/_sidebar-layout/_chat-layout/'
     | '/_sidebar-layout/automations/'
     | '/_sidebar-layout/feed/'
@@ -1111,6 +1173,7 @@ export interface RootRouteChildren {
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   LoginRoute: typeof LoginRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  SharedStoryRoute: typeof SharedStoryRouteWithChildren
   SignupRoute: typeof SignupRoute
   WrappedRoute: typeof WrappedRoute
 }
@@ -1129,6 +1192,13 @@ declare module '@tanstack/react-router' {
       path: '/signup'
       fullPath: '/signup'
       preLoaderRoute: typeof SignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/shared-story': {
+      id: '/shared-story'
+      path: '/shared-story'
+      fullPath: '/shared-story'
+      preLoaderRoute: typeof SharedStoryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password': {
@@ -1208,6 +1278,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SidebarLayoutRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/shared-story/$guestId': {
+      id: '/shared-story/$guestId'
+      path: '/$guestId'
+      fullPath: '/shared-story/$guestId'
+      preLoaderRoute: typeof SharedStoryGuestIdRouteImport
+      parentRoute: typeof SharedStoryRoute
+    }
     '/_sidebar-layout/sql-editor': {
       id: '/_sidebar-layout/sql-editor'
       path: '/sql-editor'
@@ -1284,6 +1361,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof SidebarLayoutChatLayoutIndexRouteImport
       parentRoute: typeof SidebarLayoutChatLayoutRoute
+    }
+    '/shared-story/public/$token': {
+      id: '/shared-story/public/$token'
+      path: '/public/$token'
+      fullPath: '/shared-story/public/$token'
+      preLoaderRoute: typeof SharedStoryPublicTokenRouteImport
+      parentRoute: typeof SharedStoryRoute
     }
     '/embed/story/$storyId': {
       id: '/embed/story/$storyId'
@@ -1376,6 +1460,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SidebarLayoutSettingsOrganizationRouteImport
       parentRoute: typeof SidebarLayoutSettingsRoute
     }
+    '/_sidebar-layout/settings/notifications': {
+      id: '/_sidebar-layout/settings/notifications'
+      path: '/notifications'
+      fullPath: '/settings/notifications'
+      preLoaderRoute: typeof SidebarLayoutSettingsNotificationsRouteImport
+      parentRoute: typeof SidebarLayoutSettingsRoute
+    }
     '/_sidebar-layout/settings/monitoring': {
       id: '/_sidebar-layout/settings/monitoring'
       path: '/monitoring'
@@ -1423,6 +1514,13 @@ declare module '@tanstack/react-router' {
       path: '/context-explorer'
       fullPath: '/settings/context-explorer'
       preLoaderRoute: typeof SidebarLayoutSettingsContextExplorerRouteImport
+      parentRoute: typeof SidebarLayoutSettingsRoute
+    }
+    '/_sidebar-layout/settings/connectors': {
+      id: '/_sidebar-layout/settings/connectors'
+      path: '/connectors'
+      fullPath: '/settings/connectors'
+      preLoaderRoute: typeof SidebarLayoutSettingsConnectorsRouteImport
       parentRoute: typeof SidebarLayoutSettingsRoute
     }
     '/_sidebar-layout/settings/appearance': {
@@ -1911,6 +2009,7 @@ const SidebarLayoutSettingsUsageRouteWithChildren =
 interface SidebarLayoutSettingsRouteChildren {
   SidebarLayoutSettingsAccountRoute: typeof SidebarLayoutSettingsAccountRoute
   SidebarLayoutSettingsAppearanceRoute: typeof SidebarLayoutSettingsAppearanceRoute
+  SidebarLayoutSettingsConnectorsRoute: typeof SidebarLayoutSettingsConnectorsRoute
   SidebarLayoutSettingsContextExplorerRoute: typeof SidebarLayoutSettingsContextExplorerRoute
   SidebarLayoutSettingsEnterpriseRoute: typeof SidebarLayoutSettingsEnterpriseRoute
   SidebarLayoutSettingsGitRoute: typeof SidebarLayoutSettingsGitRoute
@@ -1918,6 +2017,7 @@ interface SidebarLayoutSettingsRouteChildren {
   SidebarLayoutSettingsMcpEndpointRoute: typeof SidebarLayoutSettingsMcpEndpointRoute
   SidebarLayoutSettingsMemoryRoute: typeof SidebarLayoutSettingsMemoryRoute
   SidebarLayoutSettingsMonitoringRoute: typeof SidebarLayoutSettingsMonitoringRouteWithChildren
+  SidebarLayoutSettingsNotificationsRoute: typeof SidebarLayoutSettingsNotificationsRoute
   SidebarLayoutSettingsOrganizationRoute: typeof SidebarLayoutSettingsOrganizationRouteWithChildren
   SidebarLayoutSettingsProjectRoute: typeof SidebarLayoutSettingsProjectRouteWithChildren
   SidebarLayoutSettingsRecommendationsRoute: typeof SidebarLayoutSettingsRecommendationsRoute
@@ -1930,6 +2030,7 @@ interface SidebarLayoutSettingsRouteChildren {
 const SidebarLayoutSettingsRouteChildren: SidebarLayoutSettingsRouteChildren = {
   SidebarLayoutSettingsAccountRoute: SidebarLayoutSettingsAccountRoute,
   SidebarLayoutSettingsAppearanceRoute: SidebarLayoutSettingsAppearanceRoute,
+  SidebarLayoutSettingsConnectorsRoute: SidebarLayoutSettingsConnectorsRoute,
   SidebarLayoutSettingsContextExplorerRoute:
     SidebarLayoutSettingsContextExplorerRoute,
   SidebarLayoutSettingsEnterpriseRoute: SidebarLayoutSettingsEnterpriseRoute,
@@ -1939,6 +2040,8 @@ const SidebarLayoutSettingsRouteChildren: SidebarLayoutSettingsRouteChildren = {
   SidebarLayoutSettingsMemoryRoute: SidebarLayoutSettingsMemoryRoute,
   SidebarLayoutSettingsMonitoringRoute:
     SidebarLayoutSettingsMonitoringRouteWithChildren,
+  SidebarLayoutSettingsNotificationsRoute:
+    SidebarLayoutSettingsNotificationsRoute,
   SidebarLayoutSettingsOrganizationRoute:
     SidebarLayoutSettingsOrganizationRouteWithChildren,
   SidebarLayoutSettingsProjectRoute:
@@ -2032,6 +2135,20 @@ const EmbedRouteChildren: EmbedRouteChildren = {
 
 const EmbedRouteWithChildren = EmbedRoute._addFileChildren(EmbedRouteChildren)
 
+interface SharedStoryRouteChildren {
+  SharedStoryGuestIdRoute: typeof SharedStoryGuestIdRoute
+  SharedStoryPublicTokenRoute: typeof SharedStoryPublicTokenRoute
+}
+
+const SharedStoryRouteChildren: SharedStoryRouteChildren = {
+  SharedStoryGuestIdRoute: SharedStoryGuestIdRoute,
+  SharedStoryPublicTokenRoute: SharedStoryPublicTokenRoute,
+}
+
+const SharedStoryRouteWithChildren = SharedStoryRoute._addFileChildren(
+  SharedStoryRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   SidebarLayoutRoute: SidebarLayoutRouteWithChildren,
   AnalysedRoute: AnalysedRoute,
@@ -2044,6 +2161,7 @@ const rootRouteChildren: RootRouteChildren = {
   ForgotPasswordRoute: ForgotPasswordRoute,
   LoginRoute: LoginRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  SharedStoryRoute: SharedStoryRouteWithChildren,
   SignupRoute: SignupRoute,
   WrappedRoute: WrappedRoute,
 }

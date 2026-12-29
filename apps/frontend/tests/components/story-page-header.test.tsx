@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDropdownMenu } from '../helpers/dropdown-menu';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -17,6 +17,8 @@ const {
 	submitStoryFeedback,
 	archiveStory,
 	queryClient,
+	historyState,
+	viewport,
 } = vi.hoisted(() => ({
 	favoritesQuery: { data: undefined as { storyIds: string[] } | undefined },
 	resolvedStoryQuery: {
@@ -27,6 +29,18 @@ const {
 	submitStoryFeedback: vi.fn(),
 	archiveStory: vi.fn(),
 	queryClient: { invalidateQueries: vi.fn() },
+	historyState: { fromInbox: false },
+	viewport: { isMobile: false },
+}));
+
+vi.mock('@tanstack/react-router', () => ({
+	Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) => (
+		<a href={to} className={className}>
+			{children}
+		</a>
+	),
+	useRouterState: ({ select }: { select: (state: { location: { state: typeof historyState } }) => unknown }) =>
+		select({ location: { state: historyState } }),
 }));
 
 vi.mock('@tanstack/react-query', () => ({
@@ -61,6 +75,10 @@ vi.mock('@/components/story-origin-label', () => ({
 vi.mock('@/components/story-download', () => ({
 	StoryDownloadMenu: () => null,
 	canDownloadStory: () => true,
+}));
+
+vi.mock('@/hooks/use-is-mobile', () => ({
+	useIsMobile: () => viewport.isMobile,
 }));
 
 vi.mock('@/hooks/use-movable-story', () => ({
@@ -266,6 +284,17 @@ describe('StoryPageHeader actions', () => {
 		expect(screen.queryAllByRole('menuitem', { name: 'Move to folder' })).toHaveLength(expectedCount);
 	});
 
+	it.each([
+		['can rename the story', true, 1],
+		['cannot rename the story', false, 0],
+	])('offers to rename the story only when the user %s', (_, canRename, expectedCount) => {
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1', canRename });
+
+		openDropdownMenu('More actions');
+
+		expect(screen.queryAllByRole('menuitem', { name: 'Rename' })).toHaveLength(expectedCount);
+	});
+
 	it('renders a share button that calls onShare', () => {
 		const onShare = vi.fn();
 		renderPageHeader({ title: 'Revenue', onShare });
@@ -314,6 +343,79 @@ describe('StoryPageHeader actions', () => {
 		);
 
 		expect(screen.queryByRole('button', { name: 'Good story' })).toBeNull();
+	});
+});
+
+describe('StoryPageHeader on mobile', () => {
+	beforeEach(() => {
+		viewport.isMobile = true;
+		submitStoryFeedback.mockClear();
+	});
+
+	afterEach(() => {
+		viewport.isMobile = false;
+	});
+
+	it.each([
+		['shares', 'Share', 'menuitem', (props: MobileHeaderProps) => expect(props.onShare).toHaveBeenCalledOnce()],
+		[
+			'opens the live settings of',
+			'Live story',
+			'menuitem',
+			(props: MobileHeaderProps) => expect(props.live.onOpenSettings).toHaveBeenCalledOnce(),
+		],
+		[
+			'refreshes',
+			'Refresh data',
+			'menuitem',
+			(props: MobileHeaderProps) => expect(props.live.onRefresh).toHaveBeenCalledOnce(),
+		],
+		[
+			'shows the code of',
+			'Code',
+			'menuitemradio',
+			(props: MobileHeaderProps) => expect(props.viewModeControls.onViewModeChange).toHaveBeenCalledWith('code'),
+		],
+		[
+			'selects an element of',
+			'Select an element to ask about',
+			'menuitem',
+			(props: MobileHeaderProps) => expect(props.elementSelection.onSelectingChange).toHaveBeenCalledWith(true),
+		],
+		[
+			'rates',
+			'Good story',
+			'menuitem',
+			() => {
+				fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+				expect(submitStoryFeedback).toHaveBeenCalledWith({
+					storyId: 'story-1',
+					vote: 'up',
+					explanation: undefined,
+				});
+			},
+		],
+	])('%s the story from the actions menu instead of the header', (_, name, itemRole, expectOutcome) => {
+		const props = createMobileHeaderProps();
+		renderPageHeader(props);
+		expect(screen.queryByRole('button', { name })).toBeNull();
+
+		openDropdownMenu('More actions');
+		fireEvent.click(screen.getByRole(itemRole, { name }));
+
+		expectOutcome(props);
+	});
+
+	it('tells viewers without live settings when the live story was updated', () => {
+		renderPageHeader({
+			title: 'Revenue',
+			live: { isLive: true, isInActionsMenu: true, cachedAt: new Date(Date.now() - 5 * 60_000) },
+		});
+		expect(screen.queryByText('5m ago')).toBeNull();
+
+		openDropdownMenu('More actions');
+
+		expect(screen.getByRole('menuitem', { name: /^Live story.*Updated 5m ago$/ })).toBeTruthy();
 	});
 });
 
@@ -371,6 +473,16 @@ describe('StoryPageHeader story origin', () => {
 		});
 
 		expect(Boolean(screen.queryByText('origin of story-1'))).toBe(hasVersions);
+	});
+
+	it.each([true, false])('links back to the inbox only when opened from it (fromInbox: %s)', (fromInbox) => {
+		historyState.fromInbox = fromInbox;
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
+		historyState.fromInbox = false;
+
+		expect(screen.queryByRole('link', { name: 'Inbox' })?.getAttribute('href') ?? null).toBe(
+			fromInbox ? '/inbox' : null,
+		);
 	});
 });
 
@@ -464,6 +576,19 @@ describe('StoryPageHeader on an older version', () => {
 		expect(screen.getByRole('button', { name: /restore/i })).toBeTruthy();
 	});
 });
+
+type MobileHeaderProps = ReturnType<typeof createMobileHeaderProps>;
+
+function createMobileHeaderProps() {
+	return {
+		title: 'Revenue',
+		storyId: 'story-1',
+		onShare: vi.fn(),
+		live: { isLive: true, onOpenSettings: vi.fn(), onRefresh: vi.fn() },
+		viewModeControls: { viewMode: 'preview' as const, onViewModeChange: vi.fn() },
+		elementSelection: { isSelecting: false, onSelectingChange: vi.fn() },
+	};
+}
 
 function renderHeader(canRefresh: boolean, onRefresh: () => void) {
 	renderPageHeader({ title: 'Revenue', authorName: 'Test User', live: { isLive: true, canRefresh, onRefresh } });

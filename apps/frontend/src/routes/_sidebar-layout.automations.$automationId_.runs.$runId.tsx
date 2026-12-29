@@ -71,6 +71,7 @@ function RunThread({ automationId, runChat: { automation, run, chat } }: { autom
 					<SidePanelProvider
 						isVisible={sidePanel.isVisible}
 						currentStorySlug={sidePanel.currentStorySlug}
+						currentStoryChatId={sidePanel.currentStoryChatId}
 						setCurrentStorySlug={sidePanel.setCurrentStorySlug}
 						currentStoryTabIndex={sidePanel.currentStoryTabIndex}
 						setCurrentStoryTabIndex={sidePanel.setCurrentStoryTabIndex}

@@ -6,12 +6,14 @@ import { DOWNLOAD_FORMATS, NOTIFICATION_CHANNELS, RECIPIENT_MODES, STORY_DOWNLOA
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
+import type { DBStory } from '../db/abstractSchema';
 import * as activityQueries from '../queries/activity.queries';
 import * as chatQueries from '../queries/chat.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
 import type { StoryEditHolder } from '../queries/story-edit-lock.queries';
+import * as storyFileQueries from '../queries/story-file.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as storyReferenceQueries from '../queries/story-reference.queries';
 import * as storyViewerDataCacheQueries from '../queries/story-viewer-data-cache.queries';
@@ -35,7 +37,8 @@ import { listCustomStoryModels, runCustomStoryModel } from '../services/custom-s
 import { assertWriterAddsNoMarkdownChatQueries } from '../services/custom-story-query-access';
 import { runCustomStorySql } from '../services/custom-story-sql';
 import { getCustomStoryState, setCustomStoryState } from '../services/custom-story-state';
-import { saveInlinePageAsStory } from '../services/inline-page';
+import { type EditableStoryScope, ensureStoryChat, findEditableStory } from '../services/editable-story';
+import { editInlinePageBlock, saveInlinePageAsStory } from '../services/inline-page';
 import {
 	executeLiveQuery,
 	executeStoryLiveQuery,
@@ -45,10 +48,15 @@ import {
 	requireStoryById,
 } from '../services/live-story';
 import { listShareableGroups } from '../services/project-sharing.service';
-import { listSharedStoriesForViewer } from '../services/shared-story.service';
+import { isReviewingRowSecurityBypass, listSharedStoriesForViewer } from '../services/shared-story.service';
 import {
+	appendChatChart,
+	appendClassicStoryImage,
 	appendCustomStoryBlock,
+	appendCustomStoryImage,
+	assertChatImageCanJoinStory,
 	editCustomStoryBlock,
+	findChartThatCanJoinStory,
 	previewCustomStoryFiles,
 	restoreCustomStoryVersion,
 	saveCustomStoryFiles,
@@ -193,6 +201,11 @@ const cloudBillingStoryOwnerProjectProcedure = storyOwnerProjectProcedure.use(
 );
 
 const chatStoryInput = z.object({ chatId: z.string(), storySlug: z.string() });
+const chatBlockTargetInput = z.object({
+	chatId: z.string(),
+	storyId: z.string(),
+	tabIndex: z.number().int().nonnegative().optional(),
+});
 const customStoryFilesInput = z.object({
 	chatId: z.string(),
 	storySlug: z.string(),
@@ -335,12 +348,17 @@ export const storyRoutes = {
 		assertInMcpAppProject(ctx, projectId, 'Story');
 		await assertCanOpenStory(story.id, projectId, ctx.user.id);
 		const isOwner = ownerId === ctx.user.id;
+		const appKind =
+			story.format === 'custom' && latestVersion
+				? await storyFileQueries.getVersionAppKind(latestVersion.id)
+				: null;
 		return {
 			storyId: story.id,
 			chatId: story.chatId,
 			slug: story.slug,
 			title: story.title,
 			format: story.format,
+			appKind,
 			summary: extractStorySummary(latestVersion?.code ?? ''),
 			isOwner,
 			canEdit: isOwner || shareRole === 'editor',
@@ -768,7 +786,22 @@ export const storyRoutes = {
 
 	getCustomStoryImages: storyEditorProcedure
 		.input(z.object({ chatId: z.string(), storySlug: z.string(), sources: requestedStoryImages }))
-		.query(({ ctx, input }) => readStoryImages(ctx.projectId, input.sources)),
+		.query(async ({ ctx, input }) => {
+			try {
+				const storyId = await getCustomStoryId(input.chatId, input.storySlug);
+				return await readStoryImages({ id: storyId, projectId: ctx.projectId }, input.sources);
+			} catch (error) {
+				throw toCustomStoryTrpcError(error);
+			}
+		}),
+
+	getStoryImages: protectedProcedure
+		.input(z.object({ storyId: z.string(), sources: requestedStoryImages }))
+		.query(async ({ ctx, input }) => {
+			const projectId = await storyQueries.getStoryProjectId(input.storyId);
+			const readableProjectId = await assertCanOpenStory(input.storyId, projectId, ctx.user.id);
+			return readStoryImages({ id: input.storyId, projectId: readableProjectId }, input.sources);
+		}),
 
 	getCustomStoryState: storyEditorProcedure
 		.input(z.object({ chatId: z.string(), storySlug: z.string() }))
@@ -886,6 +919,49 @@ export const storyRoutes = {
 			}
 		}),
 
+	addChatImage: chatStoryProcedure
+		.input(chatBlockTargetInput.extend({ imageId: z.string() }))
+		.mutation(async ({ input, ctx }) => {
+			const { story, scope } = await findStoryToAddChatBlockTo(input, ctx, 'images');
+			const appendImage = story.format === 'custom' ? appendCustomStoryImage : appendClassicStoryImage;
+			try {
+				await assertChatImageCanJoinStory(story, { sourceChatId: input.chatId, imageId: input.imageId });
+				const storyChatId = await ensureStoryChat(story, scope);
+				const appended = await appendImage({
+					chatId: storyChatId,
+					storySlug: story.slug,
+					authorId: ctx.user.id,
+					sourceChatId: input.chatId,
+					imageId: input.imageId,
+					tabIndex: input.tabIndex,
+				});
+				return { chatId: storyChatId, storySlug: story.slug, ...appended };
+			} catch (error) {
+				throw toStoryBlockEditTrpcError(error);
+			}
+		}),
+
+	addChatChart: chatStoryProcedure
+		.input(chatBlockTargetInput.extend({ toolCallId: z.string() }))
+		.mutation(async ({ input, ctx }) => {
+			const { story, scope } = await findStoryToAddChatBlockTo(input, ctx, 'charts');
+			const chart = { sourceChatId: input.chatId, toolCallId: input.toolCallId };
+			try {
+				await findChartThatCanJoinStory(story, chart);
+				const storyChatId = await ensureStoryChat(story, scope);
+				const appended = await appendChatChart({
+					...chart,
+					chatId: storyChatId,
+					storySlug: story.slug,
+					authorId: ctx.user.id,
+					tabIndex: input.tabIndex,
+				});
+				return { chatId: storyChatId, storySlug: story.slug, ...appended };
+			} catch (error) {
+				throw toStoryBlockEditTrpcError(error);
+			}
+		}),
+
 	saveCustomStoryFiles: storyEditorProcedure.input(customStoryFilesInput).mutation(async ({ input, ctx }) => {
 		await assertNoOneElseEditing(input.chatId, input.storySlug, ctx.user.id);
 		if (agentService.get(input.chatId)) {
@@ -946,6 +1022,31 @@ export const storyRoutes = {
 					throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
 				}
 				throw toCustomStoryTrpcError(error);
+			}
+		}),
+
+	/** Edits a chart or table of a page the agent showed in the chat, in the page's own app.jsx. */
+	editInlinePageBlock: chatStoryProcedure
+		.input(
+			z.object({
+				chatId: z.string(),
+				messageId: z.string(),
+				toolCallId: z.string(),
+				block: storyKitBlockRef,
+				change: storyKitBlockChange,
+			}),
+		)
+		.mutation(async ({ input, ctx }) => {
+			if (agentService.get(input.chatId)) {
+				throw new TRPCError({
+					code: 'CONFLICT',
+					message: 'The agent is working on this chat. Edit the page once it is done.',
+				});
+			}
+			try {
+				return await editInlinePageBlock({ ...input, projectId: ctx.projectId });
+			} catch (error) {
+				throw toStoryBlockEditTrpcError(error);
 			}
 		}),
 
@@ -1464,6 +1565,7 @@ export const storyRoutes = {
 				content.queryData,
 				displaySettings?.dateFormat,
 				theme,
+				story.id,
 			);
 		}),
 
@@ -1529,6 +1631,7 @@ export const storyRoutes = {
 				queryData,
 				displaySettings?.dateFormat,
 				theme,
+				version.storyId,
 			);
 		}),
 };
@@ -1558,10 +1661,18 @@ async function assertCanOpenStoryInContext(
 
 async function assertCanOpenStory(storyId: string, projectId: string | null, userId: string): Promise<string> {
 	const hasProjectAccess = projectId ? await canAccessStoryProject(projectId, userId) : false;
-	if (!projectId || !hasProjectAccess || !(await storyQueries.canUserAccessStory(storyId, userId))) {
+	if (!projectId || !hasProjectAccess || !(await canOpenStory(storyId, projectId, userId))) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 	}
 	return projectId;
+}
+
+async function canOpenStory(storyId: string, projectId: string, userId: string): Promise<boolean> {
+	if (await storyQueries.canUserAccessStory(storyId, userId)) {
+		return true;
+	}
+	const share = await sharedStoryQueries.getSharedStoryInfo(storyId, projectId);
+	return isReviewingRowSecurityBypass(share, projectId, userId);
 }
 
 async function assertCanEditStory(storyId: string, userId: string): Promise<void> {
@@ -1582,10 +1693,36 @@ function manualHolder(userId: string, sessionId: string | null = null): StoryEdi
 async function assertNoOneElseEditing(chatId: string, storySlug: string, userId: string): Promise<void> {
 	const story = await storyQueries.getStoryByChatAndSlug(chatId, storySlug);
 	if (story) {
-		await withStoryLockErrors(async () => {
-			await assertStoryEditable(story.id, manualHolder(userId));
+		await assertNoOneElseEditingStory(story.id, userId);
+	}
+}
+
+/** A story of the chat, or a story it mentions that the user can edit, while nobody else is editing it. */
+async function findStoryToAddChatBlockTo(
+	input: { chatId: string; storyId: string },
+	ctx: { user: { id: string }; projectId: string },
+	blocks: 'images' | 'charts',
+): Promise<{ story: DBStory; scope: EditableStoryScope }> {
+	const scope = { chatId: input.chatId, userId: ctx.user.id, projectId: ctx.projectId };
+	const editable = await findEditableStory(scope, input.storyId);
+	if ('error' in editable) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: `You can only add ${blocks} to stories you can edit.` });
+	}
+	const { story } = editable;
+	await assertNoOneElseEditingStory(story.id, ctx.user.id);
+	if (story.chatId && agentService.get(story.chatId)) {
+		throw new TRPCError({
+			code: 'CONFLICT',
+			message: 'The agent is working on this story. Add to the story once it is done.',
 		});
 	}
+	return { story, scope };
+}
+
+async function assertNoOneElseEditingStory(storyId: string, userId: string): Promise<void> {
+	await withStoryLockErrors(async () => {
+		await assertStoryEditable(storyId, manualHolder(userId));
+	});
 }
 
 async function withStoryLockErrors<T>(run: () => Promise<T>): Promise<T> {

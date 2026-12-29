@@ -75,7 +75,7 @@ describe('areSourceQueriesEqual', () => {
 });
 
 describe('applyExecuteSqlResultToMessages', () => {
-	it('bumps the output revision on each replacement', () => {
+	it('preserves the server revision when replacing the output', () => {
 		const input: executeSql.Input = { sql_query: 'select revenue' };
 		const output: executeSql.Output = {
 			id: 'query_123',
@@ -99,11 +99,10 @@ describe('applyExecuteSqlResultToMessages', () => {
 			},
 		] as unknown as UIMessage[];
 
-		const firstReplacement = applyExecuteSqlResultToMessages(messages, output.id, input, output);
-		const secondReplacement = applyExecuteSqlResultToMessages(firstReplacement, output.id, input, output);
+		const revision = '04800a19-b2e1-46c5-ad58-8abcbedb1cfc';
+		const replacement = applyExecuteSqlResultToMessages(messages, output.id, input, { ...output, revision });
 
-		expect(findLatestExecuteSqlInMessages(firstReplacement, output.id)?.output.revision).toBe(1);
-		expect(findLatestExecuteSqlInMessages(secondReplacement, output.id)?.output.revision).toBe(2);
+		expect(findLatestExecuteSqlInMessages(replacement, output.id)?.output.revision).toBe(revision);
 	});
 });
 
@@ -142,6 +141,7 @@ describe('applySemanticQueryResultToMessages', () => {
 			columns: ['revenue'],
 			compiled_sql: 'SELECT SUM(amount) AS revenue FROM orders GROUP BY week',
 			database_id: 'warehouse',
+			revision: '04800a19-b2e1-46c5-ad58-8abcbedb1cfc',
 		};
 
 		const updated = applySemanticQueryResultToMessages(messages, 'query_sem1', input, output);
@@ -150,7 +150,7 @@ describe('applySemanticQueryResultToMessages', () => {
 		expect(sourceQuery?.semanticQuery).toEqual({ metrics: ['revenue'], group_by: ['metric_time__week'] });
 		expect(sourceQuery?.input?.sql_query).toBe(output.compiled_sql);
 		expect(sourceQuery?.output.data).toEqual(output.data);
-		expect(sourceQuery?.output.revision).toBe(1);
+		expect(sourceQuery?.output.revision).toBe(output.revision);
 	});
 
 	it('leaves execute_sql parts with the same query id untouched', () => {

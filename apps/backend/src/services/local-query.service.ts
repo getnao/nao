@@ -4,9 +4,16 @@ import path from 'node:path';
 
 import { fileExtension } from '@nao/shared/attachments';
 import type { executeSql } from '@nao/shared/tools';
+import { minimatch } from 'minimatch';
 
 import type { ChatlessToolContext, QueryResult, ToolContext } from '../types/tools';
-import { filePathAccessIn, referencedQueryIds, rewriteStorageLiterals, storagePathsIn } from '../utils/sql-file-paths';
+import {
+	filePathAccessIn,
+	isProjectFileLiteral,
+	referencedQueryIds,
+	rewriteFileLiterals,
+	storagePathsIn,
+} from '../utils/sql-file-paths';
 import {
 	isStoragePath,
 	resolveCanonicalProjectPath,
@@ -33,8 +40,8 @@ export interface LocalQueryOutcome {
  * Runs a query against nao's own DuckDB rather than a warehouse: files by path, earlier query
  * results by id, and joins across the two.
  *
- * Two translations happen before DuckDB sees anything. Paths under `/home` become the real paths
- * the files live at, which differ per user and per storage backend, and every `query_…` the SQL
+ * Two translations happen before DuckDB sees anything. Virtual paths, under `/home` or relative to
+ * the project folder, become the real paths the files live at, and every `query_…` the SQL
  * mentions is materialised as a table. DuckDB is then confined to authorized project files and
  * the scoped directories those translations produced.
  */
@@ -44,14 +51,15 @@ export async function runQueryOnLocalFiles(
 	saveTo?: executeSql.SaveTo,
 ): Promise<LocalQueryOutcome> {
 	const destination = saveTo ? resolveDestination(saveTo) : null;
+	const projectFiles = await openProjectFilesFor(sql, context);
 	const access = await openStorageFilesFor(sql, context);
 	const staging = destination ? await stageOutputFile(destination) : null;
 
 	try {
 		const result = await runLocalQuery({
-			sql: access.sql,
+			sql: rewriteFileLiterals(sql, access.realPathOf, projectFiles.realPathsOf).sql,
 			queryResults: await collectReferencedResults(sql, context),
-			allowedPaths: await collectAllowedProjectFiles(sql, context),
+			allowedPaths: projectFiles.allowedPaths,
 			allowedDirectories: [...access.directories, ...(staging ? [staging.directory] : [])],
 			...(staging && { output: { filePath: staging.filePath, format: staging.format } }),
 		});
@@ -63,12 +71,67 @@ export async function runQueryOnLocalFiles(
 	}
 }
 
-async function collectAllowedProjectFiles(sql: string, context: ToolContext | ChatlessToolContext): Promise<string[]> {
-	const access = filePathAccessIn(sql);
-	if (!access.hasUnknownPath && !access.paths.some(hasGlob)) {
-		return collectExactProjectFiles(access.paths, context);
-	}
+interface ProjectFiles {
+	allowedPaths: string[];
+	/** The real files a path in the query stands for: one, or every match of a glob. */
+	realPathsOf: (projectPath: string, isWholePath: boolean) => string[];
+}
 
+/**
+ * Finds the project files the query may open, and where the paths it names lead. A path that is
+ * only part of a computed one cannot be checked here, so it is translated and left to DuckDB's
+ * allowlist.
+ */
+async function openProjectFilesFor(sql: string, context: ToolContext | ChatlessToolContext): Promise<ProjectFiles> {
+	const { paths, hasUnknownPath } = filePathAccessIn(sql);
+	const realPaths = paths
+		.filter(isProjectFileLiteral)
+		.map((projectPath) => toRealProjectPath(projectPath, context.projectFolder));
+	const allowedPaths =
+		hasUnknownPath || realPaths.some(hasGlob)
+			? await collectAllProjectFiles(context)
+			: await collectExactProjectFiles(realPaths, context);
+
+	return {
+		allowedPaths,
+		realPathsOf: (projectPath, isWholePath) => {
+			const realPath = toRealProjectPath(projectPath, context.projectFolder);
+			if (!isWholePath) {
+				return [realPath];
+			}
+
+			const matches = allowedPaths.filter((allowedPath) => matchesPath(allowedPath, realPath, context));
+			if (matches.length === 0) {
+				throw new Error(
+					`Cannot read '${projectPath}': no such file in the project folder, or it is not accessible. Use the path the list tool shows, e.g. '/data/sales.csv'.`,
+				);
+			}
+			return matches.sort();
+		},
+	};
+}
+
+/** Project paths are rooted at the project folder, as the file tools show them; a real path inside it is kept. */
+function toRealProjectPath(projectPath: string, projectFolder: string): string {
+	const root = path.resolve(projectFolder);
+	const isRealPath = projectPath === root || projectPath.startsWith(root + path.sep);
+	return isRealPath ? projectPath : path.join(root, projectPath);
+}
+
+function matchesPath(
+	allowedPath: string,
+	requestedPath: string,
+	{ projectFolder }: ToolContext | ChatlessToolContext,
+): boolean {
+	const [candidate, requested] = [allowedPath, requestedPath].map((filePath) =>
+		path.relative(projectFolder, filePath).replaceAll(path.sep, '/'),
+	);
+	return hasGlob(requested!)
+		? minimatch(candidate!, requested!, { nonegate: true, nocomment: true })
+		: candidate === requested;
+}
+
+async function collectAllProjectFiles(context: ToolContext | ChatlessToolContext): Promise<string[]> {
 	const allowedPaths = new Set<string>();
 	const visitedDirectories = new Set<string>();
 
@@ -84,10 +147,9 @@ async function collectAllowedProjectFiles(sql: string, context: ToolContext | Ch
 }
 
 async function collectExactProjectFiles(
-	paths: string[],
+	projectPaths: string[],
 	context: ToolContext | ChatlessToolContext,
 ): Promise<string[]> {
-	const projectPaths = paths.filter((requestedPath) => !isStoragePath(requestedPath));
 	if (projectPaths.length === 0) {
 		return [];
 	}
@@ -268,24 +330,22 @@ async function keepOutputFile(
 }
 
 /**
- * Resolves the `/home` paths in the query to real ones, and reports the directories that has to
- * make reachable. A query touching no saved file needs no storage at all, so it keeps working on
+ * Opens the `/home` files the query names, and reports the directories that has to make
+ * reachable. A query touching no saved file needs no storage at all, so it keeps working on
  * instances where storage is switched off.
  */
 async function openStorageFilesFor(
 	sql: string,
 	context: ToolContext | ChatlessToolContext,
-): Promise<{ sql: string; directories: string[]; release: () => Promise<void> }> {
+): Promise<{ realPathOf: (relativePath: string) => string; directories: string[]; release: () => Promise<void> }> {
 	const storagePaths = storagePathsIn(sql);
 
 	if (storagePaths.length === 0) {
-		return { sql, directories: [], release: async () => {} };
+		return { realPathOf: (relativePath) => relativePath, directories: [], release: async () => {} };
 	}
 
 	const access = await openStorageFiles(toStorageScope(context), storagePaths);
-	const rewritten = rewriteStorageLiterals(sql, access.realPathOf);
-
-	return { sql: rewritten.sql, directories: [access.directory], release: access.release };
+	return { realPathOf: access.realPathOf, directories: [access.directory], release: access.release };
 }
 
 async function collectReferencedResults(

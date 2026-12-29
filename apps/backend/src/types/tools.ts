@@ -13,7 +13,7 @@ import type {
 import { AgentSettings } from './agent-settings';
 import type { PersonalSkill } from './user-skill';
 
-export interface QueryResult extends Pick<executeSql.Output, 'non_finite_row_indexes'> {
+export interface QueryResult extends Pick<executeSql.Output, 'non_finite_row_indexes' | 'revision'> {
 	columns: string[];
 	data: Record<string, unknown>[];
 	accessDenied?: true;

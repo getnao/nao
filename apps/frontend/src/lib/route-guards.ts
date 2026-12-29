@@ -2,8 +2,11 @@ import { redirect } from '@tanstack/react-router';
 
 import { queryClient, trpc } from '@/main';
 
+/** Open to every user, whether or not their groups grant the advanced settings. */
+const PERSONAL_SETTINGS_PAGES = ['/settings/account', '/settings/connectors', '/settings/notifications'];
+
 export async function requireAdvancedSettingsAccess(pathname: string) {
-	if (pathname.startsWith('/settings/account')) {
+	if (PERSONAL_SETTINGS_PAGES.some((page) => pathname.startsWith(page))) {
 		return;
 	}
 	const [project, access] = await Promise.all([

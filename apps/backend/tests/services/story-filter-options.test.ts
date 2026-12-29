@@ -45,8 +45,13 @@ vi.mock('../../src/services/live-story', () => ({
 	resolveChatQueryScope: mocks.resolveChatQueryScope,
 	resolveStoryQueryScope: mocks.resolveStoryQueryScope,
 	executeRawSql: mocks.executeRawSql,
-	resolveRestrictedViewerId: async (chatId: string, viewerUserId?: string) =>
-		viewerUserId && (await mocks.hasRowSecurity(chatId, viewerUserId)) ? viewerUserId : undefined,
+	resolveRestrictedViewerId: async (
+		chatId: string,
+		{ viewerUserId, rowSecurityUserId }: { viewerUserId?: string; rowSecurityUserId?: string },
+	) =>
+		viewerUserId && rowSecurityUserId !== 'owner-1' && (await mocks.hasRowSecurity(chatId, viewerUserId))
+			? viewerUserId
+			: undefined,
 	runBy: (scope: object, userId: string) => ({ ...scope, ownerId: userId }),
 	resolveRawSqlDatabaseType: mocks.resolveRawSqlDatabaseType,
 	isCacheExpired: () => false,
@@ -239,7 +244,7 @@ describe('getStoryFilterOptions', () => {
 		);
 
 		expect(result).toEqual({ options: ['Alice', 'Charlie'], isComplete: true });
-		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1');
+		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1', undefined);
 		expect(mocks.executeStoryQueries).toHaveBeenCalledWith(
 			expect.objectContaining({ chatId: 'chat-1' }),
 			{
@@ -277,7 +282,7 @@ describe('getStoryFilterOptions', () => {
 			isComplete: true,
 		});
 
-		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1');
+		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1', undefined);
 		expect(mocks.getFilterOptionsCache).not.toHaveBeenCalled();
 	});
 
@@ -468,21 +473,37 @@ describe('getStoryFilterOptions', () => {
 		const result = await getStoryFilterOptions('chat-1', 'story', 'customer', {}, { viewerUserId: 'viewer-1' });
 
 		expect(result).toEqual({ options: ['Bob'], isComplete: true });
-		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1');
+		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1', undefined);
 		expect(mocks.getFilterOptionsCache).not.toHaveBeenCalled();
 	});
 
-	it('hides hardcoded-only options from an RLS viewer', async () => {
-		mocks.getLatestVersionByChatAndSlug.mockResolvedValue({
-			code: `<filter id="customer" type="select" options='["Alice","Bob"]' />`,
-		});
-		mocks.hasRowSecurity.mockResolvedValue(true);
+	it.each([
+		{ viewer: 'an RLS viewer', rowSecurityUserId: undefined, options: [] },
+		{
+			viewer: "a viewer approved to see the owner's rows",
+			rowSecurityUserId: 'owner-1',
+			options: ['Alice', 'Bob'],
+		},
+	])(
+		'shows hardcoded-only options to $viewer only when they read the owner rows',
+		async ({ rowSecurityUserId, options }) => {
+			mocks.getLatestVersionByChatAndSlug.mockResolvedValue({
+				code: `<filter id="customer" type="select" options='["Alice","Bob"]' />`,
+			});
+			mocks.hasRowSecurity.mockResolvedValue(true);
 
-		const result = await getStoryFilterOptions('chat-1', 'story', 'customer', {}, { viewerUserId: 'viewer-1' });
+			const result = await getStoryFilterOptions(
+				'chat-1',
+				'story',
+				'customer',
+				{},
+				{ viewerUserId: 'viewer-1', rowSecurityUserId },
+			);
 
-		expect(result).toEqual({ options: [], isComplete: true });
-		expect(mocks.executeRawSql).not.toHaveBeenCalled();
-	});
+			expect(result).toEqual({ options, isComplete: true });
+			expect(mocks.executeRawSql).not.toHaveBeenCalled();
+		},
+	);
 });
 
 describe('warmStoryFilterOptionsByStoryId', () => {

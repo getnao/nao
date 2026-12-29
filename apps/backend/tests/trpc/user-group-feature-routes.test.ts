@@ -87,7 +87,8 @@ vi.mock('../../src/queries/shared-story.queries', () => ({
 	getStoryShareAccess: vi.fn(async () => null),
 	getSharedStoryInfo: vi.fn(async () => null),
 	getStoryShareRole: mocks.getStoryShareRole,
-	replaceSharedStoryAccess: vi.fn(),
+	replaceSharedStoryAccess: vi.fn(async () => true),
+	replaceSharedStoryGuests: vi.fn(async () => []),
 	getSharedStoryAllowedUserIds: vi.fn(async () => []),
 	getSharedStoryAllowedGroupIds: vi.fn(async () => []),
 	pinSharedStory: mocks.pinSharedStory,
@@ -400,6 +401,7 @@ describe('user group feature route enforcement', () => {
 			queryData,
 			'MM/dd/yyyy',
 			null,
+			'story-id',
 		);
 	});
 
@@ -442,6 +444,7 @@ describe('user group feature route enforcement', () => {
 			queryData,
 			'MM/dd/yyyy',
 			null,
+			'story-id',
 		);
 	});
 

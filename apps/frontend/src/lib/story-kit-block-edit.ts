@@ -1,4 +1,5 @@
 import { DEFAULT_COLORS } from '@nao/shared/chart-types';
+import { kitBlockFromConfig } from '@nao/shared/story-kit-block';
 import { formatHex, parse } from 'culori';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type {
@@ -7,7 +8,6 @@ import type {
 	StoryKitBlockChange,
 	StoryKitBlockRef,
 } from '@nao/shared/story-app';
-import { kitBlockFromConfig } from '@/story-runtime/story-kit/block-config';
 
 /** Props that pick the chart variant of a component; they are meaningless once the component changes. */
 const VARIANT_PROPS = ['type', 'stacked', 'horizontal', 'percent', 'area'];

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { ReactNode } from 'react';
 
 import { ChatInputSuggestions } from '@/components/chat-input-suggestions';
 
@@ -13,8 +15,16 @@ const mocks = vi.hoisted(() => ({
 	mode: 'default' as 'default' | 'onboarding',
 	isFeedbackRequired: false,
 	isFeedbackPromptEnabled: true,
+	openMcpConnectPopup: vi.fn(),
+	mcp: { servers: [] as { name: string; oauthExpired: boolean }[], refresh: vi.fn() },
 }));
 
+vi.mock('@tanstack/react-router', () => ({
+	Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
+}));
+vi.mock('@/contexts/mcp', () => ({ useMcpContext: () => mocks.mcp }));
+vi.mock('@/lib/mcp-oauth', () => ({ openMcpConnectPopup: mocks.openMcpConnectPopup }));
+vi.mock('@/components/mcp-server-icon', () => ({ McpServerIcon: () => null }));
 vi.mock('@/contexts/agent.provider', () => ({
 	useAgentContext: () => ({
 		isReadonly: false,
@@ -56,12 +66,22 @@ vi.mock('@/main', () => ({
 	},
 }));
 
+const USER_REQUEST = { id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'List my accounts' }] };
+const SIGN_IN_REQUEST = {
+	id: 'assistant-1',
+	role: 'assistant',
+	parts: [{ type: 'dynamic-tool', output: { mcpAuthRequired: true, server: 'salesforce' } }],
+};
+
 beforeEach(() => {
 	localStorage.clear();
 	mocks.inactivityDelays = [];
 	mocks.mode = 'default';
 	mocks.isFeedbackRequired = false;
 	mocks.isFeedbackPromptEnabled = true;
+	mocks.mcp.servers = [];
+	mocks.queueOrSendMessage.mockReset();
+	mocks.openMcpConnectPopup.mockReset();
 	mocks.messages = [{ id: 'assistant-1', role: 'assistant', parts: [{ type: 'text', text: 'Result' }] }];
 	const observerCallbacks = new Map<ResizeObserver, ResizeObserverCallback>();
 	globalThis.ResizeObserver = class {
@@ -129,23 +149,56 @@ describe('ChatInputSuggestions', () => {
 	});
 
 	it('keeps MCP authentication suggestions when Story creation is denied', () => {
-		mocks.messages = [
-			{
-				id: 'assistant-1',
-				role: 'assistant',
-				parts: [
-					{
-						type: 'dynamic-tool',
-						output: { mcpAuthRequired: true, server: 'salesforce' },
-					},
-				],
-			},
-		];
+		mocks.messages = [SIGN_IN_REQUEST];
 
 		render(<ChatInputSuggestions storyCreationEnabled={false} />);
 
-		expect(screen.getByText('Connect your account to "salesforce" to continue')).toBeTruthy();
+		expect(screen.getByText('Connect Salesforce to continue')).toBeTruthy();
 		expect(screen.queryByText('Would you want to create a story?')).toBeNull();
+	});
+
+	it('asks to reconnect when the sign-in expired', () => {
+		mocks.messages = [SIGN_IN_REQUEST];
+		mocks.mcp.servers = [{ name: 'salesforce', oauthExpired: true }];
+
+		render(<ChatInputSuggestions storyCreationEnabled={false} />);
+
+		expect(screen.getByText('Your Salesforce sign-in expired')).toBeTruthy();
+		expect(screen.getByText('Reconnect')).toBeTruthy();
+	});
+
+	it('keeps a mentioned connector visible while the user types', () => {
+		const { container } = render(
+			<ChatInputSuggestions storyCreationEnabled isHidden mentionedConnector='salesforce' />,
+		);
+
+		expect(screen.getByText('Connect Salesforce to use it in this message')).toBeTruthy();
+		expect(container.firstElementChild?.hasAttribute('inert')).toBe(false);
+	});
+
+	it.each([
+		{ origin: 'the agent asked for', mentionedConnector: undefined, resends: 1 },
+		{ origin: 'the user mentioned', mentionedConnector: 'salesforce', resends: 0 },
+	])('sends the last request again $resends time(s) for a connector $origin', async (scenario) => {
+		mocks.messages = [USER_REQUEST, SIGN_IN_REQUEST];
+		mocks.openMcpConnectPopup.mockResolvedValue({ connected: true });
+		render(<ChatInputSuggestions storyCreationEnabled mentionedConnector={scenario.mentionedConnector} />);
+
+		fireEvent.click(screen.getByText('Connect'));
+
+		await waitFor(() => expect(screen.getByText('Salesforce is connected')).toBeTruthy());
+		expect(mocks.queueOrSendMessage).toHaveBeenCalledTimes(scenario.resends);
+	});
+
+	it('explains why connecting failed', async () => {
+		mocks.messages = [USER_REQUEST, SIGN_IN_REQUEST];
+		mocks.openMcpConnectPopup.mockResolvedValue({ connected: false, error: 'Access denied' });
+		render(<ChatInputSuggestions storyCreationEnabled />);
+
+		fireEvent.click(screen.getByText('Connect'));
+
+		await waitFor(() => expect(screen.getByText('Access denied')).toBeTruthy());
+		expect(mocks.queueOrSendMessage).not.toHaveBeenCalled();
 	});
 
 	it('makes a collapsed suggestion inert', () => {

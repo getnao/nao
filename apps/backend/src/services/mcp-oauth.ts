@@ -17,8 +17,10 @@ import type { DBMcpOAuthClient } from '../db/abstractSchema';
 import { env, isCloud } from '../env';
 import {
 	deleteMcpUserToken,
+	expireMcpUserToken,
 	getMcpOAuthClient,
 	getMcpUserToken,
+	renewMcpUserTokens,
 	saveMcpCodeVerifier,
 	saveMcpUserTokens,
 	upsertMcpOAuthClient,
@@ -109,15 +111,21 @@ export async function getValidAccessToken(opts: {
 			refreshToken: decryptSecret(row.refreshToken),
 			fetchFn: mcpFetch,
 		});
-		await persistTokens(opts.userId, opts.projectId, opts.server, tokens);
-		return tokens.access_token;
+		const isRenewed = await renewMcpUserTokens(
+			opts.userId,
+			opts.projectId,
+			opts.server,
+			row.refreshToken,
+			toStoredTokens(tokens),
+		);
+		return isRenewed ? tokens.access_token : await readStoredAccessToken(opts);
 	} catch (error) {
 		logger.error(`MCP OAuth refresh failed: ${opts.server}`, {
 			source: 'tool',
 			projectId: opts.projectId,
 			context: { server: opts.server, error: String(error) },
 		});
-		await deleteMcpUserToken(opts.userId, opts.projectId, opts.server);
+		await expireMcpUserToken(opts.userId, opts.projectId, opts.server);
 		return null;
 	}
 }
@@ -159,13 +167,22 @@ export async function completeAuthorization(opts: {
 	}
 }
 
-async function persistTokens(userId: string, projectId: string, server: string, tokens: OAuthTokens): Promise<void> {
-	await saveMcpUserTokens(userId, projectId, server, {
+async function readStoredAccessToken(opts: {
+	userId: string;
+	projectId: string;
+	server: string;
+}): Promise<string | null> {
+	const row = await getMcpUserToken(opts.userId, opts.projectId, opts.server);
+	return row?.accessToken ? decryptSecret(row.accessToken) : null;
+}
+
+function toStoredTokens(tokens: OAuthTokens) {
+	return {
 		accessToken: encryptSecret(tokens.access_token),
 		refreshToken: tokens.refresh_token ? encryptSecret(tokens.refresh_token) : null,
 		expiresAt: tokens.expires_in !== undefined ? new Date(Date.now() + tokens.expires_in * 1000) : null,
 		scope: tokens.scope ?? null,
-	});
+	};
 }
 
 /**
@@ -279,7 +296,7 @@ class DbOAuthClientProvider implements OAuthClientProvider {
 	}
 
 	async saveTokens(tokens: OAuthTokens): Promise<void> {
-		await persistTokens(this.opts.userId, this.opts.projectId, this.opts.server, tokens);
+		await saveMcpUserTokens(this.opts.userId, this.opts.projectId, this.opts.server, toStoredTokens(tokens));
 	}
 
 	redirectToAuthorization(authorizationUrl: URL): void {

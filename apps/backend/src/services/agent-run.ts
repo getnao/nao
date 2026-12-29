@@ -6,7 +6,7 @@ import { automationEditorAgent } from '../agents/profiles/automation-editor';
 import { contextEditorAgent } from '../agents/profiles/context-editor';
 import type { AgentProfile } from '../agents/profiles/types';
 import type { DBProject } from '../db/abstractSchema';
-import { noProjectMessage } from '../env';
+import { env, noProjectMessage } from '../env';
 import * as chatQueries from '../queries/chat.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as userQueries from '../queries/user.queries';
@@ -128,7 +128,13 @@ async function resolveMemberAgentProfile(
 		return contextEditorAgent({ editor, shown });
 	}
 	const canUseAdminAgent = userRole === 'admin' || userRole === 'context_admin';
-	return body.adminMode && canUseAdminAgent ? adminAgent : analyticsAgent;
+	if (!body.adminMode || !canUseAdminAgent) {
+		return analyticsAgent;
+	}
+	if (!env.ADMIN_MODE_ENABLED) {
+		throw new HandlerError('FORBIDDEN', 'Admin mode is turned off on this server. Start a new chat.');
+	}
+	return adminAgent;
 }
 
 async function getContextEditor(userId: string): Promise<{ id: string; name: string; email: string }> {

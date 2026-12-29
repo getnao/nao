@@ -15,6 +15,7 @@ import {
 } from '../utils/chat-message-story';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { publishCustomStoryDraft } from './custom-story-authoring';
+import { copyStoryAttachments } from './story-image';
 import { copyStoryQueries, loadStorySqlQueries, type StoryQueryOrigin, withoutAdminQueries } from './story-sql-queries';
 
 export interface ForkableStory {
@@ -110,6 +111,7 @@ async function copyClassicStory(story: ForkableStory, chatId: string, owner: For
 		authorId: owner.userId,
 		sourceChatId: null,
 	});
+	await copyStoryAttachments(story.storyId, version.storyId, [story.code]);
 	await pinStoryMessageToChat({
 		chatId,
 		storyId: version.storyId,
@@ -130,6 +132,11 @@ async function copyCustomStory(
 ): Promise<string> {
 	const copy = await storyQueries.createCustomStory({ chatId, slug: story.slug, title: story.title });
 	await storyFileQueries.seedDraftFiles(copy.id, files);
+	await copyStoryAttachments(
+		story.storyId,
+		copy.id,
+		files.map((file) => file.content),
+	);
 	const published = await publishCustomStoryDraft(copy, owner, {
 		source: 'assistant',
 		origin: 'copy',

@@ -20,6 +20,8 @@ vi.mock('../../src/services/local-query.service', () => ({
 }));
 
 import executeSqlTool, { executeQuery } from '../../src/agents/tools/execute-sql';
+import { queryAppDb } from '../../src/agents/tools/query-app-db';
+import { env } from '../../src/env';
 import { getExecuteSqlPartByQueryIdInChat, updateExecuteSqlPart } from '../../src/queries/execute-sql.queries';
 import { hasFeature, LICENSE_FEATURES } from '../../src/services/license.service';
 import type { WarehouseTableAccess } from '../../src/services/user-group-context-access.service';
@@ -32,6 +34,25 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+});
+
+describe('execute_sql in admin mode', () => {
+	const initialAdminMode = env.ADMIN_MODE_ENABLED;
+
+	afterEach(() => {
+		env.ADMIN_MODE_ENABLED = initialAdminMode;
+	});
+
+	it('runs on the app database only while admin mode is turned on', async () => {
+		vi.mocked(queryAppDb).mockResolvedValue({ _version: '1', columns: ['n'], rows: [{ n: 1 }], rowCount: 1 });
+		const run = () => executeQuery({ sql_query: 'SELECT 1 AS n' }, createToolContext({ adminMode: true }));
+
+		await expect(run()).resolves.toMatchObject({ data: [{ n: 1 }] });
+
+		env.ADMIN_MODE_ENABLED = false;
+		await expect(run()).rejects.toThrow('Admin mode is turned off');
+		expect(queryAppDb).toHaveBeenCalledOnce();
+	});
 });
 
 describe('execute_sql excluded-column enforcement', () => {
@@ -123,12 +144,17 @@ describe('execute_sql in-place edit of a query created in the current turn', () 
 
 		expect(getExecuteSqlPartByQueryIdInChat).toHaveBeenCalledWith('chat-1', created.id);
 		expect(edited.id).toBe(created.id);
+		expect(edited.revision).toEqual(expect.any(String));
 		expect(context.queryResults.get(created.id)).toEqual({
 			columns: ['n'],
 			data: [{ n: 1 }],
 			sqlQuery: 'SELECT 2 AS n',
+			revision: edited.revision,
 		});
 		expect(updateExecuteSqlPart).not.toHaveBeenCalled();
+
+		const rerun = await executeTool(executeSqlTool, { sql_query: 'SELECT 2 AS n', query_id: created.id }, context);
+		expect(rerun.revision).not.toBe(edited.revision);
 	});
 
 	it('refuses to edit a same-turn semantic query as SQL', async () => {

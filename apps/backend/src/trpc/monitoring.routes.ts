@@ -77,7 +77,14 @@ export const monitoringRoutes = {
 				action: storyAdminActionSchema,
 			}),
 		)
-		.mutation(async ({ ctx, input }) => applyStoryAdminAction(ctx.project.id, input.storyIds, input.action)),
+		.mutation(async ({ ctx, input }) =>
+			applyStoryAdminAction(ctx.project.id, input.storyIds, input.action, {
+				id: ctx.user.id,
+				role: ctx.userRole,
+				projectId: ctx.project.id,
+				canEnablePublicLinks: true,
+			}),
+		),
 };
 
 function storyProcedureFor(projectRoles: UserRole[]) {

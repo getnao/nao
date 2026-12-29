@@ -1,17 +1,32 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronDown, CircleAlert, Folder, Link as LinkIcon, Loader2, SearchIcon, Users, X } from 'lucide-react';
+import {
+	Check,
+	ChevronDown,
+	CircleAlert,
+	Folder,
+	Globe,
+	Link as LinkIcon,
+	Loader2,
+	SearchIcon,
+	Users,
+	X,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { ShareRole } from '@nao/shared/types';
 
-import type { ShareModel, ShareTarget, ShareTargetState } from '@/hooks/use-share-target';
+import type { ShareModel, SharePublicLink, ShareTarget, ShareTargetState } from '@/hooks/use-share-target';
 import type { ShareCandidate, ShareOwner } from '@/lib/share-access';
 import type { ShareDraft, ShareSavedState } from '@/lib/share-draft';
 import type { TransferCandidate } from '@/components/transfer-ownership-dialog';
 import type { FolderItem, FolderShareAudience } from '@/lib/stories-page';
+import { RowSecurityReviewActions } from '@/components/row-security-review-banner';
 import { ShareAccessPanel } from '@/components/share-access-panel';
 import { FolderTreeSelect } from '@/components/stories-folder-tree-select';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
+import { Callout } from '@/components/ui/callout';
+import { Checkbox } from '@/components/ui/checkbox';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import {
 	Dialog,
@@ -23,6 +38,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Switch } from '@/components/ui/switch';
 import {
 	useCopyWithFeedback,
 	useShareActionRunner,
@@ -31,7 +47,7 @@ import {
 } from '@/hooks/use-share-dialog';
 import { useShareTarget } from '@/hooks/use-share-target';
 import { useSession } from '@/lib/auth-client';
-import { shareSubjectKey } from '@/lib/share-access';
+import { guestShareCandidate, shareSubjectKey } from '@/lib/share-access';
 import {
 	createShareDraft,
 	fitDraftToFolder,
@@ -46,7 +62,7 @@ import { trpc } from '@/main';
 
 export type { ShareTarget } from '@/hooks/use-share-target';
 
-type ShareAttempt = 'save' | 'stopSharing';
+type ShareAttempt = 'save' | 'stopSharing' | 'enablePublicLink' | 'disablePublicLink';
 
 const UNSAVED_SHARING_ERROR = 'Save or cancel your sharing changes first, so the new owner gets the sharing you see.';
 
@@ -75,14 +91,14 @@ export function ShareDialog({ open, onOpenChange, target, onStoryTransferred }: 
 	const title = SHARE_DIALOG_TITLES[target.kind];
 
 	if (share.isLoading || audience.isLoading) {
-		return <ShareLoadingDialog open={open} onOpenChange={onOpenChange} title={title} className='sm:max-w-lg' />;
+		return <ShareLoadingDialog open={open} onOpenChange={onOpenChange} title={title} className='sm:max-w-xl' />;
 	}
 	if (!share.model) {
 		return <ShareErrorDialog open={open} onOpenChange={onOpenChange} title={title} onRetry={share.refetch} />;
 	}
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className='sm:max-w-lg'>
+			<DialogContent className='sm:max-w-xl'>
 				<ShareDialogBody
 					target={target}
 					title={title}
@@ -148,6 +164,15 @@ function ShareDialogBody({
 		excludedKeys,
 		enabled: model.canManage,
 	});
+	const candidatesWithGuests = useMemo(() => {
+		const keys = new Set(candidates.map((candidate) => candidate.key));
+		return [
+			...candidates,
+			...model.knownGuestEmails
+				.filter((email) => !keys.has(shareSubjectKey('guest', email)))
+				.map((email) => guestShareCandidate(email)),
+		];
+	}, [candidates, model.knownGuestEmails]);
 	const folder = useShareFolder(model, draft, {
 		currentUserId: session?.user?.id,
 		candidates,
@@ -159,6 +184,10 @@ function ShareDialogBody({
 
 	const attempt = async (next: ShareAttempt) => {
 		lastAttemptRef.current = next;
+		if (next === 'enablePublicLink' || next === 'disablePublicLink') {
+			await actions.run(() => commands.setPublicLink?.(next === 'enablePublicLink') ?? Promise.resolve());
+			return;
+		}
 		const savedDraft = next === 'stopSharing' ? STOP_SHARING_DRAFT : draft;
 		const folderId = next === 'save' ? folder.savedId : undefined;
 		const saving = commands.save(savedDraft, { notify: canNotify && notify, folderId });
@@ -186,13 +215,14 @@ function ShareDialogBody({
 				currentUserId={session?.user?.id}
 				draft={draft}
 				onDraftChange={setEditedDraft}
-				candidates={candidates}
+				candidates={candidatesWithGuests}
 				isLoadingCandidates={isLoading}
 				emptyMessage={audience.emptyMessage}
 				withRoles={model.withRoles}
 				canManage={model.canManage}
 				canShareToProject={audience.canShareToProject}
 				canNotify={canNotify}
+				canInviteGuests={model.canInviteGuests}
 				notify={notify}
 				onNotifyChange={setNotify}
 				ownerCandidates={ownerCandidates}
@@ -209,7 +239,28 @@ function ShareDialogBody({
 						onChange={folder.select}
 					/>
 				)}
+				{model.publicLink && commands.setPublicLink && (
+					<PublicLinkToggle
+						publicLink={model.publicLink}
+						isPending={actions.isPending}
+						onToggle={(enabled) => void attempt(enabled ? 'enablePublicLink' : 'disablePublicLink')}
+					/>
+				)}
 			</ShareAccessPanel>
+			{storyId && model.rowSecurity && !sharesWithNobody && (
+				<RowSecurityBypassOption
+					storyId={storyId}
+					rowSecurity={model.rowSecurity}
+					isOwner={model.owner?.id === session?.user?.id}
+					checked={Boolean(draft.bypassRowSecurity)}
+					disabled={!model.canManage}
+					onCheckedChange={(checked) => setEditedDraft({ ...draft, bypassRowSecurity: checked })}
+					onReviewed={(isApproved) => {
+						setEditedDraft((edited) => edited && { ...edited, bypassRowSecurity: isApproved });
+						return commands.invalidate();
+					}}
+				/>
+			)}
 			{storyId && (
 				<TransferOwnerConfirmation
 					newOwner={newOwner}
@@ -223,11 +274,14 @@ function ShareDialogBody({
 			{actions.error && (
 				<ShareActionError message={actions.error} onRetry={retry} onDismiss={actions.dismissError} />
 			)}
-			<DialogFooter className='flex-row items-center sm:justify-between'>
+			<DialogFooter className='flex-row flex-wrap items-center sm:justify-between'>
 				<div className='flex items-center gap-2'>
-					{model.isShared && model.shareUrl && <CopyShareLinkButton url={model.shareUrl} />}
+					<CopyLinkButtons
+						shareUrl={model.isShared ? model.shareUrl : null}
+						publicUrl={model.publicLink?.isBlockedByProject ? null : (model.publicLink?.url ?? null)}
+					/>
 				</div>
-				<div className='flex items-center gap-2'>
+				<div className='ml-auto flex items-center gap-2'>
 					{model.isShared && model.canManage && !hasChanges && (
 						<Button
 							variant='ghost-muted'
@@ -384,7 +438,12 @@ function ShareFolderSelect({
 }
 
 function toSavedState(model: ShareModel): ShareSavedState {
-	return { isShared: model.isShared, ...model.generalAccess, grants: model.grants };
+	return {
+		isShared: model.isShared,
+		...model.generalAccess,
+		grants: model.grants,
+		bypassRowSecurity: Boolean(model.rowSecurity?.bypass),
+	};
 }
 
 /** Project members the story can be handed to: everyone but viewers and its current owner. */
@@ -495,14 +554,91 @@ export function ShareErrorDialog({
 	);
 }
 
-export function CopyShareLinkButton({ url }: { url: string }) {
+/** Joins both copy buttons into one split button when the story has a public link besides its member link. */
+function CopyLinkButtons({ shareUrl, publicUrl }: { shareUrl: string | null; publicUrl: string | null }) {
+	if (shareUrl && publicUrl) {
+		return (
+			<div className='flex h-9 shrink-0 items-center overflow-hidden rounded-full border bg-background dark:border-input'>
+				<CopyShareLinkButton url={shareUrl} variant='ghost' className='h-full rounded-none pr-3' />
+				<CopyShareLinkButton
+					url={publicUrl}
+					label='Copy public link'
+					icon={Globe}
+					variant='ghost'
+					className='h-full rounded-none border-l pl-3 dark:border-input'
+				/>
+			</div>
+		);
+	}
+	if (publicUrl) {
+		return <CopyShareLinkButton url={publicUrl} label='Copy public link' icon={Globe} />;
+	}
+	if (shareUrl) {
+		return <CopyShareLinkButton url={shareUrl} />;
+	}
+	return null;
+}
+
+export function CopyShareLinkButton({
+	url,
+	label = 'Copy link',
+	icon: Icon = LinkIcon,
+	variant = 'outline',
+	className,
+}: {
+	url: string;
+	label?: string;
+	icon?: LucideIcon;
+	variant?: 'outline' | 'ghost';
+	className?: string;
+}) {
 	const { isCopied, copy } = useCopyWithFeedback();
 	return (
-		<Button variant='outline' className='gap-1.5 rounded-full' onClick={() => copy(url)}>
-			{isCopied ? <Check className='size-3.5' /> : <LinkIcon className='size-3.5' />}
-			<span>{isCopied ? 'Copied' : 'Copy link'}</span>
+		<Button variant={variant} className={cn('shrink-0 gap-1.5 rounded-full', className)} onClick={() => copy(url)}>
+			{isCopied ? <Check className='size-3.5' /> : <Icon className='size-3.5' />}
+			<span>{isCopied ? 'Copied' : label}</span>
 		</Button>
 	);
+}
+
+/**
+ * Only an admin turns a public link on, and only in a project that restricts no warehouse row or column; whoever
+ * manages the share can turn it off.
+ */
+function PublicLinkToggle({
+	publicLink,
+	isPending,
+	onToggle,
+}: {
+	publicLink: SharePublicLink;
+	isPending: boolean;
+	onToggle: (enabled: boolean) => void;
+}) {
+	const isOn = publicLink.url !== null;
+	const canToggle = isOn || publicLink.canEnable;
+	return (
+		<div className='flex min-h-8 items-center justify-between gap-3'>
+			<label htmlFor='public-link' className={cn('text-sm font-medium', !canToggle && 'text-muted-foreground')}>
+				{describePublicLink(publicLink, isOn, canToggle)}
+			</label>
+			<Switch
+				id='public-link'
+				aria-label='Public link'
+				checked={isOn}
+				disabled={!canToggle || isPending}
+				onCheckedChange={onToggle}
+			/>
+		</div>
+	);
+}
+
+function describePublicLink(publicLink: SharePublicLink, isOn: boolean, canToggle: boolean): string {
+	if (publicLink.isBlockedByProject) {
+		return isOn
+			? 'Public link: paused while this project restricts rows or columns'
+			: 'Public link: unavailable while this project restricts rows or columns';
+	}
+	return canToggle ? 'Public link: anyone can view, no sign-in' : 'Public link: only an admin can turn it on';
 }
 
 function ShareActionError({
@@ -529,6 +665,61 @@ function ShareActionError({
 			</Button>
 		</div>
 	);
+}
+
+function RowSecurityBypassOption({
+	storyId,
+	rowSecurity,
+	isOwner,
+	checked,
+	disabled,
+	onCheckedChange,
+	onReviewed,
+}: {
+	storyId: string;
+	rowSecurity: NonNullable<ShareModel['rowSecurity']>;
+	isOwner: boolean;
+	checked: boolean;
+	disabled: boolean;
+	onCheckedChange: (checked: boolean) => void;
+	onReviewed: (isApproved: boolean) => Promise<unknown>;
+}) {
+	const canReview = checked && rowSecurity.bypass === 'pending' && rowSecurity.canApprove;
+	return (
+		<div className='flex flex-col gap-2 rounded-lg border p-3'>
+			<div className='flex items-center gap-2'>
+				<Checkbox
+					id='bypass-row-security'
+					checked={checked}
+					disabled={disabled}
+					onCheckedChange={(value) => onCheckedChange(value === true)}
+				/>
+				<label htmlFor='bypass-row-security' className='text-sm font-medium'>
+					Share with {isOwner ? 'my' : "the owner's"} row-level data rights
+				</label>
+			</div>
+			{checked && (
+				<Callout variant='warning' className='text-xs'>
+					Viewers will see {isOwner ? 'your' : "the owner's"} rows, in the tables and columns they can already
+					access. Editors keep their own rows, since they can change the story's queries.{' '}
+					{describeRowSecurityBypassStatus(rowSecurity)}
+				</Callout>
+			)}
+			{canReview && <RowSecurityReviewActions storyId={storyId} onReviewed={onReviewed} />}
+		</div>
+	);
+}
+
+function describeRowSecurityBypassStatus(rowSecurity: NonNullable<ShareModel['rowSecurity']>): string {
+	if (rowSecurity.bypass === 'approved') {
+		return 'An admin approved it. If someone other than an admin adds people or groups, it needs approval again.';
+	}
+	if (rowSecurity.bypass === 'pending') {
+		return 'Waiting for an admin to approve it: until then, viewers see their own rows.';
+	}
+	return rowSecurity.canApprove
+		? 'It applies as soon as you save.'
+		: 'An admin must approve it first: until then, viewers see their own rows.';
 }
 
 function TransferOwnerConfirmation({

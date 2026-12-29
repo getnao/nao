@@ -10,6 +10,7 @@ import { createTestQueryClient } from '../../helpers/query-client';
 import type { TableDisplayProps } from '@nao/shared/table-display';
 import type { ComponentProps, ReactNode } from 'react';
 import type { DataTableCard } from '@/components/data-table-card';
+import type { ResolvedStory } from '@/hooks/use-mentioned-stories';
 import { DisplayChartTable } from '@/components/tool-calls/display-chart-table';
 
 const mocks = vi.hoisted(() => ({
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 	useSourceQuery: vi.fn(),
 	returnedRowTotals: vi.fn(),
 	matchingRowTotals: vi.fn(),
+	approximateColumns: vi.fn(),
 	skippedValueCounts: vi.fn(),
 	nonFiniteRowIndexes: vi.fn(),
 }));
@@ -46,11 +48,6 @@ vi.mock('@/main', () => ({
 							},
 			},
 		},
-		story: {
-			createVersion: {
-				mutationOptions: () => ({ mutationFn: vi.fn() }),
-			},
-		},
 	},
 }));
 
@@ -61,22 +58,27 @@ vi.mock('@/contexts/agent.provider', () => ({
 }));
 
 vi.mock('@/hooks/use-chat-id', () => ({ useChatId: () => 'chat-1' }));
-vi.mock('@/hooks/use-story-ids', () => ({ useStoryIds: () => [] }));
 vi.mock('@/hooks/use-source-query', () => ({ useSourceQuery: mocks.useSourceQuery }));
-vi.mock('@/hooks/use-append-custom-story-block', () => ({
-	useAppendCustomStoryBlock: () => ({
-		mutate: vi.fn(),
-		error: undefined,
-		isPending: false,
-	}),
+vi.mock('@/hooks/use-mentioned-stories', () => ({
+	useEditableChatStories: (): ResolvedStory[] => [
+		{
+			storyId: 'story-1',
+			chatId: 'chat-1',
+			slug: 'customers',
+			title: 'Customers',
+			format: 'custom',
+			appKind: 'react',
+			summary: { segments: [] },
+			isOwner: true,
+			canEdit: true,
+			isArchived: false,
+			projectId: 'project-1',
+		},
+	],
 }));
-vi.mock('@/contexts/side-panel', () => ({
-	useSidePanelActions: () => ({
-		open: vi.fn(),
-		getState: () => ({ isVisible: false }),
-	}),
+vi.mock('@/components/add-to-story-menu', () => ({
+	AddChartToStoryMenu: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock('@/components/side-panel/lazy-story-viewer', () => ({ LazyStoryViewer: () => null }));
 vi.mock('@/components/data-table-card', () => ({
 	DataTableCard: ({
 		columnEditing,
@@ -94,8 +96,9 @@ vi.mock('@/components/data-table-card', () => ({
 		rowTotals?: TableDisplayProps['rowTotals'];
 	}) => {
 		mocks.nonFiniteRowIndexes(nonFiniteRowIndexes);
-		mocks.returnedRowTotals(rowTotals?.matchingRowCount === undefined ? rowTotals?.values : undefined);
-		mocks.matchingRowTotals(rowTotals?.matchingRowCount === undefined ? undefined : rowTotals);
+		mocks.returnedRowTotals(rowTotals?.scope === 'matching' ? undefined : rowTotals?.values);
+		mocks.matchingRowTotals(rowTotals?.scope === 'matching' ? rowTotals : undefined);
+		mocks.approximateColumns(rowTotals?.approximateColumns);
 		mocks.skippedValueCounts(rowTotals?.skippedValueCounts);
 		if (!columnEditing) {
 			return null;
@@ -135,6 +138,7 @@ describe('DisplayChartTable', () => {
 		mocks.updateChart.mockReset().mockResolvedValue(undefined);
 		mocks.returnedRowTotals.mockClear();
 		mocks.matchingRowTotals.mockClear();
+		mocks.approximateColumns.mockClear();
 		mocks.skippedValueCounts.mockClear();
 		mocks.nonFiniteRowIndexes.mockClear();
 		mocks.calculateTableTotals.mockReset();
@@ -144,7 +148,12 @@ describe('DisplayChartTable', () => {
 		});
 		mocks.useSourceQuery.mockReturnValue({
 			sourceQuery: { toolCallId: 'query-call', output: {} },
-			sourceData: { columns: ['customer_id', 'revenue'], data: [{ customer_id: 1, revenue: 10 }], row_count: 1 },
+			sourceData: {
+				columns: ['customer_id', 'revenue'],
+				data: [{ customer_id: 1, revenue: 10 }],
+				row_count: 1,
+				exact_column_sums: [['revenue', '10']],
+			},
 			isLoadingRows: false,
 		});
 	});
@@ -178,6 +187,14 @@ describe('DisplayChartTable', () => {
 					})),
 					row_count: returned,
 					is_preview: preview,
+					exact_column_sums: [
+						['customer_id', '7260'],
+						['revenue', String(returned)],
+					],
+					approximate_column_sums: [
+						['refunds', '0'],
+						['conversion_rate', '30'],
+					],
 					non_finite_value_counts: [['unavailable', returned]],
 					non_finite_row_indexes: [['unavailable', [0]]],
 				},
@@ -203,13 +220,13 @@ describe('DisplayChartTable', () => {
 				await waitFor(() =>
 					expect(mocks.returnedRowTotals).toHaveBeenLastCalledWith(
 						new Map([
-							['revenue', expected],
-							['refunds', 0],
-							['stale_measure', 10],
+							['revenue', String(expected)],
+							['refunds', '0'],
 						]),
 					),
 				);
-				expect(mocks.skippedValueCounts).toHaveBeenLastCalledWith(new Map([['stale_measure', loaded - 1]]));
+				expect(mocks.approximateColumns).toHaveBeenLastCalledWith(new Set(['refunds']));
+				expect(mocks.skippedValueCounts).toHaveBeenLastCalledWith(new Map());
 				expect(mocks.getTableTotalsOptions).toHaveBeenCalledOnce();
 				expect(mocks.getTableTotalsOptions).toHaveBeenCalledWith(
 					expect.objectContaining({ toolCallId: 'tool-1', sourceToolCallId: 'query-call' }),
@@ -221,43 +238,36 @@ describe('DisplayChartTable', () => {
 	);
 
 	it.each([
-		{ name: 'checked result with genuine nulls', metadata: { non_finite_value_counts: [] }, expected: 118 },
-		{
-			name: 'non-finite value and a genuine null after the preview',
-			metadata: { non_finite_value_counts: [['revenue', 1]] },
-			expected: 118,
-			skipped: 1,
-		},
-		{ name: 'legacy result with an unflagged column', metadata: { non_finite_columns: [] }, expected: 118 },
-		{ name: 'legacy result with a flagged column but no count', metadata: { non_finite_columns: ['revenue'] } },
-		{ name: 'legacy result without metadata', metadata: {} },
-		{
-			name: 'invalid count larger than the number of blanks',
-			metadata: { non_finite_value_counts: [['revenue', 3]] },
-		},
-	])('uses accurate subtotals for a $name', async ({ metadata, expected, skipped }) => {
+		{ name: 'exact value with a known unreadable cell', exactSums: [['revenue', '123456789012345.68']] },
+		{ name: 'legacy result without exact sums', exactSums: undefined },
+		{ name: 'result without an exact total for this column', exactSums: [] },
+	])('only shows a returned-row subtotal for a $name when it can be verified', async ({ exactSums }) => {
 		mocks.getTableTotalsOptions.mockResolvedValue({
-			summable_columns: ['revenue', 'quantity'],
+			summable_columns: ['revenue'],
 			can_total_all_matching_rows: false,
 		});
 		mocks.useSourceQuery.mockReturnValue({
 			sourceQuery: { toolCallId: 'query-call', output: {} },
 			sourceData: {
-				columns: ['revenue', 'quantity'],
-				data: Array.from({ length: 120 }, (_, index) => ({ revenue: index >= 118 ? null : 1, quantity: 1 })),
-				row_count: 120,
-				...metadata,
+				columns: ['revenue'],
+				data: [{ revenue: 123456789012345.67 }, { revenue: null }],
+				row_count: 2,
+				exact_column_sums: exactSums,
+				non_finite_value_counts: [['revenue', 1]],
 			},
 			isLoadingRows: false,
 		});
 		renderTable({ chart_type: 'table', query_id: 'query-1', show_totals: true });
 
-		const totals = new Map([['quantity', 120]]);
-		if (expected !== undefined) {
-			totals.set('revenue', expected);
+		if (!exactSums?.length) {
+			expect(await screen.findByText(exactSums ? /Totals aren’t available/ : /Rerun the query/)).toBeTruthy();
+			expect(mocks.returnedRowTotals).toHaveBeenLastCalledWith(undefined);
+			return;
 		}
-		await waitFor(() => expect(mocks.returnedRowTotals).toHaveBeenLastCalledWith(totals));
-		expect(mocks.skippedValueCounts).toHaveBeenLastCalledWith(new Map(skipped ? [['revenue', skipped]] : []));
+		await waitFor(() =>
+			expect(mocks.returnedRowTotals).toHaveBeenLastCalledWith(new Map([['revenue', '123456789012345.68']])),
+		);
+		expect(mocks.skippedValueCounts).toHaveBeenLastCalledWith(new Map([['revenue', 1]]));
 	});
 
 	it('does not fall back to names or legacy chart metadata when the lookup finds no columns', async () => {
@@ -277,7 +287,7 @@ describe('DisplayChartTable', () => {
 	it('loads eligibility again after the source SQL is edited in place', async () => {
 		const config = { chart_type: 'table' as const, query_id: 'query-1', show_totals: true };
 		const table = renderTable(config);
-		await waitFor(() => expect(mocks.returnedRowTotals).toHaveBeenLastCalledWith(new Map([['revenue', 10]])));
+		await waitFor(() => expect(mocks.returnedRowTotals).toHaveBeenLastCalledWith(new Map([['revenue', '10']])));
 
 		mocks.getTableTotalsOptions.mockResolvedValue({ summable_columns: [], can_total_all_matching_rows: false });
 		mocks.useSourceQuery.mockReturnValue({
@@ -294,19 +304,19 @@ describe('DisplayChartTable', () => {
 		);
 	});
 
-	it('shows when all matching rows is unavailable without blocking returned-row totals', async () => {
+	it('shows when totals for all results are unavailable without blocking returned-row totals', async () => {
 		stubResizeObserver();
 		renderTable({ chart_type: 'table', query_id: 'query-1', show_totals: true });
-		await waitFor(() => expect(mocks.returnedRowTotals).toHaveBeenLastCalledWith(new Map([['revenue', 10]])));
+		await waitFor(() => expect(mocks.returnedRowTotals).toHaveBeenLastCalledWith(new Map([['revenue', '10']])));
 
 		fireEvent.click(screen.getByRole('button', { name: 'Edit table' }));
 		fireEvent.click(await screen.findByRole('tab', { name: 'Totals' }));
-		expect(screen.getByText('All matching rows is unavailable for this query.')).toBeTruthy();
+		expect(screen.getByText('Totals for all results are unavailable for this query.')).toBeTruthy();
 		expect(screen.getByRole('switch', { name: 'Show totals row' }).getAttribute('aria-checked')).toBe('true');
-		expect(screen.getByRole<HTMLInputElement>('radio', { name: 'All matching rows' }).disabled).toBe(true);
+		expect(screen.getByRole<HTMLInputElement>('radio', { name: 'All results' }).disabled).toBe(true);
 	});
 
-	it('shows eligibility loading and runs matching totals only after explicit confirmation', async () => {
+	it('persists matching scope across reopening and calculates only when requested', async () => {
 		stubResizeObserver();
 		const eligibility = {
 			summable_columns: ['revenue'],
@@ -316,16 +326,19 @@ describe('DisplayChartTable', () => {
 		const preferenceSave = deferred<void>();
 		mocks.getTableTotalsOptions.mockReturnValue(options.promise);
 		mocks.updateChart.mockReturnValueOnce(preferenceSave.promise);
-		mocks.calculateTableTotals.mockResolvedValueOnce({ count: 120, sums: [['revenue', 120]] });
-		renderTable({ chart_type: 'table', query_id: 'query-1' });
+		mocks.calculateTableTotals.mockResolvedValueOnce({ count: '120', sums: [['revenue', '120']] });
+		const table = renderTable({ chart_type: 'table', query_id: 'query-1' });
 		fireEvent.click(screen.getByRole('button', { name: 'Edit table' }));
 		fireEvent.click(await screen.findByRole('tab', { name: 'Totals' }));
 		fireEvent.click(screen.getByRole('switch', { name: 'Show totals row' }));
 		const returned = screen.getByRole<HTMLInputElement>('radio', { name: 'Returned rows' });
-		const matching = screen.getByRole<HTMLInputElement>('radio', { name: 'All matching rows' });
+		const matching = screen.getByRole<HTMLInputElement>('radio', {
+			name: 'All results',
+			description: /Include rows beyond the table’s limit, using the same filters\./,
+		});
 		expect(returned.checked).toBe(true);
 		expect(matching.disabled).toBe(true);
-		expect(screen.getByRole('status').textContent).toMatch(/Checking whether all matching rows/);
+		expect(screen.getByRole('status').textContent).toMatch(/Checking whether all results/);
 
 		await act(async () => options.resolve(eligibility));
 		await waitFor(() => expect(matching.disabled).toBe(false));
@@ -335,7 +348,12 @@ describe('DisplayChartTable', () => {
 		expect(mocks.calculateTableTotals).not.toHaveBeenCalled();
 
 		fireEvent.click(screen.getByRole('button', { name: 'Calculate totals' }));
-		await waitFor(() => expect(mocks.updateChart.mock.calls[0]?.[0].config.show_totals).toBe(true));
+		await waitFor(() =>
+			expect(mocks.updateChart.mock.calls[0]?.[0].config).toMatchObject({
+				show_totals: true,
+				totals_scope: 'matching',
+			}),
+		);
 		expect(mocks.calculateTableTotals).not.toHaveBeenCalled();
 		preferenceSave.resolve();
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -344,40 +362,55 @@ describe('DisplayChartTable', () => {
 			sourceToolCallId: 'query-call',
 			revision: undefined,
 		});
+
+		const savedConfig = mocks.updateChart.mock.calls[0]?.[0].config;
+		table.unmount();
+		renderTable(savedConfig);
+		await screen.findByRole('button', { name: 'Recalculate totals' });
+		expect(mocks.returnedRowTotals).toHaveBeenLastCalledWith(undefined);
+		expect(mocks.calculateTableTotals).toHaveBeenCalledTimes(1);
+
+		await openTotalsSettings();
+		expect((await findAllResultsOption()).checked).toBe(true);
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(mocks.calculateTableTotals).toHaveBeenCalledTimes(1);
+
+		mocks.calculateTableTotals.mockResolvedValueOnce({
+			count: '120',
+			sums: [['revenue', '120']],
+			approximate_columns: ['revenue'],
+		});
+		fireEvent.click(screen.getByRole('button', { name: 'Recalculate totals' }));
+		await waitFor(() =>
+			expect(mocks.matchingRowTotals).toHaveBeenLastCalledWith({
+				scope: 'matching',
+				values: new Map([['revenue', '120']]),
+				approximateColumns: new Set(['revenue']),
+			}),
+		);
+		expect(mocks.calculateTableTotals).toHaveBeenCalledTimes(2);
 	});
 
-	it('switches back to returned rows and ignores an in-flight result after the source changes', async () => {
+	it('keeps matching scope when recalculation fails or the source changes, until returned rows are saved', async () => {
 		stubResizeObserver();
 		mocks.getTableTotalsOptions.mockResolvedValue({
 			summable_columns: ['revenue'],
 			can_total_all_matching_rows: true,
 		});
-		const response = { count: 120, sums: [['revenue', 120]] };
-		mocks.calculateTableTotals.mockResolvedValueOnce(response);
-		const config = { chart_type: 'table' as const, query_id: 'query-1', show_totals: true };
+		const response = { count: '120', sums: [['revenue', '120']] };
+		const config = {
+			chart_type: 'table' as const,
+			query_id: 'query-1',
+			show_totals: true,
+			totals_scope: 'matching' as const,
+		};
 		const table = renderTable(config);
-
-		await openTotalsSettings();
-		fireEvent.click(await findMatchingRowsOption());
-		fireEvent.click(screen.getByRole('button', { name: 'Calculate totals' }));
-		await waitFor(() =>
-			expect(mocks.matchingRowTotals).toHaveBeenLastCalledWith({
-				matchingRowCount: 120,
-				values: new Map([['revenue', 120]]),
-			}),
-		);
-		await openTotalsSettings();
-		fireEvent.click(screen.getByRole('radio', { name: 'Returned rows' }));
-		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-		await waitFor(() => expect(mocks.returnedRowTotals).toHaveBeenLastCalledWith(new Map([['revenue', 10]])));
-
 		const pending = deferred<typeof response>();
 		mocks.calculateTableTotals.mockReturnValueOnce(pending.promise);
-		await openTotalsSettings();
-		fireEvent.click(await findMatchingRowsOption());
-		fireEvent.click(screen.getByRole('button', { name: 'Calculate totals' }));
-		await screen.findByRole('button', { name: 'Calculating…' });
-		expect(screen.getByText('Calculating totals in the warehouse…')).toBeTruthy();
+
+		fireEvent.click(await screen.findByRole('button', { name: 'Recalculate totals' }));
+		expect(await screen.findByText('Calculating totals in the warehouse…')).toBeTruthy();
 		const previousSource = mocks.useSourceQuery();
 		mocks.useSourceQuery.mockReturnValue({
 			...previousSource,
@@ -385,16 +418,24 @@ describe('DisplayChartTable', () => {
 		});
 		table.rerender(<DisplayChartTable toolCallId='tool-1' config={config} />);
 		await act(async () => pending.resolve(response));
-		await openTotalsSettings();
 		expect(mocks.matchingRowTotals).toHaveBeenLastCalledWith(undefined);
 
 		mocks.calculateTableTotals.mockRejectedValueOnce(new Error('Warehouse unavailable.'));
-		fireEvent.click(await findMatchingRowsOption());
-		fireEvent.click(screen.getByRole('button', { name: 'Calculate totals' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Recalculate totals' }));
 		expect((await screen.findByRole('alert')).textContent).toBe('Warehouse unavailable.');
 		expect(mocks.matchingRowTotals).toHaveBeenLastCalledWith(undefined);
-		expect(mocks.returnedRowTotals).toHaveBeenLastCalledWith(new Map([['revenue', 10]]));
-		expect(mocks.calculateTableTotals).toHaveBeenCalledTimes(3);
+		expect(mocks.returnedRowTotals).toHaveBeenLastCalledWith(undefined);
+
+		await openTotalsSettings();
+		expect((await findAllResultsOption()).checked).toBe(true);
+		fireEvent.click(screen.getByRole('radio', { name: 'Returned rows' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		const savedConfig = mocks.updateChart.mock.calls[0]?.[0].config;
+		expect(savedConfig.totals_scope).toBe('returned');
+		table.rerender(<DisplayChartTable toolCallId='tool-1' config={savedConfig} />);
+		await waitFor(() => expect(mocks.returnedRowTotals).toHaveBeenLastCalledWith(new Map([['revenue', '10']])));
+		expect(mocks.calculateTableTotals).toHaveBeenCalledTimes(2);
 	});
 
 	it('saves one table-wide totals preference alongside conditional formatting and preserves it when reordering', async () => {
@@ -421,6 +462,7 @@ describe('DisplayChartTable', () => {
 		await waitFor(() => expect(mocks.updateChart).toHaveBeenCalledTimes(1));
 		expect(mocks.updateChart.mock.calls[0]?.[0].config).toMatchObject({
 			show_totals: true,
+			totals_scope: 'returned',
 			conditional_formats: formats,
 		});
 
@@ -429,6 +471,7 @@ describe('DisplayChartTable', () => {
 		expect(mocks.updateChart.mock.calls[1]?.[0].config).toMatchObject({
 			columns: [{ key: 'revenue' }, { key: 'customer_id' }],
 			show_totals: true,
+			totals_scope: 'returned',
 		});
 	});
 
@@ -441,14 +484,18 @@ describe('DisplayChartTable', () => {
 			.mockImplementationOnce(() => secondSave.promise);
 
 		renderTable();
+		const addToStory = screen.getByRole('button', { name: 'Add to story' });
+		expect(addToStory).toHaveProperty('disabled', false);
 		fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
 		await waitFor(() => expect(mocks.updateChart).toHaveBeenCalledTimes(1));
+		expect(addToStory).toHaveProperty('disabled', true);
 
 		fireEvent.click(screen.getByRole('button', { name: 'Reorder' }));
 		expect(mocks.updateChart).toHaveBeenCalledTimes(1);
 
 		firstSave.resolve();
 		await waitFor(() => expect(mocks.updateChart).toHaveBeenCalledTimes(2));
+		expect(addToStory).toHaveProperty('disabled', true);
 		expect(mocks.updateChart.mock.calls[1]?.[0].config.columns).toEqual([
 			{ key: 'revenue' },
 			{ key: 'customer_id', label: 'Customer ID' },
@@ -459,6 +506,7 @@ describe('DisplayChartTable', () => {
 		]);
 
 		secondSave.resolve();
+		await waitFor(() => expect(addToStory).toHaveProperty('disabled', false));
 	});
 
 	it('reverts to the initial configured subset and labels', async () => {
@@ -508,9 +556,9 @@ async function openTotalsSettings() {
 	fireEvent.click(await screen.findByRole('tab', { name: 'Totals' }));
 }
 
-function findMatchingRowsOption() {
+function findAllResultsOption() {
 	return waitFor(() => {
-		const option = screen.getByRole<HTMLInputElement>('radio', { name: 'All matching rows' });
+		const option = screen.getByRole<HTMLInputElement>('radio', { name: 'All results' });
 		expect(option.disabled).toBe(false);
 		return option;
 	});

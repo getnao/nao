@@ -11,8 +11,8 @@ from collections.abc import Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
-from decimal import Decimal
-from math import isfinite, isinf
+from decimal import Decimal, localcontext
+from math import fsum, isfinite, isinf
 from pathlib import Path
 from typing import Annotated, Any, TypeVar
 
@@ -895,27 +895,47 @@ def _query_result_response(
 ) -> Response:
     """Results can hold hundreds of thousands of rows: serialize directly to JSON and skip response model validation."""
     rows: Iterable[Sequence[Any]]
-    preserves_nan = isinstance(result, TabularResult)
     if isinstance(result, TabularResult):
         columns = [str(column) for column in result.columns]
+        preserves_nan = set(columns)
         rows = result.rows
     else:
         columns = [str(column) for column in result.columns]
+        preserves_nan = {
+            column
+            for column, dtype in zip(columns, result.dtypes, strict=True)
+            if isinstance(dtype, pd.ArrowDtype)
+        }
         column_values = [_column_values(result.iloc[:, index]) for index in range(len(columns))]
         rows = zip(*column_values)
     data = []
     non_finite_value_counts: dict[str, int] = {}
     non_finite_row_indexes: dict[str, list[int]] = {}
+    exact_sums: dict[str, int | Decimal] = {}
+    approximate_columns: set[str] = set()
+    inexact_columns: set[str] = set()
     for row_index, row in enumerate(rows):
         record = dict(zip(columns, row))
         for column, raw_value in record.items():
             value = _json_value(raw_value)
-            if isinstance(value, float) and not isfinite(value):
-                non_finite_value_counts[column] = non_finite_value_counts.get(column, 0) + 1
-                # DataFrame drivers can use float NaN for SQL NULL, so only mark unambiguous cells.
-                if preserves_nan or isinf(value) or isinstance(raw_value, Decimal):
-                    non_finite_row_indexes.setdefault(column, []).append(row_index)
             record[column] = value
+            if isinstance(value, float) and not isfinite(value):
+                # DataFrame drivers can use float NaN for SQL NULL, so only mark unambiguous cells.
+                if column in preserves_nan or isinf(value) or isinstance(raw_value, Decimal):
+                    non_finite_row_indexes.setdefault(column, []).append(row_index)
+                if not (isinstance(raw_value, Decimal) and raw_value.is_finite()):
+                    non_finite_value_counts[column] = non_finite_value_counts.get(column, 0) + 1
+                    continue
+            if raw_value is not None and raw_value is not pd.NA and column not in inexact_columns:
+                exact_value = _exact_numeric_value(raw_value)
+                if exact_value is None:
+                    exact_sums.pop(column, None)
+                    if isinstance(raw_value, (float, np.floating)) and isfinite(raw_value):
+                        approximate_columns.add(column)
+                    else:
+                        inexact_columns.add(column)
+                elif column not in approximate_columns:
+                    exact_sums[column] = _add_exact(exact_sums.get(column, 0), exact_value)
         data.append(record)
     payload: dict[str, Any] = {
         "data": data,
@@ -924,11 +944,58 @@ def _query_result_response(
         "dialect": dialect,
         "non_finite_value_counts": sorted(non_finite_value_counts.items()),
         "non_finite_row_indexes": sorted(non_finite_row_indexes.items()),
+        "exact_column_sums": [(key, _format_exact_value(value)) for key, value in exact_sums.items()],
+        "approximate_column_sums": [
+            (column, total)
+            for column in sorted(approximate_columns - inexact_columns)
+            if (total := _sum_approximate_column(data, column, set(non_finite_row_indexes.get(column, ())))) is not None
+        ],
     }
     if extra_fields:
         payload.update({key: _json_value(value) for key, value in extra_fields.items()})
     content = to_json(payload, inf_nan_mode="null")
     return Response(content=content, media_type="application/json")
+
+
+def _exact_numeric_value(value: object) -> int | Decimal | None:
+    if type(value) is int or (isinstance(value, np.integer) and not isinstance(value, np.timedelta64)):
+        return int(value)
+    if isinstance(value, Decimal) and value.is_finite():
+        return value
+    return None
+
+
+def _add_exact(left: int | Decimal, right: int | Decimal) -> int | Decimal:
+    if isinstance(left, int) and isinstance(right, int):
+        return left + right
+    left, right = Decimal(left), Decimal(right)
+    precision = max(left.adjusted(), right.adjusted()) - min(left.as_tuple().exponent, right.as_tuple().exponent) + 2
+    with localcontext(prec=precision):
+        return left + right
+
+
+def _format_exact_value(value: int | Decimal | None) -> str | None:
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    return str(value) if value is not None else None
+
+
+def _sum_approximate_column(rows: list[dict[str, Any]], column: str, skipped_indexes: set[int]) -> str | None:
+    try:
+        total = fsum(
+            value
+            for index, row in enumerate(rows)
+            if index not in skipped_indexes and (value := row[column]) is not None
+        )
+    except (OverflowError, ValueError):
+        return None
+    return _format_approximate_value(total)
+
+
+def _format_approximate_value(value: object) -> str | None:
+    if not isinstance(value, (float, np.floating)) or not isfinite(value):
+        return None
+    return format(Decimal(str(float(value))), "f")
 
 
 def _column_values(column: pd.Series) -> list:
@@ -1353,19 +1420,17 @@ def table_totals(request: TableTotalsRequest) -> TableTotalsResult:
 
     rows = result.rows if isinstance(result, TabularResult) else result.itertuples(index=False, name=None)
     (row,) = rows
+    count = _exact_numeric_value(row[0])
+    if count is None or count < 0 or count != int(count):
+        raise HTTPException(status_code=502, detail="The database did not return an exact row count.")
     sums = []
+    approximate_columns = []
     for column, raw_value in zip(plan.columns, row[1:], strict=True):
-        value = _json_value(raw_value)
-        sums.append(
-            (
-                column,
-                None if isinstance(value, float) and not isfinite(value) else value,
-            )
-        )
-    return TableTotalsResult(
-        count=_json_value(row[0]),
-        sums=sums,
-    )
+        total = _format_exact_value(_exact_numeric_value(raw_value))
+        if total is None and (total := _format_approximate_value(raw_value)) is not None:
+            approximate_columns.append(column)
+        sums.append((column, total))
+    return TableTotalsResult(count=str(int(count)), sums=sums, approximate_columns=approximate_columns)
 
 
 def _plan_table_totals(

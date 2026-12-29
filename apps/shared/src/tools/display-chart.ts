@@ -261,7 +261,7 @@ const TableColumnSchema = z.object({
 const TableColumnsSchema = z
 	.array(TableColumnSchema)
 	.min(1)
-	.refine((columns) => new Set(columns.map(({ key }) => key.toLowerCase())).size === columns.length, {
+	.refine((columns) => new Set(columns.map(({ key }) => key)).size === columns.length, {
 		message: 'Table columns must be unique.',
 	})
 	.describe('Columns to display, in order. Labels change headings without changing query-result column names.');
@@ -280,6 +280,10 @@ export const TableInputSchema = z.object({
 	show_totals: z
 		.boolean()
 		.describe('Totals row preference saved by the table editor. Do not set this field.')
+		.optional(),
+	totals_scope: z
+		.enum(['returned', 'matching'])
+		.describe('Totals scope saved by the table editor. Do not set this field.')
 		.optional(),
 });
 
@@ -340,6 +344,7 @@ const BaseInputSchema = z.object({
 		'Conditional formatting rules for table columns. Only used when chart_type is "table".',
 	).optional(),
 	show_totals: TableInputSchema.shape.show_totals,
+	totals_scope: TableInputSchema.shape.totals_scope,
 });
 
 export const InputSchema = BaseInputSchema.superRefine((input, context) => {

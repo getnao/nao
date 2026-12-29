@@ -106,6 +106,7 @@ describe('chart.download', () => {
 
 describe('chart table totals', () => {
 	const input = { toolCallId: 'table-call', sourceToolCallId: 'query-call' };
+	const currentRevision = '7bd66446-fe9d-4ed6-a2fc-4dc28ffebbcd';
 	const sourceQuery = {
 		toolCallId: input.sourceToolCallId,
 		sqlQuery: 'SELECT amount FROM main.orders',
@@ -169,13 +170,36 @@ describe('chart table totals', () => {
 		expect(mocks.calculateTableTotals).not.toHaveBeenCalled();
 	});
 
+	it.each([undefined, '542b8232-c313-4cb0-97ce-ccf2f5007707'])(
+		'rejects a stale query revision %s even when the tool call is unchanged',
+		async (revision) => {
+			mocks.getChartOwnerInfo.mockResolvedValue({
+				projectId: 'table-project',
+				userId: CALLER_ID,
+				chatId: 'table-chat',
+			});
+			mocks.getStoredTableQuery.mockResolvedValue({ ...sourceQuery, revision: currentRevision });
+
+			await expect(caller.getTableTotalsOptions({ ...input, revision })).rejects.toMatchObject({
+				code: 'CONFLICT',
+			});
+			await expect(caller.calculateTableTotals({ ...input, revision })).rejects.toMatchObject({
+				code: 'CONFLICT',
+			});
+			expect(mocks.getTableTotalsOptions).not.toHaveBeenCalled();
+			expect(mocks.calculateTableTotals).not.toHaveBeenCalled();
+		},
+	);
+
 	it('uses the owner and the table’s saved query to calculate matching totals', async () => {
 		const owner = { projectId: 'table-project', userId: CALLER_ID, chatId: 'table-chat' };
+		const currentQuery = { ...sourceQuery, revision: currentRevision };
 		mocks.getChartOwnerInfo.mockResolvedValue(owner);
-		const result = { count: 120, sums: [['amount', 120]] };
+		mocks.getStoredTableQuery.mockResolvedValue(currentQuery);
+		const result = { count: '120', sums: [['amount', '123456789012345.68']] };
 		mocks.calculateTableTotals.mockResolvedValue(result);
 
-		await expect(caller.calculateTableTotals(input)).resolves.toEqual(result);
-		expect(mocks.calculateTableTotals).toHaveBeenCalledExactlyOnceWith(owner, sourceQuery);
+		await expect(caller.calculateTableTotals({ ...input, revision: currentRevision })).resolves.toEqual(result);
+		expect(mocks.calculateTableTotals).toHaveBeenCalledExactlyOnceWith(owner, currentQuery);
 	});
 });

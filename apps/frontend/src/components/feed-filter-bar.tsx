@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { NOTIFICATION_CATEGORIES, NOTIFICATION_CATEGORY_LABELS } from '@nao/shared/types';
+import { isProblemNotification, NOTIFICATION_CATEGORIES, NOTIFICATION_CATEGORY_LABELS } from '@nao/shared/types';
 import type {
 	FeedbackNotificationPayload,
 	NotificationCategory,
@@ -14,8 +14,9 @@ import { FilterMenu, FilterMenuSection, toggleFilterValue } from '@/components/f
 import { Button } from '@/components/ui/button';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import { getActiveProjectId } from '@/lib/active-project';
+import { getRowSecurityReview } from '@/lib/inbox-actions';
 
-export type FeedTypeKey = 'automation' | NotificationCategory;
+export type FeedTypeKey = 'automation' | 'my_request' | 'problem' | NotificationCategory;
 export type FeedReadStatus = 'all' | 'unread';
 export type FeedSort = 'newest' | 'oldest';
 
@@ -67,7 +68,9 @@ export function FeedFilterBar({
 			>
 				<FilterMenuSection
 					label='Type'
-					options={typeOptions.map((option) => ({ ...option, count: typeCounts.get(option.key) ?? 0 }))}
+					options={typeOptions
+						.map((option) => ({ ...option, count: typeCounts.get(option.key) ?? 0 }))
+						.filter((option) => option.count > 0 || filters.types.includes(option.key))}
 					selected={filters.types}
 					onToggle={(type) => onChange({ ...filters, types: toggleFilterValue(filters.types, type) })}
 				/>
@@ -153,7 +156,17 @@ function matchesTypeAndActorFilters(
 }
 
 function getFeedItemTypeKey(item: AutomationFeedItem): FeedTypeKey {
-	return item.kind === 'automation' ? 'automation' : item.notification.category;
+	if (item.kind === 'automation') {
+		return 'automation';
+	}
+	const review = getRowSecurityReview(item);
+	if (review) {
+		return review.role === 'requester' ? 'my_request' : 'request';
+	}
+	if (isProblemNotification(item.notification)) {
+		return 'problem';
+	}
+	return item.notification.category;
 }
 
 export function getFeedItemActor(item: AutomationFeedItem, currentUserName?: string | null): string | null {
@@ -163,6 +176,11 @@ export function getFeedItemActor(item: AutomationFeedItem, currentUserName?: str
 	const { category, payload } = item.notification;
 	if (category === 'feedback') {
 		return (payload as FeedbackNotificationPayload | null)?.submitterName ?? null;
+	}
+	const review = getRowSecurityReview(item);
+	if (review) {
+		const actorName = review.status === 'pending' ? review.requesterName : review.decidedByName;
+		return actorName || review.requesterName || null;
 	}
 	if (category === 'shared') {
 		const sharedPayload = payload as SharedNotificationPayload | StoryTransferNotificationPayload | null;
@@ -209,14 +227,25 @@ function SortArrows({ sort, className }: { sort: FeedSort; className?: string })
 }
 
 function buildTypeOptions(showAutomations: boolean): { key: FeedTypeKey; label: string }[] {
-	const notificationOptions = NOTIFICATION_CATEGORIES.map((category) => ({
+	const leading: { key: FeedTypeKey; label: string }[] = [
+		{ key: 'my_request', label: 'My requests' },
+		{ key: 'request', label: 'Requests' },
+		{ key: 'problem', label: 'Problems' },
+	];
+	const notificationOptions = NOTIFICATION_CATEGORIES.filter(
+		(category) => category !== 'request' && category !== 'story_health',
+	).map((category) => ({
 		key: category,
 		label: NOTIFICATION_CATEGORY_LABELS[category],
 	}));
-	if (!showAutomations) {
-		return notificationOptions;
-	}
-	return [{ key: 'automation', label: AUTOMATION_TYPE_LABEL }, ...notificationOptions];
+	const rest = showAutomations
+		? [{ key: 'automation' as const, label: AUTOMATION_TYPE_LABEL }, ...notificationOptions]
+		: notificationOptions;
+	return [...leading, ...rest];
+}
+
+function isKnownTypeKey(key: unknown): key is FeedTypeKey {
+	return buildTypeOptions(true).some((option) => option.key === key);
 }
 
 function countByType(items: AutomationFeedItem[]): Map<FeedTypeKey, number> {
@@ -272,7 +301,7 @@ function readFilters(): FeedFilters {
 		}
 		const parsed = JSON.parse(stored) as Partial<FeedFilters>;
 		return {
-			types: Array.isArray(parsed.types) ? parsed.types : [],
+			types: Array.isArray(parsed.types) ? parsed.types.filter(isKnownTypeKey) : [],
 			actors: Array.isArray(parsed.actors) ? parsed.actors : [],
 			readStatus: parsed.readStatus === 'unread' ? 'unread' : 'all',
 			sort: parsed.sort === 'oldest' ? 'oldest' : 'newest',

@@ -49,15 +49,15 @@ describe('DataTableCard', () => {
 		{ rowCount: 100, total: 100, scope: 'returned', skipped: 0 },
 		{ rowCount: 100, total: 120, scope: 'matching', skipped: 0 },
 		{ rowCount: 120, total: 119, scope: 'returned', skipped: 1 },
-	])('keeps the $scope total of $total across pagination and fullscreen', ({ rowCount, total, scope, skipped }) => {
+	] as const)('keeps $scope totals across pages and fullscreen', ({ rowCount, total, scope, skipped }) => {
 		const data = Array.from({ length: rowCount }, (_, index) => ({
 			customer_id: index + 1,
 			conversion_rate: 0.25,
 			revenue: index < rowCount - skipped ? 1 : null,
 		}));
 		const rowTotals = {
-			values: new Map([['revenue', total]]),
-			matchingRowCount: scope === 'matching' ? total : undefined,
+			values: new Map([['revenue', String(total)]]),
+			scope,
 			...(skipped > 0 && { skippedValueCounts: new Map([['revenue', skipped]]) }),
 		};
 		const { rerender } = renderCard(
@@ -65,7 +65,7 @@ describe('DataTableCard', () => {
 		);
 		const footerValue = skipped > 0 ? `Subtotal${total}1 unreadable value skipped` : String(total);
 		const footerCells = ['Σ', '', '', footerValue];
-		const totalsLabel = `Totals: ${rowTotals.matchingRowCount ?? rowCount} ${scope} rows`;
+		const totalsLabel = scope === 'matching' ? 'Totals: all results' : 'Totals: returned rows';
 		const rowCountSummary = `${rowCount} rows · ${totalsLabel}`;
 		expect(readTotalsFooter(screen.getByRole('table'))).toEqual(footerCells);
 		expect(screen.getByRole('rowheader', { name: totalsLabel }).textContent).toBe('Σ');
@@ -127,11 +127,11 @@ describe('DataTableCard', () => {
 				columns={['revenue']}
 				data={[{ revenue: 1 }, { revenue: null }]}
 				nonFiniteRowIndexes={[['revenue', [1]]]}
-				rowTotals={{ values: new Map([['revenue', 3]]), matchingRowCount: 3 }}
+				rowTotals={{ values: new Map([['revenue', '3']]), scope: 'matching' }}
 			/>,
 		);
 		expect(readTotalsFooter(screen.getByRole('table'))).toEqual(['Σ', '3']);
-		expect(screen.getByText('2 rows · Totals: 3 matching rows')).toBeTruthy();
+		expect(screen.getByText('2 rows · Totals: all results')).toBeTruthy();
 
 		openDropdownMenu('Export data');
 		fireEvent.click(await screen.findByRole('menuitem', { name: 'CSV' }));
@@ -152,6 +152,23 @@ describe('DataTableCard', () => {
 			{ key: 'customer_id', label: 'Customer ID' },
 			{ key: 'revenue', label: 'Revenue' },
 		]);
+	});
+
+	it.each([
+		['Display label for revenue', false],
+		['Sort by Revenue', false],
+		['Reorder revenue', true],
+	])('starts a pointer drag from %s: %s', (targetLabel, shouldDrag) => {
+		stubColumnRects();
+		renderCard(<EditableTableHarness onCommit={vi.fn()} />);
+
+		const header = screen.getByRole('button', { name: 'Reorder revenue' });
+		fireEvent.pointerDown(screen.getByLabelText(targetLabel), { button: 0, isPrimary: true, clientX: 20 });
+		fireEvent.pointerMove(document, { clientX: 40 });
+		const isDragging = header.getAttribute('aria-pressed') === 'true';
+		fireEvent.pointerUp(document);
+
+		expect(isDragging).toBe(shouldDrag);
 	});
 
 	it('moves the whole table column order and commits it after keyboard dragging', async () => {

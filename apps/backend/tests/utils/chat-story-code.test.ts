@@ -1,9 +1,11 @@
+import { splitCodeIntoSegments } from '@nao/shared/story-segments';
 import { describe, expect, it } from 'vitest';
 
 import type { UIMessage } from '../../src/types/chat';
 import { buildChatStoryCode } from '../../src/utils/chat-story-code';
 
 const PAGE_IMAGE = 'data:image/png;base64,iVBORw0KGgo=';
+const REVENUE_KEY = `Revenue, "USD" \\ net`;
 
 describe('buildChatStoryCode inline pages', () => {
 	it.each([
@@ -17,12 +19,16 @@ describe('buildChatStoryCode inline pages', () => {
 });
 
 describe('buildChatStoryCode tables', () => {
-	it('keeps edited column order and labels in chat exports', () => {
+	it('keeps edited column keys, order, and labels in chat exports', () => {
 		const code = buildChatStoryCode([tableMessage()], { title: 'Customers' });
+		const table = splitCodeIntoSegments(code).find((segment) => segment.type === 'table');
 
-		expect(code).toContain(
-			`<table query_id="query-1" title="Customers" columns="revenue, customer_id" column_labels='{"revenue":"Revenue","customer_id":"Customer ID"}' />`,
-		);
+		expect(table?.table).toMatchObject({
+			title: 'Customers',
+			queryId: 'query-1',
+			columns: [REVENUE_KEY, 'customer_id'],
+			columnLabels: { [REVENUE_KEY]: 'Revenue', customer_id: 'Customer ID' },
+		});
 	});
 });
 
@@ -40,7 +46,7 @@ function tableMessage(): UIMessage {
 					chart_type: 'table',
 					title: 'Customers',
 					columns: [
-						{ key: 'revenue', label: 'Revenue' },
+						{ key: REVENUE_KEY, label: 'Revenue' },
 						{ key: 'customer_id', label: 'Customer ID' },
 					],
 				},

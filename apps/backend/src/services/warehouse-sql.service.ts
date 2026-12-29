@@ -18,12 +18,14 @@ export interface WarehouseSqlOptions {
 	queryTag?: RunSqlQueryTag | null;
 }
 
-export interface WarehouseSqlResult extends Pick<executeSql.Output, 'non_finite_row_indexes'> {
+export interface WarehouseSqlResult extends Pick<
+	executeSql.Output,
+	'exact_column_sums' | 'approximate_column_sums' | 'non_finite_value_counts' | 'non_finite_row_indexes'
+> {
 	data: Record<string, unknown>[];
 	row_count: number;
 	columns: string[];
 	dialect?: string;
-	non_finite_value_counts?: [string, number][];
 }
 
 export interface WarehouseSqlValidation {

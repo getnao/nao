@@ -594,6 +594,13 @@ const baseRawEnvSchema = z.object({
 		.pipe(z.url({ message: 'OTEL_EXPORTER_OTLP_ENDPOINT must be a valid URL' }).optional()),
 	OTEL_SERVICE_NAME: z.string().default('nao'),
 
+	/** Admin mode lets project admins question nao's own data. Off, no admin query runs, not even a saved one. */
+	ADMIN_MODE_ENABLED: z
+		.enum(['true', 'false'])
+		.optional()
+		.default('true')
+		.transform((val) => val === 'true'),
+
 	AUTOMATIONS_ENABLED: z
 		.enum(['true', 'false'])
 		.optional()

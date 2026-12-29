@@ -149,6 +149,16 @@ export const extractStoryMapBoundaryKeys = (sources: string[]): string[] => {
 	return [...keys];
 };
 
+const STORY_MAP_BOUNDARY_LOAD_PATTERN = /\b(?:useMapBoundary|mapBoundary)\s*\(/;
+
+/** A story may pass a boundary key through a variable, so any quoted key in a story that loads boundaries counts. */
+export const storyNamesMapBoundary = (sources: string[], key: string): boolean => {
+	return (
+		sources.some((source) => STORY_MAP_BOUNDARY_LOAD_PATTERN.test(source)) &&
+		sources.some((source) => ["'", '"', '`'].some((quote) => source.includes(`${quote}${key}${quote}`)))
+	);
+};
+
 /** The boundary sets a downloaded story may carry in total, leaving room for the rest of a download capped at 24 MB. */
 export const MAX_STORY_EXPORT_BOUNDARY_BYTES = 12 * 1024 * 1024;
 
@@ -282,6 +292,15 @@ export interface StoryBlockEditPayload extends StoryBlockEditRequest {
 	colors: StoryBlockColors;
 }
 
+/** A block too small for a toolbar asks the host to open its menu, at a point of the frame. */
+export interface StoryBlockMenuRequest {
+	block: StoryBlockReference;
+	anchor: { x: number; y: number };
+	columns: string[];
+	rows: Record<string, unknown>[];
+	edit?: StoryBlockEditPayload;
+}
+
 /** A chart plugin saving its settings into the `settings` prop of its block, as a new story version. */
 export interface StoryChartSettingsSave {
 	block: StoryKitBlockRef & { component: 'Chart' };
@@ -330,6 +349,7 @@ export type StoryFrameMessage =
 	| { type: 'nao-story:image'; requestId: string; src: string }
 	| ({ type: 'nao-story:set-state' } & StoryStateChange)
 	| { type: 'nao-story:ask-block'; block: StoryBlockReference }
+	| ({ type: 'nao-story:block-menu' } & StoryBlockMenuRequest)
 	| ({ type: 'nao-story:ask' } & StoryElementAsk)
 	| ({ type: 'nao-story:keydown' } & KeydownSnapshot)
 	| { type: 'nao-story:open-url'; url: string }
@@ -414,6 +434,7 @@ export const isStoryFrameMessage = (value: unknown): value is StoryFrameMessage 
 			'nao-story:image',
 			'nao-story:set-state',
 			'nao-story:ask-block',
+			'nao-story:block-menu',
 			'nao-story:ask',
 			'nao-story:keydown',
 			'nao-story:open-url',

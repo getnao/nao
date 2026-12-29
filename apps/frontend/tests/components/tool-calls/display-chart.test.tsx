@@ -38,10 +38,7 @@ vi.mock('@/contexts/agent.provider', () => ({
 vi.mock('@/contexts/side-panel', () => ({ useSidePanelActions: () => ({ open: vi.fn(), getState: vi.fn() }) }));
 vi.mock('@/contexts/tool-call', () => ({ useToolCallContext: () => ({ isSettled: true }) }));
 vi.mock('@/hooks/use-chat-id', () => ({ useChatId: () => 'chat-1' }));
-vi.mock('@/hooks/use-story-ids', () => ({ useStoryIds: () => [] }));
-vi.mock('@/hooks/use-append-custom-story-block', () => ({
-	useAppendCustomStoryBlock: () => ({ mutate: vi.fn(), error: null }),
-}));
+vi.mock('@/hooks/use-mentioned-stories', () => ({ useEditableChatStories: () => [] }));
 vi.mock('@/hooks/use-source-query', () => ({
 	useSourceQuery: () => ({ sourceQuery: undefined, sourceData: undefined, isLoadingRows: false }),
 }));

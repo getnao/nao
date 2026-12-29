@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { buildStoryExportDocument } from '@nao/shared/story-document';
 import { fitMapBoundariesInExport, STORY_RUNTIME_PATH, STORY_STANDALONE_RUNTIME_FILE } from '@nao/shared/story-app';
-import { findStoryImageSources, readEmbeddableStoryImages, storyAppCode } from '@nao/shared/story-image';
+import { findEmbeddableStoryImageSources, readEmbeddableStoryImages, storyAppCode } from '@nao/shared/story-image';
 import { readRequestAnswers } from './story-request-answers';
 import type { QueryClient } from '@tanstack/react-query';
 import type { DownloadFormat } from '@nao/shared/types';
@@ -144,7 +144,7 @@ function fetchExportImages(
 	app: StoryApp,
 	queries: Record<string, StoryQueryResult>,
 ): Promise<Record<string, string>> {
-	return readEmbeddableStoryImages(findStoryImageSources(storyAppCode(app), queries), (batch) =>
+	return readEmbeddableStoryImages(findEmbeddableStoryImageSources(storyAppCode(app), queries), (batch) =>
 		fetchStoryImageBatch(queryClient, dataSource, batch),
 	);
 }

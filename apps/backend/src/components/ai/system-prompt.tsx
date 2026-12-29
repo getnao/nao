@@ -259,14 +259,15 @@ export function SystemPrompt({
 					canExecuteSql={hasTool('execute_sql')}
 				/>
 			)}
+			{canShowInlinePages && <InlinePagesBlock />}
 			{canAuthorCustomStories && (
 				<CustomStoriesBlock
+					canShowInlinePages={canShowInlinePages}
 					canReplace={hasTool('str_replace')}
 					readableSources={readableSources}
 					canLoadSkill={hasTool('load_skill')}
 				/>
 			)}
-			{canShowInlinePages && <InlinePagesBlock />}
 			{hasStoryLibrary && <ExistingStoriesBlock canGrep={hasTool('grep')} />}
 			{hasTool('execute_sql') && (
 				<LocalDatabaseBlock
@@ -686,10 +687,12 @@ function PermanentStorageBlock({
 
 /** The story-kit guide is long, so it is loaded as a skill whenever the run can load one. */
 function CustomStoriesBlock({
+	canShowInlinePages,
 	canReplace,
 	readableSources,
 	canLoadSkill,
 }: {
+	canShowInlinePages: boolean;
 	canReplace: boolean;
 	readableSources: string[];
 	canLoadSkill: boolean;
@@ -710,7 +713,11 @@ function CustomStoriesBlock({
 				and made visible with <Bold>story</Bold> "publish". Pick the format before the first <Bold>story</Bold>{' '}
 				call; a request gets exactly one story, never a classic one alongside or as a draft of a custom one.
 			</Span>
-			<Span>Choose custom when any of these holds, even if the user never says "custom":</Span>
+			<Span>
+				{canShowInlinePages
+					? 'Once a story is the right answer, choose custom when any of these holds, even if the user never says "custom":'
+					: 'Choose custom when any of these holds, even if the user never says "custom":'}
+			</Span>
 			<List>
 				<ListItem>
 					They ask for a "custom story" or an "app" — "custom" names the format, not a tailored classic story.
@@ -753,6 +760,7 @@ function CustomStoriesBlock({
 							]
 						: storyKitGuideItems()),
 					<ReadableSourcesItem key='readable-sources' sources={readableSources} />,
+					<AttachedImagesItem key='attached-images' />,
 				]}
 			</List>
 		</Block>
@@ -768,7 +776,7 @@ function InlinePagesBlock() {
 				An inline page is a custom story's app.jsx shown in the conversation with <Bold>page_preview</Bold> then{' '}
 				<Bold>page_render</Bold>, without saving a story. Call <Bold>load_skill</Bold> with{' '}
 				<Bold>{inlinePageSkill.name}</Bold> before the first one: it replaces {storyKitSkill.name}, which is for
-				stories. Pick the lightest answer that fits:
+				stories. Before any visual answer, pick the lightest that fits:
 			</Span>
 			<List>
 				<ListItem>
@@ -777,11 +785,13 @@ function InlinePagesBlock() {
 				<ListItem>
 					An <Bold>inline page</Bold> for a one-off answer or a quick exploration that needs a chart
 					display_chart lacks (waterfall, funnel, heatmap) or more than one visual: KPIs with their breakdown,
-					a side-by-side comparison, a short annotated analysis.
+					a side-by-side comparison, a short annotated analysis. It can be interactive too, such as a what-if
+					slider or a toggle between metrics.
 				</ListItem>
 				<ListItem>
 					A <Bold>story</Bold> when the user asks for one, or wants to keep, share, refresh or come back to
-					the result.
+					the result, or for a deliverable such as a report, dashboard or deck. A visual display_chart lacks
+					or a need for interaction is not by itself a reason to create one.
 				</ListItem>
 			</List>
 			<Span>
@@ -798,8 +808,8 @@ function ReadableSourcesItem({ sources }: { sources: string[] }) {
 	if (sources.length === 0) {
 		return (
 			<ListItem>
-				There is no source nao can read in this project, so <Bold>Image</Bold> cannot show anything yet. When
-				the user wants pictures, <BlockedImagesInstruction />
+				There is no source nao can read in this project, so <Bold>Image</Bold> can only show images the user
+				attached. When the user wants other pictures, <BlockedImagesInstruction />
 			</ListItem>
 		);
 	}
@@ -808,6 +818,17 @@ function ReadableSourcesItem({ sources }: { sources: string[] }) {
 			<Bold>Image</Bold> only loads files under the sources nao can read: {sources.join(', ')}. Use the direct
 			link to the file itself, never a page that shows it. When a picture the user wants is not under them,{' '}
 			<BlockedImagesInstruction />
+		</ListItem>
+	);
+}
+
+function AttachedImagesItem() {
+	return (
+		<ListItem>
+			Each image the user attached in this conversation is followed by its <Bold>attachment://</Bold> link. To put
+			one in a custom story, write that link literally as the <Bold>Image</Bold> src, where the user asked for it:
+			"publish" adds the image to the story, so every viewer, share and export shows it. Only images attached in
+			this conversation, or already in the story, can be shown this way.
 		</ListItem>
 	);
 }

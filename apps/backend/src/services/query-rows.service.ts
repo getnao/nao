@@ -6,7 +6,7 @@ import { getLatestSqlQueryDataByIds, getQueryToolOutputInChat } from '../queries
 import type { QueryResult } from '../types/tools';
 import { agentService } from './agent';
 
-export interface QueryRowsRequest {
+export interface QueryRowsRequest extends Pick<QueryResult, 'revision'> {
 	chatId: string;
 	toolCallId: string;
 	queryId: string;
@@ -24,7 +24,7 @@ export interface QueryRowsPage extends Pick<QueryResult, 'non_finite_row_indexes
 
 export async function getQueryRowsPage(request: QueryRowsRequest): Promise<QueryRowsPage | null> {
 	const result = await findQueryResult(request.chatId, request.toolCallId, request.queryId);
-	if (!result) {
+	if (!result || result.revision !== request.revision) {
 		return null;
 	}
 

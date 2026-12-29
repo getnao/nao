@@ -142,6 +142,8 @@ config:
   # -- OAuth callback URL override, when it cannot be derived from betterAuthUrl
   gitlabRedirectUri: ""
 
+  # -- Admin mode: project admins questioning nao's own data.
+  adminModeEnabled: true
   # -- Recurring prompt automations. The deprecated betaAutomationsEnabled key still wins when it is set.
   automationsEnabled: true
   # -- Context recommendations in the project settings.

@@ -1,4 +1,5 @@
 import type { StoryQueryResult } from '@nao/shared/story-app';
+import { executeSql } from '@nao/shared/tools';
 import {
 	CHAT_FILTER_OPTIONS,
 	CHAT_GROUP_BY_OPTIONS,
@@ -72,6 +73,7 @@ export const chatRoutes = {
 				sort: z.object({ column: z.string(), direction: z.enum(['asc', 'desc']) }).optional(),
 			}),
 		)
+		.input(executeSql.OutputSchema.pick({ revision: true }))
 		.query(async ({ input, ctx }): Promise<QueryRowsPage> => {
 			const projectId = await chatQueries.getActiveChatProjectId(input.chatId);
 			if (!projectId || !(await canUserViewChatContent(input.chatId, projectId, ctx.user.id))) {

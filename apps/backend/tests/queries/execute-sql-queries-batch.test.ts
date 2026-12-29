@@ -5,7 +5,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { getLatestSqlQueriesByChats, updateExecuteSqlPart } from '../../src/queries/execute-sql.queries';
+import {
+	getLatestSqlQueriesByChats,
+	getStoredTableQuery,
+	updateExecuteSqlPart,
+} from '../../src/queries/execute-sql.queries';
 import { QUERY_RESULT_PREVIEW_ROWS } from '../../src/utils/query-result-preview';
 
 vi.mock('../../src/db/db', async () => {
@@ -54,23 +58,34 @@ describe('updateExecuteSqlPart', () => {
 	it.each([
 		{ rowCount: QUERY_RESULT_PREVIEW_ROWS + 1, previewRows: QUERY_RESULT_PREVIEW_ROWS },
 		{ rowCount: 3, previewRows: undefined },
-	])('refreshes the stored preview of a query re-run with $rowCount rows', async ({ rowCount, previewRows }) => {
-		const toolCallId = 'batch-chat-c-q0-call';
-		const data = Array.from({ length: rowCount }, (_, index) => ({ id: index }));
+	])(
+		'stores the latest revision and preview for a query re-run with $rowCount rows',
+		async ({ rowCount, previewRows }) => {
+			const toolCallId = 'batch-chat-c-q0-call';
+			const data = Array.from({ length: rowCount }, (_, index) => ({ id: index }));
+			const revision = crypto.randomUUID();
 
-		await updateExecuteSqlPart(
-			toolCallId,
-			{ sql_query: 'select id from orders' },
-			{ _version: '1', id: 'batch-chat-c-q0', columns: ['id'], data, row_count: rowCount },
-		);
+			await updateExecuteSqlPart(
+				toolCallId,
+				{ sql_query: 'select id from orders' },
+				{ _version: '1', id: 'batch-chat-c-q0', columns: ['id'], data, row_count: rowCount, revision },
+			);
 
-		const [part] = await db
-			.select({ queryId: s.messagePart.queryId, preview: s.messagePart.toolOutputPreview })
-			.from(s.messagePart)
-			.where(eq(s.messagePart.toolCallId, toolCallId));
-		expect(part.queryId).toBe('batch-chat-c-q0');
-		expect((part.preview as { data: unknown[] } | null)?.data.length).toBe(previewRows);
-	});
+			const [part] = await db
+				.select({ queryId: s.messagePart.queryId, preview: s.messagePart.toolOutputPreview })
+				.from(s.messagePart)
+				.where(eq(s.messagePart.toolCallId, toolCallId));
+			expect(part.queryId).toBe('batch-chat-c-q0');
+			const preview = part.preview as { data: unknown[]; revision: string } | null;
+			expect(preview?.data.length).toBe(previewRows);
+			expect(preview?.revision).toBe(previewRows === undefined ? undefined : revision);
+			await expect(getStoredTableQuery('batch-chat-c', 'batch-chat-c-q0')).resolves.toMatchObject({
+				toolCallId,
+				sqlQuery: 'select id from orders',
+				revision,
+			});
+		},
+	);
 });
 
 function queryIdsOf(chatId: string): string[] {

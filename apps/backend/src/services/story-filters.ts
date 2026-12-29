@@ -24,6 +24,7 @@ import {
 	type StoryExecutionContext,
 	type StoryQueryData,
 	type StoryQueryScope,
+	type StoryViewerOptions,
 } from './live-story';
 import { compileSemanticQuery, describeSemanticLayerCached, type SemanticQuery } from './semantic-layer.service';
 import {
@@ -34,9 +35,8 @@ import {
 } from './semantic-story-bindings';
 import { loadStorySqlQueries } from './story-sql-queries';
 
-interface StoryFilterExecutionOptions {
+interface StoryFilterExecutionOptions extends StoryViewerOptions {
 	billingAccessVerifiedProjectId?: string;
-	viewerUserId?: string;
 }
 
 interface FilterableStory {
@@ -116,13 +116,11 @@ async function executeFilteredQueries(
 	selections: StoryFilterSelections,
 	executionOptions: StoryFilterExecutionOptions,
 ): Promise<StoryQueryData> {
-	const viewerUserId = story.chatId
-		? await resolveRestrictedViewerId(story.chatId, executionOptions.viewerUserId)
-		: undefined;
+	const viewerUserId = story.chatId ? await resolveRestrictedViewerId(story.chatId, executionOptions) : undefined;
 	const ownerScope = await story.resolveScope();
 	const scope = viewerUserId ? runBy(ownerScope, viewerUserId) : ownerScope;
 	const executionContext = viewerUserId
-		? await createViewerExecutionContext(scope, viewerUserId)
+		? await createViewerExecutionContext(scope, viewerUserId, executionOptions.rowSecurityUserId)
 		: await story.createExecutionContext();
 	const specs = filterSpecsFromCode(story.code);
 

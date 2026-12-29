@@ -1,5 +1,5 @@
 import { stripSqlFilterBlocks } from '@nao/shared/sql-template';
-import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
+import { executeSql, LOCAL_DATABASE_ID } from '@nao/shared/tools';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
@@ -20,8 +20,9 @@ const tableTotalsOptionsSchema = z.object({
 	can_total_all_matching_rows: z.boolean(),
 });
 const tableTotalsResultSchema = z.object({
-	count: z.int().nonnegative(),
-	sums: z.array(z.tuple([z.string(), z.number().nullable()])),
+	count: z.string().regex(/^(?:0|[1-9]\d*)$/),
+	sums: z.array(z.tuple([z.string(), z.string().regex(executeSql.EXACT_DECIMAL_PATTERN).nullable()])),
+	approximate_columns: z.array(z.string()).optional(),
 });
 const NO_TABLE_TOTALS_OPTIONS = { summable_columns: [], can_total_all_matching_rows: false };
 

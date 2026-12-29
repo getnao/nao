@@ -1,4 +1,4 @@
-import { formatCellValue } from '@nao/shared/story-table-utils';
+import { formatCellValue, getColumnLabel } from '@nao/shared/story-table-utils';
 import type { DateFormatSettings } from '@nao/shared/date';
 import type { StoryFrameMessage } from '@nao/shared/story-app';
 import type { Cell, Row } from 'write-excel-file/universal';
@@ -13,12 +13,8 @@ const neutralizeFormula = (value: string, preserveNegativeNumericValue = false) 
 
 const escapeCsvCell = (value: string, preserveNegativeNumericValue = false) => {
 	const safe = neutralizeFormula(value, preserveNegativeNumericValue);
-	return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+	return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
-
-function getColumnLabel(column: string, columnLabels?: Record<string, string>): string {
-	return columnLabels && Object.hasOwn(columnLabels, column) ? columnLabels[column] : column;
-}
 
 export function tableToCsv(
 	columns: string[],
@@ -27,7 +23,7 @@ export function tableToCsv(
 	columnLabels?: Record<string, string>,
 ): string {
 	return [
-		columns.map((column) => escapeCsvCell(getColumnLabel(column, columnLabels))).join(','),
+		columns.map((column) => escapeCsvCell(getColumnLabel(column, columnLabels) ?? column)).join(','),
 		...rows.map((row) =>
 			columns
 				.map((column) => {
@@ -46,9 +42,9 @@ export function tableToTsv(
 	columnLabels?: Record<string, string>,
 ): string {
 	const clean = (value: string, preserveNegativeNumericValue = false) =>
-		neutralizeFormula(value, preserveNegativeNumericValue).replace(/[\t\n]/g, ' ');
+		neutralizeFormula(value, preserveNegativeNumericValue).replace(/\r\n|[\t\r\n]/g, ' ');
 	return [
-		columns.map((column) => clean(getColumnLabel(column, columnLabels))).join('\t'),
+		columns.map((column) => clean(getColumnLabel(column, columnLabels) ?? column)).join('\t'),
 		...rows.map((row) =>
 			columns
 				.map((column) => {
@@ -71,7 +67,10 @@ async function tableToXlsxBlob(
 	columnLabels?: Record<string, string>,
 ): Promise<Blob> {
 	const { default: writeXlsxFile } = await import('write-excel-file/universal');
-	const header: Row = columns.map((column) => ({ value: getColumnLabel(column, columnLabels), fontWeight: 'bold' }));
+	const header: Row = columns.map((column) => ({
+		value: getColumnLabel(column, columnLabels) ?? column,
+		fontWeight: 'bold',
+	}));
 	const body: Row[] = rows.map((row) => columns.map((column) => toXlsxCell(row[column], dateFormat)));
 	return writeXlsxFile([header, ...body]).toBlob();
 }
