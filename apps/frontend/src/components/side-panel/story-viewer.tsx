@@ -29,7 +29,7 @@ import type { StoryCodeViewHandle } from './story-code-view';
 import type { CodeSelection } from '@/stores/ask-bar';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { StoryAccessError, StoryMovedNotice } from '@/components/story-access-error';
-import { ActionErrorBanner } from '@/components/custom-story/custom-story-body';
+import { ActionErrorBanner } from '@/components/action-error-banner';
 import { CustomStoryViewer } from '@/components/custom-story/custom-story-viewer';
 import { ReadonlyCustomStoryViewer } from '@/components/custom-story/readonly-custom-story-viewer';
 import { MentionedStoriesProvider } from '@/contexts/mentioned-stories';

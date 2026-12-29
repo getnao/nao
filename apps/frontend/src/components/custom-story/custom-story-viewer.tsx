@@ -8,7 +8,8 @@ import {
 	useCustomStoryBlockEdits,
 	useSaveChartSettings,
 } from '@/components/custom-story/custom-story-block-edit';
-import { ActionErrorBanner, CustomStoryBody, useActiveStoryTheme } from '@/components/custom-story/custom-story-body';
+import { ActionErrorBanner } from '@/components/action-error-banner';
+import { CustomStoryBody, useActiveStoryTheme } from '@/components/custom-story/custom-story-body';
 import { buildFixMessage, CustomStoryFiles, StoryBuildErrors } from '@/components/custom-story/custom-story-files';
 import { CustomStoryViewLayers } from '@/components/custom-story/custom-story-view-mode';
 import { rememberStatePrompt } from '@/components/custom-story/remember-state-header';
