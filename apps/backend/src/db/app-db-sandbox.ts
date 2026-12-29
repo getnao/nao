@@ -4,10 +4,12 @@ import postgres from 'postgres';
 
 import { env } from '../env';
 import type { CostLookupTuple } from '../queries/usage.queries';
+import { ALLOWED_POSTGRES_APP_DB_FUNCTIONS } from '../utils/app-db-allowlist';
 import { getScopedViews } from './app-db-views';
 import dbConfig from './dbConfig';
 
 const SCHEMA = 'nao_admin_mode';
+const PARSED_QUERY = 'pg_temp.nao_parsed_query';
 const PROVISION_LOCK = 'nao_admin_mode_provision';
 const STATEMENT_TIMEOUT_MS = 30_000;
 const OWNER_IDLE_TIMEOUT_S = 20;
@@ -29,6 +31,9 @@ const NAIVE_DATE_TYPES = {
 	},
 };
 
+/** Postgres calls these for syntax such as `EXTRACT`, `SIMILAR TO`, `LIKE ... ESCAPE` or `OVERLAPS`. */
+const FUNCTIONS_BEHIND_SYNTAX = ['extract', 'similar_to_escape', 'similar_escape', 'like_escape', 'overlaps'];
+
 interface QueryLogin {
 	role: string;
 	/** Only set when nao manages the login itself, as opposed to `ADMIN_MODE_DB_URI`. */
@@ -39,12 +44,12 @@ let ownerClient: postgres.Sql | undefined;
 let configuredLogin: QueryLogin | undefined;
 
 /**
- * Runs untrusted SQL on Postgres. PostgreSQL's own permissions are the boundary, not the SQL validator:
- * - The SQL runs on a separate login that owns nothing and can only read the scoped views. It is never the app's
- *   login with a `SET ROLE`, which SQL can undo.
- * - The views only show the project that the app leased to the current connection. The login cannot read or write
- *   leases, so SQL cannot change the project, and the login shows no rows without one.
- * - Before each query the login's real permissions are checked, and the query is refused if it can reach more.
+ * Runs untrusted SQL on Postgres. PostgreSQL enforces the boundary itself, in two independent ways:
+ * - Permissions: the SQL runs on a separate login that owns nothing and can only read the scoped views. The views only
+ *   show the project that the app leased to the current connection, and the login cannot read or write leases.
+ * - Resolution: every login can also reach system catalogs and functions, which show or signal other sessions. So
+ *   Postgres first parses the SQL into a view without running it, and the query is refused if the parsed view uses
+ *   anything but the scoped views and harmless functions. That view is what runs, not the SQL text.
  */
 export async function runSandboxedPostgresQuery(
 	projectId: string,
@@ -56,15 +61,19 @@ export async function runSandboxedPostgresQuery(
 	const client = openQueryClient(login);
 	const leaseId = randomUUID();
 	try {
-		return await client.begin('isolation level read committed read only', async (tx) => {
+		return await client.begin('isolation level read committed', async (tx) => {
 			await tx.unsafe(`SET LOCAL search_path = ${SCHEMA}`);
 			await tx`SET LOCAL standard_conforming_strings = on`;
 			await tx.unsafe(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`);
 			await assertOnlyReadsScopedViews(tx);
+			const columns = await parseIntoView(tx, sql);
+			await assertOnlyUsesScopedViews(tx);
+			await tx`SET TRANSACTION READ ONLY`;
 			await leaseProject(owner, tx, { leaseId, projectId, modelCosts });
-			// The extended protocol accepts a single statement, so the SQL cannot end this transaction.
-			const options = { simple: false } as postgres.UnsafeQueryOptions;
-			return [...((await tx.unsafe(sql, [], options)) as Record<string, unknown>[])];
+			const rows = await tx.unsafe(`SELECT * FROM ${PARSED_QUERY}`).values();
+			// Drops the view, which would otherwise stay on a connection that a pooler reuses.
+			await tx`ROLLBACK`;
+			return rows.map((row) => Object.fromEntries(columns.map((column, index) => [column, row[index]])));
 		});
 	} finally {
 		await releaseLease(owner, leaseId);
@@ -92,6 +101,7 @@ function openQueryClient({ role, password }: QueryLogin): postgres.Sql {
 		ssl: env.DB_SSL ? 'require' : undefined,
 		max: 1,
 		types: NAIVE_DATE_TYPES,
+		onnotice: () => {},
 		...(password && { username: role, password }),
 	}) as unknown as postgres.Sql;
 }
@@ -219,7 +229,79 @@ async function releaseLease(owner: postgres.Sql, leaseId: string): Promise<void>
 	await owner`DELETE FROM ${owner(SCHEMA)}.lease WHERE lease_id = ${leaseId}`.catch(() => {});
 }
 
-/** Objects that belong to an extension are left out: they hold no app data and some are readable by every login. */
+/**
+ * The extended protocol takes a single statement and a view only takes a SELECT, so nothing else gets through.
+ * The view numbers its columns because a query may return several with the same name. Returns the original names.
+ */
+async function parseIntoView(tx: postgres.TransactionSql, sql: string): Promise<string[]> {
+	const singleStatement = { simple: false } as postgres.UnsafeQueryOptions;
+	const { columns } = await tx.unsafe(sql, [], singleStatement).describe();
+	if (!columns?.length) {
+		throw new Error('Only a query that returns rows can run here.');
+	}
+	const numberedColumns = columns.map((_, index) => `c${index}`).join(', ');
+	await tx.unsafe(`CREATE TEMP VIEW nao_parsed_query (${numberedColumns}) AS ${sql}`, [], singleStatement);
+	return columns.map((column) => column.name);
+}
+
+/**
+ * Reads what Postgres resolved every name of the query to. `can_inspect` guards against a Postgres version that stores
+ * parsed queries differently: the inspection must find the function that `_scope` is known to call.
+ */
+async function assertOnlyUsesScopedViews(tx: postgres.TransactionSql): Promise<void> {
+	const scopedViews = getScopedViews().map((view) => view.name);
+	const functions = [...ALLOWED_POSTGRES_APP_DB_FUNCTIONS, ...FUNCTIONS_BEHIND_SYNTAX];
+	const [{ can_inspect, forbidden }] = await tx<{ can_inspect: boolean; forbidden: string[] | null }[]>`
+		WITH used AS (
+			SELECT rule.ev_class, node[1] AS kind, node[2]::oid AS id
+			FROM pg_catalog.pg_rewrite AS rule,
+				regexp_matches(rule.ev_action::text, ':(relid|funcid|aggfnoid|winfnoid|opno) (\\d+)', 'g') AS node
+			WHERE rule.ev_class IN (${PARSED_QUERY}::regclass, ${`${SCHEMA}._scope`}::regclass)
+		)
+		SELECT
+			EXISTS (
+				SELECT 1 FROM used
+				WHERE ev_class = ${`${SCHEMA}._scope`}::regclass AND kind = 'funcid' AND id = 'pg_backend_pid'::regproc
+			) AS can_inspect,
+			(
+				SELECT array_agg(DISTINCT CASE kind
+					WHEN 'relid' THEN id::regclass::text
+					WHEN 'opno' THEN id::regoper::text
+					ELSE id::regproc::text
+				END)
+				FROM used
+				WHERE ev_class = ${PARSED_QUERY}::regclass
+					AND id NOT IN (0, ev_class)
+					AND NOT CASE kind
+						WHEN 'relid' THEN EXISTS (
+							SELECT 1 FROM pg_catalog.pg_class
+							WHERE oid = id AND relnamespace = ${SCHEMA}::regnamespace AND relname = ANY(${scopedViews})
+						)
+						WHEN 'opno' THEN EXISTS (
+							SELECT 1 FROM pg_catalog.pg_operator
+							WHERE oid = id AND oprnamespace = 'pg_catalog'::regnamespace
+						)
+						ELSE EXISTS (
+							SELECT 1 FROM pg_catalog.pg_proc AS function
+							WHERE function.oid = id AND pronamespace = 'pg_catalog'::regnamespace AND (
+								proname = ANY(${functions})
+								OR EXISTS (SELECT 1 FROM pg_catalog.pg_cast WHERE castfunc = function.oid)
+							)
+						)
+					END
+			) AS forbidden`;
+	if (!can_inspect) {
+		throw new Error('Admin mode refused to run: it cannot inspect queries on this Postgres version.');
+	}
+	if (forbidden) {
+		throw new Error(`The query is not allowed to use ${forbidden.join(', ')}.`);
+	}
+}
+
+/**
+ * Objects of an extension are left out because some are readable by every login, so any server with `pg_stat_statements`
+ * would be refused. `assertOnlyUsesScopedViews` keeps queries away from them.
+ */
 async function assertOnlyReadsScopedViews(tx: postgres.TransactionSql): Promise<void> {
 	const scopedViews = getScopedViews().map((view) => view.name);
 	const [{ privileged, reachable }] = await tx<{ privileged: boolean; reachable: string[] | null }[]>`

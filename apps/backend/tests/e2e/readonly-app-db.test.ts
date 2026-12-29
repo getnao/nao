@@ -9,6 +9,7 @@ const SECRET = 'sk-top-secret';
 const OTHER_PROJECT_TEXT = 'other-project-text';
 const OWN_TEXT = 'own-project-text';
 const QUERY_ID = 'query_admin';
+const SLOW_CTE = 'WITH slow AS (SELECT count(*) AS n FROM generate_series(1, 7000) a, generate_series(1, 7000) b)';
 const isPostgres = Boolean(process.env.E2E_POSTGRES_URL);
 
 const stack = useE2eStack();
@@ -78,6 +79,16 @@ describe('SQL that got past the validator', () => {
 					"WITH moved AS (UPDATE nao_admin_mode.lease SET project_id = 'other-project' RETURNING 1) SELECT text FROM v_messages",
 					'CREATE TEMP TABLE _scope (project_id text)',
 					"SELECT pg_read_file('/etc/passwd')",
+					'SELECT query FROM pg_stat_activity',
+					'SELECT objid FROM pg_catalog.pg_locks',
+					'SELECT text, pg_advisory_lock(1) FROM v_messages',
+					'SELECT text FROM v_messages ORDER BY pg_try_advisory_lock_shared(1)',
+					'SELECT text FROM v_messages WHERE EXISTS (SELECT 1 FROM pg_locks)',
+					'WITH locks AS (SELECT * FROM pg_locks) SELECT text FROM v_messages',
+					'SELECT text FROM v_messages, LATERAL pg_sleep(0)',
+					'SELECT pg_terminate_backend(1)',
+					'SELECT lo_get(1)',
+					'EXPLAIN SELECT text FROM v_messages',
 				]
 			: [
 					'SELECT * FROM app.project_llm_config',
@@ -90,6 +101,18 @@ describe('SQL that got past the validator', () => {
 				]),
 	])('refuses %s', async (sql) => {
 		await expect(runWithoutValidator(sql)).rejects.toThrow();
+	});
+
+	it.runIf(isPostgres).each([
+		['columns that share a name', 'SELECT count(*), count(text), 2 AS n FROM v_messages', { count: '1', n: 2 }],
+		[
+			'functions behind syntax',
+			`SELECT extract(year FROM DATE '2024-01-01')::int AS year, text SIMILAR TO 'own%' AS similar,
+				text LIKE 'own%' ESCAPE '!' AS escaped, '2.50'::numeric(10, 1)::text AS cast FROM v_messages;`,
+			{ year: 2024, similar: true, escaped: true, cast: '2.5' },
+		],
+	])('still allows %s', async (_name, sql, row) => {
+		expect((await runWithoutValidator(sql)).rows).toEqual([row]);
 	});
 
 	it.runIf(isPostgres)('does not print the rows of another project in a cast error', async () => {
@@ -113,11 +136,11 @@ describe('SQL that got past the validator', () => {
 	it.runIf(isPostgres)(
 		'does not block a migration that drops the views while it runs',
 		async () => {
-			const query = runWithoutValidator('SELECT text, pg_sleep(2)::text AS slept FROM v_messages');
+			const query = runWithoutValidator(`${SLOW_CTE} SELECT text, n > 0 AS slow FROM v_messages, slow`);
 			await new Promise((resolve) => setTimeout(resolve, 1000));
 			const [{ rows }] = await Promise.all([query, execute('DROP SCHEMA nao_admin_mode CASCADE')]);
 
-			expect(rows).toEqual([{ text: OWN_TEXT, slept: '' }]);
+			expect(rows).toEqual([{ text: OWN_TEXT, slow: true }]);
 			expect((await runWithoutValidator('SELECT text FROM v_messages')).rows).toEqual([{ text: OWN_TEXT }]);
 		},
 		15_000,
