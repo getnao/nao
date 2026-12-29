@@ -49,6 +49,23 @@ describe('DataTableCard', () => {
 		]);
 	});
 
+	it.each([
+		['Display label for revenue', false],
+		['Sort by Revenue', false],
+		['Reorder revenue', true],
+	])('starts a pointer drag from %s: %s', (targetLabel, shouldDrag) => {
+		stubColumnRects();
+		renderCard(<EditableTableHarness onCommit={vi.fn()} />);
+
+		const header = screen.getByRole('button', { name: 'Reorder revenue' });
+		fireEvent.pointerDown(screen.getByLabelText(targetLabel), { button: 0, isPrimary: true, clientX: 20 });
+		fireEvent.pointerMove(document, { clientX: 40 });
+		const isDragging = header.getAttribute('aria-pressed') === 'true';
+		fireEvent.pointerUp(document);
+
+		expect(isDragging).toBe(shouldDrag);
+	});
+
 	it('moves the whole table column order and commits it after keyboard dragging', async () => {
 		stubColumnRects();
 		const onCommit = vi.fn();

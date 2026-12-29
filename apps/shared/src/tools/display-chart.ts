@@ -261,7 +261,7 @@ const TableColumnSchema = z.object({
 const TableColumnsSchema = z
 	.array(TableColumnSchema)
 	.min(1)
-	.refine((columns) => new Set(columns.map(({ key }) => key.toLowerCase())).size === columns.length, {
+	.refine((columns) => new Set(columns.map(({ key }) => key)).size === columns.length, {
 		message: 'Table columns must be unique.',
 	})
 	.describe('Columns to display, in order. Labels change headings without changing query-result column names.');

@@ -1,5 +1,6 @@
 import '../../src/env';
 
+import { splitCodeIntoSegments } from '@nao/shared/story-segments';
 import { parseStoryTabs } from '@nao/shared/story-tabs';
 import { eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -222,7 +223,9 @@ describe('custom story file edits', () => {
 	});
 
 	describe('appending a chart shown in a chat', () => {
-		const editedColumns = [{ key: 'orders', label: 'Order count' }, { key: 'month' }];
+		const tableQueryId = 'query_table';
+		const orderCountKey = 'Orders, total';
+		const editedColumns = [{ key: orderCountKey, label: 'Order count' }, { key: 'month' }];
 
 		beforeAll(async () => {
 			await db
@@ -245,14 +248,24 @@ describe('custom story file edits', () => {
 				toolName: 'display_chart',
 				toolInput: { ...CHART_INPUT, query_id: 'query_admin', chart_type: 'bar' },
 			});
+			const tableQuery = ordersQueryPart(tableQueryId);
+			await insertChatPart(CHART_CHAT_ID, 'table-sql', {
+				...tableQuery,
+				toolInput: { sql_query: `select month, count(*) as "${orderCountKey}" from orders group by 1` },
+				toolOutput: {
+					...tableQuery.toolOutput,
+					columns: ['month', orderCountKey],
+					data: [{ month: 'Jan', [orderCountKey]: 3 }],
+				},
+			});
 			await insertChatPart(CHART_CHAT_ID, TABLE_CALL, {
 				type: 'tool-display_chart',
 				toolName: 'display_chart',
 				toolInput: {
 					chart_type: 'table',
-					query_id: 'query_orders',
+					query_id: tableQueryId,
 					columns: editedColumns,
-					original_columns: [{ key: 'month' }, { key: 'orders' }],
+					original_columns: [{ key: 'month' }, { key: orderCountKey }],
 				},
 			});
 			await db
@@ -322,9 +335,12 @@ describe('custom story file edits', () => {
 
 			if (format === 'classic') {
 				const latest = await storyQueries.getLatestVersionByChatAndSlug(chatId, storySlug);
-				expect(latest?.code).toContain(
-					`<table query_id="query_orders" columns="orders, month" column_labels='{"orders":"Order count"}' />`,
-				);
+				const table = splitCodeIntoSegments(latest?.code ?? '').find((segment) => segment.type === 'table');
+				expect(table?.table).toMatchObject({
+					queryId: tableQueryId,
+					columns: [orderCountKey, 'month'],
+					columnLabels: { [orderCountKey]: 'Order count' },
+				});
 			} else {
 				const [published] = await storyFileQueries.listVersionFiles(await latestVersionId());
 				const table = parseKitSource(published.path, published.content)?.elements.find(

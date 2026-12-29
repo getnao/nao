@@ -248,7 +248,7 @@ export function parseTableBlock(attrString: string): ParsedTableBlock | null {
 	return {
 		queryId: attrs.query_id,
 		title: attrs.title || '',
-		columns: parseStringListAttribute(attrs.columns),
+		columns: parseStringArrayAttribute(attrs.columns_json) ?? parseStringListAttribute(attrs.columns),
 		columnLabels: parseStringRecordAttribute(attrs.column_labels),
 		limit: parsePositiveIntegerAttribute(attrs.limit),
 		conditionalFormats: parseConditionalFormats(attrs.formatting),

@@ -89,9 +89,12 @@ export function buildStoryTableBlock(table: StoryTableBlockInput | displayChart.
 			: table;
 	const titleAttr =
 		input.title != null && input.title !== '' ? ` title="${escapeDoubleQuotedStoryAttr(input.title)}"` : '';
-	const columnsAttr = input.columns?.length
-		? ` columns="${escapeDoubleQuotedStoryAttr(input.columns.join(', '))}"`
-		: '';
+	const { columns } = input;
+	const columnsAttr = !columns?.length
+		? ''
+		: columns.some((column) => /[,\r\n]/.test(column) || column.trim() !== column)
+			? ` columns_json='${escapeSingleQuotedStoryAttr(JSON.stringify(columns))}'`
+			: ` columns="${escapeDoubleQuotedStoryAttr(columns.join(', '))}"`;
 	const columnLabelsAttr =
 		input.column_labels && Object.keys(input.column_labels).length > 0
 			? ` column_labels='${escapeSingleQuotedStoryAttr(JSON.stringify(input.column_labels))}'`

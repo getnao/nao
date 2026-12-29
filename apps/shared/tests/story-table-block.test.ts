@@ -221,6 +221,12 @@ describe('selectTableData', () => {
 		expect(selected.columns).toEqual(expectedColumns);
 		expect(selected.rows).toHaveLength(expectedRowCount);
 	});
+
+	it('keeps exact matches for columns that differ only by case', () => {
+		const selected = selectTableData({ columns: ['revenue', 'Revenue'] }, ['Revenue', 'revenue'], []);
+
+		expect(selected.columns).toEqual(['revenue', 'Revenue']);
+	});
 });
 
 describe('displayChart.InputSchema table variant', () => {

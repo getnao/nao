@@ -76,7 +76,13 @@ import {
 	mapBlockToInput,
 	splitCodeIntoSegments,
 } from '@nao/shared/story-segments';
-import { formatCellValue, formatColumnLabel, isNumericColumn, selectTableData } from '@nao/shared/story-table-utils';
+import {
+	formatCellValue,
+	formatColumnLabel,
+	getColumnLabel,
+	isNumericColumn,
+	selectTableData,
+} from '@nao/shared/story-table-utils';
 import { flattenStoryTabs } from '@nao/shared/story-tabs';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 import type { displayChart, displayMap } from '@nao/shared/tools';
@@ -956,7 +962,7 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 						<tr>
 							{columns.map((col) => (
 								<th key={col} style={thStyle(col)}>
-									{table.columnLabels?.[col] ?? formatColumnLabel(col)}
+									{getColumnLabel(col, table.columnLabels) ?? formatColumnLabel(col)}
 								</th>
 							))}
 						</tr>

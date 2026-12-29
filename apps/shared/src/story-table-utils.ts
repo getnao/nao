@@ -92,15 +92,18 @@ function valueRank(value: unknown): ValueRank {
 
 /**
  * The columns and first rows a table tag selects from a query result.
- * Column names match case-insensitively; unknown ones are skipped, and when none match every column shows.
+ * Exact names take precedence over case-insensitive matches. If none match, every column shows.
  */
 export function selectTableData<Row extends Record<string, unknown>>(
 	selection: { columns?: string[]; limit?: number },
 	columns: string[],
 	rows: Row[],
 ): { columns: string[]; rows: Row[] } {
+	const exactNames = new Set(columns);
 	const columnsByName = new Map(columns.map((column) => [column.toLowerCase(), column]));
-	const selectedColumns = (selection.columns ?? []).flatMap((name) => columnsByName.get(name.toLowerCase()) ?? []);
+	const selectedColumns = (selection.columns ?? []).flatMap((name) =>
+		exactNames.has(name) ? name : (columnsByName.get(name.toLowerCase()) ?? []),
+	);
 	return {
 		columns: selectedColumns.length > 0 ? selectedColumns : columns,
 		rows: selection.limit ? rows.slice(0, selection.limit) : rows,
@@ -117,7 +120,9 @@ export function selectedTableToMarkdown(
 	const selected = selectTableData(selection, columns, rows);
 	return [
 		markdownTableRow(
-			selected.columns.map((column) => selection.columnLabels?.[column] ?? formatColumnLabel(column)),
+			selected.columns.map(
+				(column) => getColumnLabel(column, selection.columnLabels) ?? formatColumnLabel(column),
+			),
 		),
 		markdownTableRow(selected.columns.map(() => '---')),
 		...selected.rows.map((row) =>
@@ -136,6 +141,10 @@ function escapeMarkdownTableCell(value: string): string {
 		.replace(/\s*\r?\n\s*/g, ' ')
 		.trim()
 		.replace(/[\\`*_[\]<>~|]/g, '\\$&');
+}
+
+export function getColumnLabel(column: string, columnLabels?: Record<string, string>): string | undefined {
+	return columnLabels && Object.hasOwn(columnLabels, column) ? columnLabels[column] : undefined;
 }
 
 export function formatColumnLabel(column: string): string {

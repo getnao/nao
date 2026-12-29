@@ -6,6 +6,7 @@ import { partAttributes } from './story-parts';
 import {
 	formatCellValue,
 	formatColumnLabel,
+	getColumnLabel,
 	isNumericColumn,
 	type SortDirection,
 	sortTableRows,
@@ -130,7 +131,7 @@ export const TableDisplay = memo(function TableDisplay({
 	);
 
 	function columnLabel(column: string) {
-		return columnLabels?.[column] ?? (humanizeColumnLabels ? formatColumnLabel(column) : column);
+		return getColumnLabel(column, columnLabels) ?? (humanizeColumnLabels ? formatColumnLabel(column) : column);
 	}
 
 	return (

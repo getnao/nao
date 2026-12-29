@@ -46,6 +46,21 @@ describe('generateStoryMarkdown', () => {
 		);
 	});
 
+	it('uses saved labels without reading inherited labels for other columns', async () => {
+		const code = `<table query_id="q2" column_labels='{"name":"Customer name","constructor":"Factory"}' />`;
+		const markdown = await generateStoryMarkdown(
+			{ title: '', code },
+			{
+				q2: {
+					columns: ['name', 'toString', 'constructor'],
+					data: [{ name: 'Acme', toString: 'Text', constructor: 'Build' }],
+				},
+			},
+		);
+
+		expect(markdown).toBe('| Customer name | ToString | Factory |\n| --- | --- | --- |\n| Acme | Text | Build |');
+	});
+
 	it.each([
 		{ block: '<table query_id="missing" title="Details" />', expected: '**Details**\n\n_Table data unavailable._' },
 		{ block: CHART.replace('q1', 'missing'), expected: '**Revenue [EUR]**\n\n_Chart unavailable._' },

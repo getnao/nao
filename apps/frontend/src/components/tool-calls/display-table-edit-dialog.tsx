@@ -1,5 +1,5 @@
 import { colorToHex, DEFAULT_THRESHOLD_COLOR, getColorScaleEndpoints } from '@nao/shared/conditional-formatting';
-import { formatColumnLabel, getFormattableColumnType } from '@nao/shared/story-table-utils';
+import { formatColumnLabel, getColumnLabel, getFormattableColumnType } from '@nao/shared/story-table-utils';
 import { Pipette } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button } from '../ui/button';
@@ -123,7 +123,7 @@ function TableFormatEditForm({
 			columns
 				.map((key) => ({
 					column: key,
-					label: columnLabels?.[key] ?? formatColumnLabel(key),
+					label: getColumnLabel(key, columnLabels) ?? formatColumnLabel(key),
 					type: getFormattableColumnType(data, key),
 				}))
 				.filter((entry): entry is FormattableColumn => entry.type !== null),
