@@ -32,7 +32,13 @@ export function MobileHeader({
 
 	return (
 		<div className='group/header relative z-20 flex items-center gap-2 px-3 py-2 shrink-0 border-b border-border/60 bg-panel/95 backdrop-blur supports-[backdrop-filter]:bg-panel/80'>
-			<Button variant='outline' size='sm' onClick={openMobile} className='gap-2 rounded-full px-3 shadow-none'>
+			<Button
+				variant='outline'
+				size='sm'
+				onClick={openMobile}
+				aria-label='Open menu'
+				className='gap-2 rounded-full px-3 shadow-none'
+			>
 				<PanelLeft className='size-4 shrink-0' strokeWidth={1.5} />
 			</Button>
 			{showExampleProjectInfo && <ExampleProjectInfoCard compact />}

@@ -12,8 +12,9 @@ import {
 	normalizeCitationMarkers,
 	quoteCitationTokens,
 } from '@nao/shared';
-import { fileExtension } from '@nao/shared/attachments';
+import { fileExtension, getImageIdFromUrl } from '@nao/shared/attachments';
 import { markSupersededExecuteSqlParts } from '@nao/shared/execute-sql-parts';
+import { storyAttachmentSource } from '@nao/shared/story-image';
 import type { StoryBlockPart, StoryBlockPartKind } from '@nao/shared/story-parts';
 import { STORY_ELEMENT_BLOCK_KIND } from '@nao/shared/story-parts';
 import { story } from '@nao/shared/tools';
@@ -969,7 +970,9 @@ export class AgentManager {
 		const uiMessagesWithArtifacts = artifacts
 			? appendChatArtifacts(uiMessagesWithStoryReferences, artifacts)
 			: uiMessagesWithStoryReferences;
-		const uiMessagesWithResolvedAttachments = await resolveAttachments(uiMessagesWithArtifacts);
+		const uiMessagesWithResolvedAttachments = await resolveAttachments(uiMessagesWithArtifacts, {
+			showsImageLinks: 'story' in this._agentTools,
+		});
 
 		const selectedSystemPrompt =
 			(await this._profile.systemPrompt?.({ timezone, chat: this.chat })) ??
@@ -1535,8 +1538,6 @@ export class AgentManager {
 	}
 }
 
-const IMAGE_URL_PATTERN = /^\/i\/([a-f0-9-]+)$/;
-
 type MessageLike = Omit<UIMessage, 'id'>;
 
 /**
@@ -1550,7 +1551,10 @@ type MessageLike = Omit<UIMessage, 'id'>;
  * A document in permanent storage is replaced by a line naming where it lives. Its bytes
  * stay out of the context window; the model reads the path when the question needs it.
  */
-async function resolveAttachments<T extends MessageLike>(messages: T[]): Promise<T[]> {
+async function resolveAttachments<T extends MessageLike>(
+	messages: T[],
+	options: { showsImageLinks: boolean },
+): Promise<T[]> {
 	const imageData = await loadImageData(messages);
 
 	return messages.map((message) => ({
@@ -1560,10 +1564,14 @@ async function resolveAttachments<T extends MessageLike>(messages: T[]): Promise
 				return [part];
 			}
 
-			const imageId = part.url.match(IMAGE_URL_PATTERN)?.[1];
+			const imageId = getImageIdFromUrl(part.url);
 			if (imageId) {
 				const base64Data = imageData.get(imageId);
-				return [base64Data ? { ...part, url: base64Data } : part];
+				if (!base64Data) {
+					return [part];
+				}
+				const inlinedImage = { ...part, url: base64Data };
+				return options.showsImageLinks ? [inlinedImage, describeAttachedImage(imageId)] : [inlinedImage];
 			}
 
 			if (isStoragePath(part.url)) {
@@ -1579,7 +1587,7 @@ async function loadImageData(messages: MessageLike[]): Promise<Map<string, strin
 	const imageIds = new Set<string>();
 	for (const message of messages) {
 		for (const part of message.parts) {
-			const imageId = part.type === 'file' ? part.url.match(IMAGE_URL_PATTERN)?.[1] : undefined;
+			const imageId = part.type === 'file' ? getImageIdFromUrl(part.url) : undefined;
 			if (imageId) {
 				imageIds.add(imageId);
 			}
@@ -1597,6 +1605,11 @@ async function loadImageData(messages: MessageLike[]): Promise<Map<string, strin
 	);
 
 	return imageData;
+}
+
+/** The link a story shows the image with, since the model only receives its pixels. */
+function describeAttachedImage(imageId: string): UIMessagePart {
+	return { type: 'text', text: `[The image above is ${storyAttachmentSource(imageId)}]` };
 }
 
 function describeStoredAttachment(part: { url: string; mediaType: string; filename?: string }): string {

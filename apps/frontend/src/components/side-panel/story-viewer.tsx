@@ -92,7 +92,7 @@ export function StoryViewer(props: StoryViewerProps) {
 	);
 	const openStoryInSidePanel = useCallback(
 		(story: { chatId: string; slug: string }) => {
-			open(<StoryViewer chatId={story.chatId} storySlug={story.slug} />, story.slug);
+			open(<StoryViewer chatId={story.chatId} storySlug={story.slug} />, story);
 		},
 		[open],
 	);
@@ -218,6 +218,10 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 	} = useSidePanel();
 	const citingChatId = conversationChatId ?? chatId;
 	const isReadonlyMode = isReplay ? contextReadonlyMode : (readonlyProp ?? contextReadonlyMode);
+	const readonlyAccess = useMemo(
+		() => (isReadonlyMode ? readonlyViewerAccess(chatId, shareSource, isReplay) : null),
+		[isReadonlyMode, chatId, shareSource, isReplay],
+	);
 	const { viewMode, setViewMode } = useStoryViewerViewMode();
 
 	const outerAgent = useOptionalAgentContext();
@@ -279,7 +283,7 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 		isViewingLatest,
 		isStoryInterrupted,
 		isReadonlyMode,
-		readonlyAccess: isReadonlyMode ? readonlyViewerAccess(chatId, shareSource, isReplay) : null,
+		readonlyAccess,
 	});
 	const storyTheme = useStoryThemeForCurrentMode(theme);
 	const { queryData: versionQueryData, isPending: isVersionQueryDataPending } = useStoryVersionQueryData({
@@ -432,7 +436,7 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 		),
 		[chatId, readonlyProp],
 	);
-	const { switchStory } = useStoryViewerSwitchStory({ renderStoryViewer });
+	const { switchStory } = useStoryViewerSwitchStory({ chatId, renderStoryViewer });
 	const handleSelectVersion = useCallback(
 		(versionNumber: number) => exitGuard.requestExit(() => goToVersion(versionNumber)),
 		[exitGuard, goToVersion],
@@ -600,6 +604,7 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 									chatId={chatId}
 									storyId={storyId}
 									storySlug={resolvedStorySlug}
+									viewerAccess={readonlyAccess}
 									versionKey={isViewingLatest ? undefined : currentVersionNumber}
 									filtersEnabled={isViewingLatest && isStorySaved && !isStoryUpdating && !isCodeDirty}
 									isStreaming={isStoryStreaming}

@@ -6,6 +6,7 @@ import { canUseAdminAgent } from '../agents/profiles/admin-access';
 import { automationAgent } from '../agents/profiles/automation';
 import { renderAutomationRunPrompt } from '../components/ai/automation-run-prompt';
 import type { DBAutomationRun, DBScheduledJob } from '../db/abstractSchema';
+import { env } from '../env';
 import type { AutomationWithSchedule } from '../queries/automation.queries';
 import * as automationQueries from '../queries/automation.queries';
 import * as chatQueries from '../queries/chat.queries';
@@ -153,6 +154,9 @@ async function finishAutomationRun(
 	runningAutomations.set(run.id, running);
 	try {
 		if (automation.adminMode) {
+			if (!env.ADMIN_MODE_ENABLED) {
+				throw new Error('Admin mode is turned off on this server.');
+			}
 			const ownerRole = await projectQueries.getUserRoleInProject(automation.projectId, automation.userId);
 			if (!canUseAdminAgent(ownerRole)) {
 				throw new Error('The automation owner can no longer use admin mode.');

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { STORY_NARRATIVES_REDACT_MISSING_KEY, STORY_QUERY_ACCESS_DENIED_MESSAGE } from '@nao/shared/story-app';
 import { STORY_VIEWER_RESTRICTED_CODE_MARKER } from '@nao/shared/story-viewer-restrictions';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	getChatInfo: vi.fn(),
@@ -165,6 +165,7 @@ vi.mock('../../src/queries/story-file.queries', () => ({
 	listVersionFiles: mocks.listVersionFiles,
 }));
 
+import { env } from '../../src/env';
 import { assertProjectCloudBillingAccess } from '../../src/services/cloud-billing-access.service';
 import {
 	createStoryExecutionContext,
@@ -1999,8 +2000,16 @@ describe('live story SQL execution', () => {
 		expect(mocks.upsertStoryDataCacheByStoryId).not.toHaveBeenCalled();
 	});
 
-	it('keeps the cached rows of an app database query when the story owner is not a project admin', async () => {
-		mocks.getUserRoleInProject.mockResolvedValue('user');
+	it.each([
+		{ reason: 'the story owner is not a project admin', role: 'user', adminModeEnabled: true },
+		{ reason: 'admin mode is turned off', role: 'admin', adminModeEnabled: false },
+	])('keeps the cached rows of an app database query when $reason', async ({ role, adminModeEnabled }) => {
+		const initialAdminMode = env.ADMIN_MODE_ENABLED;
+		onTestFinished(() => {
+			env.ADMIN_MODE_ENABLED = initialAdminMode;
+		});
+		env.ADMIN_MODE_ENABLED = adminModeEnabled;
+		mocks.getUserRoleInProject.mockResolvedValue(role);
 		mocks.getLatestVersionByStoryId.mockResolvedValue(
 			storyVersion('<table query_id="query_admin" />\n<table query_id="query_warehouse" />'),
 		);

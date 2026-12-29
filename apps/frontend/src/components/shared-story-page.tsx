@@ -143,6 +143,7 @@ function SharedClassicStoryPage({ storyId, isReadonly }: { storyId: string; isRe
 		<SidePanelProvider
 			isVisible={sidePanel.isVisible}
 			currentStorySlug={sidePanel.currentStorySlug}
+			currentStoryChatId={sidePanel.currentStoryChatId}
 			setCurrentStorySlug={sidePanel.setCurrentStorySlug}
 			currentStoryTabIndex={sidePanel.currentStoryTabIndex}
 			setCurrentStoryTabIndex={sidePanel.setCurrentStoryTabIndex}
@@ -350,6 +351,7 @@ function SharedStoryContent({
 			<StoryTabbedContent
 				code={restrictedContent.code}
 				storyId={storyId}
+				isSharedStory
 				baselineQueryData={queryData}
 				filterApi={filterApi}
 				theme={theme}

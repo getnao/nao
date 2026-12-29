@@ -950,8 +950,22 @@
     {
       "idx": 135,
       "version": "7",
-      "when": 1798125661115,
-      "tag": "0135_automation_admin_mode",
+      "when": 1797944845020,
+      "tag": "0135_add_story_image",
+      "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1798149452976,
+      "tag": "0136_shared_story_guest",
+      "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "7",
+      "when": 1798538825644,
+      "tag": "0137_automation_admin_mode",
       "breakpoints": true
     }
   ]

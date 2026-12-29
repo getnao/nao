@@ -11,6 +11,7 @@ import { normalizeStoryFilePath } from '../utils/story-file-path';
 import { extractStoryNarratives } from '../utils/story-kit-narratives';
 import { queueCustomStoryThumbnail } from './custom-story-thumbnail';
 import { buildStoryApp } from './story-app-build';
+import { saveStoryVersionAdditionsSteps, type StoryVersionAdditions } from './story-question';
 import { scaffoldCustomStoryFiles } from './story-scaffold';
 
 export type CustomStoryPublishResult =
@@ -77,15 +78,17 @@ export async function previewCustomStoryFiles(
 	return storyFileQueries.normalizeFileSet([...contentByPath].map(([path, content]) => ({ path, content })));
 }
 
-/** A draft that holds the files of the latest version cuts no new version. */
+/** A draft that holds the files of the latest version cuts no new version, but its additions still join the story. */
 export async function publishCustomStoryDraft(
 	story: DBStory,
 	owner: StoryOwner,
 	version: { source: DBStoryVersion['source'] } & VersionProvenance,
+	additions: StoryVersionAdditions = {},
 ): Promise<CustomStoryPublishResult> {
 	const draft = await storyFileQueries.listDraftFiles(story.id);
 	const previousVersion = await storyQueries.getLatestVersionByStoryId(story.id);
 	if (previousVersion && (await isDraftPublishedAs(draft, previousVersion.id))) {
+		await runStepsInTransaction(() => saveStoryVersionAdditionsSteps(story.id, additions));
 		return { ok: true, version: previousVersion.version, files: draft.map((file) => file.path), isUnchanged: true };
 	}
 	const build = await buildStoryApp(draft.map((file) => ({ path: file.path, content: file.content })));
@@ -97,6 +100,7 @@ export async function publishCustomStoryDraft(
 		if (!storyFileQueries.hasSameFiles(yield* storyFileQueries.listDraftFilesSteps(story.id), draft)) {
 			throw new Error('The draft changed while it was being built. Publish again.');
 		}
+		yield* saveStoryVersionAdditionsSteps(story.id, additions);
 		const cut = yield* storyFileQueries.cutVersionFromDraftSteps({
 			storyId: story.id,
 			action: 'publish',

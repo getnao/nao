@@ -19,6 +19,7 @@ import { llmTelemetry } from '../agents/telemetry';
 import { queryAppDb } from '../agents/tools/query-app-db';
 import { LiveCustomStoryNarrativesPrompt, LiveStoryRefreshPrompt } from '../components/ai/live-story-refresh-prompt';
 import type { DBStory, DBStoryDataCache, DBStoryViewerDataCache } from '../db/abstractSchema';
+import { env } from '../env';
 import { renderToMarkdown } from '../lib/markdown';
 import * as activityQueries from '../queries/activity.queries';
 import * as chatQueries from '../queries/chat.queries';
@@ -992,7 +993,7 @@ function findRunnableQueryIds(queries: StorySqlQueries, rules: RunnableQueryRule
 
 /** The owner's current role decides, so a story never reads the app database with access its owner lost. */
 async function canRunAdminQueriesAs(principal: StoryExecutionPrincipal, queries: StorySqlQueries): Promise<boolean> {
-	if (!Object.values(queries).some((query) => query.adminMode)) {
+	if (!env.ADMIN_MODE_ENABLED || !Object.values(queries).some((query) => query.adminMode)) {
 		return false;
 	}
 	return (await projectQueries.getUserRoleInProject(principal.projectId, principal.ownerId)) === 'admin';

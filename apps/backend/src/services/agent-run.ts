@@ -7,7 +7,7 @@ import { automationEditorAgent } from '../agents/profiles/automation-editor';
 import { contextEditorAgent } from '../agents/profiles/context-editor';
 import type { AgentProfile } from '../agents/profiles/types';
 import type { DBProject } from '../db/abstractSchema';
-import { noProjectMessage } from '../env';
+import { env, noProjectMessage } from '../env';
 import * as automationQueries from '../queries/automation.queries';
 import * as chatQueries from '../queries/chat.queries';
 import * as projectQueries from '../queries/project.queries';
@@ -117,6 +117,9 @@ async function resolveMemberAgentProfile(
 		if ((adminMode || body.automationDraft.adminMode) && !canUseAdminAgent(userRole)) {
 			throw new HandlerError('FORBIDDEN', 'Only admins and context admins can use admin mode.');
 		}
+		if (adminMode) {
+			assertAdminModeEnabled();
+		}
 		const automation = await resolveEditedAutomation({ userId, projectId, chatId: body.chatId });
 		return automationEditorAgent({
 			draft: body.automationDraft,
@@ -137,13 +140,21 @@ async function resolveMemberAgentProfile(
 	const automationRunAdminMode = body.chatId
 		? await automationQueries.getAutomationRunAdminModeByChatId(body.chatId)
 		: null;
-	if (automationRunAdminMode !== null) {
-		if (automationRunAdminMode && !canUseAdminAgent(userRole)) {
-			throw new HandlerError('FORBIDDEN', 'Only admins and context admins can continue this automation run.');
-		}
-		return automationRunAdminMode ? adminAgent : analyticsAgent;
+	const canUseAdminMode = canUseAdminAgent(userRole);
+	if (automationRunAdminMode && !canUseAdminMode) {
+		throw new HandlerError('FORBIDDEN', 'Only admins and context admins can continue this automation run.');
 	}
-	return body.adminMode && canUseAdminAgent(userRole) ? adminAgent : analyticsAgent;
+	if (!(automationRunAdminMode ?? (body.adminMode && canUseAdminMode))) {
+		return analyticsAgent;
+	}
+	assertAdminModeEnabled();
+	return adminAgent;
+}
+
+function assertAdminModeEnabled(): void {
+	if (!env.ADMIN_MODE_ENABLED) {
+		throw new HandlerError('FORBIDDEN', 'Admin mode is turned off on this server. Start a new chat.');
+	}
 }
 
 async function getContextEditor(userId: string): Promise<{ id: string; name: string; email: string }> {

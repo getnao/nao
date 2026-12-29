@@ -1,7 +1,7 @@
 import { AST, Option, Parser } from 'node-sql-parser';
 
 import { isReadOnlySqlQuery } from './sql-filter';
-import { listSqlFunctionCalls } from './sql-function-calls';
+import { listSqlFunctionCalls, listSqlIdentifiers } from './sql-function-calls';
 
 export interface SqlValidationResult {
 	ok: boolean;
@@ -102,10 +102,11 @@ function parseQuery(sql: string, parserDialect: 'postgresql' | 'sqlite'): Parsed
 	const options: Option = { database: parserDialect };
 	const ast = parser.astify(sql, options);
 	const statements = Array.isArray(ast) ? ast : [ast];
-	const cteNames =
-		statements.length === 1 ? collectInScopeCteNames(parser, statements[0], options) : new Set<string>();
-	const referencedTables = listTableReferences(parser, sql, options)
-		.filter((reference) => reference.schema !== null || !cteNames.has(reference.table))
+	const cteNames = statements.length === 1 ? collectInScopeCteNames(statements[0]) : new Set<string>();
+	const isCteReference = ({ schema, table }: TableReference) =>
+		schema === null && cteNames.has(table) && (parserDialect !== 'postgresql' || isSpelledConsistently(sql, table));
+	const referencedTables = [...listParsedTables(parser, sql, options), ...collectTableReferences(statements)]
+		.filter((reference) => !isCteReference(reference))
 		.map(formatTableReference);
 	return { statementCount: statements.length, referencedTables };
 }
@@ -186,7 +187,7 @@ const KEYWORDS_BEFORE_PARENTHESIS = new Set([
  * a CTE is not visible in its own body nor in the bodies of earlier CTEs: the same name there resolves
  * to a real relation, so it must stay subject to the allowlist.
  */
-function collectInScopeCteNames(parser: Parser, statement: AST, options: Option): Set<string> {
+function collectInScopeCteNames(statement: AST): Set<string> {
 	const withClause = (statement as { with?: unknown }).with;
 	const ctes: CteNode[] = Array.isArray(withClause) ? withClause : [];
 	const isRecursive = ctes.some((cte) => cte.recursive === true);
@@ -197,22 +198,67 @@ function collectInScopeCteNames(parser: Parser, statement: AST, options: Option)
 			return;
 		}
 		const visibleCtes = ctes.slice(0, index + 1);
-		if (isRecursive || !visibleCtes.some((body) => isReferencedInCteBody(parser, body, name, options))) {
+		if (isRecursive || !visibleCtes.some((body) => isReferencedInCteBody(body, name))) {
 			names.add(name);
 		}
 	});
 	return names;
 }
 
-function isReferencedInCteBody(parser: Parser, cte: CteNode, name: string, options: Option): boolean {
-	const body = parser.sqlify((cte.stmt?.ast ?? cte.stmt) as AST, options);
-	return listTableReferences(parser, body, options).some(
-		(reference) => reference.schema === null && reference.table === name,
-	);
+function isReferencedInCteBody(cte: CteNode, name: string): boolean {
+	return collectTableReferences(cte.stmt).some((reference) => reference.schema === null && reference.table === name);
+}
+
+/**
+ * PostgreSQL folds unquoted names to lower case and reads reserved words such as ONLY as syntax, while the parser
+ * reports names as written. A name written both quoted and unquoted may therefore not be the CTE it looks like.
+ */
+function isSpelledConsistently(sql: string, name: string): boolean {
+	const spellings = listSqlIdentifiers(sql)?.filter((identifier) => identifier.name === name) ?? [];
+	return new Set(spellings.map(({ isQuoted }) => isQuoted)).size === 1;
+}
+
+/**
+ * Collects the tables of every FROM clause in the syntax tree. The parser's own table list leaves out the ones in
+ * parentheses, such as `FROM (a JOIN b ON …)`. Throws on a FROM item of an unknown shape, so callers fail closed.
+ */
+function collectTableReferences(node: unknown): TableReference[] {
+	if (Array.isArray(node)) {
+		return node.flatMap(collectTableReferences);
+	}
+	if (!isRecord(node)) {
+		return [];
+	}
+	const fromItems = Array.isArray(node.from) ? node.from.flatMap(readFromItem) : [];
+	return [...fromItems, ...Object.values(node).flatMap(collectTableReferences)];
+}
+
+/** Subqueries and function calls name no table themselves: the walk over the tree reads what is inside them. */
+function readFromItem(item: unknown): TableReference[] {
+	if (isRecord(item)) {
+		if (typeof item.table === 'string') {
+			const schema = item.schema ?? item.db;
+			return [{ schema: typeof schema === 'string' ? schema : null, table: item.table }];
+		}
+		if (isRecord(item.expr)) {
+			const { type, expr, ast } = item.expr;
+			if (type === 'tables' && Array.isArray(expr)) {
+				return expr.flatMap(readFromItem);
+			}
+			if (isRecord(ast) || type === 'function' || type === 'values') {
+				return [];
+			}
+		}
+	}
+	throw new Error('Unsupported FROM clause.');
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Parses tableList entries such as "select::null::v_chat" or "select::public::user". */
-function listTableReferences(parser: Parser, sql: string, options: Option): TableReference[] {
+function listParsedTables(parser: Parser, sql: string, options: Option): TableReference[] {
 	return parser.tableList(sql, options).map((entry) => {
 		const [, schema, table] = entry.split('::');
 		return { schema: schema === 'null' ? null : schema, table };

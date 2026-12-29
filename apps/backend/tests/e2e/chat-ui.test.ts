@@ -15,6 +15,7 @@ const stack = useE2eStack();
 const browser = useE2eBrowser();
 const owner = { email: 'owner@e2e.test', password: 'owner-password-1234', name: 'Owner' };
 const GENERATED_TITLE = 'E2E background answer';
+const PHONE_VIEWPORT = { width: 390, height: 480 };
 
 let ownerClient: E2eClient;
 let member: E2eMember;
@@ -178,6 +179,25 @@ describe('chat details', () => {
 			await page.mouse.click(x, y, { button: 'right' });
 			await waitForMenuAt(page, x, y);
 		}
+	});
+});
+
+describe('on a phone', () => {
+	it('scrolls the home page down to its stories and keeps the menu on screen', async () => {
+		const { page } = browser;
+		await ownerClient.ask({ text: 'Make a story of the orders per status' });
+		await page.setViewport(PHONE_VIEWPORT);
+		await signInThroughLoginPage(page, stack.server.baseUrl, owner);
+		const story = await page.waitForSelector('a[href^="/stories/"]');
+
+		await page.mouse.move(PHONE_VIEWPORT.width / 2, PHONE_VIEWPORT.height / 2);
+		await page.mouse.wheel({ deltaY: PHONE_VIEWPORT.height });
+		await expect.poll(() => story?.isIntersectingViewport({ threshold: 1 })).toBe(true);
+
+		const menuButton = await page.waitForSelector('button[aria-label="Open menu"]');
+		expect(await menuButton?.isIntersectingViewport({ threshold: 1 })).toBe(true);
+		await menuButton?.click();
+		await page.waitForSelector('button[aria-label="New chat"]', { visible: true });
 	});
 });
 

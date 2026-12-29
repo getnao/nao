@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	assertProjectCloudBillingAccess: vi.fn(),
@@ -38,7 +38,14 @@ import { authorizeAgentRun } from '../../src/services/agent-run';
 import type { AgentRequest } from '../../src/types/chat';
 
 describe('agent profiles', () => {
+	const initialAdminMode = env.ADMIN_MODE_ENABLED;
+
+	afterEach(() => {
+		env.ADMIN_MODE_ENABLED = initialAdminMode;
+	});
+
 	beforeEach(() => {
+		env.ADMIN_MODE_ENABLED = true;
 		mocks.assertProjectCloudBillingAccess.mockReset().mockResolvedValue(undefined);
 		mocks.getAutomationRunAdminModeByChatId.mockReset().mockResolvedValue(null);
 		mocks.getChatProjectId.mockReset().mockResolvedValue('project-1');
@@ -89,6 +96,26 @@ describe('agent profiles', () => {
 			expect(run.profile).toBe(profile);
 		},
 	);
+
+	it.each([
+		{ chatId: undefined, adminMode: true },
+		{ chatId: 'automation-run-chat', adminMode: false },
+		{ chatId: undefined, adminMode: true, automationDraft: { adminMode: true } },
+	])('refuses admin-mode messages when admin mode is turned off (%j)', async (request) => {
+		env.ADMIN_MODE_ENABLED = false;
+		mocks.getUserRoleInProject.mockResolvedValue('admin');
+		if (request.chatId) {
+			mocks.getAutomationRunAdminModeByChatId.mockResolvedValue(true);
+		}
+
+		await expect(
+			authorizeAgentRun({
+				userId: 'user-1',
+				currentProject: { id: 'project-1' } as never,
+				body: { message: { text: 'Hello' }, mode: 'default', ...request } as AgentRequest,
+			}),
+		).rejects.toThrow('Admin mode is turned off');
+	});
 
 	it('rejects an admin-mode run follow-up when the user can no longer use admin mode', async () => {
 		mocks.getAutomationRunAdminModeByChatId.mockResolvedValue(true);
