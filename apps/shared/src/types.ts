@@ -195,7 +195,13 @@ export type SharedNotificationPayload = {
 	isRoleChange?: boolean;
 };
 
-export type StoryRefreshNotificationPayload = {
+/** A broken story is one item that counts its failures in a row, and is resolved once it works again. */
+export type StoryProblemProgress = {
+	failures?: number;
+	resolvedAt?: string;
+};
+
+export type StoryRefreshNotificationPayload = StoryProblemProgress & {
 	kind: 'story_refresh';
 	storyId: string;
 	status: 'refreshed' | 'failed';
@@ -212,7 +218,7 @@ export type StorySubscriptionNotificationPayload = {
 	ownerName: string;
 };
 
-export type StoryHealthNotificationPayload = {
+export type StoryHealthNotificationPayload = StoryProblemProgress & {
 	kind: 'story_health';
 	storyId: string;
 	reason: 'cost' | 'delivery';
@@ -264,15 +270,20 @@ export function isProblemNotification(notification: { category: NotificationCate
 	);
 }
 
-/** Waits for the user until handled: a request they must review, or a problem they haven't read. */
+/** Waits for the user until handled: a request they must review, or a problem they haven't read and still open. */
 export function isWaitingNotification(notification: {
 	category: NotificationCategory;
 	payload?: unknown;
 	readAt: Date | string | null;
 }): boolean {
 	return (
-		isPendingApproverReview(notification.payload) || (isProblemNotification(notification) && !notification.readAt)
+		isPendingApproverReview(notification.payload) ||
+		(isProblemNotification(notification) && !notification.readAt && !isResolvedProblem(notification.payload))
 	);
+}
+
+export function isResolvedProblem(payload: unknown): boolean {
+	return typeof payload === 'object' && payload !== null && 'resolvedAt' in payload && Boolean(payload.resolvedAt);
 }
 
 export function isPendingApproverReview(payload: unknown): payload is RowSecurityReviewNotificationPayload {
