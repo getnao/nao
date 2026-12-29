@@ -257,9 +257,11 @@ function countByType(items: AutomationFeedItem[]): Map<FeedTypeKey, number> {
 function countByActor(items: AutomationFeedItem[], currentUserName?: string | null): Map<string, number> {
 	const counts = new Map<string, number>();
 	for (const item of items) {
-		const actor = getFeedItemActor(item, currentUserName);
-		if (actor) {
-			counts.set(actor, (counts.get(actor) ?? 0) + 1);
+		const actors = new Set(feedEvents(item).map((event) => getFeedItemActor(event, currentUserName)));
+		for (const actor of actors) {
+			if (actor) {
+				counts.set(actor, (counts.get(actor) ?? 0) + 1);
+			}
 		}
 	}
 	return counts;
