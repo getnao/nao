@@ -110,6 +110,19 @@ describe('SQL that got past the validator', () => {
 		}
 	});
 
+	it.runIf(isPostgres)(
+		'does not block a migration that drops the views while it runs',
+		async () => {
+			const query = runWithoutValidator('SELECT text, pg_sleep(2)::text AS slept FROM v_messages');
+			await new Promise((resolve) => setTimeout(resolve, 1000));
+			const [{ rows }] = await Promise.all([query, execute('DROP SCHEMA nao_admin_mode CASCADE')]);
+
+			expect(rows).toEqual([{ text: OWN_TEXT, slept: '' }]);
+			expect((await runWithoutValidator('SELECT text FROM v_messages')).rows).toEqual([{ text: OWN_TEXT }]);
+		},
+		15_000,
+	);
+
 	it.runIf(isPostgres)('keeps concurrent queries on their own project', async () => {
 		const { runScopedAppDbQuery } = await import('../../src/db/readonly-app-db');
 		const results = await Promise.all(

@@ -54,21 +54,20 @@ export async function runSandboxedPostgresQuery(
 	const owner = getOwnerClient();
 	const login = await ensureSandbox(owner);
 	const client = openQueryClient(login);
+	const leaseId = randomUUID();
 	try {
 		return await client.begin('isolation level read committed read only', async (tx) => {
 			await tx.unsafe(`SET LOCAL search_path = ${SCHEMA}`);
 			await tx`SET LOCAL standard_conforming_strings = on`;
 			await tx.unsafe(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`);
 			await assertOnlyReadsScopedViews(tx);
-			return withProjectLease(owner, tx, projectId, modelCosts, async () => [
-				// The extended protocol accepts a single statement, so the SQL cannot end this transaction.
-				...((await tx.unsafe(sql, [], { simple: false } as postgres.UnsafeQueryOptions)) as Record<
-					string,
-					unknown
-				>[]),
-			]);
+			await leaseProject(owner, tx, { leaseId, projectId, modelCosts });
+			// The extended protocol accepts a single statement, so the SQL cannot end this transaction.
+			const options = { simple: false } as postgres.UnsafeQueryOptions;
+			return [...((await tx.unsafe(sql, [], options)) as Record<string, unknown>[])];
 		});
 	} finally {
+		await releaseLease(owner, leaseId);
 		await client.end({ timeout: 5 });
 	}
 }
@@ -198,26 +197,26 @@ function sandboxStatements(role: string): string[] {
 	];
 }
 
-async function withProjectLease<Result>(
+async function leaseProject(
 	owner: postgres.Sql,
 	tx: postgres.TransactionSql,
-	projectId: string,
-	modelCosts: readonly CostLookupTuple[],
-	run: () => Promise<Result>,
-): Promise<Result> {
+	lease: { leaseId: string; projectId: string; modelCosts: readonly CostLookupTuple[] },
+): Promise<void> {
 	const [{ pid }] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
-	const leaseId = randomUUID();
-	const costs = owner.json(modelCosts as unknown as postgres.JSONValue);
+	const costs = owner.json(lease.modelCosts as unknown as postgres.JSONValue);
 	await owner`
 		INSERT INTO ${owner(SCHEMA)}.lease (backend_pid, lease_id, project_id, model_costs)
-		VALUES (${pid}, ${leaseId}, ${projectId}, ${costs})
+		VALUES (${pid}, ${lease.leaseId}, ${lease.projectId}, ${costs})
 		ON CONFLICT (backend_pid) DO UPDATE SET
 			lease_id = excluded.lease_id, project_id = excluded.project_id, model_costs = excluded.model_costs`;
-	try {
-		return await run();
-	} finally {
-		await owner`DELETE FROM ${owner(SCHEMA)}.lease WHERE lease_id = ${leaseId}`;
-	}
+}
+
+/**
+ * Must run after the query's transaction: a migration dropping the views waits for that transaction, and this waits for
+ * the migration. It may fail because the views are gone. A leftover lease is overwritten when its connection id is reused.
+ */
+async function releaseLease(owner: postgres.Sql, leaseId: string): Promise<void> {
+	await owner`DELETE FROM ${owner(SCHEMA)}.lease WHERE lease_id = ${leaseId}`.catch(() => {});
 }
 
 /** Objects that belong to an extension are left out: they hold no app data and some are readable by every login. */
