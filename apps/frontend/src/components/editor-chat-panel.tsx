@@ -50,6 +50,7 @@ export function EditorChatPanel({
 	isOpen,
 	onOpenChange,
 	getRequestBody,
+	adminMode,
 	sessionEffects,
 	onChatStarted,
 }: {
@@ -59,6 +60,7 @@ export function EditorChatPanel({
 	onOpenChange: (isOpen: boolean) => void;
 	/** Sent with every message, like the page's current state. */
 	getRequestBody: () => Record<string, unknown>;
+	adminMode?: boolean;
 	/** Rendered inside the conversation, to follow the agent's changes. */
 	sessionEffects?: (session: EditorChatSession) => ReactNode;
 	onChatStarted?: (chatId: string) => void;
@@ -99,6 +101,7 @@ export function EditorChatPanel({
 					session={session.current}
 					placeholder={copy.placeholder}
 					getRequestBody={getRequestBody}
+					adminMode={adminMode}
 					sessionEffects={sessionEffects}
 					onPendingMessageSent={session.clearPendingMessage}
 					onNewConversation={session.startOver}
@@ -108,6 +111,7 @@ export function EditorChatPanel({
 					copy={copy}
 					isStarting={session.isStarting}
 					hasStartFailed={session.hasStartFailed}
+					adminMode={adminMode}
 					onStart={startConversation}
 				/>
 			)}
@@ -194,6 +198,7 @@ function SessionChat({
 	session,
 	placeholder,
 	getRequestBody,
+	adminMode,
 	sessionEffects,
 	onPendingMessageSent,
 	onNewConversation,
@@ -201,6 +206,7 @@ function SessionChat({
 	session: EditorChatSession;
 	placeholder: string;
 	getRequestBody: () => Record<string, unknown>;
+	adminMode?: boolean;
 	sessionEffects?: (session: EditorChatSession) => ReactNode;
 	onPendingMessageSent: () => void;
 	onNewConversation: () => void;
@@ -208,7 +214,7 @@ function SessionChat({
 	return (
 		<ChatIdContext.Provider value={session.chatId}>
 			<SetChatInputCallbackProvider>
-				<AgentProvider disableNavigation getRequestBody={getRequestBody}>
+				<AgentProvider disableNavigation getRequestBody={getRequestBody} adminMode={adminMode}>
 					<PendingMessageSender message={session.pendingMessage} onSent={onPendingMessageSent} />
 					{sessionEffects?.(session)}
 					<Conversation className='min-h-0 flex-1'>
@@ -233,11 +239,13 @@ function EmptyConversation({
 	copy,
 	isStarting,
 	hasStartFailed,
+	adminMode,
 	onStart,
 }: {
 	copy: EditorChatCopy;
 	isStarting: boolean;
 	hasStartFailed: boolean;
+	adminMode?: boolean;
 	onStart: (message: SubmittedMessage) => Promise<void>;
 }) {
 	const isMountedRef = useIsMountedRef();
@@ -254,7 +262,7 @@ function EmptyConversation({
 
 	return (
 		<SetChatInputCallbackProvider>
-			<AgentProvider disableNavigation>
+			<AgentProvider disableNavigation adminMode={adminMode}>
 				<div className='flex min-h-0 flex-1 flex-col overflow-auto'>
 					<div className='mt-auto grid gap-4 py-4'>
 						<div className='grid gap-1 px-4'>

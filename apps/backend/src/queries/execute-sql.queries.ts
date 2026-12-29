@@ -1,5 +1,5 @@
 import { executeSemanticQuery, executeSql } from '@nao/shared/tools';
-import { and, asc, desc, eq, inArray, isNull, max } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, max, sql } from 'drizzle-orm';
 
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -15,6 +15,9 @@ export const QUERY_TOOL_NAMES = [EXECUTE_SQL_TOOL_NAME, EXECUTE_SEMANTIC_QUERY_T
 export type QueryToolName = (typeof QUERY_TOOL_NAMES)[number];
 
 const MAX_QUERY_IDS_PER_LOOKUP = 500;
+const adminQueryExpr = sql<boolean>`(
+	${s.chatMessage.source} = 'admin' or ${s.chatMessage.adminMode} or ${s.automationRun.adminMode}
+) is true`.mapWith(Boolean);
 
 export function isQueryToolPart() {
 	return inArray(s.messagePart.toolName, [...QUERY_TOOL_NAMES]);
@@ -91,11 +94,12 @@ export async function getLatestExecuteSqlByQueryId(queryId: string): Promise<Lat
 			toolName: s.messagePart.toolName,
 			toolInput: s.messagePart.toolInput,
 			toolOutput: s.messagePart.toolOutput,
-			messageSource: s.chatMessage.source,
+			adminMode: adminQueryExpr,
 		})
 		.from(s.messagePart)
 		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
 		.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
+		.leftJoin(s.automationRun, eq(s.automationRun.chatId, s.chat.id))
 		.where(and(isQueryToolPart(), isNull(s.chatMessage.supersededAt), messagePartQueryIdEquals(queryId)))
 		.orderBy(desc(s.chatMessage.createdAt), desc(s.messagePart.createdAt), desc(s.messagePart.order))
 		.limit(1)
@@ -112,7 +116,7 @@ export async function getLatestExecuteSqlByQueryId(queryId: string): Promise<Lat
 		toolCallId: row.toolCallId,
 		toolName: toQueryToolName(row.toolName),
 		...readQueryPart(row.toolName, row.toolInput, row.toolOutput),
-		adminMode: row.messageSource === 'admin',
+		adminMode: row.adminMode,
 	};
 }
 
@@ -155,10 +159,11 @@ export async function getExecuteSqlPartByQueryIdInChat(
 			toolName: s.messagePart.toolName,
 			toolInput: s.messagePart.toolInput,
 			toolOutput: s.messagePart.toolOutput,
-			messageSource: s.chatMessage.source,
+			adminMode: adminQueryExpr,
 		})
 		.from(s.messagePart)
 		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.leftJoin(s.automationRun, eq(s.automationRun.chatId, s.chatMessage.chatId))
 		.where(
 			and(
 				eq(s.chatMessage.chatId, chatId),
@@ -179,7 +184,7 @@ export async function getExecuteSqlPartByQueryIdInChat(
 		toolCallId: row.toolCallId,
 		toolName: toQueryToolName(row.toolName),
 		...readQueryPart(row.toolName, row.toolInput, row.toolOutput),
-		adminMode: row.messageSource === 'admin',
+		adminMode: row.adminMode,
 	};
 }
 
@@ -307,10 +312,11 @@ async function loadLatestExecuteSqlParts(chatIds: string[], queryIds: Set<string
 			toolName: s.messagePart.toolName,
 			toolInput: s.messagePart.toolInput,
 			toolOutput: s.messagePart.toolOutput,
-			messageSource: s.chatMessage.source,
+			adminMode: adminQueryExpr,
 		})
 		.from(s.messagePart)
 		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.leftJoin(s.automationRun, eq(s.automationRun.chatId, s.chatMessage.chatId))
 		.where(
 			and(
 				inArray(s.chatMessage.chatId, chatIds),
@@ -329,10 +335,11 @@ export async function hasAppDatabaseQueryInChat(chatId: string): Promise<boolean
 		.select({ id: s.messagePart.id })
 		.from(s.messagePart)
 		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.leftJoin(s.automationRun, eq(s.automationRun.chatId, s.chatMessage.chatId))
 		.where(
 			and(
 				eq(s.chatMessage.chatId, chatId),
-				eq(s.chatMessage.source, 'admin'),
+				adminQueryExpr,
 				isNull(s.chatMessage.supersededAt),
 				isQueryToolPart(),
 			),
@@ -375,7 +382,7 @@ export async function getLatestSqlQueriesByChats(
 				sqlQuery: sqlQuery ?? '',
 				...(databaseId && { databaseId }),
 				...(output.dialect && { dialect: output.dialect }),
-				adminMode: part.messageSource === 'admin',
+				adminMode: part.adminMode,
 				...(semanticQuery && { semanticQuery }),
 			};
 			queriesByChat.set(part.chatId, chatQueries);

@@ -2,7 +2,7 @@ import { renderAdminSystemPrompt } from '../../components/ai';
 import { getTools } from '../tools';
 import type { AgentProfile } from './types';
 
-const ADMIN_TOOLS = [
+export const ADMIN_TOOLS = [
 	'execute_sql',
 	'page_query_result',
 	'display_chart',

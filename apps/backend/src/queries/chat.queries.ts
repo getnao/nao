@@ -407,6 +407,7 @@ const aggregateChatMessagParts = (result: MessageRow[]): UIMessage[] => {
 					parts: [uiPart],
 					feedback: row.message_feedback ?? undefined,
 					source: row.chat_message.source ?? undefined,
+					adminMode: row.chat_message.adminMode,
 					isForked: row.chat_message.isForked ?? undefined,
 					citations: row.chat_message.citations ?? undefined,
 					stopReason: row.chat_message.stopReason ?? undefined,
@@ -780,6 +781,7 @@ export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UI
 			id: crypto.randomUUID(),
 			chatId: savedChat.id,
 			role: message.role,
+			adminMode: message.adminMode,
 			isForked: true,
 			citations: message.citations ?? null,
 			createdAt: new Date(baseTime + 2 * i),
@@ -880,6 +882,7 @@ export function* upsertMessageSteps(
 		llmModelId: message.llmModelId,
 		llmConfigId: message.llmConfigId,
 		source: message.source,
+		adminMode: message.adminMode,
 		isForked: message.isForked,
 		citations: message.citations ?? null,
 		versionGroupId: message.versionGroupId ?? (message.role === 'user' ? messageId : undefined),
@@ -1463,9 +1466,9 @@ export const isNotPageScopedChat = () => {
 	)})`;
 };
 
-export const getLatestAutomationEditChatId = async (userId: string, automationId: string): Promise<string | null> => {
-	const [row] = await db
-		.select({ chatId: s.chat.id })
+export const getLatestAutomationEditChat = async (userId: string, automationId: string) => {
+	const [chat] = await db
+		.select({ chatId: s.chat.id, forkMetadata: s.chat.forkMetadata })
 		.from(s.chat)
 		.where(
 			and(
@@ -1478,7 +1481,29 @@ export const getLatestAutomationEditChatId = async (userId: string, automationId
 		.orderBy(desc(s.chat.updatedAt))
 		.limit(1)
 		.execute();
-	return row?.chatId ?? null;
+	if (!chat) {
+		return { chatId: null, adminMode: false };
+	}
+
+	const savedMode = chat.forkMetadata?.automationEditAdminMode;
+	if (savedMode !== undefined) {
+		return { chatId: chat.chatId, adminMode: savedMode };
+	}
+
+	const [firstReply] = await db
+		.select({ adminMode: s.chatMessage.adminMode })
+		.from(s.chatMessage)
+		.where(
+			and(
+				eq(s.chatMessage.chatId, chat.chatId),
+				eq(s.chatMessage.role, 'assistant'),
+				eq(s.chatMessage.source, 'automationEditor'),
+			),
+		)
+		.orderBy(asc(s.chatMessage.createdAt))
+		.limit(1)
+		.execute();
+	return { chatId: chat.chatId, adminMode: firstReply?.adminMode ?? false };
 };
 
 export const getLatestContextEditChatId = async (userId: string, projectId: string): Promise<string | null> => {

@@ -23,6 +23,7 @@ const DRAFT_FIELD_GROUPS: DraftField[][] = [
 	['title'],
 	['prompt'],
 	['cron', 'scheduleDescription'],
+	['adminMode'],
 	['modelProvider', 'modelId', 'llmConfigId'],
 	['mcpEnabled', 'mcpServers'],
 	['webhookEnabled'],
@@ -47,7 +48,8 @@ export async function startAutomationEditChat({
 	userId,
 	projectId,
 	automationId,
-}: AutomationEditorRequest & { automationId?: string }): Promise<{ chatId: string }> {
+	adminMode,
+}: AutomationEditorRequest & { automationId?: string; adminMode?: boolean }): Promise<{ chatId: string }> {
 	const automation = await assertCanEditAutomation({ userId, projectId, automationId: automationId ?? null });
 	const title = automation?.title ?? NEW_AUTOMATION_CHAT_TITLE;
 	const chat = await chatQueries.createForkedChat(
@@ -60,6 +62,7 @@ export async function startAutomationEditChat({
 				id: automation?.id ?? '',
 				title,
 				authorName: '',
+				automationEditAdminMode: adminMode,
 			},
 		},
 		[],
@@ -170,6 +173,7 @@ function toDraftSettings(draft: AutomationDraft, currentTitle: string): Omit<Aut
 		prompt: draft.prompt,
 		cron: draft.cron,
 		scheduleDescription: draft.scheduleDescription || undefined,
+		adminMode: draft.adminMode,
 		...toModelSelection(draft),
 		mcpEnabled: draft.mcpEnabled,
 		mcpServers: draft.mcpServers,
