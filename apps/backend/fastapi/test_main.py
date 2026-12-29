@@ -169,6 +169,24 @@ def test_internal_routes_reject_missing_or_wrong_secret(headers):
     assert response.status_code == 401
 
 
+@pytest.mark.parametrize(
+    ("versioned_secrets", "status_code"),
+    [(f"2:{INTERNAL_SECRET},1:previous-secret", 200), (f"2:new-secret,1:{INTERNAL_SECRET}", 401)],
+)
+def test_internal_routes_only_accept_the_current_version_of_the_secret(
+    monkeypatch, duckdb_project_folder, versioned_secrets, status_code
+):
+    monkeypatch.setenv("BETTER_AUTH_SECRET", "unversioned-secret")
+    monkeypatch.setenv("BETTER_AUTH_SECRETS", versioned_secrets)
+
+    response = TestClient(app, headers=INTERNAL_HEADERS).post(
+        "/execute_sql",
+        json={"sql": "SELECT 1", "nao_project_folder": duckdb_project_folder, "table_access": UNENFORCED_TABLE_ACCESS},
+    )
+
+    assert response.status_code == status_code, response.text
+
+
 def test_internal_routes_fail_closed_without_configured_secret(monkeypatch):
     monkeypatch.delenv("BETTER_AUTH_SECRET")
 

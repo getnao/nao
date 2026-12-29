@@ -225,6 +225,8 @@ extraEnvFrom: []
 secrets:
   # -- Required. Generate with: openssl rand -base64 32
   betterAuthSecret: ""
+  # -- Only to rotate the secret above, as "2:<new>,1:<previous>". See ARCHITECTURE.md
+  betterAuthSecrets: ""
 
   # -- LLM provider API keys
   openaiApiKey: ""   # Set your OpenAI API key here

@@ -138,6 +138,22 @@ describe('cloud SMTP environment', () => {
 	});
 });
 
+describe('BETTER_AUTH_SECRETS', () => {
+	const secret = 'a-secret-of-20-chars-or-more';
+
+	it.each([
+		['no version', secret],
+		['a short secret', `1:short`],
+		['the same version twice', `1:${secret},1:other-${secret}`],
+	])('refuses %s without printing the secret', (_, value) => {
+		const result = loadEnvWithOverrides({ NAO_MODE: 'self-hosted', BETTER_AUTH_SECRETS: value });
+
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain('BETTER_AUTH_SECRETS: must look like');
+		expect(result.stderr).not.toContain(secret);
+	});
+});
+
 function loadEnv(mode: 'cloud' | 'self-hosted', contextSource: (typeof contextSources)[number]) {
 	return loadEnvWithOverrides({
 		NAO_CONTEXT_SOURCE: contextSource,
