@@ -1,17 +1,15 @@
 import type { AutomationFeedItem } from '@/components/automations-feed';
 
 /**
- * Events from the same source with the same result fold into the newest one of their day section, so an hourly
- * automation or a stream of feedback on a story is one row that opens where all its events do. `items` are sorted
- * newest first.
+ * Events from the same source with the same result fold into the newest one of their day, so an hourly automation
+ * or a stream of feedback on a story is one row that opens where all its events do. `items` are sorted newest first.
  */
 export function foldFeedItems(items: AutomationFeedItem[]): AutomationFeedItem[] {
-	const today = new Date();
 	const rows: AutomationFeedItem[] = [];
 	const rowIndexByKey = new Map<string, number>();
 	for (const item of items) {
 		const sourceKey = getFoldKey(item);
-		const key = sourceKey && `${getDayLabel(new Date(item.startedAt), today)}:${sourceKey}`;
+		const key = sourceKey && `${startOfDay(new Date(item.startedAt))}:${sourceKey}`;
 		const index = key ? rowIndexByKey.get(key) : undefined;
 		if (index === undefined) {
 			if (key) {

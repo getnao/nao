@@ -12,7 +12,7 @@ describe('foldFeedItems', () => {
 		vi.useRealTimers();
 	});
 
-	it('folds the events of a source with the same result into the newest one of their day section', () => {
+	it('folds the events of a source with the same result into the newest one of their day', () => {
 		const items = [
 			automationRunItem('latest-run', {}, today(14)),
 			automationRunItem('failed-run', { status: 'failed' }, today(13)),
@@ -34,6 +34,8 @@ describe('foldFeedItems', () => {
 			{ ...rowSecurityRequestItem('request-1'), startedAt: today(7) },
 			{ ...rowSecurityRequestItem('request-2'), startedAt: today(6) },
 			automationRunItem('yesterday-run', {}, new Date(2026, 11, 27, 20)),
+			automationRunItem('last-week-run', {}, new Date(2026, 11, 25, 20)),
+			automationRunItem('day-before-run', {}, new Date(2026, 11, 24, 20)),
 		];
 
 		expect(foldFeedItems(items).map((row) => [row.id, row.folded?.map((event) => event.id) ?? []])).toEqual([
@@ -46,6 +48,8 @@ describe('foldFeedItems', () => {
 			['request-1', []],
 			['request-2', []],
 			['yesterday-run', []],
+			['last-week-run', []],
+			['day-before-run', []],
 		]);
 	});
 
