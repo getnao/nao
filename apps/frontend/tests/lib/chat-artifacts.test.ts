@@ -4,6 +4,7 @@ import {
 	areChatArtifactsEqual,
 	collectChatArtifacts,
 	countChatArtifacts,
+	findChatStoryIds,
 	findLatestFileEditId,
 	findQueryToolCallId,
 } from '@/lib/chat-artifacts';
@@ -18,13 +19,13 @@ function queryPart(id: string, name: string | undefined, columns: string[], rowC
 	} as unknown as UIMessagePart;
 }
 
-function storyPart(id: string, title: string): UIMessagePart {
+function storyPart(id: string, title: string, storyId?: string): UIMessagePart {
 	return {
 		type: 'tool-story',
 		toolCallId: `call_story_${id}`,
 		state: 'output-available',
 		input: { action: 'create', id, title, code: '# story' },
-		output: { _version: '1', success: true, id, version: 1, code: '# story', title },
+		output: { _version: '1', success: true, id, story_id: storyId, version: 1, code: '# story', title },
 	} as unknown as UIMessagePart;
 }
 
@@ -76,6 +77,16 @@ function chartPart(
 	output: { success: boolean; error?: string } = { success: true },
 ): UIMessagePart {
 	return { type, toolCallId, state: 'output-available', input, output } as unknown as UIMessagePart;
+}
+
+function pagePart(toolCallId: string, charts: { title?: string; kind: string }[]): UIMessagePart {
+	return {
+		type: 'tool-page_render',
+		toolCallId,
+		state: 'output-available',
+		input: { title: 'Page', preview_id: 'preview_1' },
+		output: { _version: '1', errors: [], app: { kind: 'react', bundle: '' }, charts },
+	} as unknown as UIMessagePart;
 }
 
 function message(id: string, role: 'user' | 'assistant', ...parts: UIMessagePart[]): UIMessage {
@@ -180,7 +191,7 @@ describe('collectChatArtifacts', () => {
 		]);
 	});
 
-	it('gathers the charts, tables and maps the agent displayed, leaving out the failed ones', () => {
+	it('gathers the charts, tables and maps the agent displayed, alone or in a page, leaving out the failed ones', () => {
 		const messages = [
 			message(
 				'a1',
@@ -192,13 +203,20 @@ describe('collectChatArtifacts', () => {
 					error: 'Unknown column',
 				}),
 			),
-			message('a2', 'assistant', chartPart('map_1', { title: 'Customers by country' }, 'tool-display_map')),
+			message(
+				'a2',
+				'assistant',
+				pagePart('page_1', [{ title: 'Revenue', kind: 'kpi_card' }, { kind: 'bar' }]),
+				chartPart('map_1', { title: 'Customers by country' }, 'tool-display_map'),
+			),
 		];
 
 		expect(collectChatArtifacts(messages).charts).toEqual([
-			{ toolCallId: 'chart_1', title: 'Monthly churn', kind: 'line' },
-			{ toolCallId: 'table_1', title: undefined, kind: 'table' },
-			{ toolCallId: 'map_1', title: 'Customers by country', kind: 'map' },
+			{ id: 'chart_1', toolCallId: 'chart_1', title: 'Monthly churn', kind: 'line', isInPage: false },
+			{ id: 'table_1', toolCallId: 'table_1', title: undefined, kind: 'table', isInPage: false },
+			{ id: 'page_1:0', toolCallId: 'page_1', title: 'Revenue', kind: 'kpi_card', isInPage: true },
+			{ id: 'page_1:1', toolCallId: 'page_1', title: undefined, kind: 'bar', isInPage: true },
+			{ id: 'map_1', toolCallId: 'map_1', title: 'Customers by country', kind: 'map', isInPage: false },
 		]);
 	});
 
@@ -293,6 +311,16 @@ describe('collectChatArtifacts', () => {
 		expect(areChatArtifactsEqual(build(), build(2))).toBe(false);
 		expect(areChatArtifactsEqual(build(), build(1, 'Renamed'))).toBe(false);
 		expect(areChatArtifactsEqual(build(), build(1, 'S', 'renamed.csv'))).toBe(false);
+	});
+});
+
+describe('findChatStoryIds', () => {
+	it('resolves a slug reused after a fork to the story of this chat', () => {
+		const forked = { ...message('a0', 'assistant', storyPart('s', 'S', 'forked-story')), isForked: true };
+
+		expect(findChatStoryIds([forked, message('a1', 'assistant', storyPart('s', 'S', 'own-story'))])).toEqual([
+			'own-story',
+		]);
 	});
 });
 

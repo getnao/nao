@@ -32,6 +32,27 @@ export const getDisplayConfigByToolCallId = async (toolCallId: string): Promise<
 	return displayChart.InputSchema.parse(result.toolInput);
 };
 
+export const getDisplayConfigInChat = async (
+	chatId: string,
+	toolCallId: string,
+): Promise<displayChart.Input | null> => {
+	const [row] = await db
+		.select({ toolInput: s.messagePart.toolInput })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				getDisplayChartToolCallFilter(toolCallId),
+				eq(s.chatMessage.chatId, chatId),
+				isNull(s.chatMessage.supersededAt),
+			),
+		)
+		.limit(1)
+		.execute();
+	const config = displayChart.InputSchema.safeParse(row?.toolInput);
+	return config.success ? config.data : null;
+};
+
 export const getExecuteSqlPartByQueryId = async (
 	queryId: string,
 ): Promise<{ toolInput: executeSql.Input; toolOutput: executeSql.Output }> => {

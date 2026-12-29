@@ -1,4 +1,5 @@
-import { lineChartType, blockRef } from './block-config';
+import { lineChartType } from '@nao/shared/chart-types';
+import { blockRef } from './block-config';
 import { ChartBlock } from './chart-shared';
 import type { ChartProps } from './chart-shared';
 

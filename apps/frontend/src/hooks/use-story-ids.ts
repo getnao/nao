@@ -19,6 +19,6 @@ function findCachedStoryIds(messages: UIMessage[]): string[] {
 	return storyIds;
 }
 
-function areStoryIdsEqual(left: string[], right: string[]): boolean {
+export function areStoryIdsEqual(left: string[], right: string[]): boolean {
 	return left.length === right.length && left.every((storyId, index) => storyId === right[index]);
 }

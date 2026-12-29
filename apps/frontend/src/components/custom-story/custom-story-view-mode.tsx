@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 
 import type { IconSegmentedToggleOption } from '@/components/ui/icon-segmented-toggle';
 import { Button } from '@/components/ui/button';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { IconSegmentedToggle } from '@/components/ui/icon-segmented-toggle';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -33,17 +34,17 @@ export interface CustomStoryElementSelection {
 	disabled?: boolean;
 }
 
-const VIEW_MODES: readonly IconSegmentedToggleOption<CustomStoryViewMode>[] = [
+export const CUSTOM_STORY_VIEW_MODES: readonly IconSegmentedToggleOption<CustomStoryViewMode>[] = [
 	{ value: 'app', label: 'App', icon: Eye },
 	{ value: 'files', label: 'Files', icon: Code },
 ];
 
 export function isCustomStoryViewMode(mode: string): mode is CustomStoryViewMode {
-	return VIEW_MODES.some((entry) => entry.value === mode);
+	return CUSTOM_STORY_VIEW_MODES.some((entry) => entry.value === mode);
 }
 
 export function CustomStoryViewModeToggle({ viewMode, onViewModeChange }: CustomStoryViewModeControls) {
-	return <IconSegmentedToggle options={VIEW_MODES} value={viewMode} onValueChange={onViewModeChange} />;
+	return <IconSegmentedToggle options={CUSTOM_STORY_VIEW_MODES} value={viewMode} onValueChange={onViewModeChange} />;
 }
 
 export function CustomStoryUnsavedFilesBar({ unsavedFiles }: { unsavedFiles: CustomStoryUnsavedFiles }) {
@@ -90,7 +91,7 @@ export function ElementSelectionToggle({
 	onSelectingChange,
 	disabled = false,
 }: CustomStoryElementSelection) {
-	const label = isSelecting ? 'Stop selecting elements' : 'Select an element to ask about';
+	const label = describeElementSelection(isSelecting);
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
@@ -109,6 +110,23 @@ export function ElementSelectionToggle({
 			<TooltipContent>{label}</TooltipContent>
 		</Tooltip>
 	);
+}
+
+export function ElementSelectionMenuItem({
+	isSelecting,
+	onSelectingChange,
+	disabled = false,
+}: CustomStoryElementSelection) {
+	return (
+		<DropdownMenuItem onSelect={() => onSelectingChange(!isSelecting)} disabled={disabled}>
+			<SquareMousePointer className={cn(isSelecting && 'text-primary')} strokeWidth={2.25} />
+			<span>{describeElementSelection(isSelecting)}</span>
+		</DropdownMenuItem>
+	);
+}
+
+function describeElementSelection(isSelecting: boolean) {
+	return isSelecting ? 'Stop selecting elements' : 'Select an element to ask about';
 }
 
 interface CustomStoryViewLayersProps {

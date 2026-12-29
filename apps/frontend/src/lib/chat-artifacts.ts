@@ -1,7 +1,7 @@
 import { extractStoryReferenceIds, extractStoryReferenceTags } from '@nao/shared';
 import { isQueryResultPart } from '@nao/shared/execute-sql-parts';
 import { getAttachmentRevealTargetId, getMessageDocuments, getMessageImages, isToolUIPart } from './ai';
-import { areStoriesEqual, findStories } from './story.utils';
+import { areStoriesEqual, findStories, findStoryIdBySlug } from './story.utils';
 import type { UIMessage, UIMessagePart, UIToolPart } from '@nao/backend/chat';
 import type { ChatPanelSection } from '@nao/shared/types';
 import type { StorySummary } from './story.utils';
@@ -24,11 +24,15 @@ export interface QueryArtifact {
 	toolCallId: string;
 }
 
-/** A chart, table or map the agent displayed; `kind` is its chart type, or `map`. */
+/** A chart, table or map the agent displayed, alone or in an inline page; `kind` is its chart type, or `map`. */
 export interface ChartArtifact {
+	/** Unique in the chat, as an inline page shows several charts under one tool call. */
+	id: string;
 	toolCallId: string;
 	title?: string;
 	kind: string;
+	/** The agent looks a mentioned chart up by its own tool call, which a chart of an inline page lacks. */
+	isInPage: boolean;
 }
 
 /** An existing story of another conversation, handed over by the agent or mentioned by the user. */
@@ -68,6 +72,7 @@ const IMAGE_NAME = 'image';
 
 const artifactsByMessages = new WeakMap<UIMessage[], ChatArtifacts>();
 const artifactsByMessage = new WeakMap<UIMessage, MessageArtifacts>();
+const storyIdsByMessages = new WeakMap<UIMessage[], string[]>();
 
 /**
  * Everything a conversation produced or received that outlives a single message.
@@ -99,6 +104,20 @@ export function collectChatArtifacts(messages: UIMessage[]): ChatArtifacts {
 	};
 	artifactsByMessages.set(messages, artifacts);
 	return artifacts;
+}
+
+/** Ids of the stories the conversation made or mentions. */
+export function findChatStoryIds(messages: UIMessage[]): string[] {
+	const cached = storyIdsByMessages.get(messages);
+	if (cached) {
+		return cached;
+	}
+	const { stories, mentionedStories } = collectChatArtifacts(messages);
+	const visibleMessages = messages.filter((message) => !message.isForked);
+	const ownStoryIds = stories.flatMap((story) => findStoryIdBySlug(visibleMessages, story.id) ?? []);
+	const storyIds = [...new Set([...ownStoryIds, ...mentionedStories.map((story) => story.storyId)])];
+	storyIdsByMessages.set(messages, storyIds);
+	return storyIds;
 }
 
 /** The tool call of the latest run of a query, which is the one the conversation shows for it. */
@@ -162,7 +181,7 @@ function getMessageArtifacts(message: UIMessage): MessageArtifacts {
 	}
 	const artifacts: MessageArtifacts = {
 		mentionedStories: listMentionedStories(message),
-		charts: message.parts.map(toChartArtifact).filter((chart) => chart !== undefined),
+		charts: message.parts.flatMap(listChartArtifacts),
 		files: message.role === 'user' ? listUploadedFiles(message) : listWrittenFiles(message),
 		queries: message.parts.map(toQueryArtifact).filter((query) => query !== undefined),
 		storyFileChanges: message.parts.flatMap(listStoryFileChanges),
@@ -350,22 +369,42 @@ function toQueryArtifact(part: UIMessagePart): QueryArtifact | undefined {
 	};
 }
 
-function toChartArtifact(part: UIMessagePart): ChartArtifact | undefined {
+function listChartArtifacts(part: UIMessagePart): ChartArtifact[] {
+	if (part.type === 'tool-page_render') {
+		return listPageChartArtifacts(part);
+	}
 	if (part.type !== 'tool-display_chart' && part.type !== 'tool-display_map') {
-		return undefined;
+		return [];
 	}
 	if (part.state !== 'output-available' || part.output?.error) {
-		return undefined;
+		return [];
 	}
-	return {
+	return [
+		{
+			id: part.toolCallId,
+			toolCallId: part.toolCallId,
+			title: part.input.title,
+			kind: part.type === 'tool-display_map' ? 'map' : part.input.chart_type,
+			isInPage: false,
+		},
+	];
+}
+
+function listPageChartArtifacts(part: UIToolPart<'page_render'>): ChartArtifact[] {
+	if (part.state !== 'output-available') {
+		return [];
+	}
+	return (part.output?.charts ?? []).map((chart, index) => ({
+		id: `${part.toolCallId}:${index}`,
 		toolCallId: part.toolCallId,
-		title: part.input.title,
-		kind: part.type === 'tool-display_map' ? 'map' : part.input.chart_type,
-	};
+		title: chart.title,
+		kind: chart.kind,
+		isInPage: true,
+	}));
 }
 
 function areChartArtifactsEqual(left: ChartArtifact, right: ChartArtifact): boolean {
-	return left.toolCallId === right.toolCallId && left.title === right.title && left.kind === right.kind;
+	return left.id === right.id && left.title === right.title && left.kind === right.kind;
 }
 
 function areFileArtifactsEqual(left: FileArtifact, right: FileArtifact): boolean {

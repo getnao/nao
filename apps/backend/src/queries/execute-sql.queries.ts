@@ -1,5 +1,5 @@
 import { executeSemanticQuery, executeSql } from '@nao/shared/tools';
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, max } from 'drizzle-orm';
 
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -265,6 +265,39 @@ export async function getLatestSqlQueryDataByChats(
 		dataByChat.set(part.chatId, chatData);
 	}
 	return dataByChat;
+}
+
+/** When each query last ran in each chat; a forked copy counts as run when the chat was forked. */
+export async function getLatestSqlQueryRunTimesByChats(
+	queryIdsByChat: Map<string, Set<string>>,
+): Promise<Map<string, Record<string, number>>> {
+	const allQueryIds = new Set([...queryIdsByChat.values()].flatMap((ids) => [...ids]));
+	if (allQueryIds.size === 0) {
+		return new Map();
+	}
+	const rows = await db
+		.select({ chatId: s.chatMessage.chatId, queryId: s.messagePart.queryId, ranAt: max(s.chatMessage.createdAt) })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				inArray(s.chatMessage.chatId, [...queryIdsByChat.keys()]),
+				isNull(s.chatMessage.supersededAt),
+				isQueryToolPart(),
+				messagePartQueryIdIn(allQueryIds),
+			),
+		)
+		.groupBy(s.chatMessage.chatId, s.messagePart.queryId)
+		.execute();
+
+	const runTimesByChat = new Map<string, Record<string, number>>();
+	for (const { chatId, queryId, ranAt } of rows) {
+		if (!queryId || !ranAt || !queryIdsByChat.get(chatId)?.has(queryId)) {
+			continue;
+		}
+		runTimesByChat.set(chatId, { ...runTimesByChat.get(chatId), [queryId]: ranAt.getTime() });
+	}
+	return runTimesByChat;
 }
 
 async function loadLatestExecuteSqlParts(chatIds: string[], queryIds: Set<string>) {

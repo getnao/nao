@@ -1,11 +1,14 @@
+import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { parse } from '@babel/parser';
 import type { Expression, ImportDeclaration, JSXAttribute, JSXElement, Node, Program, Statement } from '@babel/types';
 import { traverseFast } from '@babel/types';
+import { barChartType, lineChartType } from '@nao/shared/chart-types';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type { StoryKitBlockChange, StoryKitBlockRef, StoryKitEditableBlock } from '@nao/shared/story-app';
 import { isStoryKitEditableBlock } from '@nao/shared/story-app';
+import type { pageRender } from '@nao/shared/tools';
 
 export interface KitElement {
 	component: StoryKitEditableBlock;
@@ -46,15 +49,41 @@ interface SourceEdit extends SourceRange {
 	text: string;
 }
 
+interface KitVisual extends SourceRange {
+	chart: pageRender.PageChart;
+}
+
+interface StorySourceFile {
+	path: string;
+	content: string;
+}
+
+/** An image can be added at the end of a story, but is not edited in place like the other blocks. */
+export type StoryKitAppendedBlock = StoryKitBlockRef | { component: 'Image'; props: Record<string, unknown> };
+
 export class StoryKitJsxEditError extends Error {}
 
 export const STORY_KIT_MODULE = '@nao/story-kit';
+export const SCRIPT_EXTENSION = /\.[jt]sx?$/i;
+const IMPORTED_SCRIPT_EXTENSIONS = ['jsx', 'tsx', 'js', 'ts'];
 const DYNAMIC = Symbol('dynamic');
 const IGNORED_ATTRIBUTES = new Set(['key', 'ref']);
 const JS_IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 const PLAIN_JSX_STRING = /^[^"\\{}<>&\r\n]*$/;
 const DECK_COMPONENT = 'Slides';
 const SLIDE_COMPONENT = 'Slide';
+const BLOCK_COMPONENT = 'Block';
+const CHART_VISUAL_KIND = 'chart';
+const KPI_VISUAL_KIND = 'kpi_card';
+const TABLE_VISUAL_KIND = 'table';
+const MAP_VISUAL_KIND = 'map';
+const BLOCK_VISUAL_KINDS = new Map([
+	['kpi', KPI_VISUAL_KIND],
+	['table', TABLE_VISUAL_KIND],
+	['data-table', TABLE_VISUAL_KIND],
+	['map', MAP_VISUAL_KIND],
+	['point-map', MAP_VISUAL_KIND],
+]);
 
 /** Every kit block rendered by a script file, with where its tag name and props sit in the source. */
 export function parseKitSource(path: string, source: string): KitSource | null {
@@ -76,6 +105,29 @@ export function parseKitSource(path: string, source: string): KitSource | null {
 		}
 	});
 	return { elements, kitImport };
+}
+
+/**
+ * The charts, KPIs, tables and maps a script file renders with the kit, in source order, with their title when it is
+ * written as a literal. A block rendered in a loop or under a condition is listed once, and a block inside another
+ * one is part of it.
+ */
+export function listKitVisuals(path: string, source: string): pageRender.PageChart[] {
+	const program = parseScript(path, source);
+	if (!program) {
+		return [];
+	}
+	const kitImport = readKitImport(program);
+	const visuals: KitVisual[] = [];
+	traverseFast(program, (node) => {
+		const visual = node.type === 'JSXElement' ? toKitVisual(node, kitImport) : null;
+		if (visual) {
+			visuals.push(visual);
+		}
+	});
+	return visuals
+		.filter((visual) => !visuals.some((outer) => outer.start < visual.start && visual.end < outer.end))
+		.map((visual) => visual.chart);
 }
 
 /**
@@ -148,11 +200,22 @@ export function injectDataTableFormats(
 	return injectDataTableFormats(path, applyKitBlockChange(source, kitSource, target, change), formatsByQueryId);
 }
 
+/** The file holding the story's layout: an entry that only renders a component of the story, like `<Report />`, leaves it to that component's file. */
+export function findLayoutFile<File extends StorySourceFile>(files: File[], entry: File): File {
+	const visited = new Set<string>();
+	let layout = entry;
+	while (!visited.has(layout.path)) {
+		visited.add(layout.path);
+		layout = findRenderedComponentFile(files, layout) ?? layout;
+	}
+	return layout;
+}
+
 /**
  * Adds a kit block after the last child of the element the file's default export renders, like a block
  * appended at the end of a markdown story. In a deck, the block gets a slide of its own.
  */
-export function appendKitBlock(path: string, source: string, block: StoryKitBlockRef): string {
+export function appendKitBlock(path: string, source: string, block: StoryKitAppendedBlock): string {
 	const program = parseScript(path, source);
 	if (program?.type !== 'Program') {
 		throw new StoryKitJsxEditError(`${path} could not be read.`);
@@ -263,9 +326,14 @@ function toKitElement(node: JSXElement, kitImport: KitImport): KitElement | null
 }
 
 function resolveComponent(name: JSXElement['openingElement']['name'], kitImport: KitImport) {
+	const component = resolveKitName(name, kitImport);
+	return component && isStoryKitEditableBlock(component) ? component : null;
+}
+
+function resolveKitName(name: JSXElement['openingElement']['name'], kitImport: KitImport): string | null {
 	if (name.type === 'JSXIdentifier') {
 		for (const [component, localName] of kitImport.localNames) {
-			if (localName === name.name && isStoryKitEditableBlock(component)) {
+			if (localName === name.name) {
 				return component;
 			}
 		}
@@ -274,12 +342,60 @@ function resolveComponent(name: JSXElement['openingElement']['name'], kitImport:
 	if (
 		name.type === 'JSXMemberExpression' &&
 		name.object.type === 'JSXIdentifier' &&
-		name.object.name === kitImport.namespace &&
-		isStoryKitEditableBlock(name.property.name)
+		name.object.name === kitImport.namespace
 	) {
 		return name.property.name;
 	}
 	return null;
+}
+
+function toKitVisual(node: JSXElement, kitImport: KitImport): KitVisual | null {
+	const component = resolveKitName(node.openingElement.name, kitImport);
+	const props = component ? literalProps(node.openingElement.attributes) : {};
+	const kind = component ? kitVisualKind(component, props) : null;
+	if (!kind) {
+		return null;
+	}
+	const chart = typeof props.title === 'string' ? { title: props.title, kind } : { kind };
+	return { chart, start: node.start!, end: node.end! };
+}
+
+function kitVisualKind(component: string, props: Record<string, unknown>): string | null {
+	switch (component) {
+		case 'BarChart':
+			return barChartType(props.stacked === true, props.horizontal === true, props.percent === true);
+		case 'LineChart':
+			return lineChartType(props.area === true, props.stacked === true, props.percent === true);
+		case 'Chart':
+			return typeof props.type === 'string' ? props.type : CHART_VISUAL_KIND;
+		case 'KpiCard':
+			return KPI_VISUAL_KIND;
+		case 'DataTable':
+			return TABLE_VISUAL_KIND;
+		case 'PointMap':
+			return MAP_VISUAL_KIND;
+		case BLOCK_COMPONENT:
+			return blockVisualKind(props.kind);
+		default:
+			return null;
+	}
+}
+
+/** A Block wraps a visual the kit lacks; its kind is free text such as "chart", "table", "funnel" or "heatmap". */
+function blockVisualKind(kind: unknown): string {
+	return (typeof kind === 'string' && BLOCK_VISUAL_KINDS.get(kind)) || CHART_VISUAL_KIND;
+}
+
+function literalProps(attributes: JSXElement['openingElement']['attributes']): Record<string, unknown> {
+	return Object.fromEntries(
+		attributes.flatMap((attribute) => {
+			if (attribute.type !== 'JSXAttribute' || attribute.name.type !== 'JSXIdentifier') {
+				return [];
+			}
+			const value = attributeValue(attribute);
+			return value === DYNAMIC ? [] : [[attribute.name.name, value]];
+		}),
+	);
 }
 
 function attributeValue(attribute: JSXAttribute): unknown {
@@ -413,9 +529,63 @@ function collectIdentifierNames(program: Node): Set<string> {
 	return names;
 }
 
+/** Imports leave out the extension and an `/index` file name, so paths are compared without them. */
+export function moduleKey(path: string): string {
+	return posix
+		.normalize(path)
+		.replace(SCRIPT_EXTENSION, '')
+		.replace(/\/index$/, '');
+}
+
+function findRenderedComponentFile<File extends StorySourceFile>(files: File[], file: File): File | null {
+	const program = parseScript(file.path, file.content);
+	if (program?.type !== 'Program') {
+		return null;
+	}
+	const rendered = renderedByDefaultExport(program);
+	if (rendered?.type !== 'JSXElement' || rendered.closingElement) {
+		return null;
+	}
+	const name = rendered.openingElement.name;
+	const module = name.type === 'JSXIdentifier' ? defaultImportSource(program, name.name) : null;
+	if (!module?.startsWith('.')) {
+		return null;
+	}
+	return resolveImportedFile(files, file.path, module);
+}
+
+/** Tries the paths in the order the story builder does, so the file edited is the one the story renders. */
+function resolveImportedFile<File extends StorySourceFile>(
+	files: File[],
+	importer: string,
+	module: string,
+): File | null {
+	const base = posix.join(posix.dirname(importer), module);
+	const candidates = [
+		base,
+		...IMPORTED_SCRIPT_EXTENSIONS.map((extension) => `${base}.${extension}`),
+		...IMPORTED_SCRIPT_EXTENSIONS.map((extension) => `${base}/index.${extension}`),
+	];
+	const filesByPath = new Map(files.map((candidate) => [candidate.path, candidate]));
+	return (
+		candidates.map((candidate) => filesByPath.get(candidate)).find((candidate) => candidate !== undefined) ?? null
+	);
+}
+
+function defaultImportSource(program: Program, localName: string): string | null {
+	const declaration = program.body.find(
+		(statement): statement is ImportDeclaration =>
+			statement.type === 'ImportDeclaration' &&
+			!isTypeOnly(statement.importKind) &&
+			statement.specifiers.some(
+				(specifier) => specifier.type === 'ImportDefaultSpecifier' && specifier.local.name === localName,
+			),
+	);
+	return declaration?.source.value ?? null;
+}
+
 function findRenderedRoot(program: Program, kitImport: KitImport): RenderedRoot | null {
-	const component = findDefaultExportedFunction(program);
-	const rendered = component ? renderedExpression(component) : null;
+	const rendered = renderedByDefaultExport(program);
 	if (rendered?.type === 'JSXFragment') {
 		const deck = findFragmentDeck(rendered.children, kitImport);
 		return deck ? deckRoot(deck) : { isDeck: false, childrenEnd: rendered.closingFragment.start! };
@@ -438,6 +608,11 @@ function findFragmentDeck(children: Node[], kitImport: KitImport): JSXElement | 
 
 function deckRoot(deck: JSXElement): RenderedRoot {
 	return { isDeck: true, childrenEnd: deck.closingElement!.start! };
+}
+
+function renderedByDefaultExport(program: Program): Node | null {
+	const component = findDefaultExportedFunction(program);
+	return component ? renderedExpression(component) : null;
 }
 
 function findDefaultExportedFunction(program: Program): Node | null {

@@ -1,4 +1,5 @@
 import {
+	buildImageUrl,
 	type ImageMediaType,
 	isImageMediaType,
 	MAX_ATTACHMENTS_PER_MESSAGE,
@@ -8,7 +9,6 @@ import type { Attachment, Message } from 'chat';
 
 import * as imageQueries from '../queries/image.queries';
 import type { UIMessagePart } from '../types/chat';
-import { buildImageUrl } from './image';
 
 const MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_SIZE_MB * 1024 * 1024;
 const IMAGE_SIZE_ERROR = `Image exceeds the ${MAX_IMAGE_SIZE_MB} MB limit`;

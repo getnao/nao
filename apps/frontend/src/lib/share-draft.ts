@@ -76,7 +76,50 @@ export function setProjectMemberRole(draft: ShareDraft, candidate: ShareCandidat
 }
 
 export function setRoleForWholeProject(draft: ShareDraft, role: ShareRole): ShareDraft {
-	return { ...draft, projectRole: role, grants: [] };
+	return { ...draft, projectRole: role, grants: draft.grants.filter((grant) => grant.kind === 'guest') };
+}
+
+/** What each mode was left with: the people picked in specific people, the roles and guests of the whole project. */
+export type GrantsByVisibility = Record<'project' | 'specific', ShareGrant[]>;
+
+export function initialGrantsByVisibility(draft: ShareDraft): GrantsByVisibility {
+	return {
+		project: draft.visibility === 'project' ? draft.grants : guestGrantsOf(draft),
+		specific: draft.visibility === 'specific' ? draft.grants : [],
+	};
+}
+
+/** Every draft change counts, a folder change too, so switching back to a mode restores it as it was left. */
+export function rememberGrants(snapshots: GrantsByVisibility, draft: ShareDraft): GrantsByVisibility {
+	return { ...snapshots, [draft.visibility]: draft.grants };
+}
+
+/**
+ * Specific people comes back as it was left, and starts empty when the share was project-wide. The whole project
+ * keeps the people picked in specific people, unless it already gave them a role of its own.
+ */
+export function switchShareVisibility(
+	draft: ShareDraft,
+	visibility: Visibility,
+	snapshots: GrantsByVisibility,
+): { draft: ShareDraft; snapshots: GrantsByVisibility } {
+	if (visibility === draft.visibility) {
+		return { draft, snapshots };
+	}
+	const nextSnapshots = rememberGrants(snapshots, draft);
+	const grants =
+		visibility === 'specific' ? nextSnapshots.specific : withPeoplePicked(nextSnapshots.project, draft.grants);
+	return { draft: { ...draft, visibility, grants }, snapshots: nextSnapshots };
+}
+
+function guestGrantsOf(draft: ShareDraft): ShareGrant[] {
+	return draft.grants.filter((grant) => grant.kind === 'guest');
+}
+
+function withPeoplePicked(projectGrants: ShareGrant[], specificGrants: ShareGrant[]): ShareGrant[] {
+	const projectKeys = new Set(projectGrants.map((grant) => grant.key));
+	const picked = specificGrants.filter((grant) => grant.kind !== 'guest' && !projectKeys.has(grant.key));
+	return [...picked, ...projectGrants];
 }
 
 export function projectMemberRole(draft: ShareDraft, key: string): ShareRole {
@@ -115,10 +158,12 @@ export function fitDraftToFolder(
 	return { ...draft, visibility: 'specific', grants: [...grants, ...teamGrants] };
 }
 
-/** Project-wide shares keep only per-person roles, which is what the project list shows. */
+/** Project-wide shares keep guest invites and the per-person roles that differ from everyone else's. */
 export function toSavedGrants(draft: ShareDraft): ShareGrant[] {
 	if (draft.visibility === 'project') {
-		return draft.grants.filter((grant) => grant.kind === 'user' && grant.role !== draft.projectRole);
+		return draft.grants.filter(
+			(grant) => grant.kind === 'guest' || (grant.kind === 'user' && grant.role !== draft.projectRole),
+		);
 	}
 	return draft.grants;
 }

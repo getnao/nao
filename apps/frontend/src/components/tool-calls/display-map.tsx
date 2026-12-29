@@ -50,7 +50,7 @@ import { MAP_STYLE_OPTIONS, useMapStyle } from '@/hooks/use-map-style';
 import { useSourceQuery } from '@/hooks/use-source-query';
 import { useStoryIds } from '@/hooks/use-story-ids';
 import { useAgentMessagesGetter, useAgentRunning, useOptionalAgentActions } from '@/contexts/agent.provider';
-import { useSidePanelActions } from '@/contexts/side-panel';
+import { isStoryOpen, useSidePanelActions } from '@/contexts/side-panel';
 import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 
 const MapView = lazy(() => import('./display-map-view'));
@@ -131,11 +131,14 @@ export const DisplayMapToolCall = ({
 	};
 
 	const handleAddToStory = async () => {
-		const { isVisible, currentStorySlug, currentStoryTabIndex } = getSidePanelState();
-		const latestStoryId = storyIds[storyIds.length - 1];
-		const usingVisibleStory = Boolean(isVisible && currentStorySlug && storyIds.includes(currentStorySlug));
-		const targetId = usingVisibleStory ? currentStorySlug! : latestStoryId;
-		if (!targetId || !config || !chatId) {
+		if (!config || !chatId) {
+			return;
+		}
+		const sidePanel = getSidePanelState();
+		const visibleStoryId = storyIds.find((slug) => isStoryOpen(sidePanel, { slug, chatId }));
+		const usingVisibleStory = visibleStoryId !== undefined;
+		const targetId = visibleStoryId ?? storyIds[storyIds.length - 1];
+		if (!targetId) {
 			return;
 		}
 		setAddToStoryError(null);
@@ -157,7 +160,7 @@ export const DisplayMapToolCall = ({
 		const mapBlock = buildStoryMapBlock(config);
 		const { code: newCode, tabIndex: openTabIndex } = appendBlockToStoryCode(latest.code, mapBlock, {
 			usingVisibleStory,
-			activeTabIndex: currentStoryTabIndex,
+			activeTabIndex: sidePanel.currentStoryTabIndex,
 		});
 
 		addToStory({
@@ -169,10 +172,10 @@ export const DisplayMapToolCall = ({
 		});
 
 		if (!usingVisibleStory) {
-			openSidePanel(
-				<LazyStoryViewer chatId={chatId} storySlug={targetId} initialTabIndex={openTabIndex} />,
-				targetId,
-			);
+			openSidePanel(<LazyStoryViewer chatId={chatId} storySlug={targetId} initialTabIndex={openTabIndex} />, {
+				slug: targetId,
+				chatId,
+			});
 		}
 	};
 

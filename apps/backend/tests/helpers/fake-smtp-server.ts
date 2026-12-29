@@ -127,7 +127,18 @@ function parseEmail(raw: string, to: string[]): ReceivedEmail {
 	const message = parseEntity(raw);
 	const html = findHtml(message) ?? '';
 	const links = [...html.matchAll(/href="([^"]+)"/g)].map((match) => match[1].replaceAll('&amp;', '&'));
-	return { to, subject: message.headers.get('subject') ?? '', html, links };
+	return { to, subject: decodeHeader(message.headers.get('subject') ?? ''), html, links };
+}
+
+/** A mailer encodes a header with quotes or non-ASCII characters into RFC 2047 words, split over several lines. */
+function decodeHeader(value: string): string {
+	return value
+		.replaceAll(/\?=\s+=\?/g, '?==?')
+		.replaceAll(/=\?[^?]+\?([QB])\?([^?]*)\?=/gi, (_, encoding: string, text: string) =>
+			encoding.toUpperCase() === 'B'
+				? Buffer.from(text, 'base64').toString('utf8')
+				: decodeBody(text.replaceAll('_', ' '), 'quoted-printable'),
+		);
 }
 
 interface MimeEntity {

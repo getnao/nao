@@ -1252,6 +1252,51 @@ export const sharedStoryGroupAccess = sqliteTable(
 	],
 );
 
+export const sharedStoryGuest = sqliteTable(
+	'shared_story_guest',
+	{
+		id: text('id')
+			.$defaultFn(() => crypto.randomUUID())
+			.primaryKey(),
+		sharedStoryId: text('shared_story_id')
+			.notNull()
+			.references(() => sharedStory.id, { onDelete: 'cascade' }),
+		email: text('email').notNull(),
+		invitedByUserId: text('invited_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+		revokedAt: integer('revoked_at', { mode: 'timestamp_ms' }),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(t) => [uniqueIndex('shared_story_guest_share_email_unique').on(t.sharedStoryId, t.email)],
+);
+
+export const sharedStoryGuestChallenge = sqliteTable('shared_story_guest_challenge', {
+	guestId: text('guest_id')
+		.primaryKey()
+		.references(() => sharedStoryGuest.id, { onDelete: 'cascade' }),
+	codeHash: text('code_hash').notNull(),
+	expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+	attemptCount: integer('attempt_count').default(0).notNull(),
+	createdAt: integer('created_at', { mode: 'timestamp_ms' })
+		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+		.notNull(),
+});
+
+export const storyPublicLink = sqliteTable('story_public_link', {
+	storyId: text('story_id')
+		.primaryKey()
+		.references(() => story.id, { onDelete: 'cascade' }),
+	projectId: text('project_id')
+		.notNull()
+		.references(() => project.id, { onDelete: 'cascade' }),
+	token: text('token').notNull().unique(),
+	createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+	createdAt: integer('created_at', { mode: 'timestamp_ms' })
+		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+		.notNull(),
+});
+
 export const projectSavedPrompt = sqliteTable(
 	'project_saved_prompt',
 	{
@@ -1889,6 +1934,23 @@ export const storyQuery = sqliteTable(
 	(t) => [primaryKey({ columns: [t.storyId, t.queryId] })],
 );
 
+/** Chat images a custom story shows: whoever can open the story reads these, and no other chat image. */
+export const storyImage = sqliteTable(
+	'story_image',
+	{
+		storyId: text('story_id')
+			.notNull()
+			.references(() => story.id, { onDelete: 'cascade' }),
+		imageId: text('image_id')
+			.notNull()
+			.references(() => messageImage.id, { onDelete: 'cascade' }),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.storyId, t.imageId] })],
+);
+
 export const storyViewerDataCache = sqliteTable(
 	'story_viewer_data_cache',
 	{
@@ -1971,6 +2033,8 @@ export const ACTIVITY_TYPES = [
 	'story.delivered',
 	'story.shared',
 	'story.pinned',
+	'story.public_link_enabled',
+	'story.public_link_disabled',
 	'chat.shared',
 	'chat.pinned',
 	'user_group.config_applied',

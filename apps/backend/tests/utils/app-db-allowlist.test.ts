@@ -111,6 +111,29 @@ describe('validateAppDbQuery postgres syntax', () => {
 	});
 
 	it.each([
+		['FROM (chat) x'],
+		['FROM ((chat)) x'],
+		['FROM (public.chat) x'],
+		['FROM v_project JOIN (chat) x ON true'],
+		['FROM v_project, (v_messages m CROSS JOIN (chat c))'],
+		['FROM (v_messages m JOIN v_project p ON EXISTS (SELECT 1 FROM (chat) x))'],
+		['FROM v_project WHERE EXISTS (SELECT 1 FROM (chat) x)'],
+		['FROM v_project UNION SELECT 1 FROM (chat) x'],
+		['FROM ONLY chat'],
+	])('rejects a base table however the FROM clause is written: %s', async (from) => {
+		expect((await validateAppDbQuery(`SELECT 1 ${from}`, Dialect.Postgres)).ok).toBe(false);
+	});
+
+	it.each([
+		['WITH a AS (SELECT 1 FROM (chat) x) SELECT * FROM a'],
+		['WITH chat AS (SELECT * FROM (chat) x) SELECT * FROM chat'],
+		['WITH "Chat" AS (SELECT 1) SELECT * FROM Chat'],
+		['WITH "only" AS (SELECT 1) SELECT * FROM only chat'],
+	])('rejects a base table behind a CTE: %s', async (sql) => {
+		expect((await validateAppDbQuery(sql, Dialect.Postgres)).ok).toBe(false);
+	});
+
+	it.each([
 		["SELECT query_to_xml('select * from public.user', true, true, '')", 'query_to_xml'],
 		["SELECT table_to_xml('public.user', true, true, '') FROM v_project", 'table_to_xml'],
 		["SELECT * FROM ts_stat('select to_tsvector(email) from public.user')", 'ts_stat'],
@@ -146,6 +169,10 @@ describe('validateAppDbQuery postgres syntax', () => {
 		['SELECT g.n FROM v_project, generate_series(1, 3) AS g(n)'],
 		['WITH t(a, b) AS (SELECT chat_id, role FROM v_messages) SELECT a FROM t'],
 		['SELECT chat_id FROM v_messages ORDER BY random() LIMIT 10'],
+		['SELECT m.chat_id FROM (v_messages m JOIN v_project p ON p.id = m.project_id) JOIN v_memories ON true'],
+		['SELECT x.a FROM (VALUES (1), (2)) AS x, LATERAL (SELECT 1) y'],
+		['WITH Daily AS (SELECT chat_id FROM v_messages) SELECT * FROM Daily'],
+		['WITH "Daily" AS (SELECT chat_id FROM v_messages) SELECT * FROM "Daily"'],
 		["SELECT format('%s-%s', chat_id, role) FROM v_messages"],
 		["SELECT date_trunc('day', to_timestamp(created_at)) AS day, COUNT(*) FROM v_messages GROUP BY 1"],
 		['SELECT chat_id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at) FROM v_messages'],
