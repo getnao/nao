@@ -45,6 +45,17 @@ describe('StoryPreviewTabsBar', () => {
 		expect(mocks.tabEdit.addTab).toHaveBeenCalledOnce();
 		expect(onSelect).toHaveBeenCalledWith(1);
 	});
+
+	it('explains a failed save and goes back to the tab that was shown', async () => {
+		const onSelect = vi.fn();
+		mocks.tabEdit = { addTab: vi.fn().mockRejectedValue(new Error('Conflict')) };
+		render(<Bar tabs={TABS} onSelect={onSelect} />);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Add tab' }));
+
+		expect((await screen.findByRole('alert')).textContent).toContain('could not be saved');
+		expect(onSelect).toHaveBeenLastCalledWith(0);
+	});
 });
 
 function Bar({ tabs, onSelect = () => {} }: { tabs: typeof TABS | null; onSelect?: (index: number) => void }) {
