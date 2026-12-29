@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	assertUserGroupFeature: vi.fn(),
 	getAutomation: vi.fn(),
 	getAutomationById: vi.fn(),
+	getAutomationRunAdminModeByChatId: vi.fn(),
 	getAutomationRunHistory: vi.fn(),
 	updateAutomation: vi.fn(),
 	getChatProjectId: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock('../../src/services/mcp', () => ({ mcpService: { getServersStatus: mocks
 vi.mock('../../src/queries/automation.queries', () => ({
 	getAutomation: mocks.getAutomation,
 	getAutomationById: mocks.getAutomationById,
+	getAutomationRunAdminModeByChatId: mocks.getAutomationRunAdminModeByChatId,
 	getAutomationRunHistory: mocks.getAutomationRunHistory,
 	updateAutomation: mocks.updateAutomation,
 }));
@@ -448,6 +450,7 @@ describe('automation editor runs', () => {
 		mocks.assertProjectCloudBillingAccess.mockReset().mockResolvedValue(undefined);
 		mocks.assertUserGroupFeature.mockReset().mockResolvedValue(undefined);
 		mocks.getAutomation.mockReset().mockResolvedValue({ id: 'automation-1', title: 'Weekly revenue' });
+		mocks.getAutomationRunAdminModeByChatId.mockReset().mockResolvedValue(null);
 		mocks.getChatProjectId.mockReset().mockResolvedValue('project-1');
 		mocks.getForkMetadata.mockReset();
 		mocks.getUserRoleInProject.mockReset().mockResolvedValue('user');
@@ -529,8 +532,11 @@ describe('automation editor runs', () => {
 		await expect(authorize(requestWithDraft)).rejects.toThrow('editing chat');
 	});
 
-	it('keeps the analytics agent for messages without the automation form', async () => {
-		const run = await authorize({ message: { text: 'Hello' }, mode: 'default' });
+	it.each([
+		{ chat: 'a new chat', chatId: undefined },
+		{ chat: 'an existing chat', chatId: 'chat-1' },
+	])('keeps the analytics agent in $chat without the automation form', async ({ chatId }) => {
+		const run = await authorize({ message: { text: 'Hello' }, mode: 'default', chatId });
 
 		expect(run.profile).toBe(analyticsAgent);
 		expect(mocks.getForkMetadata).not.toHaveBeenCalled();

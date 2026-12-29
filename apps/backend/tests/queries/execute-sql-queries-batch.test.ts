@@ -11,6 +11,7 @@ import {
 	getLatestExecuteSqlByQueryId,
 	getLatestSqlQueriesByChats,
 	getLatestSqlQueriesByIds,
+	hasAppDatabaseQueryInChat,
 	updateExecuteSqlPart,
 } from '../../src/queries/execute-sql.queries';
 import { QUERY_RESULT_PREVIEW_ROWS } from '../../src/utils/query-result-preview';
@@ -99,6 +100,17 @@ describe('getLatestSqlQueriesByChats', () => {
 	});
 });
 
+describe('hasAppDatabaseQueryInChat', () => {
+	it.each([
+		{ chatId: 'batch-chat-a', source: 'an admin-mode editor message', expected: true },
+		{ chatId: 'batch-chat-b', source: 'a regular automation run', expected: false },
+		{ chatId: 'batch-chat-c', source: 'an admin-mode automation run', expected: true },
+		{ chatId: 'batch-chat-legacy', source: 'a legacy admin message', expected: true },
+	])('returns $expected for $source', async ({ chatId, expected }) => {
+		await expect(hasAppDatabaseQueryInChat(chatId)).resolves.toBe(expected);
+	});
+});
+
 describe('updateExecuteSqlPart', () => {
 	it.each([
 		{ rowCount: QUERY_RESULT_PREVIEW_ROWS + 1, previewRows: QUERY_RESULT_PREVIEW_ROWS },
@@ -129,18 +141,20 @@ function queryIdsOf(chatId: string): string[] {
 async function seedQueries() {
 	await db.insert(s.user).values({ id: 'batch-user', name: 'User', email: 'batch-user@example.com' });
 	await db.insert(s.project).values({ id: 'batch-project', name: 'Batch', type: 'local', path: '/tmp/batch' });
-	for (const chatId of CHAT_IDS) {
+	for (const chatId of [...CHAT_IDS, 'batch-chat-legacy']) {
+		const legacy = chatId === 'batch-chat-legacy';
 		await db.insert(s.chat).values({ id: chatId, userId: 'batch-user', projectId: 'batch-project' });
 		const messageId = `${chatId}-message`;
 		await db.insert(s.chatMessage).values({
 			id: messageId,
 			chatId,
 			role: 'assistant',
-			source: chatId === 'batch-chat-c' ? 'automation' : 'automationEditor',
+			source: legacy ? 'admin' : chatId === 'batch-chat-a' ? 'automationEditor' : 'automation',
 			adminMode: chatId === 'batch-chat-a',
 		});
+		const queryIds = queryIdsOf(chatId);
 		await db.insert(s.messagePart).values(
-			queryIdsOf(chatId).map(
+			(legacy ? queryIds.slice(0, 1) : queryIds).map(
 				(queryId, index) =>
 					({
 						messageId,
