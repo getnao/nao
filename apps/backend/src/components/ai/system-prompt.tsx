@@ -7,7 +7,7 @@ import {
 	STORY_REFERENCE_TAG,
 } from '@nao/shared';
 import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
-import type { SemanticLayerMode } from '@nao/shared/types';
+import { OSSIE_SEMANTIC_LAYER, type SemanticLayerMode } from '@nao/shared/types';
 
 import type { InternalSkill } from '../../agents/skills';
 import { dbtChartsSkill, inlinePageSkill, listInternalSkills, storyKitSkill } from '../../agents/skills';
@@ -63,6 +63,8 @@ type SystemPromptProps = {
 	trustedStories?: StorySummary[];
 	/** How the run may use the project's semantic layer; null or undefined when the project has none. */
 	semanticLayerMode?: SemanticLayerMode | null;
+	/** The format of the semantic layer: dbt MetricFlow unless it is Ossie. */
+	semanticLayerType?: string;
 	templates?: string[];
 	repoNames?: string[];
 	contextPresence?: ContextPresence;
@@ -110,6 +112,7 @@ export function SystemPrompt({
 	sandboxSecrets = [],
 	trustedStories = [],
 	semanticLayerMode = null,
+	semanticLayerType,
 	templates,
 	repoNames = [],
 	contextPresence,
@@ -277,7 +280,11 @@ export function SystemPrompt({
 				/>
 			)}
 			{semanticLayerMode && (
-				<SemanticLayerBlock mode={semanticLayerMode} canQuery={hasTool('execute_semantic_query')} />
+				<SemanticLayerBlock
+					mode={semanticLayerMode}
+					isOssie={semanticLayerType === OSSIE_SEMANTIC_LAYER}
+					canQuery={hasTool('execute_semantic_query')}
+				/>
 			)}
 			<Title level={2}>Chart{hasTool('display_map') ? ' & Map' : ''} Rules</Title>
 			<List>
@@ -996,19 +1003,31 @@ function LocalDatabaseBlock({
 	);
 }
 
-function SemanticLayerBlock({ mode, canQuery }: { mode: SemanticLayerMode; canQuery: boolean }) {
+function SemanticLayerBlock({
+	mode,
+	isOssie,
+	canQuery,
+}: {
+	mode: SemanticLayerMode;
+	isOssie: boolean;
+	canQuery: boolean;
+}) {
 	return (
 		<Block>
 			<Title level={2}>Semantic layer</Title>
 			<Span>
-				This project has a semantic layer (dbt MetricFlow): governed metric definitions synced under{' '}
-				<Bold>semantics/</Bold>. <Bold>semantics/metrics/{'<metric>'}.md</Bold> describes each metric and the
-				dimensions it can be grouped or filtered by; <Bold>semantics/dimensions.md</Bold> lists every dimension.
-				Discover them with grep, search, read and list like any other context.
+				This project has a semantic layer ({isOssie ? 'Apache Ossie' : 'dbt MetricFlow'}): governed metric
+				definitions synced under <Bold>semantics/</Bold>. <Bold>semantics/metrics/{'<metric>'}.md</Bold>{' '}
+				describes each metric and the dimensions it can be grouped or filtered by;{' '}
+				<Bold>semantics/dimensions.md</Bold> lists every dimension. Discover them with grep, search, read and
+				list like any other context.
 			</Span>
 			<List>
 				{canQuery ? (
-					<SemanticLayerQueryRules exclusive={mode === 'exclusive'} />
+					<>
+						<SemanticLayerQueryRules exclusive={mode === 'exclusive'} everyMetricHasTime={!isOssie} />
+						{isOssie && <OssieQueryRules exclusive={mode === 'exclusive'} />}
+					</>
 				) : (
 					<ListItem>
 						The definitions are context only: querying the layer is not available here. When a question is
@@ -1021,7 +1040,32 @@ function SemanticLayerBlock({ mode, canQuery }: { mode: SemanticLayerMode; canQu
 	);
 }
 
-function SemanticLayerQueryRules({ exclusive }: { exclusive: boolean }) {
+function OssieQueryRules({ exclusive }: { exclusive: boolean }) {
+	return (
+		<>
+			<ListItem>
+				<Bold>metric_time</Bold>, start_time and end_time only work for the metrics whose file lists{' '}
+				<Bold>metric_time</Bold>. For the others, group and filter by a time dimension. Filters only accept{' '}
+				<Bold>Dimension</Bold> and <Bold>TimeDimension</Bold>, not Entity or Metric.
+			</ListItem>
+			<ListItem>
+				<Bold>semantics/unsupported.md</Bold> lists the metrics the layer cannot run, with the reason and the
+				definition.{' '}
+				{exclusive
+					? 'When asked for one of them, say so and give the reason.'
+					: 'When asked for one of them, reproduce its definition with execute_sql and tell the user that you did.'}
+			</ListItem>
+		</>
+	);
+}
+
+function SemanticLayerQueryRules({
+	exclusive,
+	everyMetricHasTime,
+}: {
+	exclusive: boolean;
+	everyMetricHasTime: boolean;
+}) {
 	return (
 		<>
 			<ListItem>
@@ -1048,9 +1092,15 @@ function SemanticLayerQueryRules({ exclusive }: { exclusive: boolean }) {
 			<ListItem>
 				Name group_by items as <Bold>entity__dimension</Bold> exactly as documented (e.g.{' '}
 				<Bold>customer__region</Bold>); time dimensions take a granularity suffix (
-				<Bold>metric_time__month</Bold>, <Bold>order__ordered_at__week</Bold>) and every metric supports{' '}
-				<Bold>metric_time</Bold>. In <Bold>where</Bold>, reference dimensions through templates so the layer
-				resolves the joins: <Bold>{"{{ Dimension('customer__region') }} = 'EMEA'"}</Bold>,{' '}
+				<Bold>metric_time__month</Bold>, <Bold>order__ordered_at__week</Bold>)
+				{everyMetricHasTime && (
+					<>
+						{' '}
+						and every metric supports <Bold>metric_time</Bold>
+					</>
+				)}
+				. In <Bold>where</Bold>, reference dimensions through templates so the layer resolves the joins:{' '}
+				<Bold>{"{{ Dimension('customer__region') }} = 'EMEA'"}</Bold>,{' '}
 				<Bold>{"{{ TimeDimension('metric_time', 'day') }} >= '2024-01-01'"}</Bold>. Prefer start_time and
 				end_time for plain date ranges.
 			</ListItem>

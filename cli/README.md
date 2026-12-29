@@ -43,6 +43,8 @@ pip install 'nao-core[notion]'
 pip install 'nao-core[semantic-layer]'
 ```
 
+Apache Ossie semantic layers are included in the core package and do not require an extra.
+
 Obsidian support is included in the core package and does not require an extra.
 
 Combine multiple extras in a single install:

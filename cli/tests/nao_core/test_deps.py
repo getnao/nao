@@ -6,7 +6,7 @@ from packaging.requirements import Requirement
 from nao_core.config import NaoConfig
 from nao_core.config.databases import DatabricksConfig
 from nao_core.config.llm import LLMConfig, LLMProvider, ProviderConfig
-from nao_core.config.semantic_layer import SemanticLayerConfig
+from nao_core.config.semantic_layer import SemanticLayerConfig, SemanticLayerType
 from nao_core.deps import MissingDependencyError, get_required_extras, require_database_backend, require_dependency
 
 
@@ -57,6 +57,12 @@ def test_semantic_layer_config_requires_semantic_layer_extra():
 
     assert "semantic-layer" in get_required_extras(config)
     assert "semantic-layer" not in get_required_extras(NaoConfig(project_name="p"))
+
+
+def test_ossie_semantic_layer_needs_no_extra():
+    semantic_layer = SemanticLayerConfig(type=SemanticLayerType.OSSIE, manifest_path="model.yaml")
+
+    assert get_required_extras(NaoConfig(project_name="p", semantic_layer=semantic_layer)) == []
 
 
 def test_databricks_llm_provider_requires_the_openai_extra_not_the_warehouse_one():

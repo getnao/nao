@@ -868,10 +868,12 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		section: 'SQL',
 		search: { tab: 'sql' },
 		title: 'Semantic layer',
-		description: 'Choose whether the agent queries metrics through the dbt MetricFlow semantic layer.',
+		description:
+			'Choose whether the agent queries metrics through the dbt MetricFlow or Apache Ossie semantic layer.',
 		keywords: [
 			'semantic',
 			'metricflow',
+			'ossie',
 			'dbt',
 			'metrics',
 			'dimensions',

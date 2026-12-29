@@ -1674,6 +1674,31 @@ def test_compile_semantic_query_reports_unknown_metric(semantic_layer_project_fo
     assert "revenue" in response.json()["detail"]
 
 
+def test_compile_semantic_query_on_an_ossie_model(tmp_path):
+    model = SEMANTIC_MANIFEST_FIXTURE.parent / "ossie" / "shop.ossie.yaml"
+    config = {
+        "project_name": "test-project",
+        "databases": [{"name": "warehouse", "type": "duckdb", "path": ":memory:"}],
+        "semantic_layer": {"type": "ossie", "manifest_path": str(model)},
+    }
+    (tmp_path / "nao_config.yaml").write_text(yaml.dump(config))
+    client = TestClient(app, headers=INTERNAL_HEADERS)
+
+    compiled = client.post(
+        "/semantic_layer/compile",
+        json={"nao_project_folder": str(tmp_path), "metrics": ["orders__total_revenue"]},
+    )
+    refused = client.post(
+        "/semantic_layer/compile",
+        json={"nao_project_folder": str(tmp_path), "metrics": ["dax_revenue"]},
+    )
+
+    assert compiled.status_code == 200, compiled.text
+    assert "SUM" in compiled.json()["sql"]
+    assert refused.status_code == 422
+    assert "only written for DAX" in refused.json()["detail"]
+
+
 def test_compile_semantic_query_without_semantic_layer(duckdb_project_folder):
     client = TestClient(app, headers=INTERNAL_HEADERS)
 

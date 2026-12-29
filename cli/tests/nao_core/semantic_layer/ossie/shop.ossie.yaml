@@ -1,0 +1,77 @@
+# The data and queries of Appendix B of Ossie's wide table specification, plus what vendor exports add to it.
+version: 0.3.0.dev0
+name: shop
+ai_context:
+  instructions: Revenue excludes taxes.
+datasets:
+  - name: customers
+    source: SELECT * FROM main.raw_customers WHERE NOT deleted
+    primary_key: [id]
+    fields:
+      - { name: id, expression: { sql: customer_id } }
+      - { name: region, expression: { sql: region }, description: Sales region }
+      - { name: signed_up_on, expression: { sql: signed_up_on }, datatype: Date }
+      - { name: updated_on, expression: { sql: signed_up_on }, datatype: Date }
+      - name: internal_note
+        expression: { sql: region }
+        extended_metadata: { hidden: true }
+    metrics:
+      - { name: customer_count, expression: { sql: COUNT(*) } }
+  - name: orders
+    source: { kind: table, identifier: [main, orders] }
+    primary_key: [order_id, line]
+    fields:
+      - { name: order_id, expression: { sql: order_id } }
+      - { name: line, expression: { sql: line } }
+      - { name: customer_id, expression: { sql: customer_id } }
+      - { name: status, expression: { sql: status } }
+      - { name: ordered_at, expression: { sql: ordered_at }, datatype: DateTime }
+      - { name: net_amount, expression: { sql: amount - discount } }
+      - { name: is_paid, expression: { sql: status = 'completed' OR status = 'shipped' } }
+    metrics:
+      - name: total_revenue
+        display_name: Total revenue
+        description: Order amounts after discount
+        ai_context: { synonyms: [sales, turnover] }
+        expression: { sql: SUM(net_amount) }
+      - { name: gross_revenue, expression: { sql: SUM(source.amount) } }
+      - { name: completed_orders, expression: { sql: COUNT(*) FILTER (WHERE status = 'completed') } }
+      - { name: unpaid_first_lines, expression: { sql: COUNT(CASE WHEN NOT is_paid AND line = 1 THEN 1 END) } }
+  - name: returns
+    source: main.returns
+    primary_key: [return_id]
+    fields:
+      - { name: return_id, expression: { sql: return_id } }
+      - { name: customer_id, expression: { sql: customer_id } }
+      - { name: returned_at, expression: { sql: returned_at }, datatype: Date }
+      - { name: amount, expression: { sql: amount } }
+    metrics:
+      - { name: total_returns, expression: { sql: SUM(amount) } }
+  - name: visits
+    source: main.visits
+    fields:
+      - { name: customer_id, expression: { sql: customer_id } }
+    metrics:
+      - { name: visit_count, expression: { sql: COUNT(*) } }
+relationships:
+  - { name: orders_to_customers, from: orders, to: customers, from_columns: [customer_id], to_columns: [id] }
+  - { name: returns_to_customers, from: returns, to: customers, from_columns: [customer_id], to_columns: [id] }
+  - name: customers_to_visits
+    from: customers
+    to: visits
+    from_columns: [id]
+    to_columns: [customer_id]
+    cardinality: OneToMany
+metrics:
+  - name: revenue_per_customer
+    expression: { sql: SUM(orders.net_amount) / COUNT(DISTINCT customers.id) }
+  - name: net_sales
+    expression: { sql: "AGG(orders.total_revenue) - COALESCE(AGG(returns.total_returns), 0)" }
+  - name: revenue_rank
+    expression: { sql: RANK() OVER (ORDER BY SUM(orders.net_amount) DESC) }
+  - name: western_revenue
+    expression: { sql: SUM(orders.net_amount) FILTER (WHERE customers.region = 'WEST') }
+  - name: row_count
+    expression: { sql: COUNT(*) }
+  - name: dax_revenue
+    expression: { nonportable_dialects: [{ dialect: DAX, expression: "SUM(Orders[Amount])" }] }

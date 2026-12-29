@@ -1,6 +1,6 @@
 ---
 name: add-semantic-layer
-description: Wire a semantic layer into a nao agent so that metric queries are routed through a single source of truth. Supports dbt MetricFlow (dbt Cloud with Semantic Layer), Snowflake (views or semantic views via MCP), an in-house nao YAML semantic layer, or other tools (via MCP discovery). Installs the right MCP server, updates RULES.md to route metric queries through the semantic layer, and (for the nao YAML option) generates starter metric files. Use after a first round of tests has shown the agent struggling with metric reliability. Do not use for raw rule writing (write-context-rules) or first-time setup (setup-context).
+description: Wire a semantic layer into a nao agent so that metric queries are routed through a single source of truth. Supports dbt MetricFlow (dbt Cloud with Semantic Layer), Apache Ossie files (e.g. exported from Cube, Snowflake or Omni), Snowflake (views or semantic views via MCP), an in-house nao YAML semantic layer, or other tools (via MCP discovery). Installs the right MCP server, updates RULES.md to route metric queries through the semantic layer, and (for the nao YAML option) generates starter metric files. Use after a first round of tests has shown the agent struggling with metric reliability. Do not use for raw rule writing (write-context-rules) or first-time setup (setup-context).
 ---
 
 # add-semantic-layer
@@ -24,8 +24,9 @@ If failures are concentrated on schema gaps or date logic, a semantic layer does
 | ------------------------------ | -------------- | ---------------------------------------------------------- |
 | **dbt MetricFlow**             | Metric store   | Already running dbt Cloud with the Semantic Layer enabled. |
 | **Snowflake views / semantic** | Semantic layer | Snowflake; using curated views or native semantic views.   |
+| **Apache Ossie**               | Metric store   | Has an Ossie file, or a tool that exports or converts one. |
 | **nao semantic files**         | Semantic layer | No existing layer. Want a lightweight in-repo YAML.        |
-| **Other**                      | Varies         | Looker/LookML, Cube, AtScale, etc.                         |
+| **Other**                      | Varies         | Looker/LookML, AtScale, etc.                               |
 
 ## Path A — dbt MetricFlow (dbt Cloud with Semantic Layer)
 
@@ -96,6 +97,21 @@ For users with no existing semantic layer. **One file: `semantics/semantic.yaml`
 Walk through dimensions first (slice axes: date, plan, country — capture `name`, `type`, `description`, and allowed `values` for categoricals), then top metrics (capture `name`, `definition`, source `table` + `column` + `aggregation`, `grain`, `dimensions`, `filters`).
 
 Hand off to `write-context-rules`: in `## Key Metrics Reference`, point every metric at `semantics/semantic.yaml`.
+
+## Path E — Apache Ossie
+
+nao runs the metrics of an [Apache Ossie](https://github.com/apache/ossie) file itself, with no MCP server. The user provides the file: Snowflake exports one with `SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW`, and the [Ossie converters](https://github.com/apache/ossie-converters) produce one from Cube, Omni and others. For dbt, use `type: metricflow` instead: converting to Ossie loses metrics.
+
+```yaml
+semantic_layer:
+    type: ossie
+    manifest_path: semantic/model.ossie.yaml
+    database: warehouse # only needed when several databases are configured
+```
+
+Run `nao sync`, then read `semantics/unsupported.md` with the user: it lists each metric nao refuses to run, with the reason. Most are fixed in the model, for example by naming the dataset in `COUNT(orders.*)` or by adding a `primary_key` to a joined dataset.
+
+Hand off to `write-context-rules`: in `## Key Metrics Reference`, route each metric through `execute_semantic_query`.
 
 ## Validate
 

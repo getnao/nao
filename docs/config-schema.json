@@ -3541,10 +3541,10 @@
 				"type": {
 					"$ref": "#/$defs/SemanticLayerType",
 					"default": "metricflow",
-					"description": "The semantic layer engine. Only `metricflow` (dbt Semantic Layer) is supported today."
+					"description": "The semantic layer format: `metricflow` (dbt Semantic Layer) or `ossie` (Apache Ossie)."
 				},
 				"manifest_path": {
-					"description": "Path to the `semantic_manifest.json` produced by `dbt parse` (relative to nao_config.yaml or absolute).",
+					"description": "Path to the definitions, relative to nao_config.yaml or absolute: the `semantic_manifest.json` produced by `dbt parse` for `metricflow`, or the YAML or JSON model for `ossie`.",
 					"title": "Manifest Path",
 					"type": "string"
 				},
@@ -3568,7 +3568,7 @@
 		},
 		"SemanticLayerType": {
 			"description": "Supported semantic layer engines.",
-			"enum": ["metricflow"],
+			"enum": ["metricflow", "ossie"],
 			"title": "SemanticLayerType",
 			"type": "string"
 		},
@@ -4871,7 +4871,7 @@
 				}
 			],
 			"default": null,
-			"description": "The semantic layer (dbt MetricFlow) the agent can query"
+			"description": "The semantic layer (dbt MetricFlow or Apache Ossie) the agent can query"
 		},
 		"tableau": {
 			"anyOf": [
