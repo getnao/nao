@@ -17,6 +17,7 @@ import { StoryRouteContent } from '@/components/story-route-content';
 import { SidePanelProvider } from '@/contexts/side-panel';
 import { useSidePanel } from '@/hooks/use-side-panel';
 import { getRowSecurityReview, isPendingApproverRequest, waitingActionItems } from '@/lib/inbox-actions';
+import { foldFeedItems, unreadFeedEvents } from '@/lib/inbox-folds';
 import { Button } from '@/components/ui/button';
 import { IconSegmentedToggle } from '@/components/ui/icon-segmented-toggle';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -98,11 +99,18 @@ function InboxPage() {
 		}
 	}
 
+	/** Reading a folded row reads all its events, and only its newest one comes back unread, which is enough to show it. */
 	function handleSetRead(item: AutomationFeedItem, read: boolean) {
-		const readAt = read ? new Date() : null;
 		if (read) {
 			setReadThisVisitIds((ids) => new Set(ids).add(item.id));
 		}
+		for (const event of read ? unreadFeedEvents(item) : [item]) {
+			setEventRead(event, read);
+		}
+	}
+
+	function setEventRead(item: AutomationFeedItem, read: boolean) {
+		const readAt = read ? new Date() : null;
 		if (item.kind === 'automation') {
 			const queryKey = trpc.automation.feed.queryKey({});
 			queryClient.setQueryData(queryKey, (runs) =>
@@ -154,7 +162,7 @@ function InboxPage() {
 	const { mutate: mutateReview, isPending: isReviewPending } = reviewRequest;
 
 	const handleReviewRequest = useCallback(
-		(item: NotificationFeedItem, isApproved: boolean, note?: string) => {
+		(item: AutomationFeedItem, isApproved: boolean, note?: string) => {
 			const review = getRowSecurityReview(item);
 			if (!review || isReviewPending) {
 				return;
@@ -174,7 +182,10 @@ function InboxPage() {
 		() => (notifications.data ?? []).map(toNotificationFeedItem),
 		[notifications.data],
 	);
-	const feedItems = useMemo(() => mergeFeedItems(feed.data ?? [], notificationItems), [feed.data, notificationItems]);
+	const feedItems = useMemo(
+		() => foldFeedItems(mergeFeedItems(feed.data ?? [], notificationItems)),
+		[feed.data, notificationItems],
+	);
 	const unreadNotificationCount = useUnreadCount(project.data?.id).data ?? 0;
 	const unreadRunCount = useUnreadAutomationRunCount(automationsEnabled, project.data?.id).data ?? 0;
 	const hasUnread = unreadNotificationCount > 0 || unreadRunCount > 0;

@@ -30,7 +30,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Streamdown } from 'streamdown';
 import { splitCodeIntoSegments } from '@nao/shared/story-segments';
-import { NOTIFICATION_CATEGORY_LABELS } from '@nao/shared/types';
+import { isResolvedProblem, NOTIFICATION_CATEGORY_LABELS } from '@nao/shared/types';
 import type { displayChart } from '@nao/shared/tools';
 import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock } from '@nao/shared/story-segments';
 import type {
@@ -39,6 +39,7 @@ import type {
 	SharedNotificationPayload,
 	ShareRole,
 	StoryHealthNotificationPayload,
+	StoryProblemProgress,
 	StoryRefreshNotificationPayload,
 	StorySubscriptionNotificationPayload,
 	StoryTransferNotificationPayload,
@@ -51,7 +52,7 @@ import GithubIcon from '@/components/icons/github-icon.svg';
 import SlackIcon from '@/components/icons/slack.svg';
 import { SegmentList } from '@/components/story-rendering';
 import { StoryChartEmbed, StoryMapEmbed, StoryTableEmbed } from '@/components/story-embeds';
-import { getFeedItemActor, isFeedItemUnread } from '@/components/feed-filter-bar';
+import { getFeedItemActor } from '@/components/feed-filter-bar';
 import { ChartDisplay } from '@/components/tool-calls/display-chart';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -68,6 +69,7 @@ import {
 	getRowSecurityReviewFromNotification,
 	isPendingApproverRequest,
 } from '@/lib/inbox-actions';
+import { feedEvents, getDayLabel, isFeedItemUnread } from '@/lib/inbox-folds';
 
 export type AutomationFeedRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -110,6 +112,7 @@ export type AutomationFeedAutomationItem = {
 		text: string | null;
 		charts: AutomationFeedChart[];
 	};
+	folded?: AutomationFeedItem[];
 };
 
 export type ShareVisibility = 'project' | 'specific';
@@ -127,6 +130,7 @@ export type NotificationFeedItem = {
 		payload: Record<string, unknown> | null;
 		readAt: string | Date | null;
 	};
+	folded?: AutomationFeedItem[];
 };
 
 export type AutomationFeedItem = AutomationFeedAutomationItem | NotificationFeedItem;
@@ -470,6 +474,14 @@ function ItemSummary({
 	reviewing?: boolean;
 }) {
 	const { avatar, title, preview, chart } = getItemSummary(item);
+	const foldLabel = describeFold(item);
+	const rowPreview = foldLabel ? (
+		<>
+			<span className='font-medium text-foreground/80'>{foldLabel}</span> · {preview}
+		</>
+	) : (
+		preview
+	);
 	const isUnread = isFeedItemUnread(item);
 	const pendingRequest = isPendingApproverRequest(item);
 	const startedAt = new Date(item.startedAt);
@@ -532,7 +544,7 @@ function ItemSummary({
 							{time}
 						</div>
 						<div className='flex items-center gap-3'>
-							<div className={previewClassName}>{preview}</div>
+							<div className={previewClassName}>{rowPreview}</div>
 							{thumbnail}
 						</div>
 					</div>
@@ -541,7 +553,7 @@ function ItemSummary({
 						<span className={cn(titleClassName, 'min-w-0 flex-1 @xl:w-40 @xl:flex-none @3xl:w-64')}>
 							{title}
 						</span>
-						<div className={cn(previewClassName, 'hidden @xl:block')}>{preview}</div>
+						<div className={cn(previewClassName, 'hidden @xl:block')}>{rowPreview}</div>
 						{thumbnail}
 						{!requestActions && time}
 					</div>
@@ -685,9 +697,8 @@ function ItemDetail({
 }) {
 	const isUnread = isFeedItemUnread(item);
 	const readToggle = <ReadToggleButton isUnread={isUnread} onToggle={() => actions.onSetRead?.(item, isUnread)} />;
-
-	if (item.kind === 'notification') {
-		return (
+	const detail =
+		item.kind === 'notification' ? (
 			<NotificationDetail
 				item={item}
 				onOpen={actions.onOpenNotification}
@@ -698,17 +709,71 @@ function ItemDetail({
 				reviewError={actions.reviewError?.itemId === item.id ? actions.reviewError.message : undefined}
 				layout={layout}
 			/>
+		) : (
+			<AutomationRunDetail
+				item={item}
+				hideHeader={hideHeader}
+				readToggle={readToggle}
+				isCancelling={actions.cancellingRunId === item.run.id}
+				onCancel={actions.onCancelRun ? () => actions.onCancelRun?.(item.run.id) : undefined}
+			/>
 		);
+
+	if (!item.folded) {
+		return detail;
 	}
 	return (
-		<AutomationRunDetail
-			item={item}
-			hideHeader={hideHeader}
-			readToggle={readToggle}
-			isCancelling={actions.cancellingRunId === item.run.id}
-			onCancel={actions.onCancelRun ? () => actions.onCancelRun?.(item.run.id) : undefined}
-		/>
+		<div className='flex flex-col gap-8'>
+			{detail}
+			<FoldedEvents item={item} />
+		</div>
 	);
+}
+
+function FoldedEvents({ item }: { item: AutomationFeedItem }) {
+	const leadTitle = getItemSummary(item).title;
+	return (
+		<section className='flex flex-col gap-2'>
+			<h3 className='text-xs font-medium tracking-wide text-muted-foreground uppercase'>Earlier</h3>
+			<ul className='flex flex-col divide-y rounded-lg border'>
+				{item.folded?.map((event) => {
+					const { title, preview } = getItemSummary(event);
+					return (
+						<li key={event.id} className='flex items-center gap-3 px-3 py-2 text-sm'>
+							<time className='shrink-0 text-xs text-muted-foreground tabular-nums'>
+								{formatRequestWhen(new Date(event.startedAt))}
+							</time>
+							<div className='min-w-0 flex-1 truncate text-muted-foreground [&_p]:inline'>
+								{title !== leadTitle && <span className='font-medium text-foreground'>{title} · </span>}
+								{preview}
+							</div>
+						</li>
+					);
+				})}
+			</ul>
+		</section>
+	);
+}
+
+function describeFold(item: AutomationFeedItem): string | null {
+	if (!item.folded) {
+		return null;
+	}
+	const count = item.folded.length + 1;
+	if (item.kind === 'automation') {
+		return item.run.status === 'failed' ? `Failed ${count} times` : `${count} runs`;
+	}
+	const { category, payload } = item.notification;
+	if (category === 'feedback') {
+		const negativeCount = feedEvents(item).filter(
+			(event) => event.kind === 'notification' && event.notification.payload?.vote === 'down',
+		).length;
+		return negativeCount > 0 ? `${count} feedback, ${negativeCount} negative` : `${count} feedback`;
+	}
+	if (category === 'story_refresh' && payload?.status === 'refreshed') {
+		return `Refreshed ${count} times`;
+	}
+	return `${count} alerts`;
 }
 
 function NotificationDetail({
@@ -1150,25 +1215,6 @@ function groupItemsByDay(items: AutomationFeedItem[]): FeedDayGroup[] {
 	return groups;
 }
 
-function getDayLabel(date: Date, today: Date): string {
-	const daysAgo = Math.round((startOfDay(today) - startOfDay(date)) / 86_400_000);
-	if (daysAgo <= 0) {
-		return 'Today';
-	}
-	if (daysAgo === 1) {
-		return 'Yesterday';
-	}
-	if (daysAgo < 7) {
-		return 'Last 7 days';
-	}
-	const isSameYear = date.getFullYear() === today.getFullYear();
-	return date.toLocaleDateString(undefined, { month: 'long', year: isSameYear ? undefined : 'numeric' });
-}
-
-function startOfDay(date: Date): number {
-	return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-}
-
 type NotificationPresentation = {
 	Icon: ComponentType<{ className?: string }>;
 	tone?: FeedIconTone;
@@ -1199,9 +1245,9 @@ function getNotificationPresentation(
 		const isCost = (notification.payload as StoryHealthNotificationPayload | null)?.reason === 'cost';
 		return {
 			Icon: isCost ? CircleDollarSign : Send,
-			tone: isCost ? undefined : 'destructive',
+			tone: isCost || isResolvedProblem(notification.payload) ? undefined : 'destructive',
 			title: notification.title,
-			description: <p>{notification.body}</p>,
+			description: <ProblemSentence notification={notification} />,
 		};
 	}
 
@@ -1228,9 +1274,9 @@ function getNotificationPresentation(
 		if (payload?.kind === 'story_refresh' && payload.status === 'failed') {
 			return {
 				Icon,
-				tone: 'destructive',
+				tone: payload.resolvedAt ? undefined : 'destructive',
 				title: payload.storyTitle ?? notification.title,
-				description: <p className='text-destructive'>{notification.body ?? 'Refresh failed.'}</p>,
+				description: <ProblemSentence notification={notification} className='text-destructive' />,
 			};
 		}
 		if (payload?.kind === 'story_refresh' && payload.status === 'refreshed') {
@@ -1306,6 +1352,29 @@ function getNotificationPresentation(
 		title: notification.title,
 		description: notification.body,
 	};
+}
+
+function ProblemSentence({
+	notification,
+	className,
+}: {
+	notification: NotificationFeedItem['notification'];
+	className?: string;
+}) {
+	const { failures = 1, resolvedAt } = (notification.payload ?? {}) as StoryProblemProgress;
+	if (resolvedAt) {
+		return (
+			<p>
+				<span className='font-medium text-foreground'>Works again.</span> {notification.body}
+			</p>
+		);
+	}
+	return (
+		<p className={className}>
+			{failures > 1 && `Failed ${failures} times in a row · `}
+			{notification.body}
+		</p>
+	);
 }
 
 function RequestSentence({ payload }: { payload: RowSecurityReviewNotificationPayload }) {
