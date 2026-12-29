@@ -10,7 +10,8 @@ import dbConfig from './dbConfig';
 
 const SCHEMA = 'nao_admin_mode';
 const PARSED_QUERY = 'pg_temp.nao_parsed_query';
-const PROVISION_LOCK = 'nao_admin_mode_provision';
+/** Queries share it, and whoever drops the views takes it alone, before either locks a table. They cannot deadlock. */
+const VIEWS_LOCK = 'nao_admin_mode_views';
 const STATEMENT_TIMEOUT_MS = 30_000;
 const OWNER_IDLE_TIMEOUT_S = 20;
 const DATE_OID = 1082;
@@ -65,6 +66,7 @@ export async function runSandboxedPostgresQuery(
 			await tx.unsafe(`SET LOCAL search_path = ${SCHEMA}`);
 			await tx`SET LOCAL standard_conforming_strings = on`;
 			await tx.unsafe(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`);
+			await tx`SELECT pg_advisory_xact_lock_shared(hashtext(${VIEWS_LOCK}))`;
 			await assertOnlyReadsScopedViews(tx);
 			const columns = await parseIntoView(tx, sql);
 			await assertOnlyUsesScopedViews(tx);
@@ -83,17 +85,24 @@ export async function runSandboxedPostgresQuery(
 
 /** The views depend on the app tables and would block migrations that change them. The next query recreates them. */
 export async function dropAppDbSandbox(owner: postgres.Sql): Promise<void> {
-	await owner.unsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
+	await owner.begin(async (tx) => {
+		await lockViews(tx);
+		await tx.unsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
+	});
 }
 
 function getOwnerClient(): postgres.Sql {
-	ownerClient ??= postgres(dbConfig.dbUrl, {
+	ownerClient ??= openOwnerClient(2);
+	return ownerClient;
+}
+
+function openOwnerClient(max: number): postgres.Sql {
+	return postgres(dbConfig.dbUrl, {
 		ssl: env.DB_SSL ? 'require' : undefined,
-		max: 2,
+		max,
 		idle_timeout: OWNER_IDLE_TIMEOUT_S,
 		onnotice: () => {},
 	});
-	return ownerClient;
 }
 
 function openQueryClient({ role, password }: QueryLogin): postgres.Sql {
@@ -114,9 +123,11 @@ async function ensureSandbox(owner: postgres.Sql): Promise<QueryLogin> {
 	if (await isProvisioned(owner, login, fingerprint)) {
 		return login;
 	}
+	// Its own connection: it waits for running queries, which need the shared ones to take their lease.
+	const provisioner = openOwnerClient(1);
 	try {
-		await owner.begin(async (tx) => {
-			await tx`SELECT pg_advisory_xact_lock(hashtext(${PROVISION_LOCK}))`;
+		await provisioner.begin(async (tx) => {
+			await lockViews(tx);
 			if (!(await isProvisioned(tx, login, fingerprint))) {
 				await provision(tx, login, fingerprint);
 			}
@@ -127,6 +138,8 @@ async function ensureSandbox(owner: postgres.Sql): Promise<QueryLogin> {
 				'Allow the DB_URI user to create roles and schemas, or create an empty login yourself and set ADMIN_MODE_DB_URI.',
 			{ cause: error },
 		);
+	} finally {
+		await provisioner.end({ timeout: 5 });
 	}
 	return login;
 }
@@ -160,6 +173,10 @@ async function isProvisioned(owner: postgres.ISql, { role }: QueryLogin, fingerp
 		SELECT obj_description(to_regnamespace(${SCHEMA})::oid, 'pg_namespace') = ${fingerprint}
 			AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ${role}) AS ready`;
 	return state.ready === true;
+}
+
+async function lockViews(tx: postgres.TransactionSql): Promise<void> {
+	await tx`SELECT pg_advisory_xact_lock(hashtext(${VIEWS_LOCK}))`;
 }
 
 async function provision(tx: postgres.TransactionSql, login: QueryLogin, fingerprint: string): Promise<void> {

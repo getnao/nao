@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import pg from 'pg';
+import postgres from 'postgres';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import type { AppDbQueryResult } from '../../src/db/readonly-app-db';
@@ -138,12 +139,36 @@ describe('SQL that got past the validator', () => {
 		async () => {
 			const query = runWithoutValidator(`${SLOW_CTE} SELECT text, n > 0 AS slow FROM v_messages, slow`);
 			await new Promise((resolve) => setTimeout(resolve, 1000));
-			const [{ rows }] = await Promise.all([query, execute('DROP SCHEMA nao_admin_mode CASCADE')]);
+			const [{ rows }] = await Promise.all([query, dropViews()]);
 
 			expect(rows).toEqual([{ text: OWN_TEXT, slow: true }]);
 			expect((await runWithoutValidator('SELECT text FROM v_messages')).rows).toEqual([{ text: OWN_TEXT }]);
 		},
 		15_000,
+	);
+
+	it.runIf(isPostgres)(
+		'never blocks or fails the migrations that drop the views',
+		async () => {
+			let migrating = true;
+			const queries = Array.from({ length: 8 }, async () => {
+				while (migrating) {
+					await runWithoutValidator('SELECT text FROM v_messages').catch(String);
+				}
+			});
+			try {
+				for (let count = 0; count < 40; count++) {
+					await dropViews();
+					await new Promise((resolve) => setTimeout(resolve, 40));
+				}
+			} finally {
+				migrating = false;
+				await Promise.all(queries);
+			}
+
+			expect((await runWithoutValidator('SELECT text FROM v_messages')).rows).toEqual([{ text: OWN_TEXT }]);
+		},
+		30_000,
 	);
 
 	it.runIf(isPostgres)('keeps concurrent queries on their own project', async () => {
@@ -159,6 +184,16 @@ describe('SQL that got past the validator', () => {
 		);
 	});
 });
+
+async function dropViews(): Promise<void> {
+	const { dropAppDbSandbox } = await import('../../src/db/app-db-sandbox');
+	const migration = postgres(stack.server.databaseUrl, { max: 1, onnotice: () => {} });
+	try {
+		await dropAppDbSandbox(migration);
+	} finally {
+		await migration.end();
+	}
+}
 
 async function insertMessage(message: {
 	id: string;

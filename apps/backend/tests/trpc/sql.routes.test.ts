@@ -91,6 +91,7 @@ describe('SQL edit routes', () => {
 		mocks.getLatestExecuteSqlByQueryId.mockResolvedValue(existingSqlQuery);
 		mocks.buildToolContext.mockResolvedValue({});
 		mocks.executeQuery.mockResolvedValue(existingSqlQuery.toolOutput);
+		mocks.getUserRoleInProject.mockResolvedValue('user');
 	});
 
 	it.each(['previewQuery', 'updateQuery'] as const)('resolves the stored query once for %s', async (route) => {
@@ -99,6 +100,26 @@ describe('SQL edit routes', () => {
 		expect(mocks.getLatestExecuteSqlByQueryId).toHaveBeenCalledTimes(1);
 		expect(mocks.getLatestExecuteSqlByQueryId).toHaveBeenCalledWith('query_1');
 		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-id', 'user-id');
+	});
+
+	it.each([
+		{ role: null, adminMode: false, runs: false },
+		{ role: 'viewer', adminMode: false, runs: false },
+		{ role: 'user', adminMode: false, runs: true },
+		{ role: null, adminMode: true, runs: false },
+		{ role: 'user', adminMode: true, runs: false },
+		{ role: 'context_admin', adminMode: true, runs: true },
+		{ role: 'admin', adminMode: true, runs: true },
+	])('checks the current role of the chat owner: $role, admin mode $adminMode', async ({ role, adminMode, runs }) => {
+		mocks.getUserRoleInProject.mockResolvedValue(role);
+		mocks.getLatestExecuteSqlByQueryId.mockResolvedValue({ ...existingSqlQuery, adminMode });
+		const calls = await Promise.allSettled([
+			caller.sql.previewQuery({ queryId: 'query_1', sql_query: 'select 2' }),
+			caller.sql.updateQuery({ queryId: 'query_1', sql_query: 'select 2' }),
+		]);
+
+		expect(calls.map(({ status }) => status)).toEqual(Array(2).fill(runs ? 'fulfilled' : 'rejected'));
+		expect(mocks.executeQuery).toHaveBeenCalledTimes(runs ? 2 : 0);
 	});
 });
 
@@ -162,6 +183,7 @@ describe('semantic query edit routes', () => {
 		mocks.getLatestExecuteSqlByQueryId.mockResolvedValue(existingSemanticQuery);
 		mocks.buildToolContext.mockResolvedValue({});
 		mocks.compileSemanticQuery.mockResolvedValue(compiled);
+		mocks.getUserRoleInProject.mockResolvedValue('user');
 		mocks.executeQuery.mockResolvedValue({ id: 'query_1', columns: ['revenue'], data: [{ revenue: 90 }] });
 	});
 
@@ -199,6 +221,21 @@ describe('semantic query edit routes', () => {
 
 		expect(mocks.executeQuery).not.toHaveBeenCalled();
 		expect(mocks.assertProjectCloudBillingAccess).not.toHaveBeenCalled();
+	});
+
+	it('refuses a chat owner who left the project', async () => {
+		mocks.getUserRoleInProject.mockResolvedValue(null);
+		const input = { queryId: 'query_1', query: { metrics: ['revenue'] } };
+
+		for (const call of [
+			caller.sql.updateSemanticQuery(input),
+			caller.sql.previewSemanticQuery(input),
+			caller.sql.compileSemanticQuery(input),
+			caller.sql.semanticLayerCatalog(input),
+		]) {
+			await expect(call).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		}
+		expect(mocks.buildToolContext).not.toHaveBeenCalled();
 	});
 
 	it('reports a definition the semantic layer rejects as a bad request', async () => {
