@@ -3,27 +3,27 @@ import { sql } from 'drizzle-orm';
 import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
 
-let pendingHealthQuery: Promise<boolean> | undefined;
+const HEALTH_CHECK_TIMEOUT_MS = 2_000;
 
-export async function checkDatabaseConnection(timeoutMs?: number): Promise<boolean> {
-	const query = sharePendingHealthQuery();
-	if (timeoutMs === undefined) {
-		return query;
-	}
-	return Promise.race([query, resolveFalseAfter(timeoutMs)]);
+let pendingHealthCheck: Promise<boolean> | undefined;
+
+/** Shares the running check so probes cannot pile up. The timeout ends the shared check itself, so a stalled query never decides later ones. */
+export function checkDatabaseConnection(): Promise<boolean> {
+	pendingHealthCheck ??= Promise.race([isDatabaseAnswering(), resolveFalseAfter(HEALTH_CHECK_TIMEOUT_MS)]).finally(
+		() => {
+			pendingHealthCheck = undefined;
+		},
+	);
+	return pendingHealthCheck;
 }
 
-/** Reuses the in-flight query so probes against a stalled database cannot pile up abandoned work. */
-function sharePendingHealthQuery(): Promise<boolean> {
-	pendingHealthQuery ??= runHealthQuery()
-		.then(
-			() => true,
-			() => false,
-		)
-		.finally(() => {
-			pendingHealthQuery = undefined;
-		});
-	return pendingHealthQuery;
+async function isDatabaseAnswering(): Promise<boolean> {
+	try {
+		await runHealthQuery();
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 async function runHealthQuery(): Promise<unknown> {

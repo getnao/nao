@@ -137,7 +137,6 @@ import { FRONTEND_DEV_ORIGIN, staticRoot } from './utils/static-root';
 
 const isDev = env.MODE !== 'prod';
 const HEALTH_PATH = '/api/health';
-const HEALTH_DATABASE_TIMEOUT_MS = 2_000;
 // pino-pretty transport uses worker threads and can't be resolved inside a Bun-compiled binary.
 // Unix path: /$bunfs/root/..., Windows path: B:/~BUN/root/...
 const isCompiled = typeof Bun !== 'undefined' && /(\$bunfs|~BUN)/.test(Bun.main);
@@ -473,7 +472,7 @@ app.get(HEALTH_PATH, { logLevel: 'silent' }, async (_request, reply) => {
 	if (isDraining()) {
 		return reply.status(503).send({ status: 'draining' });
 	}
-	if (!(await checkDatabaseConnection(HEALTH_DATABASE_TIMEOUT_MS))) {
+	if (!(await checkDatabaseConnection())) {
 		return reply.status(503).send({ status: 'database_unavailable' });
 	}
 	return { status: 'ok' };
