@@ -138,6 +138,8 @@ projectsPersistence:
 | `extraEnv` | `[]` | Extra env vars appended verbatim to the nao container |
 | `extraEnvFrom` | `[]` | Extra `envFrom` sources appended after the chart's ConfigMap/Secret |
 | `secrets.betterAuthSecret` | `""` | **Required.** Auth session secret |
+| `secrets.encryptionKey` | `""` | Encrypts the secrets stored in the database. Keep a copy: they cannot be read without it |
+| `config.encryptionKmsKeyRing` | `""` | Google Cloud KMS key ring to use instead of `secrets.encryptionKey` |
 | `secrets.openaiApiKey` | `""` | OpenAI API key |
 | `secrets.anthropicApiKey` | `""` | Anthropic API key |
 | `secrets.naoLicense` | `""` | Enterprise license — required for SSO providers |

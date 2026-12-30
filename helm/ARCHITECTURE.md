@@ -216,12 +216,14 @@ Environment variables are split between a `ConfigMap` (non-sensitive) and a `Sec
 **ConfigMap** — `helm/templates/configmap.yaml`:
 - `SERVER_PORT`, `FASTAPI_PORT`, `NODE_ENV`, `MODE`, `DOCKER`
 - `BETTER_AUTH_URL`
+- `NAO_ENCRYPTION_KMS_KEY_RING`
 - `NAO_CONTEXT_SOURCE`, `NAO_DEFAULT_PROJECT_PATH`
 - `NAO_CONTEXT_GIT_URL`, `NAO_CONTEXT_GIT_BRANCH`, `NAO_REFRESH_SCHEDULE`
 - `POSTHOG_KEY`, `POSTHOG_HOST`, `POSTHOG_DISABLED`
 
 **Secret** — `helm/templates/secret.yaml`:
 - `BETTER_AUTH_SECRET`
+- `NAO_ENCRYPTION_KEY`, `NAO_ENCRYPTION_PREVIOUS_KEY`, `NAO_ENCRYPTION_KMS_CREDENTIALS`
 - `DB_URI` (auto-built from subchart values when `postgresql.enabled=true`)
 - All LLM provider keys: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, Azure, AWS Bedrock
 - `NAO_CONTEXT_GIT_TOKEN`
@@ -299,6 +301,17 @@ All values under `secrets` are stored in a Kubernetes `Secret` object. In produc
 | Key | Env var | Description |
 |-----|---------|-------------|
 | `secrets.betterAuthSecret` | `BETTER_AUTH_SECRET` | **Required.** Signs user sessions. Generate with `openssl rand -base64 32`. Changing this value invalidates all active sessions. |
+
+#### Encryption of stored secrets
+
+| Key | Env var | Description |
+|-----|---------|-------------|
+| `secrets.encryptionKey` | `NAO_ENCRYPTION_KEY` | Master key that encrypts the API keys, tokens and environment variables stored in the database, at least 32 characters. Generate with `openssl rand -base64 32`. Leave empty to store them unencrypted. |
+| `secrets.encryptionPreviousKey` | `NAO_ENCRYPTION_PREVIOUS_KEY` | The master key being replaced. Remove it once the secrets are encrypted with the new one, within about an hour. |
+| `config.encryptionKmsKeyRing` | `NAO_ENCRYPTION_KMS_KEY_RING` | Google Cloud KMS key ring to use instead of a master key, with one key per user, project and organization. When moving to it, keep `encryptionKey` until every secret has moved. |
+| `secrets.encryptionKmsCredentials` | `NAO_ENCRYPTION_KMS_CREDENTIALS` | JSON key of a service account with the *Cloud KMS CryptoKey Encrypter/Decrypter* role and the `cloudkms.cryptoKeys.create` permission on this key ring. Leave empty to use Workload Identity. |
+
+> **Back up the master key and the database before turning encryption on, and upgrade every replica first.** Stored secrets cannot be read without their key, nor by older nao versions.
 
 #### Database
 

@@ -98,6 +98,9 @@ config:
   #    Matches the backend default (zod validation fallback).
   #    Override with the URL users access in their browser.
   betterAuthUrl: "http://localhost:5005"
+  # -- Google Cloud KMS key ring to use instead of secrets.encryptionKey:
+  # projects/<project>/locations/<location>/keyRings/<ring>
+  encryptionKmsKeyRing: ""
 
   # contextSource: local => project mounted as a volume at contextPath,
   # populated by the gitSync initContainer (see gitSync below).
@@ -225,6 +228,14 @@ extraEnvFrom: []
 secrets:
   # -- Required. Generate with: openssl rand -base64 32
   betterAuthSecret: ""
+
+  # -- Encrypts the secrets stored in the database. Generate with: openssl rand -base64 32
+  # Keep a copy: without it, stored API keys and tokens cannot be read again.
+  encryptionKey: ""
+  # -- The key encryptionKey replaces, until every secret is encrypted with the new one
+  encryptionPreviousKey: ""
+  # -- JSON key of the service account allowed to create and use keys in config.encryptionKmsKeyRing (optional)
+  encryptionKmsCredentials: ""
 
   # -- LLM provider API keys
   openaiApiKey: ""   # Set your OpenAI API key here

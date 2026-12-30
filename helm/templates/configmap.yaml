@@ -16,6 +16,9 @@ data:
   MODE: "prod"
   DOCKER: "1"
   BETTER_AUTH_URL: {{ .Values.config.betterAuthUrl | quote }}
+  {{- if .Values.config.encryptionKmsKeyRing }}
+  NAO_ENCRYPTION_KMS_KEY_RING: {{ .Values.config.encryptionKmsKeyRing | quote }}
+  {{- end }}
   NAO_CONTEXT_SOURCE: {{ .Values.config.contextSource | quote }}
   {{- if eq .Values.config.contextSource "api" }}
   NAO_PROJECTS_DIR: /app/projects

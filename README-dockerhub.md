@@ -43,6 +43,7 @@ docker run -d \
 | `OPENAI_API_KEY`           | No\*     | OpenAI API key                                                                |
 | `ANTHROPIC_API_KEY`        | No\*     | Anthropic API key                                                             |
 | `BETTER_AUTH_SECRET`       | No       | Secret key for authentication                                                 |
+| `NAO_ENCRYPTION_KEY`       | No       | Encrypts stored API keys and tokens, 32+ characters. Losing it loses them     |
 | `DB_URI`                   | No       | PostgreSQL connection string (uses SQLite if not set)                         |
 | `SERVER_PORT`              | No       | Port to listen to                                                             |
 | `NAO_CONTEXT_SOURCE`       | No       | `local` (default), `git`, or `api`                                            |

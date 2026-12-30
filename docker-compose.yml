@@ -5,6 +5,11 @@ services:
         env_file:
             - .env
         environment:
+            # The database never needs the secrets that protect what it stores
+            BETTER_AUTH_SECRET: ''
+            NAO_ENCRYPTION_KEY: ''
+            NAO_ENCRYPTION_PREVIOUS_KEY: ''
+            NAO_ENCRYPTION_KMS_CREDENTIALS: ''
             POSTGRES_USER: ${POSTGRES_USER:-nao}
             POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nao}
             POSTGRES_DB: ${POSTGRES_DB:-nao}
@@ -34,6 +39,8 @@ services:
             # Authentication & API Keys
             # =================================================================
             BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+            NAO_ENCRYPTION_KEY: ${NAO_ENCRYPTION_KEY:-}
+            NAO_ENCRYPTION_PREVIOUS_KEY: ${NAO_ENCRYPTION_PREVIOUS_KEY:-}
             OPENAI_API_KEY: ${OPENAI_API_KEY}
             ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
 
