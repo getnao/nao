@@ -595,6 +595,11 @@ const baseRawEnvSchema = z.object({
 	OTEL_SERVICE_NAME: z.string().default('nao'),
 
 	/** Admin mode lets project admins question nao's own data. Off, no admin query runs, not even a saved one. */
+	/** Login that admin mode queries run on, when the DB_URI user may not create roles. Postgres only. */
+	ADMIN_MODE_DB_URI: z
+		.string()
+		.optional()
+		.transform((val) => val?.trim() || undefined),
 	ADMIN_MODE_ENABLED: z
 		.enum(['true', 'false'])
 		.optional()

@@ -40,7 +40,7 @@ import { lockForShare, lockForUpdate } from '../db/lock-for-update';
 import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import { isCloud } from '../env';
 import {
-	ACTIVITY_MESSAGE_SOURCES,
+	CHAT_ACTIVITY_SOURCES,
 	ForkMetadata,
 	MessageVersionInfo,
 	StopReason,
@@ -934,7 +934,7 @@ function* assertOrganizationAcceptsActivityMessage(
 	source: UIMessage['source'],
 	target: { projectId: string } | { chatId: string },
 ): Steps<void> {
-	if (!isCloud || !source || !ACTIVITY_MESSAGE_SOURCES.includes(source)) {
+	if (!isCloud || !source || !CHAT_ACTIVITY_SOURCES.includes(source)) {
 		return;
 	}
 

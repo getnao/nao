@@ -101,7 +101,7 @@ export const MESSAGE_SOURCES = [
 
 export type MessageSource = (typeof MESSAGE_SOURCES)[number];
 
-export const HUMAN_PROMPT_SOURCES = [
+export const HUMAN_PROMPT_SOURCES: MessageSource[] = [
 	'web',
 	'slack',
 	'teams',
@@ -109,9 +109,9 @@ export const HUMAN_PROMPT_SOURCES = [
 	'mattermost',
 	'discord',
 	'whatsapp',
-] as const satisfies readonly MessageSource[];
+];
 
-export const ACTIVITY_MESSAGE_SOURCES: MessageSource[] = [...HUMAN_PROMPT_SOURCES, 'mcp'];
+export const CHAT_ACTIVITY_SOURCES: MessageSource[] = [...HUMAN_PROMPT_SOURCES, 'mcp'];
 
 export type UIMessage = UIGenericMessage<unknown, MessageCustomDataParts, UITools> & {
 	feedback?: MessageFeedback;

@@ -28,35 +28,35 @@ def test_create_context_returns_trino_context(base_config: TrinoConfig) -> None:
     assert isinstance(ctx, TrinoDatabaseContext)
 
 
-def test_description_reads_table_comment_from_system_metadata() -> None:
+def test_description_reads_table_comment_from_the_configured_catalog(base_config: TrinoConfig) -> None:
+    """Trino stores catalog names in lowercase, whatever the casing used in the config."""
+    config = base_config.model_copy(update={"catalog": "Hive"})
     conn = MagicMock()
-    conn.current_catalog = "hive"
     conn.raw_sql.return_value.fetchone.return_value = ("Revenue facts",)
 
-    ctx = TrinoDatabaseContext(conn, "dev_gold", "observed_interest_rates")
+    ctx = config.create_context(conn, "dev_gold", "observed_interest_rates")
     assert ctx.description() == "Revenue facts"
 
     sql = conn.raw_sql.call_args[0][0]
     assert "system.metadata.table_comments" in sql
-    assert "catalog_name" in sql and "schema_name" in sql and "table_name" in sql
-    assert "hive" in sql and "dev_gold" in sql and "observed_interest_rates" in sql
+    assert "catalog_name = 'hive'" in sql
+    assert "schema_name = 'dev_gold'" in sql
+    assert "table_name = 'observed_interest_rates'" in sql
 
 
 def test_description_returns_none_when_query_raises() -> None:
     conn = MagicMock()
-    conn.current_catalog = "hive"
     conn.raw_sql.side_effect = RuntimeError("no metadata")
 
-    ctx = TrinoDatabaseContext(conn, "s", "t")
+    ctx = TrinoDatabaseContext(conn, "s", "t", catalog="hive")
     assert ctx.description() is None
 
 
 def test_description_returns_none_when_comment_empty() -> None:
     conn = MagicMock()
-    conn.current_catalog = "hive"
     conn.raw_sql.return_value.fetchone.return_value = ("   ",)
 
-    ctx = TrinoDatabaseContext(conn, "s", "t")
+    ctx = TrinoDatabaseContext(conn, "s", "t", catalog="hive")
     assert ctx.description() is None
 
 
@@ -70,7 +70,7 @@ def test_columns_merge_comment_from_describe_output() -> None:
     ]
     conn.raw_sql.return_value.fetchall.return_value = describe_rows
 
-    ctx = TrinoDatabaseContext(conn, "dev", "users")
+    ctx = TrinoDatabaseContext(conn, "dev", "users", catalog="hive")
     cols = ctx.columns()
 
     sql = conn.raw_sql.call_args[0][0]
@@ -87,7 +87,7 @@ def test_columns_case_insensitive_comment_match() -> None:
 
     conn.raw_sql.return_value.fetchall.return_value = [("userid", "bigint", "", "from metastore", None)]
 
-    ctx = TrinoDatabaseContext(conn, "s", "t")
+    ctx = TrinoDatabaseContext(conn, "s", "t", catalog="hive")
     cols = ctx.columns()
     assert cols[0]["name"] == "UserId"
     assert cols[0]["description"] == "from metastore"
@@ -102,7 +102,7 @@ def test_columns_skips_short_rows_and_empty_comment() -> None:
         ("b", "int", "", "ok", None),
     ]
 
-    ctx = TrinoDatabaseContext(conn, "s", "t")
+    ctx = TrinoDatabaseContext(conn, "s", "t", catalog="hive")
     cols = ctx.columns()
     by_name = {c["name"]: c.get("description") for c in cols}
     assert by_name.get("a") is None
@@ -113,7 +113,7 @@ def test_columns_unchanged_when_describe_raises() -> None:
     conn = _conn_with_schema({"x": "int64"})
     conn.raw_sql.side_effect = RuntimeError("permission denied")
 
-    ctx = TrinoDatabaseContext(conn, "s", "t")
+    ctx = TrinoDatabaseContext(conn, "s", "t", catalog="hive")
     cols = ctx.columns()
     assert len(cols) == 1
     assert cols[0]["name"] == "x"

@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import { getActiveProjectId } from '@/lib/active-project';
 import { getRowSecurityReview } from '@/lib/inbox-actions';
+import { feedEvents, isFeedItemUnread } from '@/lib/inbox-folds';
 
 export type FeedTypeKey = 'automation' | 'my_request' | 'problem' | NotificationCategory;
 export type FeedReadStatus = 'all' | 'unread';
@@ -147,8 +148,8 @@ function matchesTypeAndActorFilters(
 		return false;
 	}
 	if (filters.actors.length > 0) {
-		const actor = getFeedItemActor(item, currentUserName);
-		if (!actor || !filters.actors.includes(actor)) {
+		const actors = feedEvents(item).map((event) => getFeedItemActor(event, currentUserName));
+		if (!actors.some((actor) => actor && filters.actors.includes(actor))) {
 			return false;
 		}
 	}
@@ -195,10 +196,6 @@ export function getFeedItemActor(item: AutomationFeedItem, currentUserName?: str
 		return (payload as StoryRefreshNotificationPayload | null)?.ownerName ?? null;
 	}
 	return null;
-}
-
-export function isFeedItemUnread(item: AutomationFeedItem): boolean {
-	return item.kind === 'automation' ? !item.run.readAt : !item.notification.readAt;
 }
 
 function SortArrows({ sort, className }: { sort: FeedSort; className?: string }) {
@@ -260,9 +257,11 @@ function countByType(items: AutomationFeedItem[]): Map<FeedTypeKey, number> {
 function countByActor(items: AutomationFeedItem[], currentUserName?: string | null): Map<string, number> {
 	const counts = new Map<string, number>();
 	for (const item of items) {
-		const actor = getFeedItemActor(item, currentUserName);
-		if (actor) {
-			counts.set(actor, (counts.get(actor) ?? 0) + 1);
+		const actors = new Set(feedEvents(item).map((event) => getFeedItemActor(event, currentUserName)));
+		for (const actor of actors) {
+			if (actor) {
+				counts.set(actor, (counts.get(actor) ?? 0) + 1);
+			}
 		}
 	}
 	return counts;

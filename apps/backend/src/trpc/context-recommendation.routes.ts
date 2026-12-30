@@ -2,6 +2,7 @@ import { setBackgroundModelForCategory } from '@nao/shared';
 import { MAX_TRIGGER_CHATS } from '@nao/shared/context-recommendation';
 import { type LlmSelectedModel, REPO_PROVIDERS } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
+import { Effect } from 'effect';
 import { z } from 'zod';
 
 import { env } from '../env';
@@ -21,7 +22,7 @@ import { applyRecommendationToChanges } from '../services/context-recommendation
 import { buildAgentPrompt } from '../services/context-recommendation-prompt';
 import {
 	repairRecommendationTriggerRefs,
-	runContextRecommendations,
+	startContextRecommendations,
 } from '../services/context-recommendations.service';
 import * as github from '../services/github';
 import * as gitlabService from '../services/gitlab';
@@ -36,6 +37,7 @@ import {
 } from '../types/context-recommendation';
 import { llmProviderSchema } from '../types/llm';
 import { redactCredentialedUrls } from '../utils/credential-redaction';
+import { fromPromise, runInBackground } from '../utils/effect-runtime';
 import { logger } from '../utils/logger';
 import { extractConfiguredRepos } from '../utils/nao-config';
 import { cloudBillingContextAdminProcedure, contextAdminProtectedProcedure } from './trpc';
@@ -90,36 +92,39 @@ export const contextRecommendationRoutes = {
 
 	run: recommendationMutationProcedure.mutation(async ({ ctx }) => {
 		const latestRun = await crQueries.getLatestRun(ctx.project.id);
-		if (latestRun?.status === 'running') {
+		const execute =
+			latestRun?.status === 'running'
+				? null
+				: await startContextRecommendations(ctx.project.id, {
+						billingAccessVerifiedProjectId: ctx.project.id,
+						trigger: 'manual',
+						triggeredByUserId: ctx.user.id,
+					});
+		if (!execute) {
 			throw new TRPCError({ code: 'CONFLICT', message: 'A recommendations run is already in progress.' });
 		}
-		void runContextRecommendations(ctx.project.id, {
-			billingAccessVerifiedProjectId: ctx.project.id,
-			trigger: 'manual',
-			triggeredByUserId: ctx.user.id,
-		}).catch((err) => {
-			logger.error(`Manual context recommendations run failed: ${String(err)}`, { source: 'agent' });
-		});
+		runInBackground(
+			fromPromise(execute).pipe(
+				Effect.catch((err) =>
+					Effect.sync(() => {
+						logger.error(`Manual context recommendations run failed: ${String(err)}`, { source: 'agent' });
+					}),
+				),
+			),
+		);
 		return { started: true };
 	}),
 
 	cancelRun: recommendationsProcedure.input(z.object({ runId: z.string() })).mutation(async ({ ctx, input }) => {
-		const run = await crQueries.getRunById(ctx.project.id, input.runId);
+		const cancelled = await crQueries.cancelRun(ctx.project.id, input.runId);
+		const run = cancelled ?? (await crQueries.getRunById(ctx.project.id, input.runId));
 		if (!run) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: `Recommendations run not found: ${input.runId}` });
 		}
-		if (run.status !== 'running') {
-			return { ...run, alreadyTerminal: true as const };
+		if (cancelled?.chatId) {
+			agentService.get(cancelled.chatId)?.stop();
 		}
-		if (run.chatId) {
-			agentService.get(run.chatId)?.stop();
-		}
-		const cancelled = await crQueries.cancelRun(input.runId);
-		const fresh = await crQueries.getRunById(ctx.project.id, input.runId);
-		if (!fresh) {
-			throw new TRPCError({ code: 'NOT_FOUND', message: `Recommendations run not found: ${input.runId}` });
-		}
-		return { ...fresh, alreadyTerminal: !cancelled };
+		return { ...run, alreadyTerminal: !cancelled };
 	}),
 
 	listAvailableModels: recommendationsProcedure.query(async ({ ctx }) => {

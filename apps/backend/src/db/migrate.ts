@@ -6,6 +6,7 @@ import { migrate as migratePostgres } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 
 import { env } from '../env';
+import { migrateWithoutAppDbSandbox } from './app-db-sandbox';
 import { Dialect } from './dbConfig';
 
 interface MigrationOptions {
@@ -51,13 +52,13 @@ async function runPostgresMigrations(connectionString: string, migrationsPath: s
 
 	// Use postgres.js for Bun compatibility
 	const ssl = env.DB_SSL ? 'require' : undefined;
-	const sql = postgres(connectionString, { max: 1, ssl });
+	const sql = postgres(connectionString, { max: 2, ssl });
 	const db = drizzlePostgres(sql);
 
 	console.log('🚀 Running PostgreSQL migrations...');
 
 	try {
-		await migratePostgres(db, { migrationsFolder: migrationsPath });
+		await migrateWithoutAppDbSandbox(sql, () => migratePostgres(db, { migrationsFolder: migrationsPath }));
 		console.log('✅ Migrations completed successfully!');
 	} catch (error) {
 		console.error('❌ Migration failed:', error);

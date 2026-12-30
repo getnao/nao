@@ -25,7 +25,7 @@ import { PROVIDER_META } from '../agents/provider-meta';
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
-import { ACTIVITY_MESSAGE_SOURCES } from '../types/chat';
+import { CHAT_ACTIVITY_SOURCES } from '../types/chat';
 import type { ModelCosts } from '../types/llm';
 import {
 	type Granularity,
@@ -482,7 +482,7 @@ function selectOrgActivityMessages(orgId: string | Column, since: Date, until?: 
 		db.select({ createdAt: s.chatMessage.createdAt }).from(s.chatMessage).$dynamic(),
 		orgId,
 		since,
-		and(inArray(s.chatMessage.source, ACTIVITY_MESSAGE_SOURCES), until && lte(s.chatMessage.createdAt, until)),
+		and(inArray(s.chatMessage.source, CHAT_ACTIVITY_SOURCES), until && lte(s.chatMessage.createdAt, until)),
 	);
 }
 

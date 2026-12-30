@@ -43,15 +43,15 @@ def _build_jwt_auth(token: str):
 class TrinoDatabaseContext(DatabaseContext):
     """Trino context with table/column comment discovery via information_schema."""
 
-    def _trino_catalog(self) -> str:
-        return str(cast(Any, self._conn).current_catalog)
+    def __init__(self, conn: BaseBackend, schema: str, table_name: str, catalog: str):
+        super().__init__(conn, schema, table_name)
+        self._catalog = catalog.lower()
 
     def _fetch_description(self) -> str | None:
-        catalog = self._trino_catalog()
         query = f"""
             SELECT comment
             FROM system.metadata.table_comments
-            WHERE catalog_name = '{catalog}'
+            WHERE catalog_name = '{self._catalog}'
                 AND schema_name = '{self._schema}'
                 AND table_name = '{self._table_name}'
         """.strip()
@@ -291,7 +291,7 @@ class TrinoConfig(DatabaseConfig):
         return []
 
     def create_context(self, conn: BaseBackend, schema: str, table_name: str) -> TrinoDatabaseContext:
-        return TrinoDatabaseContext(conn, schema, table_name)
+        return TrinoDatabaseContext(conn, schema, table_name, catalog=self.catalog)
 
     def check_connection(self) -> tuple[bool, str]:
         """Test connectivity to Trino."""

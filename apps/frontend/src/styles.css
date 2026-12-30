@@ -1337,17 +1337,25 @@ body > .prompt-container {
 	overflow: visible;
 }
 
-/* Tables ride on the background / panel / border tokens, re-pointed to the table slots inside the frame. */
-[data-story-themed='true'] .story-table {
+/*
+ * The card around a table is a block, like the table block of custom stories, floored to a hairline
+ * when blocks are flat. Inside it, the grid rides on the background / panel / border tokens,
+ * re-pointed to the table slots.
+ */
+[data-story-themed='true'] .story-table [data-slot='data-table-card'] {
+	background: var(--card);
+	border: var(--story-frame-border-width, 1px) solid var(--border);
+	border-radius: var(--story-block-radius, var(--radius));
+}
+
+[data-story-themed='true'] .story-table .nao-table-display {
 	--background: var(--story-table-bg);
 	--panel: var(--story-table-header-bg);
 	--border: var(--story-table-border);
 }
 
-[data-story-themed='true'] .story-table [data-slot='data-table-card'] {
-	background: var(--background);
-	border-width: var(--story-table-border-width, 1px);
-	border-radius: var(--story-block-radius, var(--radius));
+[data-story-themed='true'] .story-table thead {
+	border-bottom-width: var(--story-table-border-width, 1px);
 }
 
 [data-story-themed='true'] .story-table thead th {

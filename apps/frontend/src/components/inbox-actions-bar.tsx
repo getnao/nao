@@ -1,6 +1,6 @@
 import { Layers } from 'lucide-react';
 
-import type { NotificationFeedItem } from '@/components/automations-feed';
+import type { AutomationFeedItem } from '@/components/automations-feed';
 import { InboxBreadcrumb } from '@/components/inbox-breadcrumb';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -87,10 +87,7 @@ export function InboxReviewHeader({
 	);
 }
 
-export function remainingReviewItems(
-	items: NotificationFeedItem[],
-	currentId: string | undefined,
-): NotificationFeedItem[] {
+export function remainingReviewItems(items: AutomationFeedItem[], currentId: string | undefined): AutomationFeedItem[] {
 	const index = items.findIndex((item) => item.id === currentId);
 	return items.slice(Math.max(index + 1, 0));
 }

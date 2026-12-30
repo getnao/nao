@@ -3,6 +3,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
 import { getLatestExecuteSqlByQueryId, type LatestExecuteSqlRow } from '../queries/execute-sql.queries';
+import { getUserRoleInProject } from '../queries/project.queries';
 import { getSqlEditorCatalog, runSqlEditorQuery, writeSqlEditorQuery } from '../services/sql-editor.service';
 import {
 	compileSemanticQueryInChat,
@@ -11,6 +12,8 @@ import {
 	updateSemanticQueryInChat,
 } from '../services/update-semantic-query';
 import { previewSqlQueryInChat, updateSqlQueryInChat } from '../services/update-sql';
+import { canRoleUseAdminMode } from '../utils/admin-mode';
+import { isOpenProject } from '../utils/open-projects';
 import { cloudBillingCanSendProcedure, cloudBillingMiddleware, protectedProcedure } from './trpc';
 import { assertUserGroupFeatureForTrpc } from './user-group-feature-access';
 
@@ -31,12 +34,28 @@ const semanticQueryEditInput = z.object({
 	),
 });
 
-const storedQueryProcedure = protectedProcedure.input(storedQueryInput).use(async ({ input, next }) => {
+/** Owning the chat is not enough: its owner may have left the project or lost the role they ran the query with. */
+const storedQueryProcedure = protectedProcedure.input(storedQueryInput).use(async ({ ctx, input, next }) => {
 	const existingSqlQuery = await getLatestExecuteSqlByQueryId(input.queryId);
-	return next({ ctx: { existingSqlQuery } });
+	const userRole = existingSqlQuery && (await getUserRoleInProject(existingSqlQuery.projectId, ctx.user.id));
+	if (existingSqlQuery && !userRole) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'You do not have access to this project.' });
+	}
+	return next({ ctx: { existingSqlQuery, userRole } });
 });
 
-const cloudBillingStoredQueryProcedure = storedQueryProcedure.use(
+const runStoredQueryProcedure = storedQueryProcedure.use(({ ctx: { existingSqlQuery, userRole }, next }) => {
+	const canChatAsViewer = existingSqlQuery !== null && isOpenProject(existingSqlQuery.projectId);
+	if (userRole === 'viewer' && !canChatAsViewer) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'Viewers cannot perform this action' });
+	}
+	if (existingSqlQuery?.adminMode && !canRoleUseAdminMode(userRole)) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'Only project admins can run admin mode queries.' });
+	}
+	return next();
+});
+
+const cloudBillingStoredQueryProcedure = runStoredQueryProcedure.use(
 	cloudBillingMiddleware<{
 		user: { id: string };
 		existingSqlQuery: LatestExecuteSqlRow | null;

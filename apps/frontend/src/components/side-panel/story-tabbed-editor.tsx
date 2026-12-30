@@ -221,22 +221,6 @@ export function StoryTabbedEditor({
 		return () => cancelAnimationFrame(frame);
 	}, [active, bufferCode, editorRef]);
 
-	if (tabs.length === 0) {
-		const plainCode = stripStoryTabsMarkup(bufferCode).trim();
-		return (
-			<StoryEditorSelectionActionsProvider value={selectionActions}>
-				<StoryEditor
-					code={plainCode}
-					parameterCode={parameterCode}
-					editorRef={editorRef}
-					onSave={onSave}
-					onDragControlsChange={handleDragControlsChange}
-					onChange={handleEditorChange}
-				/>
-			</StoryEditorSelectionActionsProvider>
-		);
-	}
-
 	return (
 		<StoryEditorSelectionActionsProvider value={selectionActions}>
 			<div className='flex flex-col'>
@@ -272,16 +256,16 @@ export function StoryTabbedEditor({
 									return next;
 								});
 							},
-							onAdd: () => {
-								updateBuffer(addStoryTab(getCurrentBuffer()));
-								setActiveIndex(tabs.length);
-							},
+						}}
+						onAdd={() => {
+							updateBuffer(addStoryTab(getCurrentBuffer()));
+							setActiveIndex(Math.max(tabs.length, 1));
 						}}
 					/>
 				</div>
 				<div className={contentClassName}>
 					<StoryEditor
-						code={tabs[active]?.innerCode ?? ''}
+						code={tabs.length ? (tabs[active]?.innerCode ?? '') : stripStoryTabsMarkup(bufferCode).trim()}
 						parameterCode={parameterCode}
 						editorRef={editorRef}
 						onSave={onSave}

@@ -19,6 +19,8 @@ export interface NotifyInput {
 	emailOverride?: (recipient: NotificationRecipient, unsubscribeUrl?: string) => Promise<CreatedEmail>;
 }
 
+export type StoryProblemKind = 'refresh' | 'delivery';
+
 export interface NotificationTable {
 	headers: string[];
 	rows: string[][];

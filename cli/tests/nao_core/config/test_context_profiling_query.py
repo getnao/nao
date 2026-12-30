@@ -20,6 +20,8 @@ def make_context(cls, schema="my_schema", table="my_table", partition_cols=None,
     conn = MagicMock()
     if cls.__name__ == "BigQueryDatabaseContext":
         ctx = cls(conn, schema, table, project_id="test-project", **bigquery_options)
+    elif cls is TrinoDatabaseContext:
+        ctx = cls(conn, schema, table, catalog="hive")
     else:
         ctx = cls(conn, schema, table)
     ctx.partition_columns = MagicMock(return_value=partition_cols or [])

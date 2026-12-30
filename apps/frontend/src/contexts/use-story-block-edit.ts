@@ -16,10 +16,12 @@ export interface StoryBlockEditParams {
 export interface StoryBlockEdit {
 	/** Replaces `rawTag` with `nextTag` in the story and saves a new version. */
 	replaceBlock: (rawTag: string, nextTag: string) => Promise<void>;
+	/** Applies `transform` to the freshest code of the story and saves the result as a new version. */
+	editCode: (transform: (code: string) => string) => Promise<void>;
 	isSaving: boolean;
 }
 
-/** The save queue and freshest known code of one story, shared by its chart, table and map editors. */
+/** The save queue and freshest known code of one story, shared by its chart, table, map and tab editors. */
 interface StoryBlockSaveQueue {
 	tail: Promise<void>;
 	pendingSaves: number;
@@ -31,9 +33,9 @@ interface StoryBlockSaveQueue {
 const saveQueues = new Map<string, StoryBlockSaveQueue>();
 
 /**
- * Shared save pipeline for editable story embeds (charts, tables and maps). Every editor of a story
- * goes through the same queue, so saves run one at a time and each builds on the code and version
- * the previous one saved, whichever kind of embed it edited.
+ * Shared save pipeline for edits made while reading a story (charts, tables, maps and tabs). Every
+ * editor of a story goes through the same queue, so saves run one at a time and each builds on the
+ * code and version the previous one saved, whichever part of the story it edited.
  */
 export function useStoryBlockEdit({
 	chatId,
@@ -113,14 +115,14 @@ export function useStoryBlockEdit({
 		};
 	}, [queueKey, storyCode, storyVersion]);
 
-	const replaceBlock = useCallback(
-		(rawTag: string, nextTag: string) => {
+	const editCode = useCallback(
+		(transform: (code: string) => string) => {
 			const queue = getSaveQueue(queueKey, storyCode, storyVersion);
 			queue.pendingSaves += 1;
 			const run = queue.tail
 				.then(async () => {
 					const currentCode = queue.code;
-					const nextCode = replaceUniqueStoryBlockTag(currentCode, rawTag, nextTag);
+					const nextCode = transform(currentCode);
 					if (nextCode === currentCode) {
 						return;
 					}
@@ -143,7 +145,12 @@ export function useStoryBlockEdit({
 		[storyCode, storyVersion, queueKey, saveVersion],
 	);
 
-	return { replaceBlock, isSaving: isSaving || isSavingStandalone };
+	const replaceBlock = useCallback(
+		(rawTag: string, nextTag: string) => editCode((code) => replaceUniqueStoryBlockTag(code, rawTag, nextTag)),
+		[editCode],
+	);
+
+	return { replaceBlock, editCode, isSaving: isSaving || isSavingStandalone };
 }
 
 function getSaveQueue(key: string, code: string, version: number | undefined): StoryBlockSaveQueue {
