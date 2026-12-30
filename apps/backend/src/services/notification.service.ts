@@ -7,6 +7,7 @@ import type {
 	StoryProblemFailure,
 	StoryProblemProgress,
 	StoryRefreshNotificationPayload,
+	StorySharingChangeNotificationPayload,
 	StorySubscriptionNotificationPayload,
 	StoryTransferNotificationPayload,
 	Visibility,
@@ -26,6 +27,7 @@ import type {
 	NotificationRecipient,
 	NotifyInput,
 	StoryProblemKind,
+	StorySharingChange,
 } from '../types/notification';
 import { buildSharedItemEmail } from '../utils/email-builders';
 import { withKeyedLock } from '../utils/keyed-lock';
@@ -173,6 +175,60 @@ export async function notifyStoryTransfer(params: {
 		payload,
 		channels: ['in_app', 'email'],
 	});
+}
+
+/** A failed notification never undoes the sharing change it tells about. */
+export function tellOwnerOfSharingChange(params: SharingChange): void {
+	notifyOwnerOfSharingChange(params).catch((error) => {
+		logger.error(`Failed to tell a story owner about a sharing change: ${String(error)}`, {
+			source: 'system',
+			projectId: params.projectId,
+		});
+	});
+}
+
+type SharingChange = { projectId: string; storyId: string; sharerId: string; change: StorySharingChange };
+
+/** Admins can change who reaches anyone's story, so its owner hears about every change they did not make. */
+export async function notifyOwnerOfSharingChange(params: SharingChange): Promise<void> {
+	const [story, ownerId] = await Promise.all([
+		storyQueries.getStoryById(params.storyId),
+		storyQueries.getStoryOwnerId(params.storyId),
+	]);
+	if (!story || !ownerId || ownerId === params.sharerId) {
+		return;
+	}
+	const sharerName = (await userQueries.getUserName(params.sharerId)) ?? 'An admin';
+	const payload: StorySharingChangeNotificationPayload = {
+		kind: 'story_sharing_change',
+		storyId: story.id,
+		storyTitle: story.title,
+		sharerName,
+	};
+
+	await notify({
+		userId: ownerId,
+		projectId: params.projectId,
+		category: 'shared',
+		title: story.title,
+		body: describeSharingChange(params.change, sharerName),
+		linkUrl: storyPath(story.id),
+		ctaLabel: 'Open story',
+		payload,
+		channels: ['in_app', 'email'],
+	});
+}
+
+function describeSharingChange(change: StorySharingChange, sharerName: string): string {
+	if (change.kind === 'public_link_on') {
+		return `${sharerName} turned on the public link of your story, so anyone with the link can open it.`;
+	}
+	if (change.kind === 'public_link_off') {
+		return `${sharerName} turned off the public link of your story.`;
+	}
+	return change.audience
+		? `${sharerName} changed the sharing of your story. It is now shared with ${change.audience.toLowerCase()}.`
+		: `${sharerName} stopped sharing your story with anyone.`;
 }
 
 /** A failed notification never undoes the share change that asked for the review. */
@@ -902,7 +958,8 @@ export async function describeStoryAudience(projectId: string, storyId: string):
 	if (access.visibility === 'project') {
 		return 'Everyone in the project';
 	}
-	const people = access.recipientUserIds.length;
+	const guests = await sharedStoryQueries.listSharedStoryGuests(access.shareId);
+	const people = access.recipientUserIds.length + guests.length;
 	if (people === 0 && access.allowedGroupIds.length > 0) {
 		const groups = access.allowedGroupIds.length;
 		return groups === 1 ? '1 group' : `${groups} groups`;

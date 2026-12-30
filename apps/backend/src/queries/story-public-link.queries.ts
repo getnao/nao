@@ -59,17 +59,17 @@ export async function listProjectPublicLinkStoryIds(projectId: string): Promise<
 	return rows.map((row) => row.storyId);
 }
 
-export async function turnOffStoryPublicLinks(storyIds: string[], actor: PublicLinkChangeActor): Promise<void> {
-	await runStepsInTransaction(() => turnOffStoryPublicLinksSteps(storyIds, actor));
+export function turnOffStoryPublicLinks(storyIds: string[], actor: PublicLinkChangeActor): Promise<string[]> {
+	return runStepsInTransaction(() => turnOffStoryPublicLinksSteps(storyIds, actor));
 }
 
 /**
  * Turning a link off deletes it, so the activity log is what keeps who turned it off and when. A story that stops
  * being shared loses its link in the same transaction, with no user when a permission change unshared it.
  */
-export function* turnOffStoryPublicLinksSteps(storyIds: string[], actor: PublicLinkChangeActor): Steps<void> {
+export function* turnOffStoryPublicLinksSteps(storyIds: string[], actor: PublicLinkChangeActor): Steps<string[]> {
 	if (storyIds.length === 0) {
-		return;
+		return [];
 	}
 	const turnedOff = yield* rows((executor) =>
 		executor
@@ -78,7 +78,7 @@ export function* turnOffStoryPublicLinksSteps(storyIds: string[], actor: PublicL
 			.returning({ storyId: s.storyPublicLink.storyId }),
 	);
 	if (turnedOff.length === 0) {
-		return;
+		return [];
 	}
 	yield* write((executor) =>
 		executor.insert(s.activity).values(
@@ -91,4 +91,5 @@ export function* turnOffStoryPublicLinksSteps(storyIds: string[], actor: PublicL
 			})),
 		),
 	);
+	return turnedOff.map(({ storyId }) => storyId);
 }

@@ -21,6 +21,7 @@ import {
 	notifyRowSecurityBypassDecided,
 	notifyRowSecurityBypassRequested,
 	notifySharedItem,
+	tellOwnerOfSharingChange,
 	withdrawRowSecurityReviews,
 } from './notification.service';
 import { assertCanShareToProject, assertCanShareWith } from './project-sharing.service';
@@ -133,8 +134,27 @@ export async function saveStoryShareSettings(
 		const addedGuests = await storyFolderQueries.withProjectFolderLock(actor.projectId, () =>
 			replaceStoryAccess(story, actor, change),
 		);
-		await inviteAddedGuests(story, actor, addedGuests);
+		try {
+			await inviteAddedGuests(story, actor, addedGuests);
+		} finally {
+			await tellOwnerOfAccessChange(story, actor);
+		}
 	});
+}
+
+/** Runs under the story lock, once failed guest invites are revoked, so it describes the access this save left. */
+async function tellOwnerOfAccessChange(story: DBStory, actor: ShareActor): Promise<void> {
+	try {
+		const audience = await describeStoryAudience(actor.projectId, story.id);
+		tellOwnerOfSharingChange({
+			projectId: actor.projectId,
+			storyId: story.id,
+			sharerId: actor.id,
+			change: { kind: 'access', audience },
+		});
+	} catch (error) {
+		console.error('Failed to tell the owner about a sharing change', error);
+	}
 }
 
 type AddedGuest = { id: string; email: string };

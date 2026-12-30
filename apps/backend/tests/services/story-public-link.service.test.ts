@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 	projectAllowsStoryGuests: vi.fn(),
 	assertProjectAllowsStoryGuests: vi.fn(),
 	logActivity: vi.fn(),
+	tellOwnerOfSharingChange: vi.fn(),
 }));
 
 vi.mock('../../src/queries/story-public-link.queries', () => ({
@@ -22,6 +23,9 @@ vi.mock('../../src/services/story-guest.service', () => ({
 	assertProjectAllowsStoryGuests: mocks.assertProjectAllowsStoryGuests,
 }));
 vi.mock('../../src/services/activity', () => ({ logActivity: mocks.logActivity }));
+vi.mock('../../src/services/notification.service', () => ({
+	tellOwnerOfSharingChange: mocks.tellOwnerOfSharingChange,
+}));
 
 import { getStoryPublicLinkSettings, setStoryPublicLink } from '../../src/services/story-public-link.service';
 
@@ -39,7 +43,7 @@ beforeEach(() => {
 });
 
 describe('setStoryPublicLink', () => {
-	it('lets an admin turn on a link whose token cannot be guessed, and logs who did', async () => {
+	it('lets an admin turn on a link whose token cannot be guessed, and logs and tells the owner who did', async () => {
 		const token = await setStoryPublicLink(STORY, ADMIN, true);
 
 		expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -55,13 +59,20 @@ describe('setStoryPublicLink', () => {
 			type: 'story.public_link_enabled',
 			storyId: 'story-1',
 		});
+		expect(mocks.tellOwnerOfSharingChange).toHaveBeenCalledWith({
+			projectId: 'project-1',
+			storyId: 'story-1',
+			sharerId: 'admin-1',
+			change: { kind: 'public_link_on' },
+		});
 	});
 
-	it('keeps the token of a link already on, without logging it again', async () => {
+	it('keeps the token of a link already on, without logging it or telling the owner again', async () => {
 		mocks.createStoryPublicLink.mockResolvedValue({ token: 'existing-token', isNew: false });
 
 		await expect(setStoryPublicLink(STORY, ADMIN, true)).resolves.toBe('existing-token');
 		expect(mocks.logActivity).not.toHaveBeenCalled();
+		expect(mocks.tellOwnerOfSharingChange).not.toHaveBeenCalled();
 	});
 
 	it.each([
@@ -80,11 +91,30 @@ describe('setStoryPublicLink', () => {
 	});
 
 	it('lets an owner who is not an admin turn a link off in their name', async () => {
+		mocks.turnOffStoryPublicLinks.mockResolvedValue([]);
+
 		await expect(setStoryPublicLink(STORY, OWNER, false)).resolves.toBeNull();
 		expect(mocks.turnOffStoryPublicLinks).toHaveBeenCalledWith(['story-1'], {
 			userId: 'owner-1',
 			projectId: 'project-1',
 		});
+	});
+
+	it.each([
+		['tells the owner about a link it turned off', ['story-1'], 1],
+		['stays silent for a story that had no link', [], 0],
+	])('%s', async (_label, turnedOff, calls) => {
+		mocks.turnOffStoryPublicLinks.mockResolvedValue(turnedOff);
+
+		await setStoryPublicLink(STORY, ADMIN, false);
+
+		const told = {
+			projectId: 'project-1',
+			storyId: 'story-1',
+			sharerId: 'admin-1',
+			change: { kind: 'public_link_off' },
+		};
+		expect(mocks.tellOwnerOfSharingChange.mock.calls).toEqual(Array.from({ length: calls }, () => [told]));
 	});
 });
 

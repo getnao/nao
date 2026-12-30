@@ -91,7 +91,8 @@ export const NOTIFICATION_SETTING_KINDS = [
 	{
 		id: 'shared',
 		label: 'Shared with me',
-		description: 'When someone shares a story or chat with you, or makes you the owner.',
+		description:
+			'When someone shares a story or chat with you, makes you the owner, or changes who sees your story.',
 		categories: ['shared'],
 		inboxLocked: false,
 	},
@@ -244,6 +245,13 @@ export type StoryTransferNotificationPayload = {
 	storyId: string | null;
 	storyTitle: string | null;
 	previousOwnerName: string | null;
+};
+
+export type StorySharingChangeNotificationPayload = {
+	kind: 'story_sharing_change';
+	storyId: string;
+	storyTitle: string;
+	sharerName: string;
 };
 
 export const ROW_SECURITY_REVIEW_ROLES = ['approver', 'requester'] as const;

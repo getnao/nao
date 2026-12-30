@@ -5,7 +5,9 @@ import { TRPCError } from '@trpc/server';
 
 import type { DBStory } from '../db/abstractSchema';
 import * as storyPublicLinkQueries from '../queries/story-public-link.queries';
+import type { StorySharingChange } from '../types/notification';
 import { logActivity } from './activity';
+import { tellOwnerOfSharingChange } from './notification.service';
 import { assertProjectAllowsStoryGuests, projectAllowsStoryGuests } from './story-guest.service';
 
 const PUBLIC_LINK_TOKEN_BYTES = 32;
@@ -49,10 +51,13 @@ export async function setStoryPublicLink(
 	enabled: boolean,
 ): Promise<string | null> {
 	if (!enabled) {
-		await storyPublicLinkQueries.turnOffStoryPublicLinks([story.id], {
+		const turnedOff = await storyPublicLinkQueries.turnOffStoryPublicLinks([story.id], {
 			userId: actor.id,
 			projectId: actor.projectId,
 		});
+		if (turnedOff.length > 0) {
+			tellOwner(story, actor, { kind: 'public_link_off' });
+		}
 		return null;
 	}
 	if (actor.role !== 'admin') {
@@ -81,6 +86,11 @@ export async function setStoryPublicLink(
 			type: 'story.public_link_enabled',
 			storyId: story.id,
 		});
+		tellOwner(story, actor, { kind: 'public_link_on' });
 	}
 	return link.token;
+}
+
+function tellOwner(story: Pick<DBStory, 'id'>, actor: PublicLinkActor, change: StorySharingChange): void {
+	tellOwnerOfSharingChange({ projectId: actor.projectId, storyId: story.id, sharerId: actor.id, change });
 }

@@ -10,7 +10,9 @@ const mocks = vi.hoisted(() => ({
 	getSharedStoryInfo: vi.fn(),
 	getStoryById: vi.fn(),
 	getStoryOwner: vi.fn(),
+	getStoryOwnerId: vi.fn(),
 	getStoryShareAccess: vi.fn(),
+	listSharedStoryGuests: vi.fn(async () => []),
 	getUser: vi.fn(),
 	getUserName: vi.fn(),
 	getUsersByIds: vi.fn(),
@@ -29,6 +31,7 @@ vi.mock('../../src/queries/shared-chat.queries', () => ({}));
 vi.mock('../../src/queries/shared-story.queries', () => ({
 	getSharedStoryInfo: mocks.getSharedStoryInfo,
 	getStoryShareAccess: mocks.getStoryShareAccess,
+	listSharedStoryGuests: mocks.listSharedStoryGuests,
 }));
 vi.mock('../../src/queries/notification.queries', () => ({
 	deleteNotifications: mocks.deleteNotifications,
@@ -40,6 +43,7 @@ vi.mock('../../src/queries/notification.queries', () => ({
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryById: mocks.getStoryById,
 	getStoryOwner: mocks.getStoryOwner,
+	getStoryOwnerId: mocks.getStoryOwnerId,
 }));
 vi.mock('../../src/services/story-recipients', () => ({}));
 vi.mock('../../src/services/notification-channels', () => ({
@@ -50,6 +54,8 @@ vi.mock('../../src/services/notification-channels', () => ({
 }));
 
 import {
+	describeStoryAudience,
+	notifyOwnerOfSharingChange,
 	notifyRowSecurityBypassDecided,
 	notifyRowSecurityBypassRequested,
 	notifyScheduledTestsFailed,
@@ -435,6 +441,85 @@ describe('notifyRowSecurityBypassDecided', () => {
 			expect.anything(),
 			expect.anything(),
 		);
+	});
+});
+
+describe('notifyOwnerOfSharingChange', () => {
+	const change = { projectId: 'project-1', storyId: 'story-1', sharerId: 'admin-1' };
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.getStoryById.mockResolvedValue({ id: 'story-1', title: 'Revenue' });
+		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
+		mocks.getUserName.mockResolvedValue('Carl');
+		mocks.getUser.mockImplementation(async ({ id }: { id: string }) => ({
+			id,
+			name: id,
+			email: `${id}@example.com`,
+		}));
+		mocks.deliver.mockResolvedValue(undefined);
+	});
+
+	it.each([
+		[
+			'shares it with a group',
+			{ kind: 'access', audience: '1 group' },
+			'Carl changed the sharing of your story. It is now shared with 1 group.',
+		],
+		['stops sharing it', { kind: 'access', audience: null }, 'Carl stopped sharing your story with anyone.'],
+		[
+			'turns its public link on',
+			{ kind: 'public_link_on' },
+			'Carl turned on the public link of your story, so anyone with the link can open it.',
+		],
+	] as const)('tells the owner, in the Inbox and by email, when an admin %s', async (_label, sharingChange, body) => {
+		await notifyOwnerOfSharingChange({ ...change, change: sharingChange });
+
+		const item = expect.objectContaining({
+			title: 'Revenue',
+			body,
+			linkUrl: '/stories/story-1',
+			payload: {
+				kind: 'story_sharing_change',
+				storyId: 'story-1',
+				storyTitle: 'Revenue',
+				sharerName: 'Carl',
+			},
+		});
+		expect(mocks.deliver).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ id: 'owner-1' }),
+			item,
+			expect.anything(),
+		);
+		expect(mocks.deliverEmail).toHaveBeenCalledOnce();
+	});
+
+	it('stays silent when the owner changes the sharing of their own story', async () => {
+		await notifyOwnerOfSharingChange({
+			...change,
+			sharerId: 'owner-1',
+			change: { kind: 'access', audience: null },
+		});
+
+		expect(mocks.deliver).not.toHaveBeenCalled();
+		expect(mocks.deliverEmail).not.toHaveBeenCalled();
+	});
+});
+
+describe('describeStoryAudience', () => {
+	it.each([
+		['groups when it names no one', [], ['group-1'], [], '1 group'],
+		['external guests as people', [], [], [{ id: 'guest-1', email: 'client@example.com' }], '1 person'],
+	])('counts %s', async (_label, recipientUserIds, allowedGroupIds, guests, label) => {
+		mocks.getStoryShareAccess.mockResolvedValue({
+			shareId: 'share-1',
+			visibility: 'specific',
+			recipientUserIds,
+			allowedGroupIds,
+		});
+		mocks.listSharedStoryGuests.mockResolvedValue(guests);
+
+		await expect(describeStoryAudience('project-1', 'story-1')).resolves.toBe(label);
 	});
 });
 

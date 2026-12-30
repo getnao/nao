@@ -20,9 +20,11 @@ import { getReferenceableStory } from '../../src/queries/story-reference.queries
 import { ensureStoryChat } from '../../src/services/editable-story';
 import {
 	askAdminsToReviewRowSecurity,
+	describeStoryAudience,
 	notifyRowSecurityBypassDecided,
 	notifyRowSecurityBypassRequested,
 	notifySharedItem,
+	tellOwnerOfSharingChange,
 	withdrawRowSecurityReviews,
 } from '../../src/services/notification.service';
 import { assertCanShareWith } from '../../src/services/project-sharing.service';
@@ -36,6 +38,7 @@ import {
 	type StoryShareChange,
 } from '../../src/services/story-share-settings.service';
 import { hasProjectRowPolicies } from '../../src/services/user-group-context-access.service';
+import type { StorySharingChange } from '../../src/types/notification';
 
 const mocks = vi.hoisted(() => ({
 	attachChatToStandaloneStory: vi.fn(),
@@ -59,6 +62,7 @@ vi.mock('../../src/services/notification.service', () => ({
 	describeStoryAudience: vi.fn(async () => '1 person'),
 	notifyRowSecurityBypassDecided: vi.fn(async () => undefined),
 	notifyRowSecurityBypassRequested: vi.fn(async () => undefined),
+	tellOwnerOfSharingChange: vi.fn(),
 	withdrawRowSecurityReviews: vi.fn(async () => undefined),
 }));
 vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
@@ -257,6 +261,31 @@ describe('story edit rights shared through roles', () => {
 		);
 		expect(notifySharedItem).toHaveBeenCalledWith(
 			expect.objectContaining({ allowedUserIds: [VIEWER_ID], role: 'viewer' }),
+		);
+	});
+
+	it('tells the owner once an admin has saved the sharing, unsharing included', async () => {
+		vi.mocked(describeStoryAudience).mockResolvedValueOnce('Everyone in the project').mockResolvedValueOnce(null);
+
+		await save({ visibility: 'project' }, ADMIN);
+		await save({}, ADMIN);
+
+		expect(vi.mocked(tellOwnerOfSharingChange).mock.calls).toEqual([
+			[ownerNotice({ kind: 'access', audience: 'Everyone in the project' })],
+			[ownerNotice({ kind: 'access', audience: null })],
+		]);
+	});
+
+	it('still tells the owner about the access an admin saved when a guest invite fails', async () => {
+		mocks.sendStoryGuestInvites.mockImplementation(async (guests) => guests);
+
+		await expect(save({ users: [viewer(VIEWER_ID)], guests: ['client@example.com'] }, ADMIN)).rejects.toThrow(
+			"Couldn't email client@example.com",
+		);
+
+		expect(await getStoryShareRole(STORY_ID, VIEWER_ID)).toBe('viewer');
+		expect(tellOwnerOfSharingChange).toHaveBeenCalledExactlyOnceWith(
+			ownerNotice({ kind: 'access', audience: '1 person' }),
 		);
 	});
 
@@ -745,6 +774,10 @@ async function save(change: Partial<StoryShareChange>, actor: ShareActor = OWNER
 		notify: false,
 		...change,
 	});
+}
+
+function ownerNotice(change: StorySharingChange) {
+	return { projectId: PROJECT_ID, storyId: STORY_ID, sharerId: ADMIN.id, change };
 }
 
 function editor(id: string) {

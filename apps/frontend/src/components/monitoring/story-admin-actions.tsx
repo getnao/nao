@@ -11,12 +11,14 @@ import {
 	Globe,
 	Link2Off,
 	Loader2,
+	Upload,
 	X,
 } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
 import type { StoryAdminAction, StoryMonitoringRow } from '@nao/backend/story-monitoring';
+import { ShareDialog } from '@/components/share-dialog';
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
 import { CostLimitPopover } from '@/components/story-monitoring-kpis';
 import { Button } from '@/components/ui/button';
@@ -40,10 +42,11 @@ const NOT_LIVE: LiveSettings = {
 	cacheScheduleDescription: null,
 };
 
-/** Lets an admin open a story from Monitoring, change or stop its refresh schedule, and archive it. */
+/** Lets an admin open a story from Monitoring, change its sharing, change or stop its refresh schedule, and archive it. */
 export function StoryAdminActions({ story }: { story: StoryMonitoringRow }) {
 	const storyId = story.id;
 	const [isScheduleOpen, setIsScheduleOpen] = useState(false);
+	const [isShareOpen, setIsShareOpen] = useState(false);
 	const settings = useQuery(trpc.monitoring.getStoryLiveSettings.queryOptions({ storyId }));
 	const update = useUpdateStories();
 	const isArchived = story.status === 'archived';
@@ -51,6 +54,10 @@ export function StoryAdminActions({ story }: { story: StoryMonitoringRow }) {
 	return (
 		<>
 			<OpenStoryButton story={story} />
+			<Button variant='outline' size='sm' onClick={() => setIsShareOpen(true)}>
+				<Upload className='size-3.5' />
+				Share
+			</Button>
 			<span title={problem}>
 				<Button
 					variant='outline'
@@ -84,6 +91,11 @@ export function StoryAdminActions({ story }: { story: StoryMonitoringRow }) {
 					onOpenChange={setIsScheduleOpen}
 				/>
 			)}
+			<ShareDialog
+				open={isShareOpen}
+				onOpenChange={setIsShareOpen}
+				target={{ kind: 'standalone-story', storyId }}
+			/>
 		</>
 	);
 }
