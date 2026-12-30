@@ -748,7 +748,10 @@ function EventDetail({
 
 type EarlierEvent = { id: string; at: Date; title: string; preview: ReactNode; event?: AutomationFeedItem };
 
-/** Each earlier event opens in place, so a folded run's own report and a long error stay readable. */
+/**
+ * Only a folded run opens in place, to show its own report. Other events lead where the row does, so they show in
+ * full instead of opening the same link again.
+ */
 function EarlierEvents({
 	leadTitle,
 	events,
@@ -765,6 +768,30 @@ function EarlierEvents({
 			<ul className='flex flex-col divide-y rounded-lg border'>
 				{events.map(({ id, at, title, preview, event }) => {
 					const isExpanded = id === expandedId;
+					const isExpandable = event?.kind === 'automation';
+					const summary = (
+						<>
+							<time className='shrink-0 text-xs text-muted-foreground tabular-nums'>
+								{formatRequestWhen(at)}
+							</time>
+							<div
+								className={cn(
+									'min-w-0 flex-1 text-muted-foreground [&_p]:inline',
+									isExpandable && !isExpanded && 'truncate',
+								)}
+							>
+								{title !== leadTitle && <span className='font-medium text-foreground'>{title} · </span>}
+								{preview}
+							</div>
+						</>
+					);
+					if (!isExpandable) {
+						return (
+							<li key={id} className='flex items-baseline gap-3 px-3 py-2 text-sm'>
+								{summary}
+							</li>
+						);
+					}
 					return (
 						<li key={id} className='text-sm'>
 							<button
@@ -773,22 +800,9 @@ function EarlierEvents({
 								onClick={() => setExpandedId(isExpanded ? null : id)}
 								className='flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-accent/50'
 							>
-								<time className='shrink-0 text-xs text-muted-foreground tabular-nums'>
-									{formatRequestWhen(at)}
-								</time>
-								<div
-									className={cn(
-										'min-w-0 flex-1 text-muted-foreground [&_p]:inline',
-										!isExpanded && 'truncate',
-									)}
-								>
-									{title !== leadTitle && (
-										<span className='font-medium text-foreground'>{title} · </span>
-									)}
-									{preview}
-								</div>
+								{summary}
 							</button>
-							{isExpanded && event && (
+							{isExpanded && (
 								<div className='border-t px-3 py-4'>
 									<EventDetail item={event} actions={actions} hideHeader />
 								</div>
@@ -1166,8 +1180,16 @@ function getCategoryLabel(category: NotificationCategory): string {
 }
 
 function getOpenLabel(linkUrl: string): string {
-	return linkUrl.startsWith('/stories') ? 'Open story' : 'Open';
+	if (linkUrl.startsWith('/stories')) {
+		return 'Open story';
+	}
+	if (CHAT_LINK_PREFIXES.some((prefix) => linkUrl.startsWith(prefix))) {
+		return 'Open chat';
+	}
+	return 'Open';
 }
+
+const CHAT_LINK_PREFIXES = ['/settings/usage/replay/', '/shared-chat/'];
 
 function markRead(item: AutomationFeedItem, actions: FeedActions) {
 	if (isFeedItemUnread(item)) {

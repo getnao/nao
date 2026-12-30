@@ -222,6 +222,31 @@ describe('AutomationsFeed', () => {
 		]);
 	});
 
+	it('shows earlier feedback on a chat in full, with one Open chat for the whole row', () => {
+		const [row] = foldFeedItems([
+			chatFeedbackItem('latest-feedback', 'great'),
+			chatFeedbackItem('earlier-feedback', 'not great at first without precision instructions'),
+		]);
+		render(
+			<TooltipProvider>
+				<AutomationsFeed
+					layout='split'
+					items={[row]}
+					isLoading={false}
+					hasAutomations={false}
+					canCreateAutomation={false}
+				/>
+			</TooltipProvider>,
+		);
+		const earlier = within(screen.getByRole('heading', { name: 'Earlier' }).closest('section')!);
+
+		expect(screen.getAllByRole('button', { name: 'Open chat' })).toHaveLength(1);
+		expect(earlier.queryByRole('button')).toBeNull();
+		expect(earlier.getByRole('listitem').textContent).toContain(
+			'Ada left negative feedback: “not great at first without precision instructions”',
+		);
+	});
+
 	it('opens the report of an earlier run folded into the row', () => {
 		const [row] = foldFeedItems([
 			automationRunItem('latest-run'),
@@ -272,6 +297,21 @@ function renderWaitingRequest(onReviewRequest: () => void, onOpenNotification?: 
 			/>
 		</TooltipProvider>,
 	);
+}
+
+function chatFeedbackItem(id: string, explanation: string) {
+	return notificationFeedItem(id, {
+		category: 'feedback',
+		title: 'Feedback received',
+		linkUrl: '/settings/usage/replay/chat-1',
+		payload: {
+			kind: 'feedback',
+			vote: explanation === 'great' ? 'up' : 'down',
+			submitterName: 'Ada',
+			chatTitle: 'Company Metrics',
+			explanation,
+		},
+	});
 }
 
 function renderSharedNotification(
