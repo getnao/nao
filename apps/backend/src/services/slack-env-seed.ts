@@ -1,5 +1,6 @@
 import { env } from '../env';
 import { getDefaultProject } from '../queries/project.queries';
+import { openProjectSettings } from '../queries/project-settings.queries';
 import { applySlackTransportSettings } from '../queries/project-slack-config.queries';
 import type { SlackTransportMode } from '../types/messaging-provider';
 import { logger } from '../utils/logger';
@@ -26,7 +27,7 @@ export async function seedSlackConfigFromEnv(): Promise<boolean> {
 			return false;
 		}
 
-		const settings = project.slackSettings;
+		const settings = await openProjectSettings(project, 'slackSettings');
 		if (settings && settings.slackSettingsSource !== 'env') {
 			logger.info(
 				'SLACK_* env vars are set but the Slack settings were saved through the UI; leaving them untouched (delete them in Settings > Slack to hand ownership to the environment)',

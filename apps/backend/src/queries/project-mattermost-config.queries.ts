@@ -6,11 +6,17 @@ import { db } from '../db/db';
 import { env } from '../env';
 import type { MattermostSettings } from '../types/messaging-provider';
 import { takeFirstOrThrow } from '../utils/queries';
-import { toLlmSelectedModel, updateProjectSettings } from './project-settings.queries';
+import { EMPTY_SECRET, sealSecret } from '../utils/secret-vault';
+import {
+	listOpenedProjectSettings,
+	openProjectSettings,
+	toLlmSelectedModel,
+	updateProjectSettings,
+} from './project-settings.queries';
 
 export const getProjectMattermostConfig = async (projectId: string): Promise<MattermostConfig | null> => {
 	const [project] = await db.select().from(s.project).where(eq(s.project.id, projectId)).execute();
-	return project ? toMattermostConfig(project.id, project.mattermostSettings) : null;
+	return project ? toMattermostConfig(project.id, await openProjectSettings(project, 'mattermostSettings')) : null;
 };
 
 export const upsertProjectMattermostConfig = async (data: {
@@ -29,7 +35,7 @@ export const upsertProjectMattermostConfig = async (data: {
 			.set({
 				mattermostSettings: {
 					mattermostBaseUrl: data.baseUrl,
-					mattermostBotToken: data.botToken,
+					mattermostBotToken: await sealSecret({ projectId: data.projectId }, data.botToken),
 					mattermostLlmProvider: data.modelProvider ?? '',
 					mattermostLlmModelId: data.modelId ?? '',
 					mattermostLlmConfigId: data.llmConfigId,
@@ -43,7 +49,7 @@ export const upsertProjectMattermostConfig = async (data: {
 		`Project not found: ${data.projectId}`,
 	);
 
-	const config = toMattermostConfig(updated.id, updated.mattermostSettings);
+	const config = toMattermostConfig(updated.id, await openProjectSettings(updated, 'mattermostSettings'));
 	if (!config) {
 		throw new Error(`Mattermost configuration not found after update: ${data.projectId}`);
 	}
@@ -58,7 +64,7 @@ export const updateProjectMattermostModel = async (
 ): Promise<void> => {
 	await updateProjectSettings(projectId, 'mattermostSettings', (existing) => ({
 		mattermostBaseUrl: existing?.mattermostBaseUrl ?? '',
-		mattermostBotToken: existing?.mattermostBotToken ?? '',
+		mattermostBotToken: existing?.mattermostBotToken ?? EMPTY_SECRET,
 		mattermostLlmProvider: modelProvider ?? '',
 		mattermostLlmModelId: modelId ?? '',
 		mattermostLlmConfigId: llmConfigId ?? undefined,
@@ -72,9 +78,9 @@ export const deleteProjectMattermostConfig = async (projectId: string): Promise<
 };
 
 export const listProjectsWithMattermostEnabled = async (): Promise<MattermostConfig[]> => {
-	const projects = await db.select().from(s.project).execute();
+	const projects = await listOpenedProjectSettings('mattermostSettings');
 	return projects
-		.map((project) => toMattermostConfig(project.id, project.mattermostSettings))
+		.map(({ projectId, settings }) => toMattermostConfig(projectId, settings))
 		.filter((config): config is MattermostConfig => config !== null);
 };
 

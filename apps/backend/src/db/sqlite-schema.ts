@@ -113,12 +113,12 @@ import {
 import { McpEndpointSettings } from '../types/mcp-endpoint';
 import { MEMORY_CATEGORIES } from '../types/memory';
 import {
-	DiscordSettings,
-	MattermostSettings,
-	SlackSettings,
-	TeamsSettings,
-	TelegramSettings,
-	WhatsappSettings,
+	type StoredDiscordSettings,
+	type StoredMattermostSettings,
+	type StoredSlackSettings,
+	type StoredTeamsSettings,
+	type StoredTelegramSettings,
+	type StoredWhatsappSettings,
 } from '../types/messaging-provider';
 import {
 	EXAMPLE_CHAT_ALLOWANCE_SCOPES,
@@ -133,6 +133,7 @@ import {
 	type WarehouseProvisioningWarning,
 } from '../types/onboarding/warehouse-provisioning';
 import { ORG_ROLES } from '../types/organization';
+import type { StoredSecret } from '../types/stored-secret';
 import type { StoryQuerySources } from '../types/story-cache';
 import {
 	StoredTestRunPlan,
@@ -412,14 +413,14 @@ export const project = sqliteTable(
 		disabledMcpServers: text('disabled_mcp_servers', { mode: 'json' }).$type<string[]>().notNull().default([]),
 		disabledMcpTools: text('disabled_mcp_tools', { mode: 'json' }).$type<string[]>().notNull().default([]),
 
-		envVars: text('env_vars', { mode: 'json' }).$type<Record<string, string>>().notNull().default({}),
+		envVars: text('env_vars', { mode: 'json' }).$type<Record<string, StoredSecret>>().notNull().default({}),
 
-		slackSettings: text('slack_settings', { mode: 'json' }).$type<SlackSettings>(),
-		teamsSettings: text('teams_settings', { mode: 'json' }).$type<TeamsSettings>(),
-		telegramSettings: text('telegram_settings', { mode: 'json' }).$type<TelegramSettings>(),
-		mattermostSettings: text('mattermost_settings', { mode: 'json' }).$type<MattermostSettings>(),
-		discordSettings: text('discord_settings', { mode: 'json' }).$type<DiscordSettings>(),
-		whatsappSettings: text('whatsapp_settings', { mode: 'json' }).$type<WhatsappSettings>(),
+		slackSettings: text('slack_settings', { mode: 'json' }).$type<StoredSlackSettings>(),
+		teamsSettings: text('teams_settings', { mode: 'json' }).$type<StoredTeamsSettings>(),
+		telegramSettings: text('telegram_settings', { mode: 'json' }).$type<StoredTelegramSettings>(),
+		mattermostSettings: text('mattermost_settings', { mode: 'json' }).$type<StoredMattermostSettings>(),
+		discordSettings: text('discord_settings', { mode: 'json' }).$type<StoredDiscordSettings>(),
+		whatsappSettings: text('whatsapp_settings', { mode: 'json' }).$type<StoredWhatsappSettings>(),
 		mcpEndpointSettings: text('mcp_endpoint_settings', { mode: 'json' }).$type<McpEndpointSettings>(),
 		displaySettings: text('display_settings', { mode: 'json' }).$type<DisplaySettings>(),
 		mapSettings: text('map_settings', { mode: 'json' }).$type<MapSettings>(),

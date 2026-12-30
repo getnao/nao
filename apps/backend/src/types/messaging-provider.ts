@@ -1,6 +1,7 @@
 import { CardChild, Message, SentMessage, Thread } from 'chat';
 
 import { User } from '../db/abstractSchema';
+import type { WithStoredSecrets } from './stored-secret';
 
 export type ConversationContext = {
 	thread: Thread;
@@ -112,3 +113,50 @@ export type WhatsappSettings = {
 	whatsappLlmModelId: string;
 	whatsappLlmConfigId?: string;
 };
+
+export interface MessagingSettings {
+	slackSettings: SlackSettings;
+	teamsSettings: TeamsSettings;
+	telegramSettings: TelegramSettings;
+	mattermostSettings: MattermostSettings;
+	discordSettings: DiscordSettings;
+	whatsappSettings: WhatsappSettings;
+}
+
+/** The provider settings blobs on `project` that hold more than one writer-editable field. */
+export type ProjectMessagingSettingsKey = keyof MessagingSettings;
+
+/** The fields of each settings blob that are encrypted in the database. */
+export const MESSAGING_SECRET_FIELDS = {
+	slackSettings: ['slackBotToken', 'slackSigningSecret', 'slackAppToken'],
+	teamsSettings: ['teamsAppPassword'],
+	telegramSettings: ['telegramBotToken'],
+	mattermostSettings: ['mattermostBotToken'],
+	discordSettings: ['discordBotToken'],
+	whatsappSettings: ['whatsappAccessToken', 'whatsappAppSecret', 'whatsappVerifyToken'],
+} as const;
+
+export type StoredSlackSettings = WithStoredSecrets<
+	SlackSettings,
+	(typeof MESSAGING_SECRET_FIELDS.slackSettings)[number]
+>;
+export type StoredTeamsSettings = WithStoredSecrets<
+	TeamsSettings,
+	(typeof MESSAGING_SECRET_FIELDS.teamsSettings)[number]
+>;
+export type StoredTelegramSettings = WithStoredSecrets<
+	TelegramSettings,
+	(typeof MESSAGING_SECRET_FIELDS.telegramSettings)[number]
+>;
+export type StoredMattermostSettings = WithStoredSecrets<
+	MattermostSettings,
+	(typeof MESSAGING_SECRET_FIELDS.mattermostSettings)[number]
+>;
+export type StoredDiscordSettings = WithStoredSecrets<
+	DiscordSettings,
+	(typeof MESSAGING_SECRET_FIELDS.discordSettings)[number]
+>;
+export type StoredWhatsappSettings = WithStoredSecrets<
+	WhatsappSettings,
+	(typeof MESSAGING_SECRET_FIELDS.whatsappSettings)[number]
+>;

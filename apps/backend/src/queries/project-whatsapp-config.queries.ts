@@ -5,11 +5,12 @@ import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import { env } from '../env';
 import { takeFirstOrThrow } from '../utils/queries';
-import { toLlmSelectedModel, updateProjectSettings } from './project-settings.queries';
+import { EMPTY_SECRET, sealSecret } from '../utils/secret-vault';
+import { openProjectSettings, toLlmSelectedModel, updateProjectSettings } from './project-settings.queries';
 
 export const getProjectWhatsappConfig = async (projectId: string): Promise<WhatsappConfig | null> => {
 	const [project] = await db.select().from(s.project).where(eq(s.project.id, projectId)).execute();
-	const settings = project?.whatsappSettings;
+	const settings = project ? await openProjectSettings(project, 'whatsappSettings') : null;
 
 	if (
 		!settings?.whatsappAccessToken ||
@@ -56,10 +57,10 @@ export const upsertProjectWhatsappConfig = async (data: {
 			.update(s.project)
 			.set({
 				whatsappSettings: {
-					whatsappAccessToken: data.accessToken,
-					whatsappAppSecret: data.appSecret,
+					whatsappAccessToken: await sealSecret({ projectId: data.projectId }, data.accessToken),
+					whatsappAppSecret: await sealSecret({ projectId: data.projectId }, data.appSecret),
 					whatsappPhoneNumberId: data.phoneNumberId,
-					whatsappVerifyToken: data.verifyToken,
+					whatsappVerifyToken: await sealSecret({ projectId: data.projectId }, data.verifyToken),
 					whatsappLlmProvider: data.modelProvider ?? '',
 					whatsappLlmModelId: data.modelId ?? '',
 					whatsappLlmConfigId: data.llmConfigId,
@@ -71,7 +72,7 @@ export const upsertProjectWhatsappConfig = async (data: {
 		`Project not found: ${data.projectId}`,
 	);
 
-	const settings = updated.whatsappSettings;
+	const settings = await openProjectSettings(updated, 'whatsappSettings');
 	return {
 		accessToken: settings?.whatsappAccessToken || '',
 		appSecret: settings?.whatsappAppSecret || '',
@@ -92,10 +93,10 @@ export const updateProjectWhatsappModel = async (
 	llmConfigId: string | null,
 ): Promise<void> => {
 	await updateProjectSettings(projectId, 'whatsappSettings', (existing) => ({
-		whatsappAccessToken: existing?.whatsappAccessToken ?? '',
-		whatsappAppSecret: existing?.whatsappAppSecret ?? '',
+		whatsappAccessToken: existing?.whatsappAccessToken ?? EMPTY_SECRET,
+		whatsappAppSecret: existing?.whatsappAppSecret ?? EMPTY_SECRET,
 		whatsappPhoneNumberId: existing?.whatsappPhoneNumberId ?? '',
-		whatsappVerifyToken: existing?.whatsappVerifyToken ?? '',
+		whatsappVerifyToken: existing?.whatsappVerifyToken ?? EMPTY_SECRET,
 		whatsappLlmProvider: modelProvider ?? '',
 		whatsappLlmModelId: modelId ?? '',
 		whatsappLlmConfigId: llmConfigId ?? undefined,

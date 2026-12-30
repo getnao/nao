@@ -5,11 +5,12 @@ import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import { env } from '../env';
 import { takeFirstOrThrow } from '../utils/queries';
-import { toLlmSelectedModel, updateProjectSettings } from './project-settings.queries';
+import { EMPTY_SECRET, sealSecret } from '../utils/secret-vault';
+import { openProjectSettings, toLlmSelectedModel, updateProjectSettings } from './project-settings.queries';
 
 export const getProjectTeamsConfig = async (projectId: string): Promise<TeamsConfig | null> => {
 	const [project] = await db.select().from(s.project).where(eq(s.project.id, projectId)).execute();
-	const settings = project?.teamsSettings;
+	const settings = project ? await openProjectSettings(project, 'teamsSettings') : null;
 
 	if (!settings?.teamsAppId || !settings?.teamsAppPassword || !settings?.teamsTenantId) {
 		return null;
@@ -49,7 +50,7 @@ export const upsertProjectTeamsConfig = async (data: {
 			.set({
 				teamsSettings: {
 					teamsAppId: data.appId,
-					teamsAppPassword: data.appPassword,
+					teamsAppPassword: await sealSecret({ projectId: data.projectId }, data.appPassword),
 					teamsTenantId: data.tenantId,
 					teamsLlmProvider: data.modelProvider ?? '',
 					teamsLlmModelId: data.modelId ?? '',
@@ -62,7 +63,7 @@ export const upsertProjectTeamsConfig = async (data: {
 		`Project not found: ${data.projectId}`,
 	);
 
-	const settings = updated.teamsSettings;
+	const settings = await openProjectSettings(updated, 'teamsSettings');
 	return {
 		appId: settings?.teamsAppId || '',
 		appPassword: settings?.teamsAppPassword || '',
@@ -83,7 +84,7 @@ export const updateProjectTeamsModel = async (
 ): Promise<void> => {
 	await updateProjectSettings(projectId, 'teamsSettings', (existing) => ({
 		teamsAppId: existing?.teamsAppId ?? '',
-		teamsAppPassword: existing?.teamsAppPassword ?? '',
+		teamsAppPassword: existing?.teamsAppPassword ?? EMPTY_SECRET,
 		teamsTenantId: existing?.teamsTenantId ?? '',
 		teamsLlmProvider: modelProvider ?? '',
 		teamsLlmModelId: modelId ?? '',

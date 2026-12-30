@@ -1,6 +1,7 @@
 import type { DBProject } from '../db/abstractSchema';
 import * as projectQueries from '../queries/project.queries';
 import { extractRequiredSyncEnvVars } from '../utils/nao-config';
+import { openProjectEnvVars } from '../utils/project-env-vars';
 import { getProjectWarehouseEnvVars, getProjectWarehouseEnvVarsByIdentity } from './warehouse-credentials';
 
 export async function getProjectRuntimeEnvVars(
@@ -23,9 +24,7 @@ export async function getProjectEnvVarsBySource(
 	warehouseEnvVars: Record<string, string>;
 }> {
 	const projectEnvVarsPromise =
-		knownProject?.id === projectId
-			? Promise.resolve((knownProject.envVars as Record<string, string>) ?? {})
-			: projectQueries.getEnvVars(projectId);
+		knownProject?.id === projectId ? openProjectEnvVars(knownProject) : projectQueries.getEnvVars(projectId);
 	const [projectEnvVars, warehouseEnvVars] = await Promise.all([
 		projectEnvVarsPromise,
 		getProjectWarehouseEnvVars(projectId),

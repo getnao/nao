@@ -117,12 +117,12 @@ import {
 import { McpEndpointSettings } from '../types/mcp-endpoint';
 import { MEMORY_CATEGORIES } from '../types/memory';
 import {
-	DiscordSettings,
-	MattermostSettings,
-	SlackSettings,
-	TeamsSettings,
-	TelegramSettings,
-	WhatsappSettings,
+	type StoredDiscordSettings,
+	type StoredMattermostSettings,
+	type StoredSlackSettings,
+	type StoredTeamsSettings,
+	type StoredTelegramSettings,
+	type StoredWhatsappSettings,
 } from '../types/messaging-provider';
 import {
 	EXAMPLE_CHAT_ALLOWANCE_SCOPES,
@@ -137,6 +137,7 @@ import {
 	type WarehouseProvisioningWarning,
 } from '../types/onboarding/warehouse-provisioning';
 import { ORG_ROLES } from '../types/organization';
+import type { StoredSecret } from '../types/stored-secret';
 import type { StoryQuerySources } from '../types/story-cache';
 import {
 	StoredTestRunPlan,
@@ -396,14 +397,14 @@ export const project = pgTable(
 		disabledMcpServers: jsonb('disabled_mcp_servers').$type<string[]>().notNull().default([]),
 		disabledMcpTools: jsonb('disabled_mcp_tools').$type<string[]>().notNull().default([]),
 
-		envVars: jsonb('env_vars').$type<Record<string, string>>().notNull().default({}),
+		envVars: jsonb('env_vars').$type<Record<string, StoredSecret>>().notNull().default({}),
 
-		slackSettings: jsonb('slack_settings').$type<SlackSettings>(),
-		teamsSettings: jsonb('teams_settings').$type<TeamsSettings>(),
-		telegramSettings: jsonb('telegram_settings').$type<TelegramSettings>(),
-		mattermostSettings: jsonb('mattermost_settings').$type<MattermostSettings>(),
-		discordSettings: jsonb('discord_settings').$type<DiscordSettings>(),
-		whatsappSettings: jsonb('whatsapp_settings').$type<WhatsappSettings>(),
+		slackSettings: jsonb('slack_settings').$type<StoredSlackSettings>(),
+		teamsSettings: jsonb('teams_settings').$type<StoredTeamsSettings>(),
+		telegramSettings: jsonb('telegram_settings').$type<StoredTelegramSettings>(),
+		mattermostSettings: jsonb('mattermost_settings').$type<StoredMattermostSettings>(),
+		discordSettings: jsonb('discord_settings').$type<StoredDiscordSettings>(),
+		whatsappSettings: jsonb('whatsapp_settings').$type<StoredWhatsappSettings>(),
 		mcpEndpointSettings: jsonb('mcp_endpoint_settings').$type<McpEndpointSettings>(),
 		displaySettings: jsonb('display_settings').$type<DisplaySettings>(),
 		mapSettings: jsonb('map_settings').$type<MapSettings>(),

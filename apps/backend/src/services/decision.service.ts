@@ -16,6 +16,7 @@ import {
 import type { ProviderSettings } from '../types/llm';
 import { projectEndpointSettings, resolveProviderSettings } from '../utils/llm';
 import { type ConfigDecision, readProjectConfigDecision } from '../utils/nao-config-decision';
+import { openProjectEnvVars } from '../utils/project-env-vars';
 import { scheduleSaveLlmInferenceRecord } from '../utils/schedule-task';
 import { buildCredentialPreviews, previewApiKey } from '../utils/utils';
 
@@ -127,7 +128,7 @@ async function loadAccessContext(projectId: string): Promise<AccessContext> {
 	return {
 		projectId,
 		saved,
-		config: project?.path ? readProjectConfigDecision(project.path, project.envVars ?? {}) : null,
+		config: project?.path ? readProjectConfigDecision(project.path, await openProjectEnvVars(project)) : null,
 		pinnedModel: project?.agentSettings?.decision ?? null,
 		quickEditsEnabled: project?.agentSettings?.decisionQuickEdits === true,
 	};
