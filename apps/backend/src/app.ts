@@ -43,6 +43,7 @@ import {
 	managedCreditLifecycleHandler,
 } from './handlers/managed-credit-lifecycle.handler';
 import { MCP_QUERY_DATA_CLEANUP_JOB_NAME, mcpQueryDataCleanupHandler } from './handlers/mcp-query-data-cleanup.handler';
+import { SECRET_ENCRYPTION_JOB_NAME, secretEncryptionHandler } from './handlers/secret-encryption.handler';
 import { SIGNUP_REVIEW_SYNC_JOB_NAME, signupReviewSyncHandler } from './handlers/signup-review.handler';
 import { storyAutoFixHandler } from './handlers/story-auto-fix.handler';
 import { STORY_BLOB_CLEANUP_JOB_NAME, storyBlobCleanupHandler } from './handlers/story-blob-cleanup.handler';
@@ -131,6 +132,7 @@ import { closeBrowser } from './utils/headless-browser';
 import { describeError, logger } from './utils/logger';
 import { RateLimitExceededError } from './utils/rate-limiter';
 import { drainInFlightRequests, isDraining, trackInFlightRequests } from './utils/request-drain';
+import { assertEncryptionWorks } from './utils/secret-vault';
 import { reportSecuritySignalOfError } from './utils/security-signal';
 import { isBuiltAssetPath, setSpaHeaders } from './utils/spa-headers';
 import { FRONTEND_DEV_ORIGIN, staticRoot } from './utils/static-root';
@@ -536,6 +538,7 @@ app.setNotFoundHandler((request, reply) => {
 });
 
 export const startServer = async (opts: { port: number; host: string }) => {
+	await assertEncryptionWorks();
 	await ensureCloudBillingPolicy();
 	if (isCloud) {
 		if (isCloudBillingEnabled()) {
@@ -581,6 +584,13 @@ export const startServer = async (opts: { port: number; host: string }) => {
 		name: INVITATION_CLEANUP_JOB_NAME,
 		cron: '0 3 * * *',
 		uniqueKey: INVITATION_CLEANUP_JOB_NAME,
+	});
+
+	registerJob(SECRET_ENCRYPTION_JOB_NAME, secretEncryptionHandler);
+	await ensureRecurring({
+		name: SECRET_ENCRYPTION_JOB_NAME,
+		cron: '20 * * * *',
+		uniqueKey: SECRET_ENCRYPTION_JOB_NAME,
 	});
 
 	registerJob(AUTOMATION_JOB_NAME, automationHandler, { resolveScope: resolveAutomationScope });
