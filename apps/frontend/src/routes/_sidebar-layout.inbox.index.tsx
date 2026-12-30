@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CatchBoundary, createFileRoute, Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { ArrowUpRight, CheckCheck, Columns2, Rows3 } from 'lucide-react';
+import { CatchBoundary, createFileRoute, useNavigate, useRouterState } from '@tanstack/react-router';
+import { CheckCheck, Columns2, Rows3 } from 'lucide-react';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import type { ErrorComponentProps } from '@tanstack/react-router';
 import type { AutomationFeedItem, InboxLayout, NotificationFeedItem } from '@/components/automations-feed';
 import type { FeedReadStatus } from '@/components/feed-filter-bar';
+import type { InboxSearch } from '@/lib/inbox-actions';
 import { AutomationsFeed, inboxLayoutStorage, isTypingTarget } from '@/components/automations-feed';
 import { applyFeedFilters, FeedFilterBar, useFeedFilters } from '@/components/feed-filter-bar';
 import { InboxActionsBar, InboxReviewHeader, remainingReviewItems } from '@/components/inbox-actions-bar';
@@ -14,9 +16,16 @@ import { SidePanelHeader } from '@/components/side-panel/side-panel-header';
 import { StoryContentLoading } from '@/components/side-panel/story-content-loading';
 import { StoryRouteError } from '@/components/story-access-error';
 import { StoryRouteContent } from '@/components/story-route-content';
-import { SidePanelProvider } from '@/contexts/side-panel';
+import { SidePanelProvider, useSidePanelActions } from '@/contexts/side-panel';
+import { StoryPanelHostProvider } from '@/contexts/story-panel-host';
 import { useSidePanel } from '@/hooks/use-side-panel';
-import { getRowSecurityReview, isPendingApproverRequest, waitingActionItems } from '@/lib/inbox-actions';
+import {
+	getItemStoryId,
+	getRowSecurityReview,
+	isInboxProblem,
+	isPendingApproverRequest,
+	waitingActionItems,
+} from '@/lib/inbox-actions';
 import { foldFeedItems, unreadFeedEvents } from '@/lib/inbox-folds';
 import { Button } from '@/components/ui/button';
 import { IconSegmentedToggle } from '@/components/ui/icon-segmented-toggle';
@@ -47,11 +56,16 @@ const LAYOUT_OPTIONS: { value: InboxLayout; label: string; icon: typeof Columns2
 ];
 
 export const Route = createFileRoute('/_sidebar-layout/inbox/')({
+	validateSearch: (search: Record<string, unknown>): InboxSearch => ({
+		item: typeof search.item === 'string' ? search.item : undefined,
+		review: typeof search.review === 'string' ? search.review : undefined,
+	}),
 	component: InboxPage,
 });
 
 function InboxPage() {
 	const navigate = useNavigate();
+	const search = Route.useSearch();
 	const queryClient = useQueryClient();
 	const { data: session } = useSession();
 	const currentUserName = session?.user?.name ?? null;
@@ -93,9 +107,14 @@ function InboxPage() {
 	}
 
 	function handleOpenNotification(notificationId: string, linkUrl: string | null) {
+		openNotification(notificationId, linkUrl, { ...search, item: toNotificationFeedItemId(notificationId) });
+	}
+
+	/** The row shown first is never selected, so the inbox entry saves it to land on it again, even once read. */
+	function openNotification(notificationId: string, linkUrl: string | null, fromInbox: InboxSearch) {
 		markRead.mutate({ notificationId });
 		if (linkUrl) {
-			navigate({ to: linkUrl, state: { fromInbox: true } });
+			void setInboxSearch(fromInbox).then(() => navigate({ to: linkUrl, state: { fromInbox } }));
 		}
 	}
 
@@ -190,9 +209,24 @@ function InboxPage() {
 	const unreadRunCount = useUnreadAutomationRunCount(automationsEnabled, project.data?.id).data ?? 0;
 	const hasUnread = unreadNotificationCount > 0 || unreadRunCount > 0;
 	const [filters, setFilters] = useFeedFilters();
-	const [readThisVisitIds, setReadThisVisitIds] = useState<ReadonlySet<string>>(() => new Set());
+	const [readThisVisitIds, setReadThisVisitIds] = useState<ReadonlySet<string>>(
+		() => new Set(search.item ? [search.item] : []),
+	);
 	const [layout, setLayout] = useLocalStorage(inboxLayoutStorage);
-	const [reviewId, setReviewId] = useState<string | null>(null);
+	const reviewId = search.review ?? null;
+	const setInboxSearch = useCallback(
+		(next: InboxSearch) =>
+			navigate({ to: '/inbox', search: (previous) => ({ ...previous, ...next }), replace: true }),
+		[navigate],
+	);
+	const setReviewId = useCallback(
+		(id: string | null) => setInboxSearch({ review: id ?? undefined }),
+		[setInboxSearch],
+	);
+	const setSelectedItemId = useCallback(
+		(id: string | null) => setInboxSearch({ item: id ?? undefined }),
+		[setInboxSearch],
+	);
 	const displayedItems = useMemo(
 		() => applyFeedFilters(feedItems, filters, currentUserName, readThisVisitIds),
 		[feedItems, filters, currentUserName, readThisVisitIds],
@@ -205,7 +239,7 @@ function InboxPage() {
 	const reviewingFeedId = isReviewPending ? reviewedFeedId : null;
 	const reviewError =
 		reviewRequest.error && reviewedFeedId ? { itemId: reviewedFeedId, message: reviewRequest.error.message } : null;
-	const isLoading = notifications.isLoading || (automationsEnabled && feed.isLoading);
+	const isLoading = config.isLoading || notifications.isLoading || (automationsEnabled && feed.isLoading);
 	const reviewCursorRef = useRef(0);
 	if (reviewIndex >= 0) {
 		reviewCursorRef.current = reviewIndex;
@@ -213,24 +247,24 @@ function InboxPage() {
 
 	const skipReview = useCallback(() => {
 		setReviewId(waitingItems[reviewIndex + 1]?.id ?? null);
-	}, [reviewIndex, waitingItems]);
+	}, [reviewIndex, setReviewId, waitingItems]);
 
 	const goPreviousReview = useCallback(() => {
 		if (reviewIndex <= 0) {
 			return;
 		}
 		setReviewId(waitingItems[reviewIndex - 1]?.id ?? null);
-	}, [reviewIndex, waitingItems]);
+	}, [reviewIndex, setReviewId, waitingItems]);
 
 	useEffect(() => {
-		if (!reviewId || reviewItem) {
+		if (!reviewId || reviewItem || isLoading) {
 			return;
 		}
 		const nextId = waitingItems[Math.min(reviewCursorRef.current, waitingItems.length - 1)]?.id ?? null;
 		if (nextId !== reviewId) {
 			setReviewId(nextId);
 		}
-	}, [reviewId, reviewItem, waitingItems]);
+	}, [isLoading, reviewId, reviewItem, setReviewId, waitingItems]);
 
 	useEffect(() => {
 		if (!reviewItem) {
@@ -272,22 +306,24 @@ function InboxPage() {
 	const reviewContainerRef = useRef<HTMLDivElement>(null);
 	const storyPanelRef = useRef<HTMLDivElement>(null);
 	const storyPanel = useSidePanel({ containerRef: reviewContainerRef, sidePanelRef: storyPanelRef });
-	const reviewStoryId = reviewItem ? (getRowSecurityReview(reviewItem)?.storyId ?? null) : null;
-	const isReviewing = reviewItem !== null;
+	const reviewStoryId = reviewItem ? getItemStoryId(reviewItem) : null;
 	const { close: closeStoryPanel } = storyPanel;
 
 	useEffect(() => {
-		if (!isReviewing) {
+		if (!reviewStoryId) {
 			closeStoryPanel();
 		}
-	}, [isReviewing, closeStoryPanel]);
+	}, [reviewStoryId, closeStoryPanel]);
 
+	/** A problem stays unread while its story is open beside it, or reading it would take it out of the pile. */
 	function handleOpenReviewItem(notificationId: string, linkUrl: string | null) {
 		if (!reviewStoryId) {
-			handleOpenNotification(notificationId, linkUrl);
+			openNotification(notificationId, linkUrl, search);
 			return;
 		}
-		markRead.mutate({ notificationId });
+		if (reviewItem && !isInboxProblem(reviewItem)) {
+			markRead.mutate({ notificationId });
+		}
 		storyPanel.open(null);
 	}
 
@@ -406,6 +442,8 @@ function InboxPage() {
 							reviewingRequestId={reviewingFeedId}
 							reviewError={reviewError}
 							listHeader={actionsBar}
+							initialSelectedId={search.item ?? null}
+							onSelectedIdChange={setSelectedItemId}
 						/>
 					)}
 				</>
@@ -416,27 +454,47 @@ function InboxPage() {
 
 function ReviewStoryPanel({ storyId }: { storyId: string }) {
 	const loadedAt = useRouterState({ select: (state) => state.loadedAt });
+	const navigate = useNavigate();
+	const search = Route.useSearch();
+	const { close } = useSidePanelActions();
+	const panelHost = useMemo(
+		() => ({
+			onClose: close,
+			onExpand: () => navigate({ to: '/stories/$storyId', params: { storyId }, state: { fromInbox: search } }),
+		}),
+		[close, navigate, search, storyId],
+	);
+
 	return (
-		<div className='flex h-full flex-col'>
-			<SidePanelHeader
-				title='Story preview'
-				actions={
-					<Button variant='ghost' size='sm' className='rounded-full' asChild>
-						<Link to='/stories/$storyId' params={{ storyId }} state={{ fromInbox: true }}>
-							Open page
-							<ArrowUpRight />
-						</Link>
-					</Button>
-				}
-			/>
-			<div className='flex min-h-0 flex-1'>
-				<CatchBoundary getResetKey={() => `${storyId}:${loadedAt}`} errorComponent={StoryRouteError}>
-					<Suspense fallback={<StoryContentLoading />}>
-						<StoryRouteContent storyId={storyId} isReadonly />
+		<StoryPanelHostProvider value={panelHost}>
+			<div className='flex h-full flex-col'>
+				<CatchBoundary getResetKey={() => `${storyId}:${loadedAt}`} errorComponent={ReviewStoryError}>
+					<Suspense fallback={<ReviewStoryLoading />}>
+						<div className='flex min-h-0 flex-1'>
+							<StoryRouteContent storyId={storyId} isReadonly />
+						</div>
 					</Suspense>
 				</CatchBoundary>
 			</div>
-		</div>
+		</StoryPanelHostProvider>
+	);
+}
+
+function ReviewStoryLoading() {
+	return (
+		<>
+			<SidePanelHeader title='Story' />
+			<StoryContentLoading />
+		</>
+	);
+}
+
+function ReviewStoryError({ error }: ErrorComponentProps) {
+	return (
+		<>
+			<SidePanelHeader title='Story' />
+			<StoryRouteError error={error} />
+		</>
 	);
 }
 
@@ -468,7 +526,7 @@ type NotificationListItem = {
 function toNotificationFeedItem(notification: NotificationListItem): NotificationFeedItem {
 	return {
 		kind: 'notification',
-		id: `notification:${notification.id}`,
+		id: toNotificationFeedItemId(notification.id),
 		startedAt: notification.createdAt,
 		notification: {
 			id: notification.id,
@@ -480,6 +538,10 @@ function toNotificationFeedItem(notification: NotificationListItem): Notificatio
 			readAt: notification.readAt,
 		},
 	};
+}
+
+function toNotificationFeedItemId(notificationId: string): string {
+	return `notification:${notificationId}`;
 }
 
 function mergeFeedItems(activity: AutomationFeedItem[], notifications: NotificationFeedItem[]): AutomationFeedItem[] {

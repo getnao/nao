@@ -731,6 +731,7 @@ export async function notifySharedItem(params: {
 		sharerName: params.sharerName,
 		itemLabel: params.itemLabel,
 		itemTitle: params.itemTitle,
+		...(params.itemLabel === 'story' && { storyId: params.itemId }),
 		visibility: params.visibility,
 		...(params.role && { role: params.role }),
 		...(params.isRoleChange && { isRoleChange: true }),

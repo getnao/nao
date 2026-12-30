@@ -1,5 +1,5 @@
 import type { StoryHealthNotificationPayload } from '@nao/shared/types';
-import { and, count, desc, eq, exists, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, count, desc, eq, exists, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import s, { DBNotification, NewNotification } from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -30,11 +30,7 @@ const listNewestNotifications = (userId: string, projectId: string, limit: numbe
 		.select()
 		.from(s.notification)
 		.where(
-			and(
-				eq(s.notification.userId, userId),
-				eq(s.notification.projectId, projectId),
-				isNotRequestOfDeletedStory(),
-			),
+			and(eq(s.notification.userId, userId), eq(s.notification.projectId, projectId), isNotAboutDeletedStory()),
 		)
 		.orderBy(desc(s.notification.createdAt))
 		.limit(limit)
@@ -49,7 +45,7 @@ const listWaitingNotifications = (userId: string, projectId: string) =>
 			and(
 				eq(s.notification.userId, userId),
 				eq(s.notification.projectId, projectId),
-				isNotRequestOfDeletedStory(),
+				isNotAboutDeletedStory(),
 				or(
 					and(
 						eq(s.notification.category, 'request'),
@@ -83,7 +79,7 @@ export const countUnread = async (userId: string, projectId: string): Promise<nu
 				eq(s.notification.userId, userId),
 				eq(s.notification.projectId, projectId),
 				isNull(s.notification.readAt),
-				isNotRequestOfDeletedStory(),
+				isNotAboutDeletedStory(),
 			),
 		)
 		.execute();
@@ -188,10 +184,10 @@ export const hasStoryHealthAlert = async (
 	});
 };
 
-/** A request only makes sense with its story, which can be deleted by many paths without withdrawing it. */
-function isNotRequestOfDeletedStory() {
+/** An item about a story only makes sense with it, and a story can be deleted by many paths without clearing them. */
+function isNotAboutDeletedStory() {
 	return or(
-		ne(s.notification.category, 'request'),
+		isNull(payloadField('storyId')),
 		exists(
 			db
 				.select({ id: s.story.id })

@@ -23,6 +23,7 @@ import { trackPageUnload } from './lib/page-unload';
 import { reloadOnStaleChunkError } from './lib/stale-chunk-reload';
 import { routeTree } from './routeTree.gen';
 import reportWebVitals from './reportWebVitals';
+import type { InboxSearch } from './lib/inbox-actions';
 import type { Operation } from '@trpc/client';
 import type { TrpcRouter } from '@nao/backend/trpc';
 
@@ -36,7 +37,7 @@ declare module '@tanstack/react-router' {
 	}
 	interface HistoryState {
 		fromMessageSend?: boolean;
-		fromInbox?: boolean;
+		fromInbox?: InboxSearch;
 		openStorySlug?: string;
 	}
 }

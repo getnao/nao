@@ -34,14 +34,20 @@ import { revealToolCall } from '@/lib/tool-call-reveal';
 
 type ChatsReplayPanelProps = {
 	chatId: string;
-	origin: ReplayCrumb;
+	originCrumbs: ReplayCrumb[];
 	highlightOnLoad?: ReplayHighlight;
 	targetId?: string;
 	/** Opened in the side panel once the chat loads. */
 	storySlug?: string;
 };
 
-export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, storySlug }: ChatsReplayPanelProps) {
+export function ChatsReplayPanel({
+	chatId,
+	originCrumbs,
+	highlightOnLoad,
+	targetId,
+	storySlug,
+}: ChatsReplayPanelProps) {
 	const scrollContainerRef = useRef<HTMLDivElement>(null);
 	const chatReplayQuery = useQuery(
 		trpc.project.getChatReplay.queryOptions(
@@ -155,7 +161,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, st
 					>
 						<ChatStoryShortcut chatId={chatId} latestStorySlug={latestStorySlug} />
 						<div className='flex flex-col h-full flex-1 min-w-0 overflow-hidden bg-background'>
-							<ReplayHeader crumbs={[origin, { label: title }]}>
+							<ReplayHeader crumbs={[...originCrumbs, { label: title }]}>
 								{replay && (
 									<>
 										<InlineStatusBar

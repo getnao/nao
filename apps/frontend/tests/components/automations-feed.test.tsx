@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { stubScrollIntoView } from '../helpers/browser-stubs';
 import { automationRunItem, notificationFeedItem, rowSecurityRequestItem } from '../helpers/notification-feed-item';
 import type { ReactNode } from 'react';
 import { AutomationsFeed } from '@/components/automations-feed';
@@ -38,6 +39,7 @@ vi.mock('@/main', () => ({
 }));
 
 describe('AutomationsFeed', () => {
+	beforeEach(() => stubScrollIntoView());
 	afterEach(cleanup);
 
 	it('does not tell users without creation access to create an Automation', () => {
@@ -222,6 +224,31 @@ describe('AutomationsFeed', () => {
 		]);
 	});
 
+	it('shows earlier feedback on a chat in full, with one Open chat for the whole row', () => {
+		const [row] = foldFeedItems([
+			chatFeedbackItem('latest-feedback', 'great'),
+			chatFeedbackItem('earlier-feedback', 'not great at first without precision instructions'),
+		]);
+		render(
+			<TooltipProvider>
+				<AutomationsFeed
+					layout='split'
+					items={[row]}
+					isLoading={false}
+					hasAutomations={false}
+					canCreateAutomation={false}
+				/>
+			</TooltipProvider>,
+		);
+		const earlier = within(screen.getByRole('heading', { name: 'Earlier' }).closest('section')!);
+
+		expect(screen.getAllByRole('button', { name: 'Open chat' })).toHaveLength(1);
+		expect(earlier.queryByRole('button')).toBeNull();
+		expect(earlier.getByRole('listitem').textContent).toContain(
+			'Ada left negative feedback: “not great at first without precision instructions”',
+		);
+	});
+
 	it('opens the report of an earlier run folded into the row', () => {
 		const [row] = foldFeedItems([
 			automationRunItem('latest-run'),
@@ -250,6 +277,57 @@ describe('AutomationsFeed', () => {
 
 		expect(screen.queryAllByText('Revenue fell 12%')).toHaveLength(2);
 	});
+
+	it('comes back to the item it was on and reports the next one picked', () => {
+		const scrollIntoView = stubScrollIntoView();
+		const onSelectedIdChange = vi.fn();
+		const { container } = render(
+			<TooltipProvider>
+				<AutomationsFeed
+					layout='split'
+					items={[notificationFeedItem('first'), notificationFeedItem('second')]}
+					initialSelectedId='second'
+					onSelectedIdChange={onSelectedIdChange}
+					isLoading={false}
+					hasAutomations={false}
+					canCreateAutomation={false}
+				/>
+			</TooltipProvider>,
+		);
+		const selectedRows = () =>
+			[...container.querySelectorAll('[data-feed-item]')]
+				.filter((row) => row.querySelector('[aria-current="true"]'))
+				.map((row) => row.getAttribute('data-feed-item'));
+
+		expect(selectedRows()).toEqual(['second']);
+		expect(scrollIntoView).toHaveBeenCalledOnce();
+
+		fireEvent.click(within(container.querySelector('[data-feed-item="first"]')!).getAllByRole('button')[0]);
+
+		expect(selectedRows()).toEqual(['first']);
+		expect(onSelectedIdChange).toHaveBeenCalledExactlyOnceWith('first');
+	});
+
+	it('opens the first item when the id from the URL is not in the list, even a malformed one', () => {
+		const scrollIntoView = stubScrollIntoView();
+		render(
+			<TooltipProvider>
+				<AutomationsFeed
+					layout='split'
+					items={[notificationFeedItem('first')]}
+					initialSelectedId={'gone"]'}
+					isLoading={false}
+					hasAutomations={false}
+					canCreateAutomation={false}
+				/>
+			</TooltipProvider>,
+		);
+
+		expect(
+			screen.getByRole('button', { current: true }).closest('[data-feed-item]')?.getAttribute('data-feed-item'),
+		).toBe('first');
+		expect(scrollIntoView).not.toHaveBeenCalled();
+	});
 });
 
 function renderWaitingRequest(onReviewRequest: () => void, onOpenNotification?: () => void) {
@@ -272,6 +350,21 @@ function renderWaitingRequest(onReviewRequest: () => void, onOpenNotification?: 
 			/>
 		</TooltipProvider>,
 	);
+}
+
+function chatFeedbackItem(id: string, explanation: string) {
+	return notificationFeedItem(id, {
+		category: 'feedback',
+		title: 'Feedback received',
+		linkUrl: '/settings/usage/replay/chat-1',
+		payload: {
+			kind: 'feedback',
+			vote: explanation === 'great' ? 'up' : 'down',
+			submitterName: 'Ada',
+			chatTitle: 'Company Metrics',
+			explanation,
+		},
+	});
 }
 
 function renderSharedNotification(

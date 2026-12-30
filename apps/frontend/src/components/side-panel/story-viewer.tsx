@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { X } from 'lucide-react';
 import { parseStoryTabs, parseStreamingStoryTabs, stripStoryTabsMarkup } from '@nao/shared/story-tabs';
 import { ShareDialog } from '../share-dialog';
 import { StoryUnsavedChangesDialog } from '../story-unsaved-changes-dialog';
@@ -52,7 +51,7 @@ import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
 import { ReadonlyAgentMessagesProvider, useOptionalAgentContext } from '@/contexts/agent.provider';
 import { StoryBlockEditProviders } from '@/contexts/story-block-edit-providers';
 import { StoryEmbedDataProvider } from '@/contexts/story-embed-data';
-import { Button } from '@/components/ui/button';
+import { SidePanelCloseButton } from '@/components/side-panel/side-panel-header';
 import { Spinner } from '@/components/ui/spinner';
 import { useRegisterStoryBeforeAgentSend } from '@/contexts/story-before-agent-send';
 import { StoryThemeProvider, useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
@@ -170,15 +169,7 @@ function ClosableSidePanelNotice({ children, className }: { children: React.Reac
 	const { close } = useSidePanelActions();
 	return (
 		<div className={cn('relative flex h-full', className)}>
-			<Button
-				variant='ghost'
-				size='icon-sm'
-				className='absolute top-2 left-4 z-10 hover:rounded-full'
-				onClick={close}
-				aria-label='Close'
-			>
-				<X className='size-3.5' strokeWidth={2.25} />
-			</Button>
+			<SidePanelCloseButton onClick={close} className='absolute top-2 left-4 z-10' />
 			{children}
 		</div>
 	);

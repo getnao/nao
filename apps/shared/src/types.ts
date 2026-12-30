@@ -181,6 +181,7 @@ export type FeedbackNotificationPayload = {
 	vote: 'up' | 'down';
 	submitterName: string;
 	chatTitle: string | null;
+	storyId?: string;
 	storyTitle?: string;
 	explanation: string | null;
 };
@@ -190,6 +191,7 @@ export type SharedNotificationPayload = {
 	sharerName: string;
 	itemLabel: SharedItemLabel;
 	itemTitle: string;
+	storyId?: string;
 	visibility: Visibility;
 	role?: ShareRole;
 	isRoleChange?: boolean;

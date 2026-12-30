@@ -1,17 +1,4 @@
-import {
-	Activity,
-	ChevronDown,
-	Code,
-	Ellipsis,
-	Eye,
-	Info,
-	Loader2,
-	Maximize2,
-	Pencil,
-	RotateCcw,
-	Save,
-	X,
-} from 'lucide-react';
+import { Activity, ChevronDown, Code, Ellipsis, Eye, Info, Loader2, Pencil, RotateCcw, Save, X } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 import type { ShareSource } from '@nao/shared/types';
 import type { StorySummary } from '@/lib/story.utils';
@@ -43,10 +30,12 @@ import {
 	ShareButton,
 	StoryArchiveMenuItem,
 	StoryDuplicateMenuItem,
+	StoryExpandMenuItem,
 	StoryFavoriteMenuItem,
 	StoryFavoritedButton,
 	StoryFeedbackButtons,
 } from '@/components/story-header-actions';
+import { SidePanelCloseButton } from '@/components/side-panel/side-panel-header';
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
 import { StoryRenameDialog, StoryRenameMenuItem } from '@/components/story-rename';
 import { EditableStoryTitle } from '@/components/editable-story-title';
@@ -363,10 +352,7 @@ export const StoryHeader = memo(function StoryHeader({
 				{!isReadonlyMode && (
 					<>
 						<StoryMonitoringMenuItem storyId={storyId} onSelect={onOpenAnalytics} />
-						<DropdownMenuItem onSelect={onEnlarge} disabled={!storyId}>
-							<Maximize2 strokeWidth={2.25} />
-							<span>Expand</span>
-						</DropdownMenuItem>
+						<StoryExpandMenuItem onSelect={onEnlarge} disabled={!storyId} />
 					</>
 				)}
 				{canDuplicate && storyId && <StoryDuplicateMenuItem storyId={storyId} versionNumber={versionNumber} />}
@@ -407,15 +393,7 @@ export const StoryHeader = memo(function StoryHeader({
 				</>
 			) : (
 				<div className='flex items-center gap-2 border-b px-4 py-2'>
-					<Button
-						variant='ghost'
-						size='icon-sm'
-						className='mr-2 hover:rounded-full'
-						onClick={onClose}
-						aria-label='Close'
-					>
-						<X className='size-3.5' strokeWidth={2.25} />
-					</Button>
+					<SidePanelCloseButton onClick={onClose} />
 					{titleElement}
 					{updatingIndicator}
 					{versionNav}

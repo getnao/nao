@@ -1,6 +1,5 @@
 import { redactSecrets } from '@nao/shared/secret-redaction';
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRouterState } from '@tanstack/react-router';
 import {
 	Activity,
 	CircleAlert,
@@ -46,6 +45,7 @@ import {
 	StoryArchiveMenuItem,
 	StoryCertifyMenuItem,
 	StoryDuplicateMenuItem,
+	StoryExpandMenuItem,
 	StoryFavoriteMenuItem,
 	StoryFavoritedButton,
 	StoryFeedbackDialog,
@@ -53,6 +53,7 @@ import {
 	StoryFeedbackVoteButtons,
 	useStoryFeedback,
 } from '@/components/story-header-actions';
+import { SidePanelCloseButton } from '@/components/side-panel/side-panel-header';
 import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
 import { StoryRenameDialog, StoryRenameMenuItem } from '@/components/story-rename';
@@ -69,6 +70,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { SwitchIndicator } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useStoryPanelHost } from '@/contexts/story-panel-host';
+import { useInboxOrigin } from '@/hooks/use-inbox-origin';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useMovableStory } from '@/hooks/use-movable-story';
 import { useTimeAgo } from '@/hooks/use-time-ago';
@@ -178,6 +181,7 @@ function StoryPageHeaderContent({
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
 	const [isRenaming, setIsRenaming] = useState(false);
 	const isMobile = useIsMobile();
+	const panelHost = useStoryPanelHost();
 	const movableStory = useMovableStory(storyId);
 	const feedback = useStoryFeedback(storyId);
 	const isLiveInMenu = isMobile || !!live?.isInActionsMenu;
@@ -185,11 +189,19 @@ function StoryPageHeaderContent({
 	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
 	const hasMobileMenuItems = isMobile && (!!viewModeControls || !!onShare || !!elementSelection);
 	const showActionsMenu =
-		(download && canDownloadStory(download)) || !!storyId || !!onOpenAnalytics || !!liveMenu || hasMobileMenuItems;
+		(download && canDownloadStory(download)) ||
+		!!storyId ||
+		!!onOpenAnalytics ||
+		!!liveMenu ||
+		hasMobileMenuItems ||
+		!!panelHost;
 
 	return (
 		<div className='shrink-0'>
-			<header className='flex items-center gap-2 border-b bg-background px-4 py-2.5 md:px-6'>
+			<header
+				className={cn('flex items-center gap-2 border-b bg-background px-4 py-2.5', !panelHost && 'md:px-6')}
+			>
+				{panelHost && <SidePanelCloseButton onClick={panelHost.onClose} />}
 				<StoryTitleRow
 					title={title}
 					storyId={storyId}
@@ -260,6 +272,7 @@ function StoryPageHeaderContent({
 								{onOpenAnalytics && (
 									<StoryMonitoringMenuItem storyId={storyId} onSelect={onOpenAnalytics} />
 								)}
+								{panelHost && <StoryExpandMenuItem onSelect={panelHost.onExpand} />}
 								{liveMenu && isMobile && <LiveStoryStatusMenuItem live={liveMenu} />}
 								{liveMenu && <LiveStoryMenuItems live={liveMenu} />}
 								{canDuplicate && storyId && (
@@ -423,13 +436,15 @@ function StoryTitleRow({
 }) {
 	const [hiddenOrigin, setHiddenOrigin] = useState<string | null>(null);
 	const [isTooltipOpen, setIsTooltipOpen] = useState(false);
-	const isFromInbox = useRouterState({ select: (state) => state.location.state.fromInbox === true });
+	const inboxOrigin = useInboxOrigin();
 
 	return (
 		<Tooltip open={isTooltipOpen && !!hiddenOrigin} onOpenChange={setIsTooltipOpen}>
 			<TooltipTrigger asChild>
 				<div className='-ml-1 flex h-6 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden pl-1'>
-					{isFromInbox && <InboxBreadcrumb />}
+					{inboxOrigin && (
+						<InboxBreadcrumb onBack={inboxOrigin.goToInbox} onReview={inboxOrigin.goToReview} />
+					)}
 					<EditableStoryTitle
 						storyId={storyId}
 						title={title}
