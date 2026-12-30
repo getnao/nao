@@ -9,6 +9,9 @@ import type { RowSecurityReviewNotificationPayload } from '@nao/shared/types';
 import type { AutomationFeedItem, NotificationFeedItem } from '@/components/automations-feed';
 import { feedEvents, isFeedItemUnread } from '@/lib/inbox-folds';
 
+/** Where someone stands in the inbox: the item open in the list and the one under review. */
+export type InboxSearch = { item?: string; review?: string };
+
 export function getRowSecurityReview(item: AutomationFeedItem): RowSecurityReviewNotificationPayload | null {
 	if (item.kind !== 'notification') {
 		return null;

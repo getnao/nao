@@ -6,6 +6,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import type { ErrorComponentProps } from '@tanstack/react-router';
 import type { AutomationFeedItem, InboxLayout, NotificationFeedItem } from '@/components/automations-feed';
 import type { FeedReadStatus } from '@/components/feed-filter-bar';
+import type { InboxSearch } from '@/lib/inbox-actions';
 import { AutomationsFeed, inboxLayoutStorage, isTypingTarget } from '@/components/automations-feed';
 import { applyFeedFilters, FeedFilterBar, useFeedFilters } from '@/components/feed-filter-bar';
 import { InboxActionsBar, InboxReviewHeader, remainingReviewItems } from '@/components/inbox-actions-bar';
@@ -55,11 +56,16 @@ const LAYOUT_OPTIONS: { value: InboxLayout; label: string; icon: typeof Columns2
 ];
 
 export const Route = createFileRoute('/_sidebar-layout/inbox/')({
+	validateSearch: (search: Record<string, unknown>): InboxSearch => ({
+		item: typeof search.item === 'string' ? search.item : undefined,
+		review: typeof search.review === 'string' ? search.review : undefined,
+	}),
 	component: InboxPage,
 });
 
 function InboxPage() {
 	const navigate = useNavigate();
+	const search = Route.useSearch();
 	const queryClient = useQueryClient();
 	const { data: session } = useSession();
 	const currentUserName = session?.user?.name ?? null;
@@ -198,9 +204,24 @@ function InboxPage() {
 	const unreadRunCount = useUnreadAutomationRunCount(automationsEnabled, project.data?.id).data ?? 0;
 	const hasUnread = unreadNotificationCount > 0 || unreadRunCount > 0;
 	const [filters, setFilters] = useFeedFilters();
-	const [readThisVisitIds, setReadThisVisitIds] = useState<ReadonlySet<string>>(() => new Set());
+	const [readThisVisitIds, setReadThisVisitIds] = useState<ReadonlySet<string>>(
+		() => new Set(search.item ? [search.item] : []),
+	);
 	const [layout, setLayout] = useLocalStorage(inboxLayoutStorage);
-	const [reviewId, setReviewId] = useState<string | null>(null);
+	const reviewId = search.review ?? null;
+	const setInboxSearch = useCallback(
+		(next: InboxSearch) =>
+			navigate({ to: '/inbox', search: (previous) => ({ ...previous, ...next }), replace: true }),
+		[navigate],
+	);
+	const setReviewId = useCallback(
+		(id: string | null) => setInboxSearch({ review: id ?? undefined }),
+		[setInboxSearch],
+	);
+	const setSelectedItemId = useCallback(
+		(id: string | null) => setInboxSearch({ item: id ?? undefined }),
+		[setInboxSearch],
+	);
 	const displayedItems = useMemo(
 		() => applyFeedFilters(feedItems, filters, currentUserName, readThisVisitIds),
 		[feedItems, filters, currentUserName, readThisVisitIds],
@@ -213,7 +234,7 @@ function InboxPage() {
 	const reviewingFeedId = isReviewPending ? reviewedFeedId : null;
 	const reviewError =
 		reviewRequest.error && reviewedFeedId ? { itemId: reviewedFeedId, message: reviewRequest.error.message } : null;
-	const isLoading = notifications.isLoading || (automationsEnabled && feed.isLoading);
+	const isLoading = config.isLoading || notifications.isLoading || (automationsEnabled && feed.isLoading);
 	const reviewCursorRef = useRef(0);
 	if (reviewIndex >= 0) {
 		reviewCursorRef.current = reviewIndex;
@@ -221,24 +242,24 @@ function InboxPage() {
 
 	const skipReview = useCallback(() => {
 		setReviewId(waitingItems[reviewIndex + 1]?.id ?? null);
-	}, [reviewIndex, waitingItems]);
+	}, [reviewIndex, setReviewId, waitingItems]);
 
 	const goPreviousReview = useCallback(() => {
 		if (reviewIndex <= 0) {
 			return;
 		}
 		setReviewId(waitingItems[reviewIndex - 1]?.id ?? null);
-	}, [reviewIndex, waitingItems]);
+	}, [reviewIndex, setReviewId, waitingItems]);
 
 	useEffect(() => {
-		if (!reviewId || reviewItem) {
+		if (!reviewId || reviewItem || isLoading) {
 			return;
 		}
 		const nextId = waitingItems[Math.min(reviewCursorRef.current, waitingItems.length - 1)]?.id ?? null;
 		if (nextId !== reviewId) {
 			setReviewId(nextId);
 		}
-	}, [reviewId, reviewItem, waitingItems]);
+	}, [isLoading, reviewId, reviewItem, setReviewId, waitingItems]);
 
 	useEffect(() => {
 		if (!reviewItem) {
@@ -416,6 +437,8 @@ function InboxPage() {
 							reviewingRequestId={reviewingFeedId}
 							reviewError={reviewError}
 							listHeader={actionsBar}
+							initialSelectedId={search.item ?? null}
+							onSelectedIdChange={setSelectedItemId}
 						/>
 					)}
 				</>

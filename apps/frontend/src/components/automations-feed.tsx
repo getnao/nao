@@ -158,6 +158,8 @@ type FeedActions = {
 	reviewError?: { itemId: string; message: string } | null;
 	upcomingItems?: AutomationFeedItem[];
 	listHeader?: ReactNode;
+	initialSelectedId?: string | null;
+	onSelectedIdChange?: (id: string | null) => void;
 };
 
 type FeedShortcut = 'next' | 'previous' | 'open' | 'toggleRead';
@@ -271,7 +273,7 @@ function ReviewInbox({
 }
 
 function SplitInbox({ items, actions }: { items: AutomationFeedItem[]; actions: FeedActions }) {
-	const [selectedId, setSelectedId] = useState<string | null>(null);
+	const [selectedId, setSelectedId] = useSelectedFeedItem(actions);
 	const selectedItem = items.find((item) => item.id === selectedId) ?? items[0];
 	const toggleRead = (item: AutomationFeedItem) => actions.onSetRead?.(item, isFeedItemUnread(item));
 
@@ -281,6 +283,7 @@ function SplitInbox({ items, actions }: { items: AutomationFeedItem[]; actions: 
 	}
 
 	useFeedKeyboard({ items, activeId: selectedItem.id, onActivate: select, onOpen: select, onToggleRead: toggleRead });
+	useScrollFeedItemIntoView(items, selectedId);
 
 	return (
 		<div className='flex min-h-0 flex-1'>
@@ -326,13 +329,13 @@ function SplitInbox({ items, actions }: { items: AutomationFeedItem[]; actions: 
 }
 
 function RowsInbox({ items, actions }: { items: AutomationFeedItem[]; actions: FeedActions }) {
-	const [activeId, setActiveId] = useState<string | null>(null);
-	const [expandedId, setExpandedId] = useState<string | null>(null);
+	const [expandedId, setExpandedId] = useSelectedFeedItem(actions);
+	const [activeId, setActiveId] = useState<string | null>(expandedId);
 	const toggleRead = (item: AutomationFeedItem) => actions.onSetRead?.(item, isFeedItemUnread(item));
 
 	function toggleExpanded(item: AutomationFeedItem) {
 		setActiveId(item.id);
-		setExpandedId((current) => (current === item.id ? null : item.id));
+		setExpandedId(expandedId === item.id ? null : item.id);
 		markRead(item, actions);
 	}
 
@@ -343,6 +346,7 @@ function RowsInbox({ items, actions }: { items: AutomationFeedItem[]; actions: F
 		onOpen: toggleExpanded,
 		onToggleRead: toggleRead,
 	});
+	useScrollFeedItemIntoView(items, expandedId);
 
 	return (
 		<div className='@container isolate min-h-0 flex-1 overflow-y-auto'>
@@ -378,6 +382,30 @@ function RowsInbox({ items, actions }: { items: AutomationFeedItem[]; actions: F
 			</DayGroups>
 		</div>
 	);
+}
+
+/** The opened item starts from the one given by the page, so coming back to the inbox lands on it again. */
+function useSelectedFeedItem(actions: FeedActions): [string | null, (id: string | null) => void] {
+	const [selectedId, setSelectedId] = useState(actions.initialSelectedId ?? null);
+	const { onSelectedIdChange } = actions;
+	const select = useCallback(
+		(id: string | null) => {
+			setSelectedId(id);
+			onSelectedIdChange?.(id);
+		},
+		[onSelectedIdChange],
+	);
+	return [selectedId, select];
+}
+
+/** The id can come from the URL, so only a listed item's id reaches the selector. */
+function useScrollFeedItemIntoView(items: AutomationFeedItem[], itemId: string | null) {
+	const listedId = items.some((item) => item.id === itemId) ? itemId : null;
+	useEffect(() => {
+		if (listedId) {
+			document.querySelector(`[data-feed-item="${listedId}"]`)?.scrollIntoView({ block: 'nearest' });
+		}
+	}, [listedId]);
 }
 
 /** Inbox shortcuts: j/k or arrows move, o or Enter opens, u toggles read. */
