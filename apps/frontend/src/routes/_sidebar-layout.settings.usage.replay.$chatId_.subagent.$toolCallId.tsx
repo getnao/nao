@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 
 import { SubagentReplayPanel } from '@/components/settings/subagent-replay-panel';
 import { validateUsageSearch } from '@/components/settings/usage-route-search';
+import { keepInboxOrigin } from '@/hooks/use-inbox-origin';
 import { useReplayOrigin } from '@/hooks/use-replay-origin';
 import { requireContextAdminOrAdmin } from '@/lib/route-guards';
 
@@ -27,6 +28,7 @@ function SubagentReplayRoute() {
 					to: '/settings/usage/replay/$chatId',
 					params: { chatId },
 					search: { ...usageSearch, highlight: undefined, targetId: toolCallId },
+					state: keepInboxOrigin,
 					replace: true,
 				});
 			}}

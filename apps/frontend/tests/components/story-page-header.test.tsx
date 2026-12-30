@@ -19,7 +19,6 @@ const {
 	archiveStory,
 	queryClient,
 	historyState,
-	historyBack,
 	navigate,
 	viewport,
 } = vi.hoisted(() => ({
@@ -33,7 +32,6 @@ const {
 	archiveStory: vi.fn(),
 	queryClient: { invalidateQueries: vi.fn() },
 	historyState: { fromInbox: undefined as { item?: string; review?: string } | undefined },
-	historyBack: vi.fn(),
 	navigate: vi.fn(),
 	viewport: { isMobile: false },
 }));
@@ -44,7 +42,6 @@ vi.mock('@tanstack/react-router', () => ({
 			{children}
 		</a>
 	),
-	useRouter: () => ({ history: { back: historyBack } }),
 	useNavigate: () => navigate,
 	useRouterState: ({ select }: { select: (state: { location: { state: typeof historyState } }) => unknown }) =>
 		select({ location: { state: historyState } }),
@@ -520,11 +517,14 @@ describe('StoryPageHeader story origin', () => {
 	});
 
 	it.each([
-		{ crumb: 'Inbox', fromInbox: { item: 'item-1' }, goesBack: true },
-		{ crumb: 'Review', fromInbox: { item: 'item-1', review: 'review-1' }, goesBack: true },
-		{ crumb: 'Inbox', fromInbox: { item: 'item-1', review: 'review-1' }, goesBack: false },
-	])('returns through $crumb to where the inbox stood ($fromInbox)', ({ crumb, fromInbox, goesBack }) => {
-		historyBack.mockClear();
+		{ crumb: 'Inbox', fromInbox: { item: 'item-1' }, search: { item: 'item-1' } },
+		{
+			crumb: 'Review',
+			fromInbox: { item: 'item-1', review: 'review-1' },
+			search: { item: 'item-1', review: 'review-1' },
+		},
+		{ crumb: 'Inbox', fromInbox: { item: 'item-1', review: 'review-1' }, search: { item: 'item-1' } },
+	])('returns through $crumb to where the inbox stood ($fromInbox)', ({ crumb, fromInbox, search }) => {
 		navigate.mockClear();
 		historyState.fromInbox = fromInbox;
 		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
@@ -532,8 +532,7 @@ describe('StoryPageHeader story origin', () => {
 
 		fireEvent.click(screen.getByRole('button', { name: crumb }));
 
-		expect(historyBack).toHaveBeenCalledTimes(goesBack ? 1 : 0);
-		expect(navigate.mock.calls).toEqual(goesBack ? [] : [[{ to: '/inbox', search: { item: 'item-1' } }]]);
+		expect(navigate.mock.calls).toEqual([[{ to: '/inbox', search }]]);
 	});
 });
 
