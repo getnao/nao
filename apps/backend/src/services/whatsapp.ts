@@ -37,6 +37,7 @@ import * as transcribeService from './transcribe.service';
 
 const SUPPORTED_WHATSAPP_IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const WHATSAPP_STATE_KEY_PREFIX = 'nao:whatsapp:state';
+const META_GRAPH_API_VERSION = 'v25.0';
 
 const createState = (projectId: string) => {
 	if (!env.REDIS_URL) {
@@ -99,6 +100,7 @@ class WhatsappService {
 					appSecret: config.appSecret,
 					phoneNumberId: config.phoneNumberId,
 					verifyToken: config.verifyToken,
+					apiVersion: META_GRAPH_API_VERSION,
 				}),
 			},
 			state: createState(config.projectId),
@@ -149,7 +151,7 @@ class WhatsappService {
 	}
 
 	private _markAsReadWithTypingIndicator(messageId: string): void {
-		const url = `https://graph.facebook.com/v21.0/${this._currentPhoneNumberId}/messages`;
+		const url = `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${this._currentPhoneNumberId}/messages`;
 		fetch(url, {
 			method: 'POST',
 			headers: {
@@ -613,7 +615,7 @@ class WhatsappService {
 		if (!userWaId) {
 			return;
 		}
-		const url = `https://graph.facebook.com/v21.0/${this._currentPhoneNumberId}/messages`;
+		const url = `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${this._currentPhoneNumberId}/messages`;
 		let response: Response;
 		try {
 			response = await fetch(url, {
