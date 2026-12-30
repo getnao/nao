@@ -191,6 +191,7 @@ export type SharedNotificationPayload = {
 	sharerName: string;
 	itemLabel: SharedItemLabel;
 	itemTitle: string;
+	storyId?: string;
 	visibility: Visibility;
 	role?: ShareRole;
 	isRoleChange?: boolean;
