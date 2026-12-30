@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	getStoryOwner: vi.fn(),
 	getStoryOwnerId: vi.fn(),
 	getStoryShareAccess: vi.fn(),
+	listSharedStoryGuests: vi.fn(async () => []),
 	getUser: vi.fn(),
 	getUserName: vi.fn(),
 	getUsersByIds: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('../../src/queries/shared-chat.queries', () => ({}));
 vi.mock('../../src/queries/shared-story.queries', () => ({
 	getSharedStoryInfo: mocks.getSharedStoryInfo,
 	getStoryShareAccess: mocks.getStoryShareAccess,
+	listSharedStoryGuests: mocks.listSharedStoryGuests,
 }));
 vi.mock('../../src/queries/notification.queries', () => ({
 	deleteNotifications: mocks.deleteNotifications,
@@ -462,33 +464,51 @@ describe('notifyOwnerOfSharingChange', () => {
 			'shares it with a group',
 			'access',
 			{ visibility: 'specific', recipientUserIds: [], allowedGroupIds: ['group-1'] },
+			[],
 			'Carl changed the sharing of your story. It is now shared with 1 group.',
 		],
-		['stops sharing it', 'access', null, 'Carl stopped sharing your story with anyone.'],
+		[
+			'shares it only with an external guest',
+			'access',
+			{ visibility: 'specific', recipientUserIds: [], allowedGroupIds: [] },
+			[{ id: 'guest-1', email: 'client@example.com' }],
+			'Carl changed the sharing of your story. It is now shared with 1 person.',
+		],
+		['stops sharing it', 'access', null, [], 'Carl stopped sharing your story with anyone.'],
 		[
 			'turns its public link on',
 			'public_link_on',
 			null,
+			[],
 			'Carl turned on the public link of your story, so anyone with the link can open it.',
 		],
-	] as const)('tells the owner, in the Inbox and by email, when an admin %s', async (_label, kind, access, body) => {
-		mocks.getStoryShareAccess.mockResolvedValue(access);
+	] as const)(
+		'tells the owner, in the Inbox and by email, when an admin %s',
+		async (_label, kind, access, guests, body) => {
+			mocks.getStoryShareAccess.mockResolvedValue(access ? { shareId: 'share-1', ...access } : null);
+			mocks.listSharedStoryGuests.mockResolvedValue(guests);
 
-		await notifyOwnerOfSharingChange({ ...change, change: kind });
+			await notifyOwnerOfSharingChange({ ...change, change: kind });
 
-		const item = expect.objectContaining({
-			title: 'Revenue',
-			body,
-			linkUrl: '/stories/story-1',
-			payload: { kind: 'story_sharing_change', storyId: 'story-1', storyTitle: 'Revenue', sharerName: 'Carl' },
-		});
-		expect(mocks.deliver).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({ id: 'owner-1' }),
-			item,
-			expect.anything(),
-		);
-		expect(mocks.deliverEmail).toHaveBeenCalledOnce();
-	});
+			const item = expect.objectContaining({
+				title: 'Revenue',
+				body,
+				linkUrl: '/stories/story-1',
+				payload: {
+					kind: 'story_sharing_change',
+					storyId: 'story-1',
+					storyTitle: 'Revenue',
+					sharerName: 'Carl',
+				},
+			});
+			expect(mocks.deliver).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ id: 'owner-1' }),
+				item,
+				expect.anything(),
+			);
+			expect(mocks.deliverEmail).toHaveBeenCalledOnce();
+		},
+	);
 
 	it('stays silent when the owner changes the sharing of their own story', async () => {
 		await notifyOwnerOfSharingChange({ ...change, sharerId: 'owner-1', change: 'access' });

@@ -958,7 +958,8 @@ export async function describeStoryAudience(projectId: string, storyId: string):
 	if (access.visibility === 'project') {
 		return 'Everyone in the project';
 	}
-	const people = access.recipientUserIds.length;
+	const guests = await sharedStoryQueries.listSharedStoryGuests(access.shareId);
+	const people = access.recipientUserIds.length + guests.length;
 	if (people === 0 && access.allowedGroupIds.length > 0) {
 		const groups = access.allowedGroupIds.length;
 		return groups === 1 ? '1 group' : `${groups} groups`;
