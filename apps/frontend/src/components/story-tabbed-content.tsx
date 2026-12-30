@@ -9,7 +9,7 @@ import type { QueryDataMap } from '@/components/story-embeds';
 import type { StoryFilterApi } from '@/hooks/use-story-filters';
 import { StoryFilterBar } from '@/components/story-filter-bar';
 import { StoryThemeProvider } from '@/components/story-theme-provider';
-import { StoryTabsBar } from '@/components/side-panel/story-tabs-bar';
+import { EmptyStoryTabHint, StoryPreviewTabsBar } from '@/components/side-panel/story-preview-tabs-bar';
 import {
 	chartBlockReference,
 	mapBlockReference,
@@ -135,14 +135,12 @@ export function StoryTabbedContent({
 				theme={theme ?? null}
 				className='flex flex-1 min-h-0 flex-col bg-background text-foreground'
 			>
-				{isTabbed && tabs && (
-					<StoryTabsBar
-						tabs={tabs.map((tab) => ({ title: tab.title }))}
-						activeIndex={activeTabIndex}
-						onSelect={setActiveIndex}
-						contentClassName='mx-auto w-full max-w-5xl px-4 md:px-8'
-					/>
-				)}
+				<StoryPreviewTabsBar
+					tabs={tabs}
+					activeIndex={activeTabIndex}
+					onSelect={setActiveIndex}
+					contentClassName='mx-auto w-full max-w-5xl px-4 md:px-8'
+				/>
 				<div className='flex-1 overflow-auto'>
 					<div className={contentClassName}>
 						<StoryFilterBar
@@ -166,6 +164,7 @@ export function StoryTabbedContent({
 							renderTable={renderTableBlock}
 							renderMap={renderMapBlock}
 						/>
+						{!activeCode.trim() && <EmptyStoryTabHint />}
 					</div>
 					<div aria-hidden className='h-[var(--ask-bar-inset,0px)] shrink-0' />
 				</div>

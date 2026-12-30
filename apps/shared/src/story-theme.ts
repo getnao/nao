@@ -293,6 +293,10 @@ export function storyThemeToCssVars(theme: StoryTheme): Record<string, string> {
 		'--input': theme.block.borderColor,
 		'--story-block-border-width': `${theme.block.borderWidth}px`,
 		'--story-frame-border-width': `${frameBorderWidth(theme)}px`,
+		'--story-virtual-tab-bg':
+			frameBorderWidth(theme) > 0
+				? theme.surfaces.page
+				: `color-mix(in srgb,${theme.surfaces.page} 50%,${theme.block.background})`,
 		...radiusScale(theme.block.radius),
 
 		'--story-table-bg': theme.table.background,
