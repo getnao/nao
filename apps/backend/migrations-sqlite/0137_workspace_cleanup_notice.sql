@@ -1,9 +1,5 @@
-CREATE TABLE `workspace_cleanup_notice` (
-	`id` text PRIMARY KEY NOT NULL,
-	`org_id` text NOT NULL,
-	`deadline_at` integer NOT NULL,
-	`cancelled_at` integer,
-	FOREIGN KEY (`org_id`) REFERENCES `organization`(`id`) ON UPDATE no action ON DELETE cascade
-);
---> statement-breakpoint
-CREATE UNIQUE INDEX `workspace_cleanup_notice_org_id_unique` ON `workspace_cleanup_notice` (`org_id`);
+ALTER TABLE `organization` ADD `cleanup_notice_id` text;--> statement-breakpoint
+ALTER TABLE `organization` ADD `cleanup_deadline_at` integer;--> statement-breakpoint
+ALTER TABLE `organization` ADD `cleanup_cancelled_at` integer;--> statement-breakpoint
+ALTER TABLE `organization` ADD `cleanup_notified_admin_ids` text;--> statement-breakpoint
+CREATE UNIQUE INDEX `organization_cleanup_notice_id_unique` ON `organization` (`cleanup_notice_id`);

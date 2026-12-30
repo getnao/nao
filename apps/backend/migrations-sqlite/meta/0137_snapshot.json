@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "1017d4c5-bd26-4766-a88d-6edccee7a643",
+  "id": "ef6031cb-09d0-4a61-9e8b-91597800763c",
   "prevId": "e7a5ff8e-0432-4f2f-8bc9-66d4db141141",
   "tables": {
     "account": {
@@ -6888,6 +6888,34 @@
           "notNull": false,
           "autoincrement": false
         },
+        "cleanup_notice_id": {
+          "name": "cleanup_notice_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cleanup_deadline_at": {
+          "name": "cleanup_deadline_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cleanup_cancelled_at": {
+          "name": "cleanup_cancelled_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cleanup_notified_admin_ids": {
+          "name": "cleanup_notified_admin_ids",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -6910,6 +6938,13 @@
           "name": "organization_slug_unique",
           "columns": [
             "slug"
+          ],
+          "isUnique": true
+        },
+        "organization_cleanup_notice_id_unique": {
+          "name": "organization_cleanup_notice_id_unique",
+          "columns": [
+            "cleanup_notice_id"
           ],
           "isUnique": true
         }
@@ -13387,66 +13422,6 @@
             "id"
           ],
           "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "workspace_cleanup_notice": {
-      "name": "workspace_cleanup_notice",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "org_id": {
-          "name": "org_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "deadline_at": {
-          "name": "deadline_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "cancelled_at": {
-          "name": "cancelled_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "workspace_cleanup_notice_org_id_unique": {
-          "name": "workspace_cleanup_notice_org_id_unique",
-          "columns": [
-            "org_id"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {
-        "workspace_cleanup_notice_org_id_organization_id_fk": {
-          "name": "workspace_cleanup_notice_org_id_organization_id_fk",
-          "tableFrom": "workspace_cleanup_notice",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "org_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },

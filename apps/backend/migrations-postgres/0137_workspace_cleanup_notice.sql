@@ -1,9 +1,5 @@
-CREATE TABLE "workspace_cleanup_notice" (
-	"id" text PRIMARY KEY NOT NULL,
-	"org_id" text NOT NULL,
-	"deadline_at" timestamp NOT NULL,
-	"cancelled_at" timestamp,
-	CONSTRAINT "workspace_cleanup_notice_org_id_unique" UNIQUE("org_id")
-);
---> statement-breakpoint
-ALTER TABLE "workspace_cleanup_notice" ADD CONSTRAINT "workspace_cleanup_notice_org_id_organization_id_fk" FOREIGN KEY ("org_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "organization" ADD COLUMN "cleanup_notice_id" text;--> statement-breakpoint
+ALTER TABLE "organization" ADD COLUMN "cleanup_deadline_at" timestamp;--> statement-breakpoint
+ALTER TABLE "organization" ADD COLUMN "cleanup_cancelled_at" timestamp;--> statement-breakpoint
+ALTER TABLE "organization" ADD COLUMN "cleanup_notified_admin_ids" jsonb;--> statement-breakpoint
+ALTER TABLE "organization" ADD CONSTRAINT "organization_cleanup_notice_id_unique" UNIQUE("cleanup_notice_id");

@@ -1,1 +1,0 @@
-ALTER TABLE "organization" ADD COLUMN "cleanup_notified_admin_ids" jsonb;
