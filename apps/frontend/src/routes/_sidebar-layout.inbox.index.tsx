@@ -107,9 +107,14 @@ function InboxPage() {
 	}
 
 	function handleOpenNotification(notificationId: string, linkUrl: string | null) {
+		openNotification(notificationId, linkUrl, { ...search, item: toNotificationFeedItemId(notificationId) });
+	}
+
+	/** The row shown first is never selected, so the inbox entry saves it to land on it again, even once read. */
+	function openNotification(notificationId: string, linkUrl: string | null, fromInbox: InboxSearch) {
 		markRead.mutate({ notificationId });
 		if (linkUrl) {
-			navigate({ to: linkUrl, state: { fromInbox: search } });
+			void setInboxSearch(fromInbox).then(() => navigate({ to: linkUrl, state: { fromInbox } }));
 		}
 	}
 
@@ -313,7 +318,7 @@ function InboxPage() {
 	/** A problem stays unread while its story is open beside it, or reading it would take it out of the pile. */
 	function handleOpenReviewItem(notificationId: string, linkUrl: string | null) {
 		if (!reviewStoryId) {
-			handleOpenNotification(notificationId, linkUrl);
+			openNotification(notificationId, linkUrl, search);
 			return;
 		}
 		if (reviewItem && !isInboxProblem(reviewItem)) {
@@ -521,7 +526,7 @@ type NotificationListItem = {
 function toNotificationFeedItem(notification: NotificationListItem): NotificationFeedItem {
 	return {
 		kind: 'notification',
-		id: `notification:${notification.id}`,
+		id: toNotificationFeedItemId(notification.id),
 		startedAt: notification.createdAt,
 		notification: {
 			id: notification.id,
@@ -533,6 +538,10 @@ function toNotificationFeedItem(notification: NotificationListItem): Notificatio
 			readAt: notification.readAt,
 		},
 	};
+}
+
+function toNotificationFeedItemId(notificationId: string): string {
+	return `notification:${notificationId}`;
 }
 
 function mergeFeedItems(activity: AutomationFeedItem[], notifications: NotificationFeedItem[]): AutomationFeedItem[] {
