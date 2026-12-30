@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 	getDisplayConfigByToolCallId: vi.fn(),
 	getExecuteSqlPartByQueryIdInChat: vi.fn(),
 	getStoredTableQuery: vi.fn(),
+	getUserRoleInProject: vi.fn(),
 	getTableTotalsOptions: vi.fn(),
 	calculateTableTotals: vi.fn(),
 	canUserViewChatContent: vi.fn(),
@@ -21,7 +22,7 @@ vi.mock('../../src/queries/project.queries', () => ({
 		name: 'Mine',
 		path: null,
 	})),
-	getUserRoleInProject: vi.fn(async () => 'admin'),
+	getUserRoleInProject: mocks.getUserRoleInProject,
 	getDisplaySettings: vi.fn(async () => ({ dateFormat: 'YYYY-MM-DD' })),
 }));
 vi.mock('../../src/queries/chart-image', () => ({
@@ -58,6 +59,7 @@ const CHART_CONFIG = {
 describe('chart.download', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mocks.getUserRoleInProject.mockResolvedValue('admin');
 		mocks.getChartOwnerInfo.mockResolvedValue({
 			projectId: 'victim-project',
 			userId: 'victim',
@@ -118,6 +120,7 @@ describe('chart table totals', () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mocks.getUserRoleInProject.mockResolvedValue('user');
 		mocks.getChartOwnerInfo.mockResolvedValue({
 			projectId: 'table-project',
 			userId: 'table-owner',
@@ -168,6 +171,20 @@ describe('chart table totals', () => {
 	it('does not let a reader recalculate totals against the warehouse', async () => {
 		await expect(caller.calculateTableTotals(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
 		expect(mocks.calculateTableTotals).not.toHaveBeenCalled();
+	});
+
+	it.each(['viewer', null])('does not run warehouse totals for an owner with current role %s', async (role) => {
+		mocks.getChartOwnerInfo.mockResolvedValue({
+			projectId: 'table-project',
+			userId: CALLER_ID,
+			chatId: 'table-chat',
+		});
+		mocks.getUserRoleInProject.mockResolvedValue(role);
+
+		await expect(caller.calculateTableTotals(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		expect(mocks.getUserRoleInProject).toHaveBeenCalledWith('table-project', CALLER_ID);
+		expect(mocks.calculateTableTotals).not.toHaveBeenCalled();
+		await expect(caller.getTableTotalsOptions(input)).resolves.toMatchObject({ summable_columns: ['amount'] });
 	});
 
 	it.each([undefined, '542b8232-c313-4cb0-97ce-ccf2f5007707'])(

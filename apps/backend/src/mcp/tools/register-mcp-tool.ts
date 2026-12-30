@@ -201,13 +201,30 @@ function isZod3Shape(shape: Record<string, unknown>): boolean {
 
 /**
  * The shared agent tools are written in zod 3, which validates as a Standard Schema but cannot describe itself in JSON
- * Schema. It is converted as SDK v1 did, without the draft-07 `$schema` that clients reject.
+ * Schema. MCP defaults to draft 2020-12, which puts positional tuple schemas in `prefixItems`.
  */
 function withZod3JsonSchema(schema: StandardSchemaV1): StandardSchemaWithJSON {
 	const toJsonSchema = () => {
 		const { $schema: _dialect, ...jsonSchema } = zodToJsonSchema(schema as unknown as ZodTypeAny, {
 			strictUnions: true,
 			pipeStrategy: 'input',
+			// Inline reused schemas so there are no references to tuple positions under the old `items` path.
+			$refStrategy: 'none',
+			postProcess: (node) => {
+				if (!node || !('items' in node) || !Array.isArray(node.items)) {
+					return node;
+				}
+				const { items: prefixItems, ...tuple } = node;
+				const items = 'additionalItems' in tuple ? (tuple.additionalItems ?? true) : false;
+				if ('additionalItems' in tuple) {
+					delete tuple.additionalItems;
+				}
+				return {
+					...tuple,
+					...(prefixItems.length > 0 && { prefixItems }),
+					items,
+				} as typeof node;
+			},
 		});
 		return jsonSchema;
 	};

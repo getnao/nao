@@ -6,12 +6,12 @@ import { z } from 'zod/v4';
 import { generateChartImage } from '../components/generate-chart';
 import { getChartOwnerInfo, getDisplayConfigByToolCallId, updateChartConfig } from '../queries/chart-image';
 import { getExecuteSqlPartByQueryIdInChat, getStoredTableQuery } from '../queries/execute-sql.queries';
-import { getDisplaySettings } from '../queries/project.queries';
+import { getDisplaySettings, getUserRoleInProject } from '../queries/project.queries';
 import { calculateTableTotals, getTableTotalsOptions } from '../services/table-totals.service';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { canUserViewChatContent } from '../utils/chat-access';
 import { logger } from '../utils/logger';
-import { projectProtectedProcedure, protectedProcedure } from './trpc';
+import { assertCanRunStoredQuery, projectProtectedProcedure, protectedProcedure } from './trpc';
 
 const tableSourceProcedure = protectedProcedure
 	.input(z.object({ toolCallId: z.string(), sourceToolCallId: z.string() }))
@@ -43,14 +43,16 @@ export const chartRoutes = {
 		getTableTotalsOptions(ctx.tableOwner.projectId, ctx.tableQuery),
 	),
 
-	calculateTableTotals: tableSourceProcedure.mutation(({ ctx }) => {
-		if (ctx.tableOwner.userId !== ctx.user.id) {
+	calculateTableTotals: tableSourceProcedure.mutation(async ({ ctx }) => {
+		const { tableOwner, user } = ctx;
+		if (tableOwner.userId !== user.id) {
 			throw new TRPCError({ code: 'FORBIDDEN', message: 'Only the table owner can calculate matching totals.' });
 		}
 		if (!ctx.tableConfig.show_totals) {
 			throw new TRPCError({ code: 'BAD_REQUEST', message: 'Enable totals for this table first.' });
 		}
-		return calculateTableTotals(ctx.tableOwner, ctx.tableQuery);
+		assertCanRunStoredQuery(tableOwner.projectId, await getUserRoleInProject(tableOwner.projectId, user.id));
+		return calculateTableTotals(tableOwner, ctx.tableQuery);
 	}),
 
 	download: projectProtectedProcedure
