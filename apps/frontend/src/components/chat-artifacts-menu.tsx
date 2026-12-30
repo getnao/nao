@@ -109,7 +109,10 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 	const storyCreation = useStoryCreation(artifacts);
 	const shownContextUsage =
 		sections.includes('contextWindow') && contextUsage?.contextWindow != null
-			? { tokensUsed: contextUsage.tokensUsed, contextWindow: contextUsage.contextWindow }
+			? {
+					tokensUsed: contextUsage.tokensUsed,
+					contextWindow: contextUsage.contextWindow,
+				}
 			: null;
 	const shownBudget = useTightestBudget(sections.includes('budget'));
 	const count = countChatArtifacts(artifacts, sections) + (showsStories ? mentionedStories.length : 0);
@@ -147,7 +150,10 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 		setIsExpanded((value) => !value);
 	};
 	const openStory = (story: StorySummary) => {
-		openSidePanel(<LazyStoryViewer chatId={chatId} storySlug={story.id} />, { slug: story.id, chatId });
+		openSidePanel(<LazyStoryViewer chatId={chatId} storySlug={story.id} />, {
+			slug: story.id,
+			chatId,
+		});
 		setIsExpanded(false);
 	};
 	const openMentioned = (story: ResolvedStory) => {
@@ -247,7 +253,7 @@ function BudgetBar({ budget }: { budget: TightestBudget }) {
 	const pacePercent = getPeriodElapsedRatio(budget.period) * 100;
 	return (
 		<UsageBar
-			label='Budget'
+			label={`Budget · total ${budget.period === 'day' ? 'today' : `this ${budget.period}`}`}
 			detail={`${formatUsd(budget.spendUsd, 2)}/${formatUsd(budget.limitUsd)}`}
 			percent={usedPercent}
 			level={budgetUsageLevel(usedPercent, pacePercent)}
@@ -291,7 +297,9 @@ function OverviewSections({ sections, ...sectionProps }: OverviewSectionsProps) 
 	);
 }
 
-type OverviewSectionProps = Omit<OverviewSectionsProps, 'sections'> & { section: ChatPanelSection };
+type OverviewSectionProps = Omit<OverviewSectionsProps, 'sections'> & {
+	section: ChatPanelSection;
+};
 
 function OverviewSection({
 	section,
