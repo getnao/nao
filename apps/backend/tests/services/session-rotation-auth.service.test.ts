@@ -4,8 +4,10 @@ import { bearer } from 'better-auth/plugins/bearer';
 import { describe, expect, it } from 'vitest';
 
 import { sessionRotation } from '../../src/services/session-rotation-auth.service';
+import { signSessionToken } from '../../src/utils/session-bearer';
 
 const BASE_URL = 'http://localhost:5005';
+const SECRET = 'test-secret-at-least-thirty-two-characters';
 
 describe('sessionRotation', () => {
 	it('issues a new token, revokes the previous one and keeps the session lifetime', async () => {
@@ -17,7 +19,7 @@ describe('sessionRotation', () => {
 
 		expect(response.status).toBe(200);
 		expect(token).not.toBe(previous.token);
-		expect(response.headers.get('set-cookie')).toContain(token);
+		expect(response.headers.get('set-cookie')).toContain(encodeURIComponent(token));
 		expect(await getSession(auth, previous.token)).toBeNull();
 
 		const rotated = await getSession(auth, token);
@@ -49,12 +51,12 @@ type TestAuth = ReturnType<typeof createAuth>;
 
 function createAuth() {
 	return betterAuth({
-		secret: 'test-secret-at-least-thirty-two-characters',
+		secret: SECRET,
 		baseURL: BASE_URL,
 		basePath: '/api/auth',
 		database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
 		emailAndPassword: { enabled: true },
-		plugins: [bearer(), sessionRotation()],
+		plugins: [bearer({ requireSignature: true }), sessionRotation()],
 	});
 }
 
@@ -62,9 +64,10 @@ async function signUp(auth: TestAuth) {
 	const { token, user } = await auth.api.signUpEmail({
 		body: { email: 'ada@example.com', password: 'Password123!', name: 'Ada' },
 	});
-	const session = await getSession(auth, token!);
+	const signedToken = await signSessionToken(token!, SECRET);
+	const session = await getSession(auth, signedToken);
 	return {
-		token: token!,
+		token: signedToken,
 		userId: user.id,
 		createdAt: session!.session.createdAt,
 		expiresAt: session!.session.expiresAt,

@@ -6,6 +6,7 @@ import { getAuth } from '../auth';
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import { isCloud } from '../env';
+import { signSessionToken } from '../utils/session-bearer';
 import { adminProtectedProcedure, router } from './trpc';
 
 /**
@@ -71,6 +72,7 @@ export const mcpOAuthClientsRoutes = router({
 			}
 
 			const auth = await getAuth();
+			const { secret } = await auth.$context;
 			const created = (await auth.api.createOAuthClient({
 				body: {
 					client_name: input.name,
@@ -79,7 +81,7 @@ export const mcpOAuthClientsRoutes = router({
 					grant_types: ['authorization_code', 'refresh_token'],
 					response_types: ['code'],
 				},
-				headers: new Headers({ authorization: `Bearer ${token}` }),
+				headers: new Headers({ authorization: `Bearer ${await signSessionToken(token, secret)}` }),
 			})) as { client_id?: string; client_secret?: string };
 
 			if (!created.client_id) {

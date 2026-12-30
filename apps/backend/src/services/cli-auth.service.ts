@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import { getAuth } from '../auth';
+import { signSessionToken } from '../utils/session-bearer';
 
 const CODE_IDENTIFIER_PREFIX = 'cli-auth';
 const CODE_TTL_MS = 5 * 60 * 1000;
@@ -24,19 +25,13 @@ export async function exchangeCliAuthorizationCode(code: string): Promise<string
 	const auth = await getAuth();
 	const context = await auth.$context;
 
-	const verification = await context.internalAdapter.findVerificationValue(codeIdentifier(code));
+	const verification = await context.internalAdapter.consumeVerificationValue(codeIdentifier(code));
 	if (!verification) {
 		return null;
 	}
 
-	await context.internalAdapter.deleteVerificationByIdentifier(verification.identifier);
-
-	if (verification.expiresAt < new Date()) {
-		return null;
-	}
-
 	const session = await context.internalAdapter.createSession(verification.value, false, { userAgent: 'nao-cli' });
-	return session.token;
+	return signSessionToken(session.token, context.secret);
 }
 
 export async function isTrustedOrigin(origin: string | undefined): Promise<boolean> {

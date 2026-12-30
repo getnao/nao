@@ -44,7 +44,10 @@ vi.mock('../../src/queries/project.queries', () => ({
 }));
 
 vi.mock('../../src/auth', () => ({
-	getAuth: vi.fn(async () => ({ api: { createOAuthClient: testState.createOAuthClient } })),
+	getAuth: vi.fn(async () => ({
+		$context: Promise.resolve({ secret: 'test-secret' }),
+		api: { createOAuthClient: testState.createOAuthClient },
+	})),
 	getSession: vi.fn(async () => null),
 }));
 

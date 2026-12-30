@@ -4,7 +4,7 @@ import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import { runStepsInTransaction, write } from '../db/query-steps';
 
-const TRUSTED_DEVICE_IDENTIFIER_PREFIX = 'trust-device-';
+export const TRUSTED_DEVICE_IDENTIFIER_PREFIX = 'trust-device-';
 
 export interface TwoFactorEnrollment {
 	enabled: boolean;

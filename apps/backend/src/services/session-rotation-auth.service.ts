@@ -3,6 +3,8 @@ import { APIError, createAuthEndpoint, sessionMiddleware } from 'better-auth/api
 import { setSessionCookie } from 'better-auth/cookies';
 import { generateRandomString } from 'better-auth/crypto';
 
+import { signSessionToken } from '../utils/session-bearer';
+
 const SESSION_TOKEN_LENGTH = 32;
 
 /**
@@ -25,7 +27,7 @@ export function sessionRotation() {
 						throw new APIError('CONFLICT', { message: 'The session was already rotated.' });
 					}
 					await setSessionCookie(ctx, { session: rotated, user });
-					return ctx.json({ token: rotated.token });
+					return ctx.json({ token: await signSessionToken(rotated.token, ctx.context.secret) });
 				},
 			),
 		},

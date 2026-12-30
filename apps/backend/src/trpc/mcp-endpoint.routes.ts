@@ -1,9 +1,11 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
+import { getAuth } from '../auth';
 import * as mcpEndpointQueries from '../queries/mcp-endpoint.queries';
 import { posthog, PostHogEvent } from '../services/posthog';
 import { llmSelectedModelSchema } from '../types/llm';
+import { signSessionToken } from '../utils/session-bearer';
 import { adminProtectedProcedure, projectProtectedProcedure, protectedProcedure, router } from './trpc';
 
 export const mcpEndpointRoutes = router({
@@ -36,11 +38,12 @@ export const mcpEndpointRoutes = router({
 		return mcpEndpointQueries.getRecentMcpCallLogs(ctx.project.id);
 	}),
 
-	getBearerToken: protectedProcedure.query(({ ctx }) => {
+	getBearerToken: protectedProcedure.query(async ({ ctx }) => {
 		const token = ctx.session?.session?.token;
 		if (!token) {
 			throw new TRPCError({ code: 'UNAUTHORIZED', message: 'No active session.' });
 		}
-		return { token };
+		const { secret } = await (await getAuth()).$context;
+		return { token: await signSessionToken(token, secret) };
 	}),
 });
