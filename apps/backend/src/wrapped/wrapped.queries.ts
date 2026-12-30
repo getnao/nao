@@ -5,7 +5,7 @@ import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
 import { runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import { MESSAGE_SENDER_EXPR } from '../queries/usage.queries';
-import type { MessageSource } from '../types/chat';
+import { CHAT_ACTIVITY_SOURCES, HUMAN_PROMPT_SOURCES, type MessageSource } from '../types/chat';
 import {
 	EMPTY_MEMBER_SIGNALS,
 	type MemberSignals,
@@ -14,25 +14,11 @@ import {
 	type WrappedSummary,
 } from './types';
 
-/** Sources where a human typed the prompt; the others are written by automations, other AIs or canned buttons. */
-const HUMAN_PROMPT_SOURCES: MessageSource[] = [
-	'web',
-	'slack',
-	'teams',
-	'telegram',
-	'mattermost',
-	'discord',
-	'whatsapp',
-];
-
-/** Human prompts plus prompts sent from another AI client through nao's MCP server: what counts as activity. */
-const ACTIVITY_SOURCES: MessageSource[] = [...HUMAN_PROMPT_SOURCES, 'mcp'];
-
 const SESSION_GAP_MS = 30 * 60_000;
 const READING_MINUTES_PER_PROMPT = 5;
 /** In shared chats a tool call belongs to the prompt that started its turn, not every participant. */
 const TURN_SENDER = sql<string | null>`(
-	select case when prompt.source in ${ACTIVITY_SOURCES} and prompt.superseded_at is null
+	select case when prompt.source in ${CHAT_ACTIVITY_SOURCES} and prompt.superseded_at is null
 		then coalesce(prompt.sender_user_id, ${s.chat.userId}) end
 	from chat_message as prompt
 	where prompt.chat_id = ${s.chatMessage.chatId} and prompt.role = 'user'
@@ -97,7 +83,7 @@ export const listOrgWrappedStats = async (orgId: string, window: PromptWindow): 
 			.from(s.chatMessage)
 			.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
 			.innerJoin(s.project, eq(s.chat.projectId, s.project.id))
-			.where(humanPromptsOfOrg(orgId, window, ACTIVITY_SOURCES)),
+			.where(humanPromptsOfOrg(orgId, window, CHAT_ACTIVITY_SOURCES)),
 	);
 	const gaps = db.$with('wrapped_gaps').as(
 		db
@@ -255,7 +241,7 @@ export const hasActivityPrompt = async (orgId: string, userId: string, window: P
 		.from(s.chatMessage)
 		.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
 		.innerJoin(s.project, eq(s.chat.projectId, s.project.id))
-		.where(and(humanPromptsOfOrg(orgId, window, ACTIVITY_SOURCES), eq(MESSAGE_SENDER_EXPR, userId)))
+		.where(and(humanPromptsOfOrg(orgId, window, CHAT_ACTIVITY_SOURCES), eq(MESSAGE_SENDER_EXPR, userId)))
 		.limit(1);
 	return rows.length > 0;
 };
@@ -383,7 +369,7 @@ export const listOrgActivityPrompts = async (orgId: string, window: PromptWindow
 		.from(s.chatMessage)
 		.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
 		.innerJoin(s.project, eq(s.chat.projectId, s.project.id))
-		.where(humanPromptsOfOrg(orgId, window, ACTIVITY_SOURCES));
+		.where(humanPromptsOfOrg(orgId, window, CHAT_ACTIVITY_SOURCES));
 
 /** Tool calls that succeeded in the window, in the given chats. */
 export const listToolCalls = async (

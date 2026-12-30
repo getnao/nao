@@ -5,10 +5,12 @@ import type * as EnvModule from '../../src/env';
 import { createTestCaller } from '../helpers/trpc-caller';
 
 const mocks = vi.hoisted(() => ({
+	getAgent: vi.fn(),
 	applyRecommendationToChanges: vi.fn(),
 	assertOrganizationCloudBillingAccess: vi.fn(),
 	assertProjectCloudBillingAccess: vi.fn(),
 	assertRepositoryEditable: vi.fn(),
+	cancelRun: vi.fn(),
 	createRecommendationPullRequest: vi.fn(),
 	getConfig: vi.fn(),
 	getFirstProjectAdminUserId: vi.fn(),
@@ -16,7 +18,8 @@ const mocks = vi.hoisted(() => ({
 	getProjectAvailableModels: vi.fn(),
 	getProjectByUserId: vi.fn(),
 	getUserRoleInProject: vi.fn(),
-	runContextRecommendations: vi.fn(),
+	logError: vi.fn(),
+	startContextRecommendations: vi.fn(),
 	updateConfig: vi.fn(),
 }));
 
@@ -29,6 +32,7 @@ vi.mock('../../src/handlers/context-recommendations.handler', () => ({
 	ensureContextRecommendationsSchedule: vi.fn(),
 }));
 vi.mock('../../src/queries/context-recommendation.queries', () => ({
+	cancelRun: mocks.cancelRun,
 	getConfig: mocks.getConfig,
 	getFirstProjectAdminUserId: mocks.getFirstProjectAdminUserId,
 	getLatestRun: mocks.getLatestRun,
@@ -40,7 +44,7 @@ vi.mock('../../src/queries/project.queries', () => ({
 	getUserRoleInProject: mocks.getUserRoleInProject,
 }));
 vi.mock('../../src/queries/user.queries', () => ({}));
-vi.mock('../../src/services/agent', () => ({ agentService: { get: vi.fn() } }));
+vi.mock('../../src/services/agent', () => ({ agentService: { get: mocks.getAgent } }));
 vi.mock('../../src/services/cloud-billing-access.service', () => ({
 	resolveSeatedProjectRole: async (_project: unknown, _userId: string, role: unknown) => role,
 	assertOrganizationCloudBillingAccess: mocks.assertOrganizationCloudBillingAccess,
@@ -59,7 +63,7 @@ vi.mock('../../src/services/context-recommendation-apply.service', () => ({
 vi.mock('../../src/services/context-recommendation-prompt', () => ({ buildAgentPrompt: vi.fn() }));
 vi.mock('../../src/services/context-recommendations.service', () => ({
 	repairRecommendationTriggerRefs: vi.fn(),
-	runContextRecommendations: mocks.runContextRecommendations,
+	startContextRecommendations: mocks.startContextRecommendations,
 }));
 vi.mock('../../src/services/github', () => ({}));
 vi.mock('../../src/services/gitlab', () => ({}));
@@ -74,7 +78,7 @@ vi.mock('../../src/services/sso-group-mapping.service', () => ({
 	isOrganizationRoleMappingActive: vi.fn(),
 }));
 vi.mock('../../src/utils/llm', () => ({ getProjectAvailableModels: mocks.getProjectAvailableModels }));
-vi.mock('../../src/utils/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn() } }));
+vi.mock('../../src/utils/logger', () => ({ logger: { error: mocks.logError, warn: vi.fn() } }));
 vi.mock('../../src/utils/nao-config', () => ({ extractConfiguredRepos: vi.fn() }));
 
 import { contextRecommendationRoutes } from '../../src/trpc/context-recommendation.routes';
@@ -103,7 +107,7 @@ describe('context recommendation routes', () => {
 			message: 'Cloud billing access is restricted',
 		});
 
-		expect(mocks.runContextRecommendations).not.toHaveBeenCalled();
+		expect(mocks.startContextRecommendations).not.toHaveBeenCalled();
 	});
 
 	it('never sends the saved GitHub access token to the browser', async () => {
@@ -137,17 +141,57 @@ describe('context recommendation routes', () => {
 		expect(mocks.getProjectAvailableModels).toHaveBeenCalledWith('project-id', 'user-id');
 	});
 
-	it('attributes manual runs to the user who triggered them', async () => {
+	it('attributes manual runs to the caller, returns before completion, and logs background failures', async () => {
 		mocks.assertOrganizationCloudBillingAccess.mockResolvedValue(undefined);
-		mocks.runContextRecommendations.mockResolvedValue({ runId: 'run-id' });
+		const { promise, reject } = Promise.withResolvers<void>();
+		const execute = vi.fn(() => promise);
+		mocks.startContextRecommendations.mockResolvedValue(execute);
 
 		await expect(caller.contextRecommendation.run()).resolves.toEqual({ started: true });
-
-		expect(mocks.runContextRecommendations).toHaveBeenCalledWith('project-id', {
+		expect(mocks.startContextRecommendations).toHaveBeenCalledWith('project-id', {
 			billingAccessVerifiedProjectId: 'project-id',
 			trigger: 'manual',
 			triggeredByUserId: 'user-id',
 		});
+		await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+		reject(new Error('Model unavailable'));
+		await vi.waitFor(() =>
+			expect(mocks.logError).toHaveBeenCalledWith(
+				'Manual context recommendations run failed: Error: Model unavailable',
+				{
+					source: 'agent',
+				},
+			),
+		);
+	});
+
+	it('reports an active run without attempting startup', async () => {
+		mocks.getLatestRun.mockResolvedValue({ status: 'running' });
+		mocks.startContextRecommendations.mockResolvedValue(null);
+
+		await expect(caller.contextRecommendation.run()).rejects.toMatchObject({ code: 'CONFLICT' });
+		expect(mocks.startContextRecommendations).not.toHaveBeenCalled();
+	});
+
+	it('reports a conflict when the run claim is already taken', async () => {
+		mocks.startContextRecommendations.mockResolvedValue(null);
+
+		await expect(caller.contextRecommendation.run()).rejects.toMatchObject({ code: 'CONFLICT' });
+		expect(mocks.startContextRecommendations).toHaveBeenCalledOnce();
+	});
+
+	it('stops the agent attached to the run when cancellation took effect', async () => {
+		const stop = vi.fn();
+		mocks.cancelRun.mockResolvedValue({ id: 'run-id', chatId: 'attached-chat', status: 'cancelled' });
+		mocks.getAgent.mockReturnValue({ stop });
+
+		await expect(caller.contextRecommendation.cancelRun({ runId: 'run-id' })).resolves.toMatchObject({
+			status: 'cancelled',
+			alreadyTerminal: false,
+		});
+		expect(mocks.cancelRun).toHaveBeenCalledWith('project-id', 'run-id');
+		expect(mocks.getAgent).toHaveBeenCalledWith('attached-chat');
+		expect(stop).toHaveBeenCalledOnce();
 	});
 
 	it('applies a recommendation in the changes of the user who asked', async () => {
