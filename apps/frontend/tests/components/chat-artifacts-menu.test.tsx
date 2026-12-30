@@ -489,7 +489,9 @@ describe('ChatArtifactsMenu', () => {
 
 		expect(screen.getByText('$12.40/$50')).toBeDefined();
 		expect(screen.getByText('Analysts shared budget · resets on Monday')).toBeDefined();
-		expect(screen.getByRole('progressbar', { name: 'Budget used' }).getAttribute('aria-valuenow')).toBe('25');
+		expect(
+			screen.getByRole('progressbar', { name: 'Budget · total this week used' }).getAttribute('aria-valuenow'),
+		).toBe('25');
 	});
 
 	it.each([
@@ -525,7 +527,8 @@ describe('ChatArtifactsMenu', () => {
 		mocks.budget = { label: 'Your budget', spendUsd, limitUsd: 50, resetLabel: 'on Monday', period: 'week' };
 		renderMenu(WIDE_COLUMN);
 
-		const bar = screen.getByRole('progressbar', { name: 'Budget used' }).firstElementChild as HTMLElement;
+		const bar = screen.getByRole('progressbar', { name: 'Budget · total this week used' })
+			.firstElementChild as HTMLElement;
 		const explanation = `${tooltip} It resets on Monday.`;
 		const tick = screen.getByRole('img', { name: `Budget pace: ${explanation}` });
 		expect(bar.className).toContain(barColor);
