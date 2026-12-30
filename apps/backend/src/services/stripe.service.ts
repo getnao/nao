@@ -676,8 +676,8 @@ export async function listCloudSubscriptions(stripeCustomerIdValue: string): Pro
 	return subscriptions;
 }
 
+/** Checks open Checkout first so the subscription lookup catches sessions that complete between reads. */
 export async function hasStripeBillingProtection(stripeCustomerId: string): Promise<boolean> {
-	// Check open Checkout first so a session completing between the reads is covered by its subscription.
 	if (await findCheckoutSession(stripeCustomerId, 'open', (session) => session.mode === 'subscription')) {
 		return true;
 	}
