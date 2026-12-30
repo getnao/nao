@@ -3,9 +3,9 @@ import { z } from 'zod/v4';
 import * as credentialsQueries from '../queries/project-warehouse-credentials.queries';
 import { githubFineGrainedAccessTokenSchema } from '../types/onboarding/warehouse-provisioning';
 import { type WarehouseProvider, warehouseProviderSchema } from '../types/warehouse';
-import { decryptSecret, encryptSecret } from '../utils/encryption';
 import { HandlerError } from '../utils/error';
 import { withKeyedLock } from '../utils/keyed-lock';
+import { openCredential, sealCredential } from '../utils/secret-vault';
 import { authenticatedRepoUrl, validateRepositoryAccess } from './github';
 
 export const ONBOARDING_GITHUB_REPOSITORY_URL_ENV = 'NAO_ONBOARDING_GITHUB_REPOSITORY_URL';
@@ -75,7 +75,7 @@ export async function saveProjectWarehouseEnvVars(
 		envVars: withoutStoredGithubToken(envVars),
 		...references,
 	});
-	const encryptedPayload = encryptSecret(JSON.stringify(payload));
+	const encryptedPayload = await sealCredential({ projectId }, JSON.stringify(payload));
 
 	await credentialsQueries.upsertProjectWarehouseCredentials(
 		projectId,
@@ -87,7 +87,7 @@ export async function saveProjectWarehouseEnvVars(
 
 export async function getProjectWarehouseEnvVars(projectId: string): Promise<Record<string, string>> {
 	const storedConnections = await credentialsQueries.listProjectWarehouseCredentials(projectId);
-	return mergeStoredConnectionEnvVars(storedConnections);
+	return mergeStoredConnectionEnvVars(projectId, storedConnections);
 }
 
 export async function getStoredWarehouseConnectionNames(projectId: string): Promise<string[]> {
@@ -104,7 +104,7 @@ export async function getProjectWarehouseEnvVarsByIdentity(
 	orgId: string | null,
 ): Promise<Record<string, string> | null> {
 	const storedConnections = await credentialsQueries.listProjectWarehouseCredentialsByIdentity(projectId, orgId);
-	return storedConnections.length > 0 ? mergeStoredConnectionEnvVars(storedConnections) : null;
+	return storedConnections.length > 0 ? mergeStoredConnectionEnvVars(projectId, storedConnections) : null;
 }
 
 /** Describes the stored warehouse credentials of a project without revealing their values. */
@@ -113,9 +113,9 @@ export async function getProjectWarehouseCredentialsSummaries(
 ): Promise<ProjectWarehouseCredentialsSummary[]> {
 	const storedConnections = await credentialsQueries.listProjectWarehouseCredentials(projectId);
 
-	return storedConnections
-		.map((storedCredentials) => {
-			const payload = decryptStoredWarehouseEnv(storedCredentials.encryptedCredentials);
+	const summaries = await Promise.all(
+		storedConnections.map(async (storedCredentials) => {
+			const payload = await decryptStoredWarehouseEnv(projectId, storedCredentials.encryptedCredentials);
 			const envVars = withoutStoredGithubToken(payload.envVars);
 			const githubConnection =
 				payload.version === 1 || !payload.githubConnection
@@ -137,8 +137,9 @@ export async function getProjectWarehouseCredentialsSummaries(
 					})),
 				githubConnection,
 			};
-		})
-		.sort((left, right) => left.connectionName.localeCompare(right.connectionName));
+		}),
+	);
+	return summaries.sort((left, right) => left.connectionName.localeCompare(right.connectionName));
 }
 
 /** Replaces some of the stored warehouse credentials, keeping the type each value was stored with. */
@@ -162,7 +163,7 @@ async function updateProjectWarehouseCredentialsLocked(
 		throw new HandlerError('NOT_FOUND', 'This project has no stored warehouse credentials.');
 	}
 
-	const payload = decryptStoredWarehouseEnv(storedCredentials.encryptedCredentials);
+	const payload = await decryptStoredWarehouseEnv(projectId, storedCredentials.encryptedCredentials);
 	const envVars = withoutStoredGithubToken(payload.envVars);
 	const updatedEnvVars = { ...envVars };
 	for (const [name, value] of Object.entries(values)) {
@@ -194,7 +195,7 @@ export async function mergeProjectWarehouseEnvVars(
 		throw new HandlerError('CONFLICT', 'The stored warehouse provider does not match nao_config.yaml.');
 	}
 	const payload = storedCredentials
-		? decryptStoredWarehouseEnv(storedCredentials.encryptedCredentials)
+		? await decryptStoredWarehouseEnv(projectId, storedCredentials.encryptedCredentials)
 		: { version: 3 as const, envVars: {} };
 	const existingEnvVars = withoutStoredGithubToken(payload.envVars);
 	for (const name of removedNames) {
@@ -239,7 +240,7 @@ async function updateProjectGithubContextTokenLocked(
 		throw new HandlerError('NOT_FOUND', 'This project has no stored warehouse credentials.');
 	}
 
-	const payload = decryptStoredWarehouseEnv(storedCredentials.encryptedCredentials);
+	const payload = await decryptStoredWarehouseEnv(projectId, storedCredentials.encryptedCredentials);
 	const githubConnection = payload.version === 1 ? undefined : payload.githubConnection;
 	if (!githubConnection) {
 		throw new HandlerError('NOT_FOUND', 'This project has no GitHub context source.');
@@ -271,8 +272,8 @@ async function updateProjectGithubContextTokenLocked(
 	);
 }
 
-function resolveStoredEnvVars(encryptedCredentials: string): Record<string, string> {
-	const payload = decryptStoredWarehouseEnv(encryptedCredentials);
+async function resolveStoredEnvVars(projectId: string, encryptedCredentials: string): Promise<Record<string, string>> {
+	const payload = await decryptStoredWarehouseEnv(projectId, encryptedCredentials);
 	const hadStoredGithubToken = ONBOARDING_GITHUB_REPOSITORY_URL_ENV in payload.envVars;
 	const envVars = withoutStoredGithubToken(payload.envVars);
 	if (payload.version === 1) {
@@ -296,20 +297,24 @@ function resolveStoredEnvVars(encryptedCredentials: string): Record<string, stri
 	};
 }
 
-function decryptStoredWarehouseEnv(encryptedCredentials: string): StoredWarehouseEnv {
+async function decryptStoredWarehouseEnv(projectId: string, encryptedCredentials: string): Promise<StoredWarehouseEnv> {
+	const payload = await openCredential({ projectId }, encryptedCredentials);
 	try {
-		return storedWarehouseEnvSchema.parse(JSON.parse(decryptSecret(encryptedCredentials)));
+		return storedWarehouseEnvSchema.parse(JSON.parse(payload));
 	} catch {
 		throw new Error('Invalid warehouse environment');
 	}
 }
 
-function mergeStoredConnectionEnvVars(
+async function mergeStoredConnectionEnvVars(
+	projectId: string,
 	storedConnections: readonly { encryptedCredentials: string }[],
-): Record<string, string> {
+): Promise<Record<string, string>> {
 	const envVars: Record<string, string> = {};
 	for (const connection of storedConnections) {
-		for (const [name, value] of Object.entries(resolveStoredEnvVars(connection.encryptedCredentials))) {
+		for (const [name, value] of Object.entries(
+			await resolveStoredEnvVars(projectId, connection.encryptedCredentials),
+		)) {
 			if (Object.hasOwn(envVars, name)) {
 				throw new Error(`Duplicate warehouse environment variable: ${name}`);
 			}

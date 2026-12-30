@@ -47,10 +47,10 @@ import {
 	type WarehouseProvider,
 } from '../../types/warehouse';
 import { fromPromise, repeatInBackground, runEffect, withHeartbeat } from '../../utils/effect-runtime';
-import { decryptSecret, encryptSecret } from '../../utils/encryption';
 import { describeError, logger, serializeError } from '../../utils/logger';
 import { extractConfiguredDatabases } from '../../utils/nao-config';
 import { createWarehouseLogRedactor, type WarehouseLogRedactor } from '../../utils/onboarding/warehouse-setup';
+import { openCredential, sealCredential } from '../../utils/secret-vault';
 import { authenticatedRepoUrl, validateRepositoryBranch } from '../github';
 import {
 	deleteManagedGithubRepository,
@@ -343,7 +343,7 @@ export async function startWarehouseProvisioning(
 		projectName: input.projectName,
 		onboardingChatId: input.onboardingChatId,
 		provider: connection.provider,
-		encryptedCredentials: encryptJobSetup(setup),
+		encryptedCredentials: await encryptJobSetup(input.userId, setup),
 	});
 
 	scheduleProvisioningJob(job.id, {
@@ -376,7 +376,7 @@ export async function retryWarehouseProvisioning(
 	}
 	await assertNoWarehouseSetupInProgress(userId);
 
-	const setup = decryptJobSetup(previousJob);
+	const setup = await decryptJobSetup(previousJob);
 	const job = await createQueuedJob({
 		id: crypto.randomUUID(),
 		userId,
@@ -668,15 +668,20 @@ function hasLiveLease(job: DBWarehouseProvisioningJob): boolean {
 	return job.lockedAt !== null && job.lockedAt.getTime() > Date.now() - JOB_LEASE_MS;
 }
 
-function encryptJobSetup({ credentials, contextSources, tableSelection }: PersistedWarehouseSetup): string {
-	return encryptSecret(JSON.stringify({ version: 3, contextSources, credentials, tableSelection }));
+function encryptJobSetup(
+	userId: string,
+	{ credentials, contextSources, tableSelection }: PersistedWarehouseSetup,
+): Promise<string> {
+	return sealCredential({ userId }, JSON.stringify({ version: 3, contextSources, credentials, tableSelection }));
 }
 
-function decryptJobSetup(job: DBWarehouseProvisioningJob): PersistedWarehouseSetup {
+async function decryptJobSetup(job: DBWarehouseProvisioningJob): Promise<PersistedWarehouseSetup> {
 	if (!job.encryptedCredentials) {
 		throw new Error('Warehouse credentials are unavailable');
 	}
-	const persistedCredentials = persistedCredentialsSchema.parse(JSON.parse(decryptSecret(job.encryptedCredentials)));
+	const persistedCredentials = persistedCredentialsSchema.parse(
+		JSON.parse(await openCredential({ userId: job.userId }, job.encryptedCredentials)),
+	);
 	return {
 		...warehouseCredentialsSchema.parse({
 			provider: job.provider,
@@ -712,7 +717,7 @@ export async function submitWarehouseContextSources(
 	}
 
 	const projectDir = job.temporaryDirectory;
-	const storedSetup = decryptJobSetup(job);
+	const storedSetup = await decryptJobSetup(job);
 	const setup: PersistedWarehouseSetup = {
 		...storedSetup,
 		contextSources: { ...storedSetup.contextSources, ...onboardingContextSourcesSchema.parse(contextSources) },
@@ -741,7 +746,7 @@ export async function submitWarehouseContextSources(
 			logs: '',
 			warnings: [],
 			businessContext: { ...(job.businessContext ?? {}), ...businessContext },
-			encryptedCredentials: encryptJobSetup(setup),
+			encryptedCredentials: await encryptJobSetup(job.userId, setup),
 		});
 	} catch (error) {
 		await releaseJobLock(jobId);
@@ -1493,7 +1498,7 @@ async function recoverProvisioningJob(
 				);
 			}
 
-			const setup = decryptJobSetup(job);
+			const setup = await decryptJobSetup(job);
 
 			await updateJob(jobId, {
 				status: 'queued',
