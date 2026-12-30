@@ -22,6 +22,11 @@ export function getRowSecurityReviewFromNotification(
 	return isRowSecurityReviewPayload(notification.payload) ? notification.payload : null;
 }
 
+export function getItemStoryId(item: AutomationFeedItem): string | null {
+	const storyId = item.kind === 'notification' ? item.notification.payload?.storyId : null;
+	return typeof storyId === 'string' ? storyId : null;
+}
+
 export function isPendingApproverRequest(item: AutomationFeedItem): item is NotificationFeedItem {
 	return item.kind === 'notification' && isPendingApproverReview(item.notification.payload);
 }

@@ -16,7 +16,13 @@ import { StoryRouteError } from '@/components/story-access-error';
 import { StoryRouteContent } from '@/components/story-route-content';
 import { SidePanelProvider } from '@/contexts/side-panel';
 import { useSidePanel } from '@/hooks/use-side-panel';
-import { getRowSecurityReview, isPendingApproverRequest, waitingActionItems } from '@/lib/inbox-actions';
+import {
+	getItemStoryId,
+	getRowSecurityReview,
+	isInboxProblem,
+	isPendingApproverRequest,
+	waitingActionItems,
+} from '@/lib/inbox-actions';
 import { foldFeedItems, unreadFeedEvents } from '@/lib/inbox-folds';
 import { Button } from '@/components/ui/button';
 import { IconSegmentedToggle } from '@/components/ui/icon-segmented-toggle';
@@ -272,22 +278,24 @@ function InboxPage() {
 	const reviewContainerRef = useRef<HTMLDivElement>(null);
 	const storyPanelRef = useRef<HTMLDivElement>(null);
 	const storyPanel = useSidePanel({ containerRef: reviewContainerRef, sidePanelRef: storyPanelRef });
-	const reviewStoryId = reviewItem ? (getRowSecurityReview(reviewItem)?.storyId ?? null) : null;
-	const isReviewing = reviewItem !== null;
+	const reviewStoryId = reviewItem ? getItemStoryId(reviewItem) : null;
 	const { close: closeStoryPanel } = storyPanel;
 
 	useEffect(() => {
-		if (!isReviewing) {
+		if (!reviewStoryId) {
 			closeStoryPanel();
 		}
-	}, [isReviewing, closeStoryPanel]);
+	}, [reviewStoryId, closeStoryPanel]);
 
+	/** A problem stays unread while its story is open beside it, or reading it would take it out of the pile. */
 	function handleOpenReviewItem(notificationId: string, linkUrl: string | null) {
 		if (!reviewStoryId) {
 			handleOpenNotification(notificationId, linkUrl);
 			return;
 		}
-		markRead.mutate({ notificationId });
+		if (reviewItem && !isInboxProblem(reviewItem)) {
+			markRead.mutate({ notificationId });
+		}
 		storyPanel.open(null);
 	}
 
