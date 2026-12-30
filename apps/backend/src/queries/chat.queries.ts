@@ -36,9 +36,11 @@ import s, {
 } from '../db/abstractSchema';
 import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
-import { lockForUpdate } from '../db/lock-for-update';
+import { lockForShare, lockForUpdate } from '../db/lock-for-update';
 import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
+import { isCloud } from '../env';
 import {
+	ACTIVITY_MESSAGE_SOURCES,
 	ForkMetadata,
 	MessageVersionInfo,
 	StopReason,
@@ -55,6 +57,7 @@ import {
 	type SourcePlatform,
 } from '../utils/chat-list';
 import { convertDBPartToUIPart, mapUIPartsToDBParts } from '../utils/chat-message-part-mappings';
+import { HandlerError } from '../utils/error';
 import { toContainsLikePattern } from '../utils/like-pattern';
 import { listKitVisuals } from '../utils/story-kit-jsx';
 import { getErrorMessage } from '../utils/utils';
@@ -609,11 +612,7 @@ export const saveEditedMessage = async (
 	messageToEditId: string,
 	message: UpsertedMessage,
 ): Promise<{ messageId: string }> => {
-	return runStepsInTransaction(function* () {
-		const versionGroupId = yield* resolveVersionGroupIdForEdit(message.chatId, messageToEditId);
-		yield* supersedeMessagesFrom(message.chatId, messageToEditId);
-		return yield* upsertMessageSteps({ ...message, versionGroupId });
-	});
+	return runStepsInTransaction(() => upsertMessageSteps(message, { messageToEditId }));
 };
 
 /**
@@ -741,6 +740,7 @@ export const createChat = async (
 	additionalParts: UIMessagePart[] = [],
 ): Promise<[DBChat, DBChatMessage]> => {
 	return runStepsInTransaction(function* (): Steps<[DBChat, DBChatMessage]> {
+		yield* assertOrganizationAcceptsActivityMessage(newUserMessage.source, { projectId: newChat.projectId });
 		const [savedChat] = yield* rows((executor) => executor.insert(s.chat).values(newChat).returning());
 
 		const messageId = crypto.randomUUID();
@@ -855,7 +855,7 @@ export type UpsertedMessage = Omit<UIMessage, 'id'> & {
 	versionGroupId?: string;
 };
 
-type UpsertMessageOptions = { isSnapshot?: boolean };
+type UpsertMessageOptions = { isSnapshot?: boolean; messageToEditId?: string };
 
 export const upsertMessage = async (
 	message: UpsertedMessage,
@@ -868,6 +868,15 @@ export function* upsertMessageSteps(
 	message: UpsertedMessage,
 	options: UpsertMessageOptions = {},
 ): Steps<{ messageId: string }> {
+	if (message.role === 'user') {
+		yield* assertOrganizationAcceptsActivityMessage(message.source, { chatId: message.chatId });
+	}
+	let versionGroupId = message.versionGroupId;
+	if (options.messageToEditId) {
+		versionGroupId = yield* resolveVersionGroupIdForEdit(message.chatId, options.messageToEditId);
+		yield* supersedeMessagesFrom(message.chatId, options.messageToEditId);
+	}
+
 	const messageId = message.id ?? crypto.randomUUID();
 	const messageValues = {
 		id: messageId,
@@ -882,7 +891,7 @@ export function* upsertMessageSteps(
 		source: message.source,
 		isForked: message.isForked,
 		citations: message.citations ?? null,
-		versionGroupId: message.versionGroupId ?? (message.role === 'user' ? messageId : undefined),
+		versionGroupId: versionGroupId ?? (message.role === 'user' ? messageId : undefined),
 		...message.tokenUsage,
 	};
 	if (options.isSnapshot) {
@@ -919,6 +928,34 @@ export function* upsertMessageSteps(
 	);
 
 	return { messageId };
+}
+
+function* assertOrganizationAcceptsActivityMessage(
+	source: UIMessage['source'],
+	target: { projectId: string } | { chatId: string },
+): Steps<void> {
+	if (!isCloud || !source || !ACTIVITY_MESSAGE_SOURCES.includes(source)) {
+		return;
+	}
+
+	const org = s.organization;
+	const project = s.project;
+	const [workspace] = yield* rows((tx) => {
+		const projectFilter =
+			'projectId' in target
+				? eq(project.id, target.projectId)
+				: inArray(
+						project.id,
+						tx.select({ projectId: s.chat.projectId }).from(s.chat).where(eq(s.chat.id, target.chatId)),
+					);
+		const organization = tx.select({ orgId: project.orgId }).from(project).where(projectFilter);
+		return lockForShare(
+			tx.select({ deactivatedAt: org.deactivatedAt }).from(org).where(inArray(org.id, organization)),
+		);
+	});
+	if (workspace?.deactivatedAt) {
+		throw new HandlerError('FORBIDDEN', 'Cannot send messages to a deactivated workspace.');
+	}
 }
 
 /** Locks the message, so an in-flight snapshot waits for the final save and never overwrites it. */

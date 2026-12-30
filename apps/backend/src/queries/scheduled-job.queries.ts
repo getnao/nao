@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, lte, ne, or, type SQL, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, like, lte, ne, or, type SQL, sql } from 'drizzle-orm';
 
 import s, { type DBScheduledJob, type NewScheduledJob } from '../db/abstractSchema';
 import { db, type DBExecutor } from '../db/db';
@@ -16,9 +16,8 @@ export interface UpsertRecurringInput {
 }
 
 /**
- * Idempotently register a recurring job. Safe to call on every boot: existing
- * rows keep their `runAt` and `attempts` so a restart does not reset the
- * cadence, but `cron` is refreshed so code-level changes propagate.
+ * Register a recurring job without resetting its cadence on boot, unless it
+ * previously stopped in the failed state.
  */
 export const upsertRecurringJob = async (input: UpsertRecurringInput): Promise<DBScheduledJob> => {
 	const [existing] = await db
@@ -53,11 +52,20 @@ export const upsertRecurringJob = async (input: UpsertRecurringInput): Promise<D
 		updateValues.maxAttempts = input.maxAttempts;
 	}
 	if (input.resetRunAtOnConflict) {
-		updateValues.runAt = input.runAt;
-		updateValues.attempts = 0;
-		updateValues.lastError = null;
-		updateValues.lockedAt = null;
-		updateValues.lockedBy = null;
+		Object.assign(updateValues, resetRunFields(input.runAt));
+	}
+
+	if (existing?.status === 'failed' && existing.cron) {
+		const job = s.scheduledJob;
+		const [recovered] = await db
+			.update(job)
+			.set({ ...updateValues, ...resetRunFields(input.runAt), status: input.status ?? 'pending' })
+			.where(and(eq(job.id, existing.id), eq(job.status, 'failed'), isNotNull(job.cron)))
+			.returning()
+			.execute();
+		if (recovered) {
+			return recovered;
+		}
 	}
 
 	const [row] = await db
@@ -246,15 +254,12 @@ export const deleteProjectJobs = async (projectId: string): Promise<void> => {
 };
 
 export const rescheduleJob = async (id: string, lockedBy: string, runAt: Date): Promise<void> => {
-	await updateJobUnlessPaused(id, lockedBy, {
-		status: 'pending',
-		runAt,
-		attempts: 0,
-		lastError: null,
-		lockedAt: null,
-		lockedBy: null,
-	});
+	await updateJobUnlessPaused(id, lockedBy, { ...resetRunFields(runAt), status: 'pending' });
 };
+
+function resetRunFields(runAt: Date) {
+	return { runAt, attempts: 0, lastError: null, lockedAt: null, lockedBy: null };
+}
 
 export const markJobFailed = async (
 	id: string,

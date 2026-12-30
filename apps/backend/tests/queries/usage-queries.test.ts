@@ -9,8 +9,10 @@ import {
 	getChatCost,
 	getMessagesUsage,
 	getMessagesUsageByUser,
+	getOrgActiveUserCount,
 	getTotalUsage,
 	getUsedProviders,
+	hasRecentOrgMessages,
 } from '../../src/queries/usage.queries';
 import {
 	getUserPreferences,
@@ -44,6 +46,8 @@ vi.mock('../../src/utils/llm', async (importOriginal) => ({
 
 const PROJECT_ID = 'usage-project';
 const OTHER_PROJECT_ID = 'usage-project-other';
+const ORG_ID = 'usage-org';
+const OTHER_ORG_ID = 'usage-org-other';
 const DISABLED_MODEL_PROJECT_ID = 'usage-project-disabled-model';
 const USER_ID = 'usage-user';
 const OTHER_USER_ID = 'usage-user-other';
@@ -57,9 +61,23 @@ describe('usage query results', () => {
 			{ id: USER_ID, name: 'Usage User', email: 'usage@example.com' },
 			{ id: OTHER_USER_ID, name: 'Other Usage User', email: 'other-usage@example.com' },
 		]);
+		await db.insert(s.organization).values([
+			{ id: ORG_ID, name: 'Usage Org', slug: ORG_ID },
+			{ id: OTHER_ORG_ID, name: 'Other Usage Org', slug: OTHER_ORG_ID },
+		]);
+		await db.insert(s.orgMember).values([
+			{ orgId: ORG_ID, userId: USER_ID, role: 'user' },
+			{ orgId: OTHER_ORG_ID, userId: USER_ID, role: 'user' },
+		]);
 		await db.insert(s.project).values([
-			{ id: PROJECT_ID, name: 'Usage Project', type: 'local', path: '/tmp/usage-project' },
-			{ id: OTHER_PROJECT_ID, name: 'Other Usage Project', type: 'local', path: '/tmp/usage-project-other' },
+			{ id: PROJECT_ID, orgId: ORG_ID, name: 'Usage Project', type: 'local', path: '/tmp/usage-project' },
+			{
+				id: OTHER_PROJECT_ID,
+				orgId: OTHER_ORG_ID,
+				name: 'Other Usage Project',
+				type: 'local',
+				path: '/tmp/usage-project-other',
+			},
 		]);
 		await db.insert(s.chat).values([
 			{ id: CHAT_ID, projectId: PROJECT_ID, userId: USER_ID },
@@ -83,6 +101,38 @@ describe('usage query results', () => {
 
 	afterAll(() => {
 		db.$client.close();
+	});
+
+	it.each([
+		{ role: 'user', source: 'web', sentAt: '2026-11-30T10:00:00Z', expected: true },
+		{ role: 'user', source: 'slack', sentAt: '2026-12-29T10:00:00Z', expected: true },
+		{ role: 'user', source: 'mcp', sentAt: '2026-12-29T10:00:00Z', expected: true },
+		{ role: 'user', source: 'web', sentAt: '2026-11-30T09:59:59.999Z', expected: false },
+		{ role: 'user', source: 'web', sentAt: '2026-12-30T10:00:00.001Z', expected: false },
+		{ role: 'assistant', source: 'web', sentAt: '2026-12-29T10:00:00Z', expected: false },
+		{ role: 'user', source: 'automation', sentAt: '2026-12-29T10:00:00Z', expected: false },
+		{ role: 'user', source: 'test', sentAt: '2026-12-29T10:00:00Z', expected: false },
+		{ role: 'user', source: null, sentAt: '2026-12-29T10:00:00Z', expected: false },
+	] as const)(
+		'reports recent org activity as $expected for $source $role at $sentAt',
+		async ({ role, source, sentAt, expected }) => {
+			const now = new Date('2026-12-30T10:00:00Z');
+			await db.insert(s.chatMessage).values({ chatId: CHAT_ID, role, source, createdAt: new Date(sentAt) });
+
+			await expect(hasRecentOrgMessages(ORG_ID, now)).resolves.toBe(expected);
+			await expect(hasRecentOrgMessages(OTHER_ORG_ID, now)).resolves.toBe(false);
+		},
+	);
+
+	it('keeps the existing org usage count separate from the workspace activity check', async () => {
+		await db.insert(s.chatMessage).values([
+			{ chatId: CHAT_ID, role: 'user', source: 'automation' },
+			{ chatId: CHAT_ID, role: 'user', source: 'test' },
+			{ chatId: OTHER_USER_CHAT_ID, role: 'assistant', source: 'web' },
+		]);
+
+		await expect(getOrgActiveUserCount(ORG_ID, { value: 30, unit: 'day' })).resolves.toBe(1);
+		await expect(hasRecentOrgMessages(ORG_ID)).resolves.toBe(false);
 	});
 
 	it('returns total usage aggregates as numbers', async () => {

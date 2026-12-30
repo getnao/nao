@@ -216,18 +216,20 @@ export async function buildBudgetLimitReachedEmail(
 
 export function buildWorkspaceCleanupEmail(
 	user: { name: string },
-	notice: { organizationName: string; deadline: Date; keepWorkspaceUrl: string },
+	notice: { organizationName: string; deadline: Date | null; keepWorkspaceUrl: string },
 ): Promise<CreatedEmail> {
-	const deadline = new Intl.DateTimeFormat('en-US', {
-		dateStyle: 'long',
-		timeStyle: 'long',
-		timeZone: 'UTC',
-	}).format(notice.deadline);
+	const deadline = notice.deadline
+		? `on ${new Intl.DateTimeFormat('en-US', {
+				dateStyle: 'long',
+				timeStyle: 'long',
+				timeZone: 'UTC',
+			}).format(notice.deadline)}`
+		: 'five days after this warning is sent';
 
 	return buildNotificationEmail(
 		user,
 		'Keep your nao workspace',
-		`We haven’t seen any activity from your organization in the past 30 days.\nTo protect your organization’s data and credentials, we deactivate inactive workspaces.\nYour workspace “${notice.organizationName}” is scheduled to be deactivated on ${deadline}. We’ll remove saved environment variables, sandbox secrets, and workspace credentials, and revoke API keys and project MCP sessions. Workspace content and story sharing settings won’t be deleted. To keep your workspace and its settings, sign in and confirm before the deadline. Only one organization admin needs to confirm.`,
+		`No one in your organization has sent a message in nao in the past 30 days.\nTo protect your organization’s data and credentials, we deactivate inactive workspaces.\nYour workspace “${notice.organizationName}” is scheduled to be deactivated ${deadline}. We’ll remove saved environment variables, sandbox secrets, and workspace credentials, and revoke API keys and project MCP sessions. Workspace content and story sharing settings won’t be deleted. To keep your workspace and its settings, sign in and confirm before the deadline. Only one organization admin needs to confirm.`,
 		notice.keepWorkspaceUrl,
 		'Keep my workspace',
 	);

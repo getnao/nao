@@ -293,6 +293,7 @@ export const organization = sqliteTable('organization', {
 	cleanupNoticeId: text('cleanup_notice_id').unique(),
 	cleanupDeadlineAt: integer('cleanup_deadline_at', { mode: 'timestamp_ms' }),
 	cleanupCancelledAt: integer('cleanup_cancelled_at', { mode: 'timestamp_ms' }),
+	cleanupNotifiedAdminIds: text('cleanup_notified_admin_ids', { mode: 'json' }).$type<string[]>(),
 
 	createdAt: integer('created_at', { mode: 'timestamp_ms' })
 		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)

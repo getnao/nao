@@ -67,10 +67,14 @@ beforeEach(() => {
 });
 
 describe('Keep workspace page', () => {
-	it('shows the notice on open and cancels it only after confirmation', async () => {
+	it.each([notice.deadlineAt, null])('allows confirmation when the notice deadline is %s', async (deadlineAt) => {
+		mocks.getNotice.mockResolvedValue({ ...notice, deadlineAt });
 		await renderPage();
 
 		expect(await screen.findByText('Northstar Analytics')).toBeTruthy();
+		if (!deadlineAt) {
+			expect(screen.getByText('Five days after the warning email is sent')).toBeTruthy();
+		}
 		expect(mocks.getNotice).toHaveBeenCalledWith({ noticeId: mocks.noticeId });
 		expect(mocks.cancel).not.toHaveBeenCalled();
 
@@ -91,13 +95,17 @@ describe('Keep workspace page', () => {
 		{
 			status: 'cancelled',
 			result: { ...notice, status: 'cancelled' },
-			message: 'The scheduled cleanup has been cancelled.',
+			message: 'The scheduled cleanup was already cancelled. You don’t need to do anything.',
 		},
 	])('does not offer confirmation when the notice is $status', async ({ result, message }) => {
 		mocks.getNotice.mockResolvedValue(result);
 		await renderPage();
 
 		expect(await screen.findByText(message)).toBeTruthy();
+		if (result?.status === 'cancelled') {
+			expect(screen.getByRole('heading', { name: 'No action needed' })).toBeTruthy();
+			expect(screen.getByRole('link', { name: 'Back to home' }).getAttribute('href')).toBe('/');
+		}
 		expect(screen.queryByRole('button', { name: 'Keep my workspace' })).toBeNull();
 		expect(mocks.cancel).not.toHaveBeenCalled();
 	});

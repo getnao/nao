@@ -283,6 +283,7 @@ export const organization = pgTable('organization', {
 	cleanupNoticeId: text('cleanup_notice_id').unique(),
 	cleanupDeadlineAt: timestamp('cleanup_deadline_at'),
 	cleanupCancelledAt: timestamp('cleanup_cancelled_at'),
+	cleanupNotifiedAdminIds: jsonb('cleanup_notified_admin_ids').$type<string[]>(),
 
 	createdAt: timestamp('created_at').defaultNow().notNull(),
 	updatedAt: timestamp('updated_at')

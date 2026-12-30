@@ -96,6 +96,29 @@ describe('scheduler', () => {
 		expect(mocks.rescheduleJob).not.toHaveBeenCalled();
 	});
 
+	it('keeps an unhandled recurring job on the calendar after its retries are exhausted', async () => {
+		mocks.claimDueJobs.mockResolvedValueOnce([
+			{
+				id: 'cleanup-job',
+				name: 'workspace.cleanup',
+				cron: '0 * * * *',
+				status: 'running',
+				attempts: 5,
+				maxAttempts: 5,
+			},
+		]);
+
+		startScheduler();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(mocks.rescheduleJob).toHaveBeenCalledWith(
+			'cleanup-job',
+			expect.any(String),
+			new Date('2026-09-28T11:00:00.000Z'),
+		);
+		expect(mocks.markJobFailed).not.toHaveBeenCalled();
+	});
+
 	it('claims due jobs without filtering handler names', async () => {
 		mocks.claimDueJobs.mockResolvedValueOnce([]);
 

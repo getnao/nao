@@ -1,0 +1,1 @@
+ALTER TABLE `organization` ADD `cleanup_notified_admin_ids` text;

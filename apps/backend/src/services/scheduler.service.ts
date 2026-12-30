@@ -169,16 +169,22 @@ async function executeJob(job: DBScheduledJob): Promise<void> {
 	const registration = handlers.get(job.name);
 	if (!registration) {
 		const canRetry = job.attempts < job.maxAttempts;
-		await scheduledJobQueries.markJobFailed(
-			job.id,
-			instanceId,
-			`No handler registered for '${job.name}'`,
-			canRetry ? new Date(Date.now() + RECLAIM_INTERVAL_MS) : null,
+		const now = new Date();
+		const nextTick = !canRetry && job.cron ? nextCronTick(job.cron, now) : null;
+		if (nextTick) {
+			await scheduledJobQueries.rescheduleJob(job.id, instanceId, nextTick);
+		} else {
+			await scheduledJobQueries.markJobFailed(
+				job.id,
+				instanceId,
+				`No handler registered for '${job.name}'`,
+				canRetry ? new Date(now.getTime() + RECLAIM_INTERVAL_MS) : null,
+			);
+		}
+		logger.warn(
+			`Scheduler ${canRetry || nextTick ? 'deferred' : 'dropped'} job '${job.name}': no handler registered`,
+			{ source: 'system', context: { jobId: job.id, name: job.name } },
 		);
-		logger.warn(`Scheduler ${canRetry ? 'deferred' : 'dropped'} job '${job.name}': no handler registered`, {
-			source: 'system',
-			context: { jobId: job.id, name: job.name },
-		});
 		return;
 	}
 

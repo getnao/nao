@@ -54,8 +54,14 @@ function WorkspaceCleanupConfirmation({ noticeId }: { noticeId: string }) {
 		return (
 			<Card role='status'>
 				<CardHeader>
-					<h1 className='font-borna text-2xl font-medium'>Got it!</h1>
-					<CardDescription>The scheduled cleanup has been cancelled.</CardDescription>
+					<h1 className='font-borna text-2xl font-medium'>
+						{cancel.isSuccess ? 'Got it!' : 'No action needed'}
+					</h1>
+					<CardDescription>
+						{cancel.isSuccess
+							? 'The scheduled cleanup has been cancelled.'
+							: 'The scheduled cleanup was already cancelled. You don’t need to do anything.'}
+					</CardDescription>
 				</CardHeader>
 			</Card>
 		);
@@ -88,7 +94,7 @@ function WorkspaceCleanupConfirmation({ noticeId }: { noticeId: string }) {
 				<div className='space-y-2'>
 					<h1 className='font-borna text-[28px] leading-tight font-medium'>Keep your workspace</h1>
 					<p className='text-muted-foreground text-sm leading-relaxed'>
-						We haven’t seen any activity from your organization in the past 30 days. Confirm to keep your
+						No one in your organization has sent a message in nao in the past 30 days. Confirm to keep your
 						workspace and its settings.
 					</p>
 				</div>
@@ -117,9 +123,13 @@ function WorkspaceCleanupConfirmation({ noticeId }: { noticeId: string }) {
 					>
 						<CalendarClock aria-hidden /> Confirm by
 					</Badge>
-					<time className='block text-sm font-medium' dateTime={deadlineAt.toISOString()}>
-						{deadlineFormatter.format(deadlineAt)}
-					</time>
+					{deadlineAt ? (
+						<time className='block text-sm font-medium' dateTime={deadlineAt.toISOString()}>
+							{deadlineFormatter.format(deadlineAt)}
+						</time>
+					) : (
+						<p className='text-sm font-medium'>Five days after the warning email is sent</p>
+					)}
 				</div>
 				<Separator />
 				<div className='space-y-2.5 text-sm'>

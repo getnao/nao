@@ -1,4 +1,4 @@
-import { and, eq, gt, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, exists, gt, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
 
 import s, {
 	DBOrganization,
@@ -8,9 +8,15 @@ import s, {
 } from '../db/abstractSchema';
 import { db, type DBExecutor } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
-import type { BillingStatus, CloudBillingPolicy } from '../types/billing';
+import {
+	BILLING_STATUSES,
+	type BillingStatus,
+	type CloudBillingPolicy,
+	isTerminalBillingStatus,
+} from '../types/billing';
 
 const CLOUD_BILLING_POLICY_ID = 'default';
+const TERMINAL_BILLING_STATUSES = BILLING_STATUSES.filter(isTerminalBillingStatus);
 
 export interface SubscriptionProjection {
 	billingPlan: string | null;
@@ -55,6 +61,23 @@ export async function getOrganizationBilling(orgId: string): Promise<DBOrganizat
 		.where(eq(s.organizationBilling.orgId, orgId))
 		.execute();
 	return billing ?? null;
+}
+
+export function organizationHasLivePaidSubscription(orgId: typeof s.organization.id) {
+	const billing = s.organizationBilling;
+	return exists(
+		db
+			.select({ orgId: billing.orgId })
+			.from(billing)
+			.where(
+				and(
+					eq(billing.orgId, orgId),
+					isNotNull(billing.stripeSubscriptionId),
+					isNotNull(billing.billingPlan),
+					or(isNull(billing.billingStatus), notInArray(billing.billingStatus, TERMINAL_BILLING_STATUSES)),
+				),
+			),
+	);
 }
 
 /** `db:push` creates the policy table without the row its migration seeds; this adds it with the same defaults. */

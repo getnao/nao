@@ -1,18 +1,23 @@
 import type { MemberStatus, UserRole } from '@nao/shared/types';
-import { and, asc, count, eq, exists, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, count, eq, exists, gt, inArray, isNotNull, isNull, lte, not, or, sql } from 'drizzle-orm';
 
 import s, { DBOrganization, DBOrgMember, NewOrganization, NewOrgMember } from '../db/abstractSchema';
 import { db, type DBExecutor } from '../db/db';
+import { lockForNoKeyUpdate } from '../db/lock-for-update';
 import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import { env } from '../env';
 import { getActiveProjectPaths } from '../services/multi-project.service';
 import { OrgRole } from '../types/organization';
 import { getConfiguredProjectPaths, getProjectNameFromPath } from '../utils/project-paths';
 import { isDomainCoveredBy } from '../utils/utils';
+import { organizationHasLivePaidSubscription } from './billing.queries';
 import { clearOrganizationWarehouseProvisioningCredentialsSteps } from './onboarding/warehouse-provisioning-job.queries';
 import * as projectQueries from './project.queries';
 import * as ssoProviderQueries from './sso-provider.queries';
+import { orgHasMessagesSince, orgMessageWindowStart, selectLatestOrgActivityMessage } from './usage.queries';
 import * as userQueries from './user.queries';
+
+const WORKSPACE_WARNING_PERIOD_MS = 5 * 24 * 60 * 60 * 1000;
 
 export const getOrganizationById = async (id: string): Promise<DBOrganization | null> => {
 	const [org] = await db.select().from(s.organization).where(eq(s.organization.id, id)).execute();
@@ -28,19 +33,27 @@ export const getWorkspaceCleanupNotice = async (noticeId: string, userId: string
 	const org = s.organization;
 	const [result] = await db
 		.select({
+			orgId: org.id,
 			organizationName: org.name,
 			deadlineAt: org.cleanupDeadlineAt,
 			cancelledAt: org.cleanupCancelledAt,
+			paid: organizationHasLivePaidSubscription(org.id).mapWith(Boolean),
 		})
 		.from(org)
 		.where(workspaceCleanupNoticeForAdmin(noticeId, userId))
 		.execute();
-	if (!result?.deadlineAt) {
+	if (!result) {
 		return null;
 	}
 
-	const { organizationName, deadlineAt, cancelledAt } = result;
-	const status = cancelledAt ? 'cancelled' : deadlineAt.getTime() <= Date.now() ? 'expired' : 'pending';
+	const { orgId, organizationName, deadlineAt, cancelledAt, paid } = result;
+	const now = new Date();
+	const [message] =
+		cancelledAt || paid
+			? []
+			: await selectLatestOrgActivityMessage(orgId, workspaceActivityStart(now, deadlineAt), now);
+	const status =
+		cancelledAt || paid || message ? 'cancelled' : deadlineAt && deadlineAt <= now ? 'expired' : 'pending';
 	return { organizationName, deadlineAt, status };
 };
 
@@ -51,49 +64,167 @@ export const cancelWorkspaceCleanup = async (noticeId: string, userId: string): 
 	const [updated] = await db
 		.update(org)
 		.set({ cleanupCancelledAt: now, updatedAt: org.updatedAt })
-		.where(and(adminNotice, isNull(org.cleanupCancelledAt), gt(org.cleanupDeadlineAt, now)))
+		.where(
+			and(
+				adminNotice,
+				isNull(org.cleanupCancelledAt),
+				workspaceWarningOpen(now),
+				workspaceCanReceiveWarning(now),
+			),
+		)
 		.returning({ id: org.id })
 		.execute();
 	if (updated) {
 		return true;
 	}
 
-	const [cancelled] = await db
-		.select({ id: org.id })
-		.from(org)
-		.where(and(adminNotice, isNotNull(org.cleanupCancelledAt)))
-		.execute();
-	return !!cancelled;
+	return (await getWorkspaceCleanupNotice(noticeId, userId))?.status === 'cancelled';
 };
+
+export function listOrganizationsForWorkspaceWarning(now: Date) {
+	const org = s.organization;
+	return db
+		.select({ id: org.id, noticeId: org.cleanupNoticeId, cancelledAt: org.cleanupCancelledAt })
+		.from(org)
+		.where(
+			and(
+				isNull(org.deactivatedAt),
+				workspaceCanReceiveWarning(now),
+				or(
+					workspaceNeedsNewNotice(now),
+					and(
+						isNotNull(org.cleanupNoticeId),
+						isNotNull(org.cleanupNotifiedAdminIds),
+						isNull(org.cleanupCancelledAt),
+						workspaceWarningOpen(now),
+					),
+				),
+			),
+		);
+}
+
+export async function createWorkspaceCleanupNotice(orgId: string, now: Date): Promise<string | null> {
+	const org = s.organization;
+	const noticeId = crypto.randomUUID();
+	const [created] = await db
+		.update(org)
+		.set({
+			cleanupNoticeId: noticeId,
+			cleanupDeadlineAt: null,
+			cleanupCancelledAt: null,
+			cleanupNotifiedAdminIds: [],
+			updatedAt: org.updatedAt,
+		})
+		.where(
+			and(
+				eq(org.id, orgId),
+				isNull(org.deactivatedAt),
+				workspaceNeedsNewNotice(now),
+				workspaceCanReceiveWarning(now),
+			),
+		)
+		.returning({ id: org.id });
+	return created ? noticeId : null;
+}
+
+export async function getWorkspaceWarningDelivery(noticeId: string, now: Date) {
+	const org = s.organization;
+	const [notice] = await db
+		.select({
+			orgId: org.id,
+			organizationName: org.name,
+			deadline: org.cleanupDeadlineAt,
+			notifiedAdminIds: org.cleanupNotifiedAdminIds,
+		})
+		.from(org)
+		.where(pendingWorkspaceWarning(noticeId, now));
+	if (!notice?.notifiedAdminIds) {
+		return null;
+	}
+	const admins = await selectOrganizationAdmins(notice.orgId);
+	return { ...notice, notifiedAdminIds: notice.notifiedAdminIds, admins };
+}
+
+export async function recordWorkspaceWarningDelivery(
+	noticeId: string,
+	notifiedAdminIds: string[],
+	adminId: string,
+	now: Date,
+) {
+	const org = s.organization;
+	const [notice] = await db
+		.update(org)
+		.set({
+			cleanupDeadlineAt: sql`coalesce(${org.cleanupDeadlineAt}, ${sql.param(new Date(now.getTime() + WORKSPACE_WARNING_PERIOD_MS), org.cleanupDeadlineAt)})`,
+			cleanupNotifiedAdminIds: [...notifiedAdminIds, adminId],
+			updatedAt: org.updatedAt,
+		})
+		.where(and(pendingWorkspaceWarning(noticeId, now), eq(org.cleanupNotifiedAdminIds, notifiedAdminIds)))
+		.returning({ deadline: org.cleanupDeadlineAt });
+	return notice;
+}
 
 export async function cleanupExpiredWorkspaces(now = new Date()): Promise<void> {
 	const org = s.organization;
-	const expired = and(
-		isNotNull(org.cleanupNoticeId),
-		lte(org.cleanupDeadlineAt, now),
-		isNull(org.cleanupCancelledAt),
-		isNull(org.deactivatedAt),
-	);
-	const candidates = await db.select({ id: org.id, noticeId: org.cleanupNoticeId }).from(org).where(expired);
+	const openNotice = and(isNotNull(org.cleanupNoticeId), isNull(org.cleanupCancelledAt), isNull(org.deactivatedAt));
+	const paid = organizationHasLivePaidSubscription(org.id);
+	const resetNotice = {
+		cleanupNoticeId: null,
+		cleanupDeadlineAt: null,
+		cleanupNotifiedAdminIds: null,
+	};
+	await db
+		.update(org)
+		.set({
+			cleanupCancelledAt: sql`case when ${paid} then ${sql.param(now, org.cleanupCancelledAt)}
+				else (${selectLatestOrgActivityMessage(org.id, orgMessageWindowStart(now), now)}) end`,
+			updatedAt: org.updatedAt,
+		})
+		.where(and(openNotice, or(paid, workspaceHasRecentMessages(now))));
+
+	const expired = and(openNotice, lte(org.cleanupDeadlineAt, now), not(paid));
+	const candidates = await db
+		.select({ id: org.id, noticeId: org.cleanupNoticeId, deadline: org.cleanupDeadlineAt })
+		.from(org)
+		.where(expired);
 	const failures: Error[] = [];
 
-	for (const { id, noticeId } of candidates) {
-		if (!noticeId) {
+	for (const { id, noticeId, deadline } of candidates) {
+		if (!noticeId || !deadline) {
 			continue;
 		}
 		try {
+			const since = workspaceActivityStart(now, deadline);
+			const resumed = orgHasMessagesSince(org.id, since);
 			await runStepsInTransaction(function* () {
+				const notice = and(eq(org.id, id), eq(org.cleanupNoticeId, noticeId), expired);
+				// Wait for in-flight message saves before taking the snapshot used to check for activity.
+				const [locked] = yield* rows((tx) =>
+					lockForNoKeyUpdate(tx.select({ id: org.id }).from(org).where(notice)),
+				);
+				if (!locked) {
+					return;
+				}
+
+				yield* write((tx) =>
+					tx
+						.update(org)
+						.set({
+							cleanupCancelledAt: sql`(${selectLatestOrgActivityMessage(org.id, since)})`,
+							updatedAt: org.updatedAt,
+						})
+						.where(and(notice, resumed)),
+				);
 				const [claimed] = yield* rows((tx) =>
 					tx
 						.update(org)
 						.set({
+							...resetNotice,
 							deactivatedAt: now,
-							cleanupNoticeId: null,
-							cleanupDeadlineAt: null,
 							googleClientId: null,
 							googleClientSecret: null,
 						})
-						.where(and(eq(org.id, id), eq(org.cleanupNoticeId, noticeId), expired))
+						.where(and(notice, not(resumed)))
 						.returning({ id: org.id }),
 				);
 				if (!claimed) {
@@ -181,7 +312,7 @@ function workspaceCleanupNoticeForAdmin(noticeId: string, userId: string) {
 	const org = s.organization;
 	return and(
 		eq(org.cleanupNoticeId, noticeId),
-		isNotNull(org.cleanupDeadlineAt),
+		or(isNotNull(org.cleanupDeadlineAt), isNotNull(org.cleanupNotifiedAdminIds)),
 		isNull(org.deactivatedAt),
 		exists(
 			db
@@ -194,14 +325,49 @@ function workspaceCleanupNoticeForAdmin(noticeId: string, userId: string) {
 	);
 }
 
+function workspaceNeedsNewNotice(now: Date) {
+	const org = s.organization;
+	const cutoff = orgMessageWindowStart(now);
+	return and(
+		lte(org.createdAt, cutoff),
+		or(isNull(org.cleanupCancelledAt), lte(org.cleanupCancelledAt, cutoff)),
+		or(isNull(org.cleanupNoticeId), isNotNull(org.cleanupCancelledAt)),
+	);
+}
+
+function workspaceHasRecentMessages(now: Date) {
+	return orgHasMessagesSince(s.organization.id, orgMessageWindowStart(now), now);
+}
+
+function workspaceCanReceiveWarning(now: Date) {
+	return and(not(organizationHasLivePaidSubscription(s.organization.id)), not(workspaceHasRecentMessages(now)));
+}
+
+function workspaceActivityStart(now: Date, deadline: Date | null) {
+	const recent = orgMessageWindowStart(now);
+	return deadline ? new Date(Math.min(recent.getTime(), deadline.getTime() - WORKSPACE_WARNING_PERIOD_MS)) : recent;
+}
+
+function workspaceWarningOpen(now: Date) {
+	const org = s.organization;
+	return or(isNull(org.cleanupDeadlineAt), gt(org.cleanupDeadlineAt, now));
+}
+
+function pendingWorkspaceWarning(noticeId: string, now: Date) {
+	const org = s.organization;
+	return and(
+		eq(org.cleanupNoticeId, noticeId),
+		isNull(org.cleanupCancelledAt),
+		isNull(org.deactivatedAt),
+		workspaceWarningOpen(now),
+		workspaceCanReceiveWarning(now),
+	);
+}
+
 export const getEarliestOrganizationAdmin = async (
 	orgId: string,
 ): Promise<{ id: string; email: string; name: string } | null> => {
-	const [admin] = await db
-		.select({ id: s.user.id, email: s.user.email, name: s.user.name })
-		.from(s.orgMember)
-		.innerJoin(s.user, eq(s.orgMember.userId, s.user.id))
-		.where(and(eq(s.orgMember.orgId, orgId), eq(s.orgMember.role, 'admin')))
+	const [admin] = await selectOrganizationAdmins(orgId)
 		.orderBy(asc(s.orgMember.createdAt), asc(s.orgMember.userId))
 		.limit(1)
 		.execute();
@@ -210,6 +376,14 @@ export const getEarliestOrganizationAdmin = async (
 	}
 	return { ...admin, email: admin.email.trim() };
 };
+
+function selectOrganizationAdmins(orgId: string) {
+	return db
+		.select({ id: s.user.id, email: s.user.email, name: s.user.name })
+		.from(s.orgMember)
+		.innerJoin(s.user, eq(s.orgMember.userId, s.user.id))
+		.where(and(eq(s.orgMember.orgId, orgId), eq(s.orgMember.role, 'admin')));
+}
 
 export const getFirstOrganization = async (): Promise<DBOrganization | null> => {
 	const [org] = await db.select().from(s.organization).limit(1).execute();
