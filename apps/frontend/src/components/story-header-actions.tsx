@@ -1,5 +1,15 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ArchiveRestore, CopyPlus, BadgeCheck, Star, ThumbsDown, ThumbsUp, Upload } from 'lucide-react';
+import {
+	Archive,
+	ArchiveRestore,
+	CopyPlus,
+	BadgeCheck,
+	Maximize2,
+	Star,
+	ThumbsDown,
+	ThumbsUp,
+	Upload,
+} from 'lucide-react';
 import { useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { FeedbackVote } from '@/components/chat-messages/assistant-message-actions';
@@ -77,6 +87,15 @@ export function StoryFavoriteMenuItem({ storyId }: { storyId: string }) {
 		<DropdownMenuItem onSelect={toggle} disabled={isPending}>
 			<Star className={cn(isFavorited && 'fill-foreground')} strokeWidth={2.25} />
 			<span>{isFavorited ? 'Remove from favorites' : 'Add to favorites'}</span>
+		</DropdownMenuItem>
+	);
+}
+
+export function StoryExpandMenuItem({ onSelect, disabled }: { onSelect: () => void; disabled?: boolean }) {
+	return (
+		<DropdownMenuItem onSelect={onSelect} disabled={disabled}>
+			<Maximize2 strokeWidth={2.25} />
+			<span>Expand</span>
 		</DropdownMenuItem>
 	);
 }
