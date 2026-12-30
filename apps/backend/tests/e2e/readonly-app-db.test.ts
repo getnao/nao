@@ -11,6 +11,8 @@ const OTHER_PROJECT_TEXT = 'other-project-text';
 const OWN_TEXT = 'own-project-text';
 const QUERY_ID = 'query_admin';
 const SLOW_CTE = 'WITH slow AS (SELECT count(*) AS n FROM generate_series(1, 7000) a, generate_series(1, 7000) b)';
+const LOGIN_VERSION = `SELECT xmin::text AS version FROM pg_authid
+	WHERE rolname = 'nao_admin_mode_' || left(encode(sha256(current_database()::text::bytea), 'hex'), 12)`;
 const isPostgres = Boolean(process.env.E2E_POSTGRES_URL);
 
 const stack = useE2eStack();
@@ -171,6 +173,39 @@ describe('SQL that got past the validator', () => {
 		30_000,
 	);
 
+	it.runIf(isPostgres)('creates its login with a password that strict servers accept, and sets it once', async () => {
+		const { createLoginPassword } = await import('../../src/db/app-db-sandbox');
+		const [{ database }] = await select<{ database: string }>('SELECT current_database() AS database');
+		const password = createLoginPassword(database);
+		await runWithoutValidator('SELECT text FROM v_messages');
+		const before = await select(LOGIN_VERSION);
+
+		await dropViews();
+		await runWithoutValidator('SELECT text FROM v_messages');
+
+		for (const required of [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9]/]) {
+			expect(password).toMatch(required);
+		}
+		expect(before).toHaveLength(1);
+		expect(await select(LOGIN_VERSION)).toEqual(before);
+	});
+
+	it.runIf(isPostgres)('keeps the views away until the migration ends', async () => {
+		await runWithoutValidator('SELECT text FROM v_messages');
+		let query: Promise<AppDbQueryResult> | undefined;
+
+		await migrateWhileServing(async (migration) => {
+			query = runWithoutValidator('SELECT text FROM v_messages');
+			await new Promise((resolve) => setTimeout(resolve, 1000));
+			await migration.begin(async (tx) => {
+				await tx`ALTER TABLE message_part ALTER COLUMN text TYPE varchar`;
+				await tx`ALTER TABLE message_part ALTER COLUMN text TYPE text`;
+			});
+		});
+
+		expect((await query)?.rows).toEqual([{ text: OWN_TEXT }]);
+	});
+
 	it.runIf(isPostgres)('keeps concurrent queries on their own project', async () => {
 		const { runScopedAppDbQuery } = await import('../../src/db/readonly-app-db');
 		const results = await Promise.all(
@@ -186,10 +221,14 @@ describe('SQL that got past the validator', () => {
 });
 
 async function dropViews(): Promise<void> {
-	const { dropAppDbSandbox } = await import('../../src/db/app-db-sandbox');
-	const migration = postgres(stack.server.databaseUrl, { max: 1, onnotice: () => {} });
+	await migrateWhileServing(async () => {});
+}
+
+async function migrateWhileServing(migrate: (migration: postgres.Sql) => Promise<void>): Promise<void> {
+	const { migrateWithoutAppDbSandbox } = await import('../../src/db/app-db-sandbox');
+	const migration = postgres(stack.server.databaseUrl, { max: 2, onnotice: () => {} });
 	try {
-		await dropAppDbSandbox(migration);
+		await migrateWithoutAppDbSandbox(migration, () => migrate(migration));
 	} finally {
 		await migration.end();
 	}
@@ -212,6 +251,15 @@ async function insertMessage(message: {
 	await execute(
 		`INSERT INTO message_part (id, message_id, "order", type, text) VALUES ('${message.id}', '${message.id}', 0, 'text', '${message.text}')`,
 	);
+}
+
+async function select<Row extends object>(statement: string): Promise<Row[]> {
+	const connection = postgres(stack.server.databaseUrl, { max: 1 });
+	try {
+		return [...(await connection.unsafe<Row[]>(statement))];
+	} finally {
+		await connection.end();
+	}
 }
 
 async function execute(statement: string): Promise<void> {
