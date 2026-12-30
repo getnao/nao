@@ -109,7 +109,7 @@ function InboxPage() {
 	function handleOpenNotification(notificationId: string, linkUrl: string | null) {
 		markRead.mutate({ notificationId });
 		if (linkUrl) {
-			navigate({ to: linkUrl, state: { fromInbox: true } });
+			navigate({ to: linkUrl, state: { fromInbox: search } });
 		}
 	}
 
@@ -450,13 +450,14 @@ function InboxPage() {
 function ReviewStoryPanel({ storyId }: { storyId: string }) {
 	const loadedAt = useRouterState({ select: (state) => state.loadedAt });
 	const navigate = useNavigate();
+	const search = Route.useSearch();
 	const { close } = useSidePanelActions();
 	const panelHost = useMemo(
 		() => ({
 			onClose: close,
-			onExpand: () => navigate({ to: '/stories/$storyId', params: { storyId }, state: { fromInbox: true } }),
+			onExpand: () => navigate({ to: '/stories/$storyId', params: { storyId }, state: { fromInbox: search } }),
 		}),
-		[close, navigate, storyId],
+		[close, navigate, search, storyId],
 	);
 
 	return (

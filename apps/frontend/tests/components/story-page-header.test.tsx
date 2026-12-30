@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDropdownMenu } from '../helpers/dropdown-menu';
 import type { ComponentProps, ReactNode } from 'react';
@@ -19,6 +19,8 @@ const {
 	archiveStory,
 	queryClient,
 	historyState,
+	historyBack,
+	navigate,
 	viewport,
 } = vi.hoisted(() => ({
 	favoritesQuery: { data: undefined as { storyIds: string[] } | undefined },
@@ -30,7 +32,9 @@ const {
 	submitStoryFeedback: vi.fn(),
 	archiveStory: vi.fn(),
 	queryClient: { invalidateQueries: vi.fn() },
-	historyState: { fromInbox: false },
+	historyState: { fromInbox: undefined as { item?: string; review?: string } | undefined },
+	historyBack: vi.fn(),
+	navigate: vi.fn(),
 	viewport: { isMobile: false },
 }));
 
@@ -40,6 +44,8 @@ vi.mock('@tanstack/react-router', () => ({
 			{children}
 		</a>
 	),
+	useRouter: () => ({ history: { back: historyBack } }),
+	useNavigate: () => navigate,
 	useRouterState: ({ select }: { select: (state: { location: { state: typeof historyState } }) => unknown }) =>
 		select({ location: { state: historyState } }),
 }));
@@ -494,14 +500,40 @@ describe('StoryPageHeader story origin', () => {
 		expect(Boolean(screen.queryByText('origin of story-1'))).toBe(hasVersions);
 	});
 
-	it.each([true, false])('links back to the inbox only when opened from it (fromInbox: %s)', (fromInbox) => {
+	it.each([
+		{ origin: 'elsewhere', fromInbox: undefined, crumbs: [] },
+		{ origin: 'the inbox list', fromInbox: { item: 'item-1' }, crumbs: ['Inbox'] },
+		{ origin: 'a review', fromInbox: { item: 'item-1', review: 'review-1' }, crumbs: ['Inbox', 'Review'] },
+	])('shows the inbox crumbs of a story opened from $origin', ({ fromInbox, crumbs }) => {
 		historyState.fromInbox = fromInbox;
 		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
-		historyState.fromInbox = false;
+		historyState.fromInbox = undefined;
+		const breadcrumb = screen.queryByRole('navigation', { name: 'Inbox navigation' });
 
-		expect(screen.queryByRole('link', { name: 'Inbox' })?.getAttribute('href') ?? null).toBe(
-			fromInbox ? '/inbox' : null,
-		);
+		expect(
+			breadcrumb
+				? within(breadcrumb)
+						.getAllByRole('button')
+						.map((crumb) => crumb.textContent)
+				: [],
+		).toEqual(crumbs);
+	});
+
+	it.each([
+		{ crumb: 'Inbox', fromInbox: { item: 'item-1' }, goesBack: true },
+		{ crumb: 'Review', fromInbox: { item: 'item-1', review: 'review-1' }, goesBack: true },
+		{ crumb: 'Inbox', fromInbox: { item: 'item-1', review: 'review-1' }, goesBack: false },
+	])('returns through $crumb to where the inbox stood ($fromInbox)', ({ crumb, fromInbox, goesBack }) => {
+		historyBack.mockClear();
+		navigate.mockClear();
+		historyState.fromInbox = fromInbox;
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
+		historyState.fromInbox = undefined;
+
+		fireEvent.click(screen.getByRole('button', { name: crumb }));
+
+		expect(historyBack).toHaveBeenCalledTimes(goesBack ? 1 : 0);
+		expect(navigate.mock.calls).toEqual(goesBack ? [] : [[{ to: '/inbox', search: { item: 'item-1' } }]]);
 	});
 });
 

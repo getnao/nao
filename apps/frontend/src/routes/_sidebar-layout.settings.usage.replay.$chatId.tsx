@@ -14,12 +14,12 @@ export const Route = createFileRoute('/_sidebar-layout/settings/usage/replay/$ch
 function ChatReplayRoute() {
 	const { chatId } = Route.useParams();
 	const usageSearch = Route.useSearch();
-	const origin = useReplayOrigin(usageSearch);
+	const originCrumbs = useReplayOrigin(usageSearch);
 
 	return (
 		<ChatsReplayPanel
 			chatId={chatId}
-			origin={{ label: origin.label, onClick: origin.goBack }}
+			originCrumbs={originCrumbs}
 			highlightOnLoad={usageSearch.highlight}
 			targetId={usageSearch.targetId}
 			storySlug={usageSearch.storySlug}
