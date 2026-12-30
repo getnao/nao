@@ -7,6 +7,7 @@ import type {
 	StoryProblemFailure,
 	StoryProblemProgress,
 	StoryRefreshNotificationPayload,
+	StorySharingChangeNotificationPayload,
 	StorySubscriptionNotificationPayload,
 	StoryTransferNotificationPayload,
 	Visibility,
@@ -26,6 +27,7 @@ import type {
 	NotificationRecipient,
 	NotifyInput,
 	StoryProblemKind,
+	StorySharingChange,
 } from '../types/notification';
 import { buildSharedItemEmail } from '../utils/email-builders';
 import { withKeyedLock } from '../utils/keyed-lock';
@@ -173,6 +175,61 @@ export async function notifyStoryTransfer(params: {
 		payload,
 		channels: ['in_app', 'email'],
 	});
+}
+
+/** A failed notification never undoes the sharing change it tells about. */
+export function tellOwnerOfSharingChange(params: SharingChange): void {
+	notifyOwnerOfSharingChange(params).catch((error) => {
+		logger.error(`Failed to tell a story owner about a sharing change: ${String(error)}`, {
+			source: 'system',
+			projectId: params.projectId,
+		});
+	});
+}
+
+type SharingChange = { projectId: string; storyId: string; sharerId: string; change: StorySharingChange };
+
+/** Admins can change who reaches anyone's story, so its owner hears about every change they did not make. */
+export async function notifyOwnerOfSharingChange(params: SharingChange): Promise<void> {
+	const [story, ownerId] = await Promise.all([
+		storyQueries.getStoryById(params.storyId),
+		storyQueries.getStoryOwnerId(params.storyId),
+	]);
+	if (!story || !ownerId || ownerId === params.sharerId) {
+		return;
+	}
+	const sharerName = (await userQueries.getUserName(params.sharerId)) ?? 'An admin';
+	const payload: StorySharingChangeNotificationPayload = {
+		kind: 'story_sharing_change',
+		storyId: story.id,
+		storyTitle: story.title,
+		sharerName,
+	};
+
+	await notify({
+		userId: ownerId,
+		projectId: params.projectId,
+		category: 'shared',
+		title: story.title,
+		body: await describeSharingChange(params, sharerName),
+		linkUrl: storyPath(story.id),
+		ctaLabel: 'Open story',
+		payload,
+		channels: ['in_app', 'email'],
+	});
+}
+
+async function describeSharingChange(params: SharingChange, sharerName: string): Promise<string> {
+	if (params.change === 'public_link_on') {
+		return `${sharerName} turned on the public link of your story, so anyone with the link can open it.`;
+	}
+	if (params.change === 'public_link_off') {
+		return `${sharerName} turned off the public link of your story.`;
+	}
+	const audience = await describeStoryAudience(params.projectId, params.storyId);
+	return audience
+		? `${sharerName} changed the sharing of your story. It is now shared with ${audience.toLowerCase()}.`
+		: `${sharerName} stopped sharing your story with anyone.`;
 }
 
 /** A failed notification never undoes the share change that asked for the review. */

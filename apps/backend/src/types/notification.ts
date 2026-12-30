@@ -21,6 +21,8 @@ export interface NotifyInput {
 
 export type StoryProblemKind = 'refresh' | 'delivery';
 
+export type StorySharingChange = 'access' | 'public_link_on' | 'public_link_off';
+
 export interface NotificationTable {
 	headers: string[];
 	rows: string[][];

@@ -21,6 +21,7 @@ import {
 	notifyRowSecurityBypassDecided,
 	notifyRowSecurityBypassRequested,
 	notifySharedItem,
+	tellOwnerOfSharingChange,
 	withdrawRowSecurityReviews,
 } from './notification.service';
 import { assertCanShareToProject, assertCanShareWith } from './project-sharing.service';
@@ -135,6 +136,7 @@ export async function saveStoryShareSettings(
 		);
 		await inviteAddedGuests(story, actor, addedGuests);
 	});
+	tellOwnerOfSharingChange({ projectId: actor.projectId, storyId: story.id, sharerId: actor.id, change: 'access' });
 }
 
 type AddedGuest = { id: string; email: string };

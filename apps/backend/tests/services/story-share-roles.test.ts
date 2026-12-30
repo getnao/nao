@@ -23,6 +23,7 @@ import {
 	notifyRowSecurityBypassDecided,
 	notifyRowSecurityBypassRequested,
 	notifySharedItem,
+	tellOwnerOfSharingChange,
 	withdrawRowSecurityReviews,
 } from '../../src/services/notification.service';
 import { assertCanShareWith } from '../../src/services/project-sharing.service';
@@ -59,6 +60,7 @@ vi.mock('../../src/services/notification.service', () => ({
 	describeStoryAudience: vi.fn(async () => '1 person'),
 	notifyRowSecurityBypassDecided: vi.fn(async () => undefined),
 	notifyRowSecurityBypassRequested: vi.fn(async () => undefined),
+	tellOwnerOfSharingChange: vi.fn(),
 	withdrawRowSecurityReviews: vi.fn(async () => undefined),
 }));
 vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
@@ -258,6 +260,16 @@ describe('story edit rights shared through roles', () => {
 		expect(notifySharedItem).toHaveBeenCalledWith(
 			expect.objectContaining({ allowedUserIds: [VIEWER_ID], role: 'viewer' }),
 		);
+	});
+
+	it('tells the owner once an admin has saved the sharing, unsharing included', async () => {
+		await save({ visibility: 'project' }, ADMIN);
+		await save({}, ADMIN);
+
+		expect(vi.mocked(tellOwnerOfSharingChange).mock.calls).toEqual([
+			[{ projectId: PROJECT_ID, storyId: STORY_ID, sharerId: ADMIN.id, change: 'access' }],
+			[{ projectId: PROJECT_ID, storyId: STORY_ID, sharerId: ADMIN.id, change: 'access' }],
+		]);
 	});
 
 	it('tells someone who could only read the story that they can now edit it', async () => {
