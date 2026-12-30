@@ -96,7 +96,8 @@ jobs:
                   RUNTIME_NAO_STORAGE_LOCAL_PATH: /app/storage
                   RUNTIME_BETTER_AUTH_URL: https://${{ env.NIMBUS_DOMAIN }}
                   RUNTIME_BETTER_AUTH_SECRET: ${{ secrets.NIMBUS_BETTER_AUTH_SECRET }}
-                  RUNTIME_NAO_ENCRYPTION_KEY: ${{ secrets.NIMBUS_ENCRYPTION_KEY }}
+                  RUNTIME_NAO_ENCRYPTION_KMS_KEY_RING: ${{ vars.NIMBUS_ENCRYPTION_KMS_KEY_RING }}
+                  RUNTIME_NAO_ENCRYPTION_KMS_CREDENTIALS: ${{ secrets.NIMBUS_ENCRYPTION_KMS_CREDENTIALS }}
                   RUNTIME_DB_URI: sqlite:/app/db.sqlite
                   RUNTIME_ENABLE_USER_LOGIN: 'false'
                   RUNTIME_ENABLE_USER_SIGNUP: 'false'
