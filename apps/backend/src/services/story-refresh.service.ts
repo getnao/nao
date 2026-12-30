@@ -105,22 +105,20 @@ export async function refreshStoryManually(
 			const { queryData, queriesRefreshed } = await refreshStoryForActivity(story.id, activity.id, {
 				billingAccessVerifiedProjectId: options.billingAccessVerifiedProjectId,
 			});
-			if (queriesRefreshed > 0) {
-				await notifyStoryRefreshed({
+			await notifyStoryRefreshed({
+				projectId,
+				ownerId,
+				storyId: story.id,
+				storyTitle: story.title,
+				queriesRefreshed,
+				trigger: notificationTrigger,
+			}).catch((notifyError) => {
+				logger.error(`Failed to notify story refresh: ${String(notifyError)}`, {
+					source: 'system',
 					projectId,
-					ownerId,
-					storyId: story.id,
-					storyTitle: story.title,
-					queriesRefreshed,
-					trigger: notificationTrigger,
-				}).catch((notifyError) => {
-					logger.error(`Failed to notify story refresh: ${String(notifyError)}`, {
-						source: 'system',
-						projectId,
-						context: { storyId: story.id },
-					});
+					context: { storyId: story.id },
 				});
-			}
+			});
 			logAnalyticsEvent({
 				projectId,
 				type: 'refresh',

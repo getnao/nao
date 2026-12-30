@@ -4,6 +4,7 @@ import { and, count, desc, eq, exists, gte, inArray, isNull, ne, or, sql } from 
 import s, { DBNotification, NewNotification } from '../db/abstractSchema';
 import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
+import type { StoryProblemKind } from '../types/notification';
 
 export const createNotification = async (notification: NewNotification): Promise<DBNotification> => {
 	const [created] = await db.insert(s.notification).values(notification).returning().execute();
@@ -56,11 +57,16 @@ const listWaitingNotifications = (userId: string, projectId: string) =>
 						eq(payloadField('role'), 'approver'),
 						eq(payloadField('status'), 'pending'),
 					),
-					and(eq(s.notification.category, 'story_health'), isNull(s.notification.readAt)),
+					and(
+						eq(s.notification.category, 'story_health'),
+						isNull(s.notification.readAt),
+						isNull(payloadField('resolvedAt')),
+					),
 					and(
 						eq(s.notification.category, 'story_refresh'),
 						eq(payloadField('status'), 'failed'),
 						isNull(s.notification.readAt),
+						isNull(payloadField('resolvedAt')),
 					),
 				),
 			),
@@ -119,7 +125,7 @@ export const listByProjectAndCategory = async (
 
 export const updateNotification = async (
 	id: string,
-	change: Partial<Pick<DBNotification, 'title' | 'body' | 'payload'>>,
+	change: Partial<Pick<DBNotification, 'title' | 'body' | 'payload' | 'readAt' | 'createdAt'>>,
 ): Promise<void> => {
 	await db.update(s.notification).set(change).where(eq(s.notification.id, id)).execute();
 };
@@ -131,7 +137,31 @@ export const deleteNotifications = async (ids: string[]): Promise<void> => {
 	await db.delete(s.notification).where(inArray(s.notification.id, ids)).execute();
 };
 
-/** Story health alerts go out once a day at most per story and reason. */
+/** The user's item about a broken story, resolved or not, so a new failure updates it instead of adding another. */
+export const findStoryProblem = async (
+	userId: string,
+	storyId: string,
+	kind: StoryProblemKind,
+): Promise<DBNotification | null> => {
+	const [problem] = await db
+		.select()
+		.from(s.notification)
+		.where(and(eq(s.notification.userId, userId), isStoryProblem(storyId, kind)))
+		.orderBy(desc(s.notification.createdAt))
+		.limit(1)
+		.execute();
+	return problem ?? null;
+};
+
+/** Every person's open item about the story, as the story may have changed owner since it broke. */
+export const listOpenStoryProblems = async (storyId: string, kind: StoryProblemKind): Promise<DBNotification[]> => {
+	return db
+		.select()
+		.from(s.notification)
+		.where(and(isStoryProblem(storyId, kind), isNull(payloadField('resolvedAt'))))
+		.execute();
+};
+
 /** Whether the user was already alerted about the story for the given UTC day (`YYYY-MM-DD`, today by default). */
 export const hasStoryHealthAlert = async (
 	userId: string,
@@ -171,7 +201,16 @@ function isNotRequestOfDeletedStory() {
 	);
 }
 
-function payloadField(field: 'kind' | 'role' | 'status' | 'storyId') {
+function isStoryProblem(storyId: string, kind: StoryProblemKind) {
+	return and(
+		eq(payloadField('storyId'), storyId),
+		kind === 'refresh'
+			? and(eq(s.notification.category, 'story_refresh'), eq(payloadField('status'), 'failed'))
+			: and(eq(s.notification.category, 'story_health'), eq(payloadField('reason'), 'delivery')),
+	);
+}
+
+function payloadField(field: 'kind' | 'role' | 'status' | 'storyId' | 'reason' | 'resolvedAt') {
 	return dbConfig.dialect === Dialect.Postgres
 		? sql<string | null>`${s.notification.payload}->>${field}`
 		: sql<string | null>`json_extract(${s.notification.payload}, ${`$.${field}`})`;

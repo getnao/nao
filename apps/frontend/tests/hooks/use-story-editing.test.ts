@@ -96,6 +96,14 @@ describe('Story editing', () => {
 		},
 	);
 
+	it('leaves unchanged invalid Code', () => {
+		const { result } = renderEditingSession({ initialMode: 'code', isCodeValid: false });
+
+		act(() => result.current.requestViewMode('preview'));
+
+		expect(result.current.viewMode).toBe('preview');
+	});
+
 	it('keeps complete tabbed Story operations across Edit and Code', async () => {
 		const contentEditedStory = replaceStoryTabInner(tabbedStory, 0, '# Updated overview');
 		const addedStory = addStoryTab(contentEditedStory);

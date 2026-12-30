@@ -6,6 +6,7 @@ import { migrate as migratePostgres } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 
 import { env } from '../env';
+import { dropAppDbSandbox } from './app-db-sandbox';
 import { Dialect } from './dbConfig';
 
 interface MigrationOptions {
@@ -57,6 +58,7 @@ async function runPostgresMigrations(connectionString: string, migrationsPath: s
 	console.log('🚀 Running PostgreSQL migrations...');
 
 	try {
+		await dropAppDbSandbox(sql);
 		await migratePostgres(db, { migrationsFolder: migrationsPath });
 		console.log('✅ Migrations completed successfully!');
 	} catch (error) {

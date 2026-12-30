@@ -30,7 +30,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Streamdown } from 'streamdown';
 import { splitCodeIntoSegments } from '@nao/shared/story-segments';
-import { NOTIFICATION_CATEGORY_LABELS } from '@nao/shared/types';
+import { isResolvedProblem, NOTIFICATION_CATEGORY_LABELS } from '@nao/shared/types';
 import type { displayChart } from '@nao/shared/tools';
 import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock } from '@nao/shared/story-segments';
 import type {
@@ -39,6 +39,7 @@ import type {
 	SharedNotificationPayload,
 	ShareRole,
 	StoryHealthNotificationPayload,
+	StoryProblemProgress,
 	StoryRefreshNotificationPayload,
 	StorySubscriptionNotificationPayload,
 	StoryTransferNotificationPayload,
@@ -51,7 +52,7 @@ import GithubIcon from '@/components/icons/github-icon.svg';
 import SlackIcon from '@/components/icons/slack.svg';
 import { SegmentList } from '@/components/story-rendering';
 import { StoryChartEmbed, StoryMapEmbed, StoryTableEmbed } from '@/components/story-embeds';
-import { getFeedItemActor, isFeedItemUnread } from '@/components/feed-filter-bar';
+import { getFeedItemActor } from '@/components/feed-filter-bar';
 import { ChartDisplay } from '@/components/tool-calls/display-chart';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -68,6 +69,7 @@ import {
 	getRowSecurityReviewFromNotification,
 	isPendingApproverRequest,
 } from '@/lib/inbox-actions';
+import { feedEvents, getDayLabel, isFeedItemUnread } from '@/lib/inbox-folds';
 
 export type AutomationFeedRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -110,6 +112,7 @@ export type AutomationFeedAutomationItem = {
 		text: string | null;
 		charts: AutomationFeedChart[];
 	};
+	folded?: AutomationFeedItem[];
 };
 
 export type ShareVisibility = 'project' | 'specific';
@@ -127,6 +130,7 @@ export type NotificationFeedItem = {
 		payload: Record<string, unknown> | null;
 		readAt: string | Date | null;
 	};
+	folded?: AutomationFeedItem[];
 };
 
 export type AutomationFeedItem = AutomationFeedAutomationItem | NotificationFeedItem;
@@ -470,6 +474,14 @@ function ItemSummary({
 	reviewing?: boolean;
 }) {
 	const { avatar, title, preview, chart } = getItemSummary(item);
+	const foldLabel = describeFold(item);
+	const rowPreview = foldLabel ? (
+		<>
+			<span className='font-medium text-foreground/80'>{foldLabel}</span> · {preview}
+		</>
+	) : (
+		preview
+	);
 	const isUnread = isFeedItemUnread(item);
 	const pendingRequest = isPendingApproverRequest(item);
 	const startedAt = new Date(item.startedAt);
@@ -532,7 +544,7 @@ function ItemSummary({
 							{time}
 						</div>
 						<div className='flex items-center gap-3'>
-							<div className={previewClassName}>{preview}</div>
+							<div className={previewClassName}>{rowPreview}</div>
 							{thumbnail}
 						</div>
 					</div>
@@ -541,7 +553,7 @@ function ItemSummary({
 						<span className={cn(titleClassName, 'min-w-0 flex-1 @xl:w-40 @xl:flex-none @3xl:w-64')}>
 							{title}
 						</span>
-						<div className={cn(previewClassName, 'hidden @xl:block')}>{preview}</div>
+						<div className={cn(previewClassName, 'hidden @xl:block')}>{rowPreview}</div>
 						{thumbnail}
 						{!requestActions && time}
 					</div>
@@ -683,9 +695,32 @@ function ItemDetail({
 	hideHeader?: boolean;
 	layout?: 'pane' | 'review';
 }) {
+	const detail = <EventDetail item={item} actions={actions} hideHeader={hideHeader} layout={layout} />;
+	const earlierEvents = listEarlierEvents(item);
+	if (earlierEvents.length === 0) {
+		return detail;
+	}
+	return (
+		<div className='flex flex-col gap-8'>
+			{detail}
+			<EarlierEvents leadTitle={getItemSummary(item).title} events={earlierEvents} actions={actions} />
+		</div>
+	);
+}
+
+function EventDetail({
+	item,
+	actions,
+	hideHeader,
+	layout = 'pane',
+}: {
+	item: AutomationFeedItem;
+	actions: FeedActions;
+	hideHeader: boolean;
+	layout?: 'pane' | 'review';
+}) {
 	const isUnread = isFeedItemUnread(item);
 	const readToggle = <ReadToggleButton isUnread={isUnread} onToggle={() => actions.onSetRead?.(item, isUnread)} />;
-
 	if (item.kind === 'notification') {
 		return (
 			<NotificationDetail
@@ -709,6 +744,98 @@ function ItemDetail({
 			onCancel={actions.onCancelRun ? () => actions.onCancelRun?.(item.run.id) : undefined}
 		/>
 	);
+}
+
+type EarlierEvent = { id: string; at: Date; title: string; preview: ReactNode; event?: AutomationFeedItem };
+
+/** Each earlier event opens in place, so a folded run's own report and a long error stay readable. */
+function EarlierEvents({
+	leadTitle,
+	events,
+	actions,
+}: {
+	leadTitle: string;
+	events: EarlierEvent[];
+	actions: FeedActions;
+}) {
+	const [expandedId, setExpandedId] = useState<string | null>(null);
+	return (
+		<section className='flex flex-col gap-2'>
+			<h3 className='text-xs font-medium tracking-wide text-muted-foreground uppercase'>Earlier</h3>
+			<ul className='flex flex-col divide-y rounded-lg border'>
+				{events.map(({ id, at, title, preview, event }) => {
+					const isExpanded = id === expandedId;
+					return (
+						<li key={id} className='text-sm'>
+							<button
+								type='button'
+								aria-expanded={isExpanded}
+								onClick={() => setExpandedId(isExpanded ? null : id)}
+								className='flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-accent/50'
+							>
+								<time className='shrink-0 text-xs text-muted-foreground tabular-nums'>
+									{formatRequestWhen(at)}
+								</time>
+								<div
+									className={cn(
+										'min-w-0 flex-1 text-muted-foreground [&_p]:inline',
+										!isExpanded && 'truncate',
+									)}
+								>
+									{title !== leadTitle && (
+										<span className='font-medium text-foreground'>{title} · </span>
+									)}
+									{preview}
+								</div>
+							</button>
+							{isExpanded && event && (
+								<div className='border-t px-3 py-4'>
+									<EventDetail item={event} actions={actions} hideHeader />
+								</div>
+							)}
+						</li>
+					);
+				})}
+			</ul>
+		</section>
+	);
+}
+
+/** The events folded into the row, and the failures a story problem kept as it was updated, newest first. */
+function listEarlierEvents(item: AutomationFeedItem): EarlierEvent[] {
+	const foldedEvents = (item.folded ?? []).map((event) => {
+		const { title, preview } = getItemSummary(event);
+		return { id: event.id, at: new Date(event.startedAt), title, preview, event };
+	});
+	const payload = item.kind === 'notification' ? (item.notification.payload as StoryProblemProgress | null) : null;
+	const keptFailures = (payload?.earlierFailures ?? []).map((failure) => ({
+		id: `${item.id}:${failure.failedAt}`,
+		at: new Date(failure.failedAt),
+		title: failure.title,
+		preview: <p>{failure.body}</p>,
+	}));
+	return [...keptFailures, ...foldedEvents].sort((first, second) => second.at.getTime() - first.at.getTime());
+}
+
+function describeFold(item: AutomationFeedItem): string | null {
+	if (!item.folded) {
+		return null;
+	}
+	const count = item.folded.length + 1;
+	if (item.kind === 'automation') {
+		return item.run.status === 'failed' ? `Failed ${count} times` : `${count} runs`;
+	}
+	const { category, payload } = item.notification;
+	if (category === 'feedback') {
+		const negativeCount = feedEvents(item).filter(
+			(event) => event.kind === 'notification' && event.notification.payload?.vote === 'down',
+		).length;
+		return negativeCount > 0 ? `${count} feedback, ${negativeCount} negative` : `${count} feedback`;
+	}
+	if (category === 'story_refresh' && payload?.status === 'refreshed') {
+		return `Refreshed ${count} times`;
+	}
+	return `${count} alerts`;
 }
 
 function NotificationDetail({
@@ -1150,25 +1277,6 @@ function groupItemsByDay(items: AutomationFeedItem[]): FeedDayGroup[] {
 	return groups;
 }
 
-function getDayLabel(date: Date, today: Date): string {
-	const daysAgo = Math.round((startOfDay(today) - startOfDay(date)) / 86_400_000);
-	if (daysAgo <= 0) {
-		return 'Today';
-	}
-	if (daysAgo === 1) {
-		return 'Yesterday';
-	}
-	if (daysAgo < 7) {
-		return 'Last 7 days';
-	}
-	const isSameYear = date.getFullYear() === today.getFullYear();
-	return date.toLocaleDateString(undefined, { month: 'long', year: isSameYear ? undefined : 'numeric' });
-}
-
-function startOfDay(date: Date): number {
-	return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-}
-
 type NotificationPresentation = {
 	Icon: ComponentType<{ className?: string }>;
 	tone?: FeedIconTone;
@@ -1199,9 +1307,9 @@ function getNotificationPresentation(
 		const isCost = (notification.payload as StoryHealthNotificationPayload | null)?.reason === 'cost';
 		return {
 			Icon: isCost ? CircleDollarSign : Send,
-			tone: isCost ? undefined : 'destructive',
+			tone: isCost || isResolvedProblem(notification.payload) ? undefined : 'destructive',
 			title: notification.title,
-			description: <p>{notification.body}</p>,
+			description: <ProblemSentence notification={notification} />,
 		};
 	}
 
@@ -1228,9 +1336,9 @@ function getNotificationPresentation(
 		if (payload?.kind === 'story_refresh' && payload.status === 'failed') {
 			return {
 				Icon,
-				tone: 'destructive',
+				tone: payload.resolvedAt ? undefined : 'destructive',
 				title: payload.storyTitle ?? notification.title,
-				description: <p className='text-destructive'>{notification.body ?? 'Refresh failed.'}</p>,
+				description: <ProblemSentence notification={notification} className='text-destructive' />,
 			};
 		}
 		if (payload?.kind === 'story_refresh' && payload.status === 'refreshed') {
@@ -1306,6 +1414,32 @@ function getNotificationPresentation(
 		title: notification.title,
 		description: notification.body,
 	};
+}
+
+function ProblemSentence({
+	notification,
+	className,
+}: {
+	notification: NotificationFeedItem['notification'];
+	className?: string;
+}) {
+	const { failures = 1, resolvedAt } = (notification.payload ?? {}) as StoryProblemProgress;
+	if (resolvedAt) {
+		return (
+			<p>
+				<span className='font-medium text-foreground'>
+					{failures > 1 ? `Works again after ${failures} failures in a row.` : 'Works again.'}
+				</span>{' '}
+				{notification.body}
+			</p>
+		);
+	}
+	return (
+		<p className={className}>
+			{failures > 1 && `Failed ${failures} times in a row · `}
+			{notification.body}
+		</p>
+	);
 }
 
 function RequestSentence({ payload }: { payload: RowSecurityReviewNotificationPayload }) {

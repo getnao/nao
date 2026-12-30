@@ -1,9 +1,12 @@
+import type { StoryProblemProgress } from '@nao/shared/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	deleteNotifications: vi.fn(),
 	deliver: vi.fn(),
 	deliverEmail: vi.fn(),
+	findStoryProblem: vi.fn(),
+	listOpenStoryProblems: vi.fn(),
 	getSharedStoryInfo: vi.fn(),
 	getStoryById: vi.fn(),
 	getStoryOwner: vi.fn(),
@@ -29,7 +32,9 @@ vi.mock('../../src/queries/shared-story.queries', () => ({
 }));
 vi.mock('../../src/queries/notification.queries', () => ({
 	deleteNotifications: mocks.deleteNotifications,
+	findStoryProblem: mocks.findStoryProblem,
 	listByProjectAndCategory: mocks.listByProjectAndCategory,
+	listOpenStoryProblems: mocks.listOpenStoryProblems,
 	updateNotification: mocks.updateNotification,
 }));
 vi.mock('../../src/queries/story.queries', () => ({
@@ -48,6 +53,9 @@ import {
 	notifyRowSecurityBypassDecided,
 	notifyRowSecurityBypassRequested,
 	notifyScheduledTestsFailed,
+	notifyStoryAutoFix,
+	notifyStoryRefreshFailed,
+	resolveStoryProblem,
 	withdrawRowSecurityReviews,
 } from '../../src/services/notification.service';
 
@@ -447,6 +455,131 @@ describe('withdrawRowSecurityReviews', () => {
 
 		expect(mocks.deleteNotifications).toHaveBeenCalledWith(['pending-admin', 'pending-owner']);
 	});
+});
+
+describe('story problems', () => {
+	const EARLIEST_FAILURE = {
+		failedAt: '2026-12-28T08:00:00.000Z',
+		title: 'Refresh failed: Revenue',
+		body: 'timeout',
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.getUser.mockResolvedValue({ id: 'owner-1', name: 'Ada', email: 'ada@example.com' });
+		mocks.findStoryProblem.mockResolvedValue(null);
+	});
+
+	it('opens one item for a story that breaks, in the Inbox and by email', async () => {
+		await failRefresh();
+
+		expect(mocks.deliver).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'owner-1' }),
+			expect.objectContaining({ payload: expect.objectContaining({ status: 'failed', failures: 1 }) }),
+			expect.anything(),
+		);
+		expect(mocks.deliverEmail).toHaveBeenCalledOnce();
+		expect(mocks.updateNotification).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{
+			case: 'counts a failure in a row on the same item, keeping what it said before, without another email',
+			previous: { failures: 2, earlierFailures: [EARLIEST_FAILURE] },
+			failures: 3,
+			earlierFailures: [
+				{ failedAt: '2026-12-28T09:00:00.000Z', title: 'Refresh failed: Revenue', body: 'table missing' },
+				EARLIEST_FAILURE,
+			],
+			emails: 0,
+		},
+		{
+			case: 'reopens the same item by email for a story that breaks again, without its old failures',
+			previous: { failures: 4, resolvedAt: '2026-12-27T10:00:00.000Z', earlierFailures: [EARLIEST_FAILURE] },
+			failures: 1,
+			earlierFailures: undefined,
+			emails: 1,
+		},
+		{
+			case: 'reopens by email an item from before failures were counted, as it may have worked since',
+			previous: {},
+			failures: 1,
+			earlierFailures: undefined,
+			emails: 1,
+		},
+	])('$case', async ({ previous, failures, earlierFailures, emails }) => {
+		mocks.findStoryProblem.mockResolvedValue(problem(previous));
+
+		await failRefresh();
+
+		expect(mocks.updateNotification).toHaveBeenCalledWith('problem-1', {
+			title: 'Scheduled refresh failed: Revenue',
+			body: 'column renamed',
+			payload: expect.objectContaining({ failures, resolvedAt: undefined, earlierFailures }),
+			readAt: null,
+			createdAt: expect.any(Date),
+		});
+		expect(mocks.deliver).not.toHaveBeenCalled();
+		expect(mocks.deliverEmail).toHaveBeenCalledTimes(emails);
+	});
+
+	it('tells on the same item, unread and by email, that an automatic fix worked', async () => {
+		mocks.findStoryProblem.mockResolvedValue(problem({ failures: 3, resolvedAt: '2026-12-27T10:00:00.000Z' }));
+
+		await notifyStoryAutoFix({
+			projectId: 'project-1',
+			ownerId: 'owner-1',
+			storyId: 'story-1',
+			storyTitle: 'Revenue',
+			errorMessage: 'column renamed',
+			trigger: 'schedule',
+			outcome: 'fixed',
+			summary: 'Renamed the column back.',
+		});
+
+		expect(mocks.updateNotification).toHaveBeenCalledWith(
+			'problem-1',
+			expect.objectContaining({
+				title: 'nao fixed Revenue',
+				payload: expect.objectContaining({ failures: 3, resolvedAt: expect.any(String) }),
+				readAt: null,
+			}),
+		);
+		expect(mocks.deliverEmail).toHaveBeenCalledOnce();
+	});
+
+	it('resolves every open item of a story that works again, keeping what they say', async () => {
+		mocks.listOpenStoryProblems.mockResolvedValue([problem({ failures: 2 }), { ...problem({}), id: 'problem-2' }]);
+
+		await resolveStoryProblem('story-1', 'refresh');
+
+		expect(mocks.listOpenStoryProblems).toHaveBeenCalledWith('story-1', 'refresh');
+		expect(mocks.updateNotification.mock.calls).toEqual([
+			['problem-1', { payload: expect.objectContaining({ failures: 2, resolvedAt: expect.any(String) }) }],
+			['problem-2', { payload: expect.objectContaining({ resolvedAt: expect.any(String) }) }],
+		]);
+	});
+
+	function failRefresh() {
+		return notifyStoryRefreshFailed({
+			projectId: 'project-1',
+			ownerId: 'owner-1',
+			storyId: 'story-1',
+			storyTitle: 'Revenue',
+			errorMessage: 'column renamed',
+			trigger: 'schedule',
+		});
+	}
+
+	function problem(progress: StoryProblemProgress) {
+		return {
+			id: 'problem-1',
+			title: 'Refresh failed: Revenue',
+			body: 'table missing',
+			createdAt: new Date('2026-12-28T09:00:00.000Z'),
+			payload: { kind: 'story_refresh', storyId: 'story-1', status: 'failed', ...progress },
+		};
+	}
 });
 
 function review(
