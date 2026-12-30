@@ -197,7 +197,8 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		pageLabel: 'Notifications',
 		section: 'What you get',
 		title: 'Shared with me',
-		description: 'When someone shares a story or chat with you, or makes you the owner.',
+		description:
+			'When someone shares a story or chat with you, makes you the owner, or changes who sees your story.',
 		keywords: ['share', 'inbox', 'email', 'slack'],
 	},
 	{

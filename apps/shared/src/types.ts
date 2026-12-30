@@ -91,7 +91,8 @@ export const NOTIFICATION_SETTING_KINDS = [
 	{
 		id: 'shared',
 		label: 'Shared with me',
-		description: 'When someone shares a story or chat with you, or makes you the owner.',
+		description:
+			'When someone shares a story or chat with you, makes you the owner, or changes who sees your story.',
 		categories: ['shared'],
 		inboxLocked: false,
 	},
