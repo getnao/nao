@@ -38,6 +38,7 @@ import { verifyJwtWithLocalJwks } from './mcp/verify-jwt';
 import * as orgQueries from './queries/organization.queries';
 import * as projectQueries from './queries/project.queries';
 import * as userQueries from './queries/user.queries';
+import { protectAccountTokens } from './services/account-token-storage.service';
 import { initializeSelfHostedUserAfterCreation } from './services/auth-user-onboarding.service';
 import {
 	assertCloudSsoSignInAllowed,
@@ -275,10 +276,12 @@ async function createAuthInstance(baseURL: string) {
 		secret: env.BETTER_AUTH_SECRET,
 		baseURL,
 		basePath: '/api/auth',
-		database: drizzleAdapter(db, {
-			provider: dbConfig.dialect === Dialect.Postgres ? 'pg' : 'sqlite',
-			schema: dbConfig.schema,
-		}),
+		database: protectAccountTokens(
+			drizzleAdapter(db, {
+				provider: dbConfig.dialect === Dialect.Postgres ? 'pg' : 'sqlite',
+				schema: dbConfig.schema,
+			}),
+		),
 		plugins: [
 			bearer(),
 			jwt(),

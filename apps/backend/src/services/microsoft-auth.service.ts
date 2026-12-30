@@ -2,11 +2,9 @@
 
 import { APIError, type BetterAuthOptions } from 'better-auth';
 import { microsoft } from 'better-auth/social-providers';
-import { and, eq } from 'drizzle-orm';
 
-import s from '../db/abstractSchema';
-import { db } from '../db/db';
 import { env } from '../env';
+import { getRefreshToken } from '../queries/account.queries';
 import { logger, serializeError } from '../utils/logger';
 import {
 	decideGroupOrganizationRoleMapping,
@@ -129,15 +127,7 @@ export async function getAzureAccessTokenForUser(userId: string): Promise<string
 		return null;
 	}
 
-	const rows = await db
-		.select({
-			refreshToken: s.account.refreshToken,
-		})
-		.from(s.account)
-		.where(and(eq(s.account.userId, userId), eq(s.account.providerId, 'microsoft')))
-		.limit(1);
-
-	const refreshToken = rows[0]?.refreshToken;
+	const refreshToken = await getRefreshToken(userId, 'microsoft');
 	if (!refreshToken) {
 		return null;
 	}

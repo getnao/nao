@@ -216,9 +216,9 @@ export const account = sqliteTable(
 		userId: text('user_id')
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
-		accessToken: text('access_token'),
-		refreshToken: text('refresh_token'),
-		idToken: text('id_token'),
+		accessToken: text('access_token').$type<StoredSecret>(),
+		refreshToken: text('refresh_token').$type<StoredSecret>(),
+		idToken: text('id_token').$type<StoredSecret>(),
 		accessTokenExpiresAt: integer('access_token_expires_at', {
 			mode: 'timestamp_ms',
 		}),
