@@ -158,7 +158,9 @@ export const user = sqliteTable('user', {
 	image: text('image'),
 	requiresPasswordReset: integer('requires_password_reset', { mode: 'boolean' }).default(false).notNull(),
 	memoryEnabled: integer('memory_enabled', { mode: 'boolean' }).default(true).notNull(),
+	/** Keyed hash of the current linking code, never the code itself. */
 	messagingProviderCode: text('messaging_provider_code').unique(),
+	messagingProviderCodeExpiresAt: integer('messaging_provider_code_expires_at', { mode: 'timestamp_ms' }),
 	githubAccessToken: text('github_access_token').$type<StoredSecret>(),
 	gitlabAccessToken: text('gitlab_access_token').$type<StoredSecret>(),
 	deactivatedAt: integer('deactivated_at', { mode: 'timestamp_ms' }),

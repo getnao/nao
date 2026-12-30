@@ -162,7 +162,9 @@ export const user = pgTable('user', {
 	image: text('image'),
 	requiresPasswordReset: boolean('requires_password_reset').default(false).notNull(),
 	memoryEnabled: boolean('memory_enabled').default(true).notNull(),
+	/** Keyed hash of the current linking code, never the code itself. */
 	messagingProviderCode: text('messaging_provider_code').unique(),
+	messagingProviderCodeExpiresAt: timestamp('messaging_provider_code_expires_at'),
 	githubAccessToken: text('github_access_token').$type<StoredSecret>(),
 	gitlabAccessToken: text('gitlab_access_token').$type<StoredSecret>(),
 	deactivatedAt: timestamp('deactivated_at'),

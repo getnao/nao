@@ -543,7 +543,6 @@ async function createAuthInstance(baseURL: string) {
 		user: {
 			additionalFields: {
 				requiresPasswordReset: { type: 'boolean', default: false, input: false },
-				messagingProviderCode: { type: 'string', default: '', input: false },
 				deactivatedAt: { type: 'date', required: false, input: false },
 			},
 		},

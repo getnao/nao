@@ -1,16 +1,20 @@
 import type { MemberStatus } from '@nao/shared/types';
-import crypto from 'crypto';
 import { and, count, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 
 import s, { NewAccount, NewUser, User } from '../db/abstractSchema';
 import { db } from '../db/db';
 import { rows, runStepsInTransaction, write } from '../db/query-steps';
+import {
+	generateMessagingLinkCode,
+	hashMessagingLinkCode,
+	MESSAGING_LINK_CODE_TTL_MS,
+} from '../utils/messaging-link-code';
 import { takeFirstOrThrow } from '../utils/queries';
+import { openSecret, sealSecret } from '../utils/secret-vault';
 
 export const userMemberStatus = sql<MemberStatus>`case when ${s.user.requiresPasswordReset} then 'invited' else 'active' end`;
 
 /** SSO and social users have no credential account, so an admin cannot reset their password. */
-import { openSecret, sealSecret } from '../utils/secret-vault';
 export const userHasPassword = sql<boolean>`exists (
 	select 1 from ${s.account}
 	where ${s.account.userId} = ${s.user.id}
@@ -177,18 +181,32 @@ export const getFirstUser = async (): Promise<User | null> => {
 	return user ?? null;
 };
 
-export const createMessagingProviderCode = (): string => {
-	return crypto.randomBytes(6).toString('base64url').slice(0, 8).toLowerCase();
-};
-
-export const getUserByMessagingProviderCode = async (code: string): Promise<User | null> => {
-	const [user] = await db.select().from(s.user).where(eq(s.user.messagingProviderCode, code)).execute();
+/** Finds who a linking code belongs to and voids it in the same statement, so it can only be used once. */
+export const consumeMessagingProviderCode = async (code: string): Promise<User | null> => {
+	const [user] = await db
+		.update(s.user)
+		.set({ messagingProviderCode: null, messagingProviderCodeExpiresAt: null })
+		.where(
+			and(
+				eq(s.user.messagingProviderCode, hashMessagingLinkCode(code)),
+				gt(s.user.messagingProviderCodeExpiresAt, new Date()),
+			),
+		)
+		.returning()
+		.execute();
 	return user ?? null;
 };
 
 export const regenerateMessagingProviderCode = async (userId: string): Promise<string> => {
-	const code = createMessagingProviderCode();
-	await db.update(s.user).set({ messagingProviderCode: code }).where(eq(s.user.id, userId)).execute();
+	const code = generateMessagingLinkCode();
+	await db
+		.update(s.user)
+		.set({
+			messagingProviderCode: hashMessagingLinkCode(code),
+			messagingProviderCodeExpiresAt: new Date(Date.now() + MESSAGING_LINK_CODE_TTL_MS),
+		})
+		.where(eq(s.user.id, userId))
+		.execute();
 	return code;
 };
 
@@ -221,7 +239,6 @@ export const updateGitlabToken = async (userId: string, token: string | null): P
 };
 
 export const createUser = async (user: NewUser, account: NewAccount): Promise<User> => {
-	user.messagingProviderCode = createMessagingProviderCode();
 	return runStepsInTransaction(function* () {
 		const [created] = yield* rows((executor) => executor.insert(s.user).values(user).returning());
 		yield* write((executor) => executor.insert(s.account).values(account));
