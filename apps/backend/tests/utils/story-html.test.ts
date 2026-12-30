@@ -227,6 +227,21 @@ describe('generateStoryHtml theme', () => {
 		expect(html).not.toContain(DEFAULT_DARK_STORY_THEME.surfaces.page);
 	});
 
+	it('frames tables with the block border and draws the header rule with the table border', async () => {
+		const theme: StoryThemePair = {
+			...THEME,
+			light: {
+				...THEME.light,
+				block: { ...THEME.light.block, borderColor: '#0e7490', borderWidth: 2 },
+				table: { ...THEME.light.table, borderColor: '#c4b5fd', borderWidth: 0 },
+			},
+		};
+		const html = await generateStoryHtml(THEMED_STORY, QUERY_DATA, null, undefined, { theme });
+
+		expect(html).toContain('border:2px solid #0e7490');
+		expect(html).toContain('border-bottom:0px solid #c4b5fd');
+	});
+
 	it('inlines the theme into emailed stories, where stylesheets are stripped', async () => {
 		const { html } = await generateStoryEmailHtml(THEMED_STORY, QUERY_DATA, null, undefined, THEME);
 

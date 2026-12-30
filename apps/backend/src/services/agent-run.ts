@@ -11,6 +11,7 @@ import * as chatQueries from '../queries/chat.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as userQueries from '../queries/user.queries';
 import type { AgentRequest } from '../types/chat';
+import { canRoleUseAdminMode } from '../utils/admin-mode';
 import { HandlerError } from '../utils/error';
 import { isOpenProject } from '../utils/open-projects';
 import { resolveEditedAutomation } from './automation-editor.service';
@@ -127,8 +128,7 @@ async function resolveMemberAgentProfile(
 		]);
 		return contextEditorAgent({ editor, shown });
 	}
-	const canUseAdminAgent = userRole === 'admin' || userRole === 'context_admin';
-	if (!body.adminMode || !canUseAdminAgent) {
+	if (!body.adminMode || !canRoleUseAdminMode(userRole)) {
 		return analyticsAgent;
 	}
 	if (!env.ADMIN_MODE_ENABLED) {

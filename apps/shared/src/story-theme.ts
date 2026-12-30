@@ -138,7 +138,7 @@ const storyTextObjectSchema = z.object({
 
 export const storyTextSchema = z.preprocess(seedTypographyFromLegacy, storyTextObjectSchema);
 
-/** KPI, chart and any other framed block; tables and text have their own slots. */
+/** KPI, chart, table card and any other framed block; the table grid and text have their own slots. */
 export const storyBlockSchema = z.object({
 	background: hexColor.default(DEFAULT_BLOCK.background),
 	/** Also used for rules and inputs. */
@@ -153,14 +153,14 @@ export const storyBlockSchema = z.object({
 	kpiStyle: z.enum(STORY_KPI_STYLES).default(DEFAULT_BLOCK.kpiStyle),
 });
 
-/** Tables draw their own frame, so they are styled apart from blocks. */
+/** The grid inside a table; the card around it is a block. */
 export const storyTableSchema = z.object({
 	background: hexColor.default(DEFAULT_TABLE.background),
 	headerBackground: hexColor.default(DEFAULT_TABLE.headerBackground),
 	headerText: hexColor.default(DEFAULT_TABLE.headerText),
-	/** Frame, header rule and cell dividers. */
+	/** Header rule and cell dividers. */
 	borderColor: hexColor.default(DEFAULT_TABLE.borderColor),
-	/** Frame width in px; 0 draws no frame. */
+	/** Header rule width in px; 0 draws no rule. */
 	borderWidth: z.number().min(0).max(4).default(DEFAULT_TABLE.borderWidth),
 	stripedRows: z.boolean().default(DEFAULT_TABLE.stripedRows),
 });
@@ -342,8 +342,8 @@ export function hasFlatBlocks(theme: StoryTheme): boolean {
 	return contrastRatio(theme.block.background, theme.surfaces.page) < FLAT_BLOCK_STEP;
 }
 
-/** Filter panels and tabs follow the block border, but keep a hairline when flat blocks would leave them invisible. */
-function frameBorderWidth(theme: StoryTheme): number {
+/** Filter panels, tabs and table cards follow the block border, but keep a hairline when flat blocks would leave them invisible. */
+export function frameBorderWidth(theme: StoryTheme): number {
 	return hasFlatBlocks(theme)
 		? Math.max(theme.block.borderWidth, MIN_FLAT_FRAME_BORDER_WIDTH)
 		: theme.block.borderWidth;

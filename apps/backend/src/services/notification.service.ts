@@ -4,12 +4,14 @@ import type {
 	SharedNotificationPayload,
 	ShareRole,
 	StoryHealthNotificationPayload,
+	StoryProblemFailure,
+	StoryProblemProgress,
 	StoryRefreshNotificationPayload,
 	StorySubscriptionNotificationPayload,
 	StoryTransferNotificationPayload,
 	Visibility,
 } from '@nao/shared/types';
-import { isRowSecurityReviewPayload } from '@nao/shared/types';
+import { isRowSecurityReviewPayload, NOTIFICATION_CHANNELS } from '@nao/shared/types';
 
 import type { DBNotification, DBTestRun, DBTestRunResult } from '../db/abstractSchema';
 import { env } from '../env';
@@ -19,12 +21,20 @@ import * as sharedChatQueries from '../queries/shared-chat.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as userQueries from '../queries/user.queries';
-import type { ChannelDeliveryAttempt, NotificationRecipient, NotifyInput } from '../types/notification';
+import type {
+	ChannelDeliveryAttempt,
+	NotificationRecipient,
+	NotifyInput,
+	StoryProblemKind,
+} from '../types/notification';
 import { buildSharedItemEmail } from '../utils/email-builders';
+import { withKeyedLock } from '../utils/keyed-lock';
 import { describeError, logger } from '../utils/logger';
 import { storyPath } from '../utils/story-links';
 import { notificationChannels } from './notification-channels';
 import { resolveDeliverySubscriberIds } from './story-recipients';
+
+const EARLIER_FAILURES_KEPT = 10;
 
 const sharedItemPaths: Record<SharedItemLabel, (itemId: string) => string> = {
 	story: (storyId) => storyPath(storyId),
@@ -70,6 +80,10 @@ export async function notifyStoryRefreshed(params: {
 	queriesRefreshed: number;
 	trigger: 'manual' | 'schedule';
 }): Promise<void> {
+	await resolveStoryProblem(params.storyId, 'refresh');
+	if (params.queriesRefreshed === 0) {
+		return;
+	}
 	const userIds = await resolveDeliverySubscriberIds(params.storyId);
 	if (userIds.length === 0) {
 		return;
@@ -336,7 +350,7 @@ export async function notifyStoryRefreshFailed(params: {
 		params.trigger === 'schedule'
 			? `Scheduled refresh failed: ${params.storyTitle}`
 			: `Refresh failed: ${params.storyTitle}`;
-	await notify({
+	await reportStoryProblem('refresh', {
 		userId: params.ownerId,
 		projectId: params.projectId,
 		category: 'story_refresh',
@@ -348,7 +362,7 @@ export async function notifyStoryRefreshFailed(params: {
 	});
 }
 
-/** Tells the owner what an automatic fix found and did, and whether the story refreshes again. */
+/** Tells the owner, on the item of the failed refresh, what an automatic fix found and did. */
 export async function notifyStoryAutoFix(params: {
 	projectId: string;
 	ownerId: string;
@@ -362,25 +376,30 @@ export async function notifyStoryAutoFix(params: {
 	const payload: StoryRefreshNotificationPayload = {
 		kind: 'story_refresh',
 		storyId: params.storyId,
-		status: params.outcome === 'fixed' ? 'refreshed' : 'failed',
+		status: 'failed',
 		trigger: params.trigger,
+		...(params.outcome === 'fixed' && { resolvedAt: new Date().toISOString() }),
 	};
 	const titles: Record<typeof params.outcome, string> = {
 		fixed: `nao fixed ${params.storyTitle}`,
 		still_failing: `nao changed ${params.storyTitle}, but its refresh still fails`,
 		not_fixed: `nao could not fix ${params.storyTitle}`,
 	};
-	await notify({
-		userId: params.ownerId,
-		projectId: params.projectId,
-		category: 'story_refresh',
-		title: titles[params.outcome],
-		body: `The ${params.trigger === 'manual' ? 'manual' : 'scheduled'} refresh failed: ${params.errorMessage}\n\n${params.summary}`,
-		linkUrl: storyPath(params.storyId),
-		ctaLabel: 'Open story',
-		payload,
-		channels: ['in_app', 'email'],
-	});
+	await reportStoryProblem(
+		'refresh',
+		{
+			userId: params.ownerId,
+			projectId: params.projectId,
+			category: 'story_refresh',
+			title: titles[params.outcome],
+			body: `The ${params.trigger === 'manual' ? 'manual' : 'scheduled'} refresh failed: ${params.errorMessage}\n\n${params.summary}`,
+			linkUrl: storyPath(params.storyId),
+			ctaLabel: 'Open story',
+			payload,
+			channels: ['in_app', 'email'],
+		},
+		{ isNewFailure: false },
+	);
 }
 
 /** Tells the story owner, once a day at most, that the story's model calls went over its daily cost limit. */
@@ -425,7 +444,7 @@ export async function notifyStoryDeliveryFailed(params: {
 		storyId: params.storyId,
 		reason: 'delivery',
 	};
-	await notify({
+	await reportStoryProblem('delivery', {
 		userId: params.ownerId,
 		projectId: params.projectId,
 		category: 'story_health',
@@ -435,6 +454,71 @@ export async function notifyStoryDeliveryFailed(params: {
 		ctaLabel: 'Open story',
 		payload,
 	});
+}
+
+/** A story that works again resolves its problem for everyone who has it, so it stops waiting in their Inbox. */
+export async function resolveStoryProblem(storyId: string, kind: StoryProblemKind): Promise<void> {
+	const problems = await notificationQueries.listOpenStoryProblems(storyId, kind);
+	const resolvedAt = new Date().toISOString();
+	await Promise.all(
+		problems.map((problem) =>
+			notificationQueries.updateNotification(problem.id, { payload: { ...problem.payload, resolvedAt } }),
+		),
+	);
+}
+
+/**
+ * A broken story is one item per person: each failure updates it, keeping the last ones it replaces, and brings it
+ * back unread on top. Only a problem that starts, or starts again once resolved, reaches email and Slack, so an hourly
+ * failure is not an hourly email. An item from before failures were counted was never resolved, so it starts a new
+ * problem. What explains a failure, like an automatic fix, updates the item without counting as another failure.
+ */
+async function reportStoryProblem(
+	kind: StoryProblemKind,
+	input: NotifyInput & { payload: StoryRefreshNotificationPayload | StoryHealthNotificationPayload },
+	{ isNewFailure }: { isNewFailure: boolean } = { isNewFailure: true },
+): Promise<void> {
+	const { storyId } = input.payload;
+	await withKeyedLock(`story-problem:${kind}:${storyId}:${input.userId}`, async () => {
+		const existing = await notificationQueries.findStoryProblem(input.userId, storyId, kind);
+		const previous = existing?.payload as StoryProblemProgress | undefined;
+		const isOngoing = Boolean(previous?.failures && !previous.resolvedAt);
+		const failures = previous?.failures ?? 1;
+		const payload = {
+			...input.payload,
+			failures: !isNewFailure ? failures : isOngoing ? failures + 1 : 1,
+			resolvedAt: isNewFailure ? undefined : (input.payload.resolvedAt ?? previous?.resolvedAt),
+			earlierFailures: !isNewFailure
+				? previous?.earlierFailures
+				: isOngoing && existing
+					? keepEarlierFailure(existing, previous?.earlierFailures)
+					: undefined,
+		};
+		if (!existing) {
+			await notify({ ...input, payload });
+			return;
+		}
+		await notificationQueries.updateNotification(existing.id, {
+			title: input.title,
+			body: input.body ?? null,
+			payload,
+			readAt: null,
+			createdAt: new Date(),
+		});
+		if (isNewFailure && isOngoing) {
+			return;
+		}
+		const outsideChannels = (input.channels ?? NOTIFICATION_CHANNELS).filter((channel) => channel !== 'in_app');
+		await notify({ ...input, payload, channels: outsideChannels });
+	});
+}
+
+function keepEarlierFailure(
+	problem: DBNotification,
+	earlierFailures: StoryProblemFailure[] = [],
+): StoryProblemFailure[] {
+	const failure = { failedAt: problem.createdAt.toISOString(), title: problem.title, body: problem.body };
+	return [failure, ...earlierFailures].slice(0, EARLIER_FAILURES_KEPT);
 }
 
 function formatUsd(value: number): string {

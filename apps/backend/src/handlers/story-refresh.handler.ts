@@ -92,22 +92,20 @@ async function runLockedScheduledStoryRefresh(storyId: string): Promise<void> {
 		});
 		await storyViewerDataCacheQueries.deleteStoryViewerDataCache(story.id);
 		await warmFilterOptionsAfterRefresh(projectId, storyId);
-		if (queriesRefreshed > 0) {
-			await notifyStoryRefreshed({
+		await notifyStoryRefreshed({
+			projectId,
+			ownerId: userId,
+			storyId,
+			storyTitle: story.title,
+			queriesRefreshed,
+			trigger: 'schedule',
+		}).catch((notifyError) => {
+			logger.error(`Failed to notify story refresh: ${String(notifyError)}`, {
+				source: 'system',
 				projectId,
-				ownerId: userId,
-				storyId,
-				storyTitle: story.title,
-				queriesRefreshed,
-				trigger: 'schedule',
-			}).catch((notifyError) => {
-				logger.error(`Failed to notify story refresh: ${String(notifyError)}`, {
-					source: 'system',
-					projectId,
-					context: { storyId },
-				});
+				context: { storyId },
 			});
-		}
+		});
 		logAnalyticsEvent({
 			projectId,
 			type: 'refresh',
