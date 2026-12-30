@@ -1,4 +1,4 @@
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useRouterState } from '@tanstack/react-router';
 
 import type { UsageRouteSearch } from '@/components/settings/usage-route-search';
 
@@ -12,8 +12,13 @@ const ORIGIN_LABELS = {
 /** The page a replay was opened from, so the breadcrumb can name it and lead back to it. */
 export function useReplayOrigin(usageSearch: UsageRouteSearch) {
 	const navigate = useNavigate();
+	const isFromInbox = useRouterState({ select: (state) => state.location.state.fromInbox === true });
 
 	const goBack = () => {
+		if (isFromInbox) {
+			navigate({ to: '/inbox' });
+			return;
+		}
 		if (usageSearch.origin === 'recommendations') {
 			navigate({
 				to: '/settings/recommendations',
@@ -45,5 +50,6 @@ export function useReplayOrigin(usageSearch: UsageRouteSearch) {
 		});
 	};
 
-	return { label: usageSearch.origin ? ORIGIN_LABELS[usageSearch.origin] : 'Usage & Costs', goBack };
+	const originLabel = usageSearch.origin ? ORIGIN_LABELS[usageSearch.origin] : 'Usage & Costs';
+	return { label: isFromInbox ? 'Inbox' : originLabel, goBack };
 }
