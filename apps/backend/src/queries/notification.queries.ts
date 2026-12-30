@@ -132,6 +132,17 @@ export const deleteNotifications = async (ids: string[]): Promise<void> => {
 	await db.delete(s.notification).where(inArray(s.notification.id, ids)).execute();
 };
 
+/** Checks the status as it deletes, as a decision can turn an item into its verdict after it was listed. */
+export const deletePendingNotifications = async (ids: string[]): Promise<void> => {
+	if (ids.length === 0) {
+		return;
+	}
+	await db
+		.delete(s.notification)
+		.where(and(inArray(s.notification.id, ids), eq(payloadField('status'), 'pending')))
+		.execute();
+};
+
 /** The user's item about a broken story, resolved or not, so a new failure updates it instead of adding another. */
 export const findStoryProblem = async (
 	userId: string,

@@ -1,10 +1,16 @@
 import '../../src/env';
 
+import { inArray } from 'drizzle-orm';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import s, { NewNotification } from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { findStoryProblem, listNotifications, listOpenStoryProblems } from '../../src/queries/notification.queries';
+import {
+	deletePendingNotifications,
+	findStoryProblem,
+	listNotifications,
+	listOpenStoryProblems,
+} from '../../src/queries/notification.queries';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDb } = await import('../helpers/in-memory-db');
@@ -91,6 +97,24 @@ describe('listNotifications', () => {
 		expect((await listOpenStoryProblems('story-1', 'refresh')).map((notification) => notification.id)).toEqual([
 			'failed-refresh',
 		]);
+	});
+
+	it('keeps an item a decision turned into its verdict after it was listed for withdrawal', async () => {
+		const ids = ['withdrawn-review', 'just-decided-review'];
+		await db
+			.insert(s.notification)
+			.values([
+				notificationAt(200, { id: ids[0], category: 'request', payload: review('approver', 'pending') }),
+				notificationAt(201, { id: ids[1], category: 'request', payload: review('approver', 'approved') }),
+			]);
+
+		await deletePendingNotifications(ids);
+
+		const remaining = await db
+			.select({ id: s.notification.id })
+			.from(s.notification)
+			.where(inArray(s.notification.id, ids));
+		expect(remaining.map((notification) => notification.id)).toEqual(['just-decided-review']);
 	});
 });
 

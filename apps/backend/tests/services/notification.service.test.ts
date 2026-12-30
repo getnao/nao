@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	deleteNotifications: vi.fn(),
+	deletePendingNotifications: vi.fn(),
 	deliver: vi.fn(),
 	deliverEmail: vi.fn(),
 	findStoryProblem: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock('../../src/queries/shared-story.queries', () => ({
 }));
 vi.mock('../../src/queries/notification.queries', () => ({
 	deleteNotifications: mocks.deleteNotifications,
+	deletePendingNotifications: mocks.deletePendingNotifications,
 	findStoryProblem: mocks.findStoryProblem,
 	listByProjectAndCategory: mocks.listByProjectAndCategory,
 	listOpenStoryProblems: mocks.listOpenStoryProblems,
@@ -302,7 +304,7 @@ describe('notifyRowSecurityBypassRequested', () => {
 			storyIds: ['story-1'],
 		});
 
-		expect(mocks.deleteNotifications).toHaveBeenLastCalledWith(['pending-admin']);
+		expect(mocks.deletePendingNotifications).toHaveBeenCalledExactlyOnceWith(['pending-admin', 'approved-admin']);
 		expect(mocks.deliverEmail).not.toHaveBeenCalled();
 	});
 
@@ -541,7 +543,7 @@ describe('withdrawRowSecurityReviews', () => {
 		vi.clearAllMocks();
 	});
 
-	it("removes only the story's pending items", async () => {
+	it("removes the story's items that are still pending", async () => {
 		mocks.listByProjectAndCategory.mockResolvedValue([
 			review('pending-admin', 'admin-1', { role: 'approver', status: 'pending' }),
 			review('pending-owner', 'owner-1', { role: 'requester', status: 'pending' }),
@@ -551,7 +553,11 @@ describe('withdrawRowSecurityReviews', () => {
 
 		await withdrawRowSecurityReviews('project-1', ['story-1']);
 
-		expect(mocks.deleteNotifications).toHaveBeenCalledWith(['pending-admin', 'pending-owner']);
+		expect(mocks.deletePendingNotifications).toHaveBeenCalledWith([
+			'pending-admin',
+			'pending-owner',
+			'approved-admin',
+		]);
 	});
 });
 
@@ -720,7 +726,7 @@ describe('chat review notifications', () => {
 			currentStatus: 'approved',
 			isPending: false,
 			emailed: [],
-			deleted: ['pending-admin'],
+			deleted: ['pending-admin', 'approved-admin'],
 		},
 		{
 			case: 'keeps the Inbox copies but emails nobody once an edit replaced the answer',
@@ -752,9 +758,9 @@ describe('chat review notifications', () => {
 		]);
 		expect(mocks.deliverEmail.mock.calls.map(([recipient]) => recipient.id)).toEqual(emailed);
 		if (deleted.length) {
-			expect(mocks.deleteNotifications).toHaveBeenCalledWith(deleted);
+			expect(mocks.deletePendingNotifications).toHaveBeenCalledWith(deleted);
 		} else {
-			expect(mocks.deleteNotifications).not.toHaveBeenCalled();
+			expect(mocks.deletePendingNotifications).not.toHaveBeenCalled();
 		}
 	});
 
@@ -790,7 +796,7 @@ describe('chat review notifications', () => {
 		},
 	);
 
-	it("removes only the cancelled review's pending items, the requester's included", async () => {
+	it("removes the cancelled review's items that are still pending, the requester's included", async () => {
 		mocks.listByProjectAndCategory.mockResolvedValue([
 			chatReviewItem('pending-admin', 'admin-1', { role: 'approver', status: 'pending' }),
 			chatReviewItem('pending-requester', 'owner-1', { role: 'requester', status: 'pending' }),
@@ -800,7 +806,11 @@ describe('chat review notifications', () => {
 
 		await withdrawChatReview('project-1', 'review-1');
 
-		expect(mocks.deleteNotifications).toHaveBeenCalledExactlyOnceWith(['pending-admin', 'pending-requester']);
+		expect(mocks.deletePendingNotifications).toHaveBeenCalledExactlyOnceWith([
+			'pending-admin',
+			'pending-requester',
+			'approved-admin',
+		]);
 	});
 });
 

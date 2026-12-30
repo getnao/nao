@@ -381,9 +381,7 @@ export async function withdrawRowSecurityReviews(projectId: string, storyIds: st
 	}
 	try {
 		const reviews = await listRowSecurityReviews(projectId, storyIds);
-		await notificationQueries.deleteNotifications(
-			reviews.filter((review) => review.payload.status === 'pending').map((review) => review.id),
-		);
+		await notificationQueries.deletePendingNotifications(reviews.map((review) => review.id));
 	} catch (error) {
 		logger.error(`Failed to withdraw a row-level data rights request: ${String(error)}`, {
 			source: 'system',
@@ -438,9 +436,7 @@ export async function notifyChatReviewRequested(
 /** A request that stops waiting without a verdict leaves every inbox, the requester's included. */
 export async function withdrawChatReview(projectId: string, reviewId: string): Promise<void> {
 	const notices = await listChatReviewNotifications(projectId, reviewId);
-	await notificationQueries.deleteNotifications(
-		notices.filter((notice) => notice.payload.status === 'pending').map((notice) => notice.id),
-	);
+	await notificationQueries.deletePendingNotifications(notices.map((notice) => notice.id));
 }
 
 /**
