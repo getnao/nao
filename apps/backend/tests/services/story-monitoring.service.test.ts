@@ -26,14 +26,12 @@ const mocks = vi.hoisted(() => ({
 	unscheduleStoryRefreshJob: vi.fn(),
 	syncStoryScheduledJobs: vi.fn(),
 	listProjectPublicLinkStoryIds: vi.fn(async (): Promise<string[]> => []),
-	turnOffStoryPublicLinks: vi.fn(),
 	setStoryPublicLink: vi.fn(),
 }));
 
 vi.mock('../../src/services/story-public-link.service', () => ({ setStoryPublicLink: mocks.setStoryPublicLink }));
 vi.mock('../../src/queries/story-public-link.queries', () => ({
 	listProjectPublicLinkStoryIds: mocks.listProjectPublicLinkStoryIds,
-	turnOffStoryPublicLinks: mocks.turnOffStoryPublicLinks,
 }));
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryById: mocks.getStoryById,
@@ -304,17 +302,18 @@ describe('applyStoryAdminAction', () => {
 	});
 
 	it('turns off the public link of each story of the project, archived or not, as the acting admin', async () => {
+		const actor = { ...admin, canEnablePublicLinks: false };
 		const result = await applyStoryAdminAction(
 			'project-id',
 			['live', 'archived', 'other-project'],
 			{ type: 'disable_public_link' },
-			{ ...admin, canEnablePublicLinks: false },
+			actor,
 		);
 
 		expect(result.updated).toEqual(['live', 'archived']);
-		expect(mocks.turnOffStoryPublicLinks.mock.calls).toEqual([
-			[['live'], { userId: 'admin-id', projectId: 'project-id' }],
-			[['archived'], { userId: 'admin-id', projectId: 'project-id' }],
+		expect(mocks.setStoryPublicLink.mock.calls).toEqual([
+			[expect.objectContaining({ id: 'live' }), actor, false],
+			[expect.objectContaining({ id: 'archived' }), actor, false],
 		]);
 	});
 

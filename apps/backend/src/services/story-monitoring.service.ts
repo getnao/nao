@@ -293,7 +293,8 @@ async function applyActionToStory(
 		case 'enable_public_link':
 			return enablePublicLink(story, actor);
 		case 'disable_public_link':
-			return storyPublicLinkQueries.turnOffStoryPublicLinks([story.id], { userId: actor.id, projectId });
+			await setStoryPublicLink(story, actor, false);
+			return;
 	}
 }
 
