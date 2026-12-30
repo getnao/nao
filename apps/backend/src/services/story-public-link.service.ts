@@ -56,7 +56,7 @@ export async function setStoryPublicLink(
 			projectId: actor.projectId,
 		});
 		if (turnedOff.length > 0) {
-			tellOwner(story, actor, 'public_link_off');
+			tellOwner(story, actor, { kind: 'public_link_off' });
 		}
 		return null;
 	}
@@ -86,7 +86,7 @@ export async function setStoryPublicLink(
 			type: 'story.public_link_enabled',
 			storyId: story.id,
 		});
-		tellOwner(story, actor, 'public_link_on');
+		tellOwner(story, actor, { kind: 'public_link_on' });
 	}
 	return link.token;
 }

@@ -21,7 +21,11 @@ export interface NotifyInput {
 
 export type StoryProblemKind = 'refresh' | 'delivery';
 
-export type StorySharingChange = 'access' | 'public_link_on' | 'public_link_off';
+/** An access change carries the audience read under the story lock, so it describes its own save and not a later one. */
+export type StorySharingChange =
+	| { kind: 'access'; audience: string | null }
+	| { kind: 'public_link_on' }
+	| { kind: 'public_link_off' };
 
 export interface NotificationTable {
 	headers: string[];

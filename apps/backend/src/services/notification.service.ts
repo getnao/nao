@@ -211,7 +211,7 @@ export async function notifyOwnerOfSharingChange(params: SharingChange): Promise
 		projectId: params.projectId,
 		category: 'shared',
 		title: story.title,
-		body: await describeSharingChange(params, sharerName),
+		body: describeSharingChange(params.change, sharerName),
 		linkUrl: storyPath(story.id),
 		ctaLabel: 'Open story',
 		payload,
@@ -219,16 +219,15 @@ export async function notifyOwnerOfSharingChange(params: SharingChange): Promise
 	});
 }
 
-async function describeSharingChange(params: SharingChange, sharerName: string): Promise<string> {
-	if (params.change === 'public_link_on') {
+function describeSharingChange(change: StorySharingChange, sharerName: string): string {
+	if (change.kind === 'public_link_on') {
 		return `${sharerName} turned on the public link of your story, so anyone with the link can open it.`;
 	}
-	if (params.change === 'public_link_off') {
+	if (change.kind === 'public_link_off') {
 		return `${sharerName} turned off the public link of your story.`;
 	}
-	const audience = await describeStoryAudience(params.projectId, params.storyId);
-	return audience
-		? `${sharerName} changed the sharing of your story. It is now shared with ${audience.toLowerCase()}.`
+	return change.audience
+		? `${sharerName} changed the sharing of your story. It is now shared with ${change.audience.toLowerCase()}.`
 		: `${sharerName} stopped sharing your story with anyone.`;
 }
 

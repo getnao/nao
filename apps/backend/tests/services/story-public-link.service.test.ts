@@ -63,7 +63,7 @@ describe('setStoryPublicLink', () => {
 			projectId: 'project-1',
 			storyId: 'story-1',
 			sharerId: 'admin-1',
-			change: 'public_link_on',
+			change: { kind: 'public_link_on' },
 		});
 	});
 
@@ -108,7 +108,12 @@ describe('setStoryPublicLink', () => {
 
 		await setStoryPublicLink(STORY, ADMIN, false);
 
-		const told = { projectId: 'project-1', storyId: 'story-1', sharerId: 'admin-1', change: 'public_link_off' };
+		const told = {
+			projectId: 'project-1',
+			storyId: 'story-1',
+			sharerId: 'admin-1',
+			change: { kind: 'public_link_off' },
+		};
 		expect(mocks.tellOwnerOfSharingChange.mock.calls).toEqual(Array.from({ length: calls }, () => [told]));
 	});
 });
