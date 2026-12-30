@@ -167,6 +167,7 @@ async function notifyStoryOwnerOfFeedback(
 		vote,
 		submitterName: submitter.name,
 		chatTitle: null,
+		storyId: story.id,
 		storyTitle: story.title,
 		explanation,
 	};

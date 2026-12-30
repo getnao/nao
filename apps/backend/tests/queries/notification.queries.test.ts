@@ -27,6 +27,11 @@ const OLDER_NOTIFICATIONS: Array<Pick<NewNotification, 'id' | 'category' | 'payl
 	{ id: 'read-problem', category: 'story_health', readAt: new Date() },
 	{ id: 'failed-refresh', category: 'story_refresh', payload: { status: 'failed', storyId: 'story-1' } },
 	{
+		id: 'deleted-story-failed-refresh',
+		category: 'story_refresh',
+		payload: { status: 'failed', storyId: 'deleted-story' },
+	},
+	{
 		id: 'resolved-failed-refresh',
 		category: 'story_refresh',
 		payload: { status: 'failed', storyId: 'story-1', resolvedAt: '2026-01-01T00:00:00.000Z' },
@@ -54,7 +59,7 @@ describe('listNotifications', () => {
 			]);
 	});
 
-	it('returns the newest notifications, then older ones still waiting for the user, except requests of deleted stories', async () => {
+	it('returns the newest notifications, then older ones still waiting for the user, except items about deleted stories', async () => {
 		const notifications = await listNotifications(USER_ID, PROJECT_ID, 2);
 
 		expect(notifications.map((notification) => notification.id)).toEqual([

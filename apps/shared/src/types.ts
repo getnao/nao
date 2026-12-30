@@ -181,6 +181,7 @@ export type FeedbackNotificationPayload = {
 	vote: 'up' | 'down';
 	submitterName: string;
 	chatTitle: string | null;
+	storyId?: string;
 	storyTitle?: string;
 	explanation: string | null;
 };
