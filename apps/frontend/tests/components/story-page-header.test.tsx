@@ -7,6 +7,7 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { StoryPanelHostProvider } from '@/contexts/story-panel-host';
 import { setMcpAppSession } from '@/lib/mcp-app-session';
 
 const {
@@ -333,6 +334,24 @@ describe('StoryPageHeader actions', () => {
 			vote: 'up',
 			explanation: 'Clear charts',
 		});
+	});
+
+	it('closes and expands the side panel it is shown in', () => {
+		const panelHost = { onClose: vi.fn(), onExpand: vi.fn() };
+		render(
+			<TooltipProvider>
+				<StoryPanelHostProvider value={panelHost}>
+					<StoryPageHeader title='Revenue' />
+				</StoryPanelHostProvider>
+			</TooltipProvider>,
+		);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		openDropdownMenu('More actions');
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Expand' }));
+
+		expect(panelHost.onClose).toHaveBeenCalledOnce();
+		expect(panelHost.onExpand).toHaveBeenCalledOnce();
 	});
 
 	it('hides story feedback when there is no persisted story', () => {

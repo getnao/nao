@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CatchBoundary, createFileRoute, Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { ArrowUpRight, CheckCheck, Columns2, Rows3 } from 'lucide-react';
+import { CatchBoundary, createFileRoute, useNavigate, useRouterState } from '@tanstack/react-router';
+import { CheckCheck, Columns2, Rows3 } from 'lucide-react';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import type { ErrorComponentProps } from '@tanstack/react-router';
 import type { AutomationFeedItem, InboxLayout, NotificationFeedItem } from '@/components/automations-feed';
 import type { FeedReadStatus } from '@/components/feed-filter-bar';
 import { AutomationsFeed, inboxLayoutStorage, isTypingTarget } from '@/components/automations-feed';
@@ -14,7 +15,8 @@ import { SidePanelHeader } from '@/components/side-panel/side-panel-header';
 import { StoryContentLoading } from '@/components/side-panel/story-content-loading';
 import { StoryRouteError } from '@/components/story-access-error';
 import { StoryRouteContent } from '@/components/story-route-content';
-import { SidePanelProvider } from '@/contexts/side-panel';
+import { SidePanelProvider, useSidePanelActions } from '@/contexts/side-panel';
+import { StoryPanelHostProvider } from '@/contexts/story-panel-host';
 import { useSidePanel } from '@/hooks/use-side-panel';
 import {
 	getItemStoryId,
@@ -424,27 +426,46 @@ function InboxPage() {
 
 function ReviewStoryPanel({ storyId }: { storyId: string }) {
 	const loadedAt = useRouterState({ select: (state) => state.loadedAt });
+	const navigate = useNavigate();
+	const { close } = useSidePanelActions();
+	const panelHost = useMemo(
+		() => ({
+			onClose: close,
+			onExpand: () => navigate({ to: '/stories/$storyId', params: { storyId }, state: { fromInbox: true } }),
+		}),
+		[close, navigate, storyId],
+	);
+
 	return (
-		<div className='flex h-full flex-col'>
-			<SidePanelHeader
-				title='Story preview'
-				actions={
-					<Button variant='ghost' size='sm' className='rounded-full' asChild>
-						<Link to='/stories/$storyId' params={{ storyId }} state={{ fromInbox: true }}>
-							Open page
-							<ArrowUpRight />
-						</Link>
-					</Button>
-				}
-			/>
-			<div className='flex min-h-0 flex-1'>
-				<CatchBoundary getResetKey={() => `${storyId}:${loadedAt}`} errorComponent={StoryRouteError}>
-					<Suspense fallback={<StoryContentLoading />}>
-						<StoryRouteContent storyId={storyId} isReadonly />
+		<StoryPanelHostProvider value={panelHost}>
+			<div className='flex h-full flex-col'>
+				<CatchBoundary getResetKey={() => `${storyId}:${loadedAt}`} errorComponent={ReviewStoryError}>
+					<Suspense fallback={<ReviewStoryLoading />}>
+						<div className='flex min-h-0 flex-1'>
+							<StoryRouteContent storyId={storyId} isReadonly />
+						</div>
 					</Suspense>
 				</CatchBoundary>
 			</div>
-		</div>
+		</StoryPanelHostProvider>
+	);
+}
+
+function ReviewStoryLoading() {
+	return (
+		<>
+			<SidePanelHeader title='Story' />
+			<StoryContentLoading />
+		</>
+	);
+}
+
+function ReviewStoryError({ error }: ErrorComponentProps) {
+	return (
+		<>
+			<SidePanelHeader title='Story' />
+			<StoryRouteError error={error} />
+		</>
 	);
 }
 
