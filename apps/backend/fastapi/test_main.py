@@ -1173,7 +1173,8 @@ def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatc
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["non_finite_value_counts"] == [["amount", 1], ["price", 1]]
+    assert response.json()["approximate_column_sums"] == [["amount", "1.5"]]
+    assert response.json()["non_finite_value_counts"] == [["price", 1]]
     assert response.json()["non_finite_row_indexes"] == [["price", [1]]]
     assert_sql_result(
         response.json(),

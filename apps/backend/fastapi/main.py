@@ -920,11 +920,13 @@ def _query_result_response(
             value = _json_value(raw_value)
             record[column] = value
             if isinstance(value, float) and not isfinite(value):
-                # DataFrame drivers can use float NaN for SQL NULL, so only mark unambiguous cells.
-                if column in preserves_nan or isinf(value) or isinstance(raw_value, Decimal):
+                record[column] = None
+                is_unreadable = column in preserves_nan or isinf(value) or isinstance(raw_value, Decimal)
+                if is_unreadable:
                     non_finite_row_indexes.setdefault(column, []).append(row_index)
                 if not (isinstance(raw_value, Decimal) and raw_value.is_finite()):
-                    non_finite_value_counts[column] = non_finite_value_counts.get(column, 0) + 1
+                    if is_unreadable:
+                        non_finite_value_counts[column] = non_finite_value_counts.get(column, 0) + 1
                     continue
             if raw_value is not None and raw_value is not pd.NA and column not in inexact_columns:
                 exact_value = _exact_numeric_value(raw_value)
@@ -948,7 +950,7 @@ def _query_result_response(
         "approximate_column_sums": [
             (column, total)
             for column in sorted(approximate_columns - inexact_columns)
-            if (total := _sum_approximate_column(data, column, set(non_finite_row_indexes.get(column, ())))) is not None
+            if (total := _sum_approximate_column(data, column)) is not None
         ],
     }
     if extra_fields:
@@ -970,7 +972,8 @@ def _add_exact(left: int | Decimal, right: int | Decimal) -> int | Decimal:
         return left + right
     left, right = Decimal(left), Decimal(right)
     precision = max(left.adjusted(), right.adjusted()) - min(left.as_tuple().exponent, right.as_tuple().exponent) + 2
-    with localcontext(prec=precision):
+    with localcontext() as context:
+        context.prec = precision
         return left + right
 
 
@@ -980,13 +983,9 @@ def _format_exact_value(value: int | Decimal | None) -> str | None:
     return str(value) if value is not None else None
 
 
-def _sum_approximate_column(rows: list[dict[str, Any]], column: str, skipped_indexes: set[int]) -> str | None:
+def _sum_approximate_column(rows: list[dict[str, Any]], column: str) -> str | None:
     try:
-        total = fsum(
-            value
-            for index, row in enumerate(rows)
-            if index not in skipped_indexes and (value := row[column]) is not None
-        )
+        total = fsum(value for row in rows if (value := row[column]) is not None)
     except (OverflowError, ValueError):
         return None
     return _format_approximate_value(total)
