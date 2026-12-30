@@ -156,6 +156,21 @@ describe('static OAuth client', () => {
 		});
 	});
 
+	it('saves the refreshed tokens when the stored refresh token is encrypted again at the same time', async () => {
+		mockExpiredToken();
+		const encryptedAgain = encryptSecret('refresh');
+		const renew = vi
+			.spyOn(queries, 'renewMcpUserTokens')
+			.mockImplementation(async (...[, , , usedRefreshToken]) => {
+				mockExpiredToken(encryptedAgain);
+				return usedRefreshToken === encryptedAgain;
+			});
+
+		await expect(getValidAccessToken({ ...base, staticClient })).resolves.toBe('fresh');
+		await expect(renew.mock.results.at(-1)!.value).resolves.toBe(true);
+		expect(sdk.refreshCalls).toHaveLength(1);
+	});
+
 	it('does not hand out a refreshed token once the user disconnected', async () => {
 		mockExpiredToken();
 		vi.spyOn(queries, 'renewMcpUserTokens').mockImplementation(async () => {
@@ -175,13 +190,13 @@ describe('static OAuth client', () => {
 		expect(expire).toHaveBeenCalledWith('user', 'project', 'meta-ads');
 	});
 
-	function mockExpiredToken(): void {
+	function mockExpiredToken(refreshToken = encryptSecret('refresh')): void {
 		vi.spyOn(queries, 'getMcpUserToken').mockResolvedValue({
 			userId: 'user',
 			projectId: 'project',
 			serverName: 'meta-ads',
 			accessToken: encryptSecret('expired'),
-			refreshToken: encryptSecret('refresh'),
+			refreshToken,
 			expiresAt: new Date(Date.now() - 1000),
 			scope: null,
 			codeVerifier: null,

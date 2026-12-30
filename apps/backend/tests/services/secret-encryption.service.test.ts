@@ -25,7 +25,7 @@ import { getGithubToken } from '../../src/queries/user.queries';
 import { encryptStoredSecrets } from '../../src/services/secret-encryption.service';
 import { KMS_SEALED_PREFIX, LOCAL_SEALED_PREFIX, type StoredSecret } from '../../src/types/stored-secret';
 import { encryptSecret } from '../../src/utils/encryption';
-import { openCredential } from '../../src/utils/secret-vault';
+import { openCredential, sealCredential } from '../../src/utils/secret-vault';
 import { createFakeKms, FAKE_KMS_KEY_RING } from '../helpers/fake-kms';
 
 const PROJECT_ID = 'project-1';
@@ -43,6 +43,7 @@ describe('encryptStoredSecrets', () => {
 		});
 		await db.delete(s.projectLlmConfig);
 		await db.delete(s.projectWarehouseCredentials);
+		await db.delete(s.mcpUserToken);
 		await db.delete(s.project);
 		await db.delete(s.user);
 		await seedSecretsSavedBeforeEncryption();
@@ -82,6 +83,12 @@ describe('encryptStoredSecrets', () => {
 	});
 
 	it('encrypts everything again when the master key changes, so the old one can go', async () => {
+		await db.insert(s.mcpUserToken).values({
+			userId: USER_ID,
+			projectId: PROJECT_ID,
+			serverName: 'linear',
+			refreshToken: await sealCredential({ userId: USER_ID }, 'mcp-refresh'),
+		});
 		await encryptStoredSecrets();
 		env.NAO_ENCRYPTION_PREVIOUS_KEY = env.NAO_ENCRYPTION_KEY;
 		env.NAO_ENCRYPTION_KEY = 'newer-key-'.padEnd(40, 'n');
@@ -89,6 +96,8 @@ describe('encryptStoredSecrets', () => {
 		env.NAO_ENCRYPTION_PREVIOUS_KEY = undefined;
 
 		const [stored] = await db.select().from(s.projectWarehouseCredentials);
+		const [mcpToken] = await db.select().from(s.mcpUserToken);
+		expect(await openCredential({ userId: USER_ID }, mcpToken.refreshToken!)).toBe('mcp-refresh');
 		expect(await openCredential({ projectId: PROJECT_ID }, stored.encryptedCredentials)).toBe('warehouse-password');
 		expect(await getEnvVars(PROJECT_ID)).toEqual({ TOKEN: 'plain-env', EMPTY: '' });
 		expect(await getGithubToken(USER_ID)).toBe('plain-github');

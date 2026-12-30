@@ -105,19 +105,14 @@ export async function getValidAccessToken(opts: {
 		if (!clientInformation) {
 			return null;
 		}
+		const refreshToken = await openCredential({ userId: opts.userId }, row.refreshToken);
 		const tokens = await refreshAuthorization(info.authorizationServerUrl, {
 			metadata: info.authorizationServerMetadata,
 			clientInformation,
-			refreshToken: await openCredential({ userId: opts.userId }, row.refreshToken),
+			refreshToken,
 			fetchFn: mcpFetch,
 		});
-		const isRenewed = await renewMcpUserTokens(
-			opts.userId,
-			opts.projectId,
-			opts.server,
-			row.refreshToken,
-			await toStoredTokens(opts.userId, tokens),
-		);
+		const isRenewed = await saveRenewedTokens(opts, refreshToken, await toStoredTokens(opts.userId, tokens));
 		return isRenewed ? tokens.access_token : await readStoredAccessToken(opts);
 	} catch (error) {
 		logger.error(`MCP OAuth refresh failed: ${opts.server}`, {
@@ -165,6 +160,25 @@ export async function completeAuthorization(opts: {
 	if (result !== 'AUTHORIZED') {
 		throw new Error('MCP authorization did not complete');
 	}
+}
+
+/**
+ * Returns false when the user disconnected or signed in again during the refresh. The background job may
+ * encrypt the same refresh token again in between: it is still the used one, so the save is tried again.
+ */
+async function saveRenewedTokens(
+	opts: { userId: string; projectId: string; server: string },
+	usedRefreshToken: string,
+	renewed: Awaited<ReturnType<typeof toStoredTokens>>,
+): Promise<boolean> {
+	const row = await getMcpUserToken(opts.userId, opts.projectId, opts.server);
+	if (!row?.refreshToken || (await openCredential({ userId: opts.userId }, row.refreshToken)) !== usedRefreshToken) {
+		return false;
+	}
+	return (
+		(await renewMcpUserTokens(opts.userId, opts.projectId, opts.server, row.refreshToken, renewed)) ||
+		saveRenewedTokens(opts, usedRefreshToken, renewed)
+	);
 }
 
 async function readStoredAccessToken(opts: {

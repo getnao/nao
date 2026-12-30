@@ -190,7 +190,10 @@ async function refreshAndStore(accountId: string, refreshToken: string, client: 
 	}
 }
 
-/** Saves nothing when the refresh token that was redeemed is no longer the stored one. */
+/**
+ * Saves nothing when the refresh token that was redeemed is no longer the stored one. The background job may
+ * encrypt that same token again in between: it is still the redeemed one, so the save is tried again.
+ */
 async function replaceTokens(
 	accountId: string,
 	redeemedRefreshToken: string,
@@ -201,7 +204,7 @@ async function replaceTokens(
 		return;
 	}
 	const owner = { userId: account.userId };
-	await db
+	const saved = await db
 		.update(s.account)
 		.set({
 			accessToken: await sealSecret(owner, tokens.accessToken),
@@ -209,7 +212,11 @@ async function replaceTokens(
 			refreshToken: await sealSecret(owner, tokens.refreshToken),
 		})
 		.where(and(eq(s.account.id, accountId), eq(s.account.refreshToken, account.storedRefreshToken)))
+		.returning({ id: s.account.id })
 		.execute();
+	if (saved.length === 0) {
+		await replaceTokens(accountId, redeemedRefreshToken, tokens);
+	}
 }
 
 /**

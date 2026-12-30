@@ -150,8 +150,7 @@ export const SECRET_SOURCES: SecretSource[] = [
 			updatedAt: s.mcpOAuthClient.updatedAt,
 		}),
 	),
-	// The refresh token is left out: a renewal compares it to find its row, and saves the new one encrypted.
-	...[s.mcpUserToken.accessToken, s.mcpUserToken.codeVerifier].map(
+	...[s.mcpUserToken.accessToken, s.mcpUserToken.refreshToken, s.mcpUserToken.codeVerifier].map(
 		(column): SecretSource => ({
 			name: `mcpUserToken.${column.name}`,
 			table: s.mcpUserToken,
