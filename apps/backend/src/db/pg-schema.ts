@@ -163,8 +163,8 @@ export const user = pgTable('user', {
 	requiresPasswordReset: boolean('requires_password_reset').default(false).notNull(),
 	memoryEnabled: boolean('memory_enabled').default(true).notNull(),
 	messagingProviderCode: text('messaging_provider_code').unique(),
-	githubAccessToken: text('github_access_token'),
-	gitlabAccessToken: text('gitlab_access_token'),
+	githubAccessToken: text('github_access_token').$type<StoredSecret>(),
+	gitlabAccessToken: text('gitlab_access_token').$type<StoredSecret>(),
 	deactivatedAt: timestamp('deactivated_at'),
 	twoFactorEnabled: boolean('two_factor_enabled').default(false).notNull(),
 	createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -271,7 +271,7 @@ export const organization = pgTable('organization', {
 	slug: text('slug').notNull().unique(),
 	// SSO config
 	googleClientId: text('google_client_id'),
-	googleClientSecret: text('google_client_secret'),
+	googleClientSecret: text('google_client_secret').$type<StoredSecret>(),
 	googleAuthDomains: text('google_auth_domains'), // comma-separated list
 	bypassBilling: boolean('bypass_billing').default(false).notNull(),
 	license: text('license'),
@@ -854,8 +854,8 @@ export const projectLlmConfig = pgTable(
 			.$type<LlmCredentialSource>()
 			.notNull()
 			.default('database'),
-		apiKey: text('api_key').notNull(),
-		credentials: jsonb('credentials').$type<Record<string, string>>(),
+		apiKey: text('api_key').$type<StoredSecret>().notNull(),
+		credentials: jsonb('credentials').$type<Record<string, StoredSecret>>(),
 		enabledModels: jsonb('enabled_models').$type<string[]>().default([]).notNull(),
 		customModels: jsonb('custom_models')
 			.$type<
@@ -901,8 +901,8 @@ export const projectDecisionConfig = pgTable(
 			.notNull()
 			.references(() => project.id, { onDelete: 'cascade' }),
 		provider: text('provider').$type<DecisionProvider>().notNull(),
-		apiKey: pgEncryptedText('api_key'),
-		credentials: jsonb('credentials').$type<Record<string, string>>(),
+		apiKey: text('api_key'),
+		credentials: jsonb('credentials').$type<Record<string, StoredSecret>>(),
 		baseUrl: text('base_url'),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 		updatedAt: timestamp('updated_at')

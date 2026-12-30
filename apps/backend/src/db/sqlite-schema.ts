@@ -159,8 +159,8 @@ export const user = sqliteTable('user', {
 	requiresPasswordReset: integer('requires_password_reset', { mode: 'boolean' }).default(false).notNull(),
 	memoryEnabled: integer('memory_enabled', { mode: 'boolean' }).default(true).notNull(),
 	messagingProviderCode: text('messaging_provider_code').unique(),
-	githubAccessToken: text('github_access_token'),
-	gitlabAccessToken: text('gitlab_access_token'),
+	githubAccessToken: text('github_access_token').$type<StoredSecret>(),
+	gitlabAccessToken: text('gitlab_access_token').$type<StoredSecret>(),
 	deactivatedAt: integer('deactivated_at', { mode: 'timestamp_ms' }),
 	twoFactorEnabled: integer('two_factor_enabled', { mode: 'boolean' }).default(false).notNull(),
 	createdAt: integer('created_at', { mode: 'timestamp_ms' })
@@ -281,7 +281,7 @@ export const organization = sqliteTable('organization', {
 	slug: text('slug').notNull().unique(),
 	// SSO config
 	googleClientId: text('google_client_id'),
-	googleClientSecret: text('google_client_secret'),
+	googleClientSecret: text('google_client_secret').$type<StoredSecret>(),
 	googleAuthDomains: text('google_auth_domains'), // comma-separated list
 	bypassBilling: integer('bypass_billing', { mode: 'boolean' }).default(false).notNull(),
 	license: text('license'),
@@ -896,8 +896,8 @@ export const projectLlmConfig = sqliteTable(
 			.$type<LlmCredentialSource>()
 			.notNull()
 			.default('database'),
-		apiKey: text('api_key').notNull(),
-		credentials: text('credentials', { mode: 'json' }).$type<Record<string, string>>(),
+		apiKey: text('api_key').$type<StoredSecret>().notNull(),
+		credentials: text('credentials', { mode: 'json' }).$type<Record<string, StoredSecret>>(),
 		enabledModels: text('enabled_models', { mode: 'json' }).$type<string[]>().default([]).notNull(),
 		customModels: text('custom_models', { mode: 'json' })
 			.$type<
@@ -945,8 +945,8 @@ export const projectDecisionConfig = sqliteTable(
 			.notNull()
 			.references(() => project.id, { onDelete: 'cascade' }),
 		provider: text('provider').$type<DecisionProvider>().notNull(),
-		apiKey: sqliteEncryptedText('api_key'),
-		credentials: text('credentials', { mode: 'json' }).$type<Record<string, string>>(),
+		apiKey: text('api_key'),
+		credentials: text('credentials', { mode: 'json' }).$type<Record<string, StoredSecret>>(),
 		baseUrl: text('base_url'),
 		createdAt: integer('created_at', { mode: 'timestamp_ms' })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)

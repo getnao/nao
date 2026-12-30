@@ -10,6 +10,7 @@ import { takeFirstOrThrow } from '../utils/queries';
 export const userMemberStatus = sql<MemberStatus>`case when ${s.user.requiresPasswordReset} then 'invited' else 'active' end`;
 
 /** SSO and social users have no credential account, so an admin cannot reset their password. */
+import { openSecret, sealSecret } from '../utils/secret-vault';
 export const userHasPassword = sql<boolean>`exists (
 	select 1 from ${s.account}
 	where ${s.account.userId} = ${s.user.id}
@@ -197,11 +198,12 @@ export const getGithubToken = async (userId: string): Promise<string | null> => 
 		.from(s.user)
 		.where(eq(s.user.id, userId))
 		.execute();
-	return user?.githubAccessToken ?? null;
+	return user?.githubAccessToken ? openSecret({ userId }, user.githubAccessToken) : null;
 };
 
 export const updateGithubToken = async (userId: string, token: string | null): Promise<void> => {
-	await db.update(s.user).set({ githubAccessToken: token }).where(eq(s.user.id, userId)).execute();
+	const githubAccessToken = token ? await sealSecret({ userId }, token) : null;
+	await db.update(s.user).set({ githubAccessToken }).where(eq(s.user.id, userId)).execute();
 };
 
 export const getGitlabToken = async (userId: string): Promise<string | null> => {
@@ -210,11 +212,12 @@ export const getGitlabToken = async (userId: string): Promise<string | null> => 
 		.from(s.user)
 		.where(eq(s.user.id, userId))
 		.execute();
-	return user?.gitlabAccessToken ?? null;
+	return user?.gitlabAccessToken ? openSecret({ userId }, user.gitlabAccessToken) : null;
 };
 
 export const updateGitlabToken = async (userId: string, token: string | null): Promise<void> => {
-	await db.update(s.user).set({ gitlabAccessToken: token }).where(eq(s.user.id, userId)).execute();
+	const gitlabAccessToken = token ? await sealSecret({ userId }, token) : null;
+	await db.update(s.user).set({ gitlabAccessToken }).where(eq(s.user.id, userId)).execute();
 };
 
 export const createUser = async (user: NewUser, account: NewAccount): Promise<User> => {

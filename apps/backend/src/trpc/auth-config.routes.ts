@@ -81,7 +81,7 @@ export const authConfigRoutes = {
 				}
 				await orgQueries.updateGoogleSettings(org.id, {
 					googleClientId: input.clientId || org.googleClientId,
-					googleClientSecret: input.clientSecret || org.googleClientSecret,
+					googleClientSecret: input.clientSecret || undefined,
 					googleAuthDomains: input.authDomains || null,
 				});
 				updateAuth();

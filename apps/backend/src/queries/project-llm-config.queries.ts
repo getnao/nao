@@ -1,26 +1,29 @@
 import type { LlmProvider } from '@nao/shared/types';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 
-import s, { DBProjectLlmConfig, NewProjectLlmConfig } from '../db/abstractSchema';
+import s, { DBProjectLlmConfig, NewProjectLlmConfig, StoredProjectLlmConfig } from '../db/abstractSchema';
 import { db } from '../db/db';
 import { getDefaultEnvProvider, getDefaultModelId, getProjectAvailableModels } from '../utils/llm';
+import { EMPTY_SECRET, openSecret, openSecrets, sealSecret, sealSecrets } from '../utils/secret-vault';
 
 export const getProjectLlmConfigs = async (projectId: string): Promise<DBProjectLlmConfig[]> => {
-	return db
+	const configs = await db
 		.select()
 		.from(s.projectLlmConfig)
 		.where(and(eq(s.projectLlmConfig.projectId, projectId), isNull(s.projectLlmConfig.disabledAt)))
 		.orderBy(asc(s.projectLlmConfig.createdAt))
 		.execute();
+	return Promise.all(configs.map(openConfig));
 };
 
 export const getAllProjectLlmConfigs = async (projectId: string): Promise<DBProjectLlmConfig[]> => {
-	return db
+	const configs = await db
 		.select()
 		.from(s.projectLlmConfig)
 		.where(eq(s.projectLlmConfig.projectId, projectId))
 		.orderBy(asc(s.projectLlmConfig.createdAt))
 		.execute();
+	return Promise.all(configs.map(openConfig));
 };
 
 export const createEnvProjectLlmConfig = async (
@@ -35,7 +38,7 @@ export const createEnvProjectLlmConfig = async (
 			name,
 			provider,
 			credentialSource: 'env',
-			apiKey: '',
+			apiKey: EMPTY_SECRET,
 			enabledModels: [],
 			customModels: [],
 			modelSettings: {},
@@ -61,7 +64,7 @@ export const getProjectLlmConfigById = async (
 			),
 		)
 		.execute();
-	return config ?? null;
+	return config ? openConfig(config) : null;
 };
 
 export const getProjectLlmConfigByProvider = async (
@@ -80,7 +83,7 @@ export const getProjectLlmConfigByProvider = async (
 		)
 		.orderBy(asc(s.projectLlmConfig.createdAt))
 		.execute();
-	return config ?? null;
+	return config ? openConfig(config) : null;
 };
 
 export const upsertProjectLlmConfig = async (
@@ -89,6 +92,7 @@ export const upsertProjectLlmConfig = async (
 		apiKey: string | null;
 	},
 ): Promise<DBProjectLlmConfig> => {
+	const secrets = await sealConfigSecrets(config);
 	const existing = await getProjectLlmConfigByProvider(config.projectId, config.provider as LlmProvider);
 
 	if (existing) {
@@ -97,8 +101,8 @@ export const upsertProjectLlmConfig = async (
 			.set({
 				...(config.name !== undefined && { name: config.name }),
 				...(config.credentialSource !== undefined && { credentialSource: config.credentialSource }),
-				...(config.apiKey !== null && { apiKey: config.apiKey }),
-				...(config.credentials !== undefined && { credentials: config.credentials }),
+				...(secrets.apiKey !== null && { apiKey: secrets.apiKey }),
+				...(secrets.credentials !== undefined && { credentials: secrets.credentials }),
 				enabledModels: config.enabledModels,
 				customModels: config.customModels,
 				...(config.modelSettings !== undefined && { modelSettings: config.modelSettings }),
@@ -107,15 +111,20 @@ export const upsertProjectLlmConfig = async (
 			.where(eq(s.projectLlmConfig.id, existing.id))
 			.returning()
 			.execute();
-		return updated;
+		return openConfig(updated);
 	}
 
 	const [created] = await db
 		.insert(s.projectLlmConfig)
-		.values({ ...config, name: config.name ?? String(config.provider), apiKey: config.apiKey })
+		.values({
+			...config,
+			...secrets,
+			name: config.name ?? String(config.provider),
+			apiKey: secrets.apiKey ?? EMPTY_SECRET,
+		})
 		.returning()
 		.execute();
-	return created;
+	return openConfig(created);
 };
 
 export const saveProjectLlmConfig = async (
@@ -128,6 +137,7 @@ export const saveProjectLlmConfig = async (
 	if (configId && !existing) {
 		throw new Error('LLM credential not found.');
 	}
+	const secrets = await sealConfigSecrets(config);
 	if (existing) {
 		const [updated] = await db
 			.update(s.projectLlmConfig)
@@ -135,8 +145,8 @@ export const saveProjectLlmConfig = async (
 				name: config.name,
 				provider: config.provider,
 				credentialSource: config.credentialSource,
-				...(config.apiKey !== null && { apiKey: config.apiKey }),
-				credentials: config.credentials,
+				...(secrets.apiKey !== null && { apiKey: secrets.apiKey }),
+				credentials: secrets.credentials,
 				enabledModels: config.enabledModels,
 				customModels: config.customModels,
 				modelSettings: config.modelSettings,
@@ -147,15 +157,15 @@ export const saveProjectLlmConfig = async (
 			.where(eq(s.projectLlmConfig.id, existing.id))
 			.returning()
 			.execute();
-		return updated;
+		return openConfig(updated);
 	}
 
 	const [created] = await db
 		.insert(s.projectLlmConfig)
-		.values({ ...config, apiKey: config.apiKey ?? '' })
+		.values({ ...config, ...secrets, apiKey: secrets.apiKey ?? EMPTY_SECRET })
 		.returning()
 		.execute();
-	return created;
+	return openConfig(created);
 };
 
 export const deactivateProjectLlmConfig = async (projectId: string, configId: string): Promise<void> => {
@@ -228,3 +238,22 @@ export const getProjectLlmConfigForModel = async (
 
 	return { config, modelId };
 };
+
+async function sealConfigSecrets(
+	config: Pick<NewProjectLlmConfig, 'projectId' | 'credentials'> & { apiKey: string | null },
+) {
+	const owner = { projectId: config.projectId };
+	return {
+		apiKey: config.apiKey === null ? null : await sealSecret(owner, config.apiKey),
+		credentials: config.credentials ? await sealSecrets(owner, config.credentials) : config.credentials,
+	};
+}
+
+async function openConfig(config: StoredProjectLlmConfig): Promise<DBProjectLlmConfig> {
+	const owner = { projectId: config.projectId };
+	return {
+		...config,
+		apiKey: await openSecret(owner, config.apiKey),
+		credentials: config.credentials && (await openSecrets(owner, config.credentials)),
+	};
+}
