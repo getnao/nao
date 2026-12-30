@@ -83,11 +83,17 @@ export async function runSandboxedPostgresQuery(
 	}
 }
 
-/** The views depend on the app tables and would block migrations that change them. The next query recreates them. */
-export async function dropAppDbSandbox(owner: postgres.Sql): Promise<void> {
+/**
+ * The views depend on the app tables and would block migrations that change them. They are dropped first, and the lock
+ * keeps a server that is still running from recreating them until the migrations end. The next query recreates them.
+ * One connection holds the lock while another migrates, so `owner` needs two.
+ */
+export async function migrateWithoutAppDbSandbox(owner: postgres.Sql, migrate: () => Promise<void>): Promise<void> {
 	await owner.begin(async (tx) => {
+		await tx`SET LOCAL idle_in_transaction_session_timeout = 0`;
 		await lockViews(tx);
-		await tx.unsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
+		await owner.unsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
+		await migrate();
 	});
 }
 
@@ -154,8 +160,13 @@ async function resolveQueryLogin(owner: postgres.Sql): Promise<QueryLogin> {
 	const suffix = createHash('sha256').update(database).digest('hex').slice(0, 12);
 	return {
 		role: `${SCHEMA}_${suffix}`,
-		password: createHmac('sha256', env.BETTER_AUTH_SECRET).update(`${SCHEMA}:${database}`).digest('hex'),
+		password: createLoginPassword(database),
 	};
+}
+
+/** The suffix satisfies servers that require every kind of character, as Cloud SQL can. */
+export function createLoginPassword(database: string): string {
+	return `${createHmac('sha256', env.BETTER_AUTH_SECRET).update(`${SCHEMA}:${database}`).digest('hex')}-Aa1`;
 }
 
 async function readConfiguredLogin(): Promise<QueryLogin> {
@@ -181,10 +192,7 @@ async function lockViews(tx: postgres.TransactionSql): Promise<void> {
 
 async function provision(tx: postgres.TransactionSql, login: QueryLogin, fingerprint: string): Promise<void> {
 	if (login.password) {
-		const [existing] = await tx`SELECT 1 FROM pg_roles WHERE rolname = ${login.role}`;
-		await tx.unsafe(
-			`${existing ? 'ALTER' : 'CREATE'} ROLE ${quoteIdentifier(login.role)} LOGIN PASSWORD '${login.password}'`,
-		);
+		await provisionRole(tx, login.role, login.password);
 	}
 	await tx.unsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
 	await tx.unsafe(`CREATE SCHEMA ${SCHEMA}`);
@@ -193,6 +201,19 @@ async function provision(tx: postgres.TransactionSql, login: QueryLogin, fingerp
 		await tx.unsafe(statement);
 	}
 	await tx.unsafe(`COMMENT ON SCHEMA ${SCHEMA} IS '${fingerprint}'`);
+}
+
+/** Password policies can refuse to set the same password again, so the role's comment tells which one it has. */
+async function provisionRole(tx: postgres.TransactionSql, role: string, password: string): Promise<void> {
+	const passwordId = createHash('sha256').update(password).digest('hex');
+	const [existing] = await tx<{ password_id: string | null }[]>`
+		SELECT shobj_description(oid, 'pg_authid') AS password_id FROM pg_roles WHERE rolname = ${role}`;
+	if (existing?.password_id === passwordId) {
+		return;
+	}
+	const name = quoteIdentifier(role);
+	await tx.unsafe(`${existing ? 'ALTER' : 'CREATE'} ROLE ${name} LOGIN PASSWORD '${password}'`);
+	await tx.unsafe(`COMMENT ON ROLE ${name} IS '${passwordId}'`);
 }
 
 /**
