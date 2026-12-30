@@ -51,6 +51,20 @@ describe('serializeError', () => {
 		const serialized = serializeError('failed at https://user:pw@example.com/path');
 		expect(serialized.value).toBe('failed at https://***@example.com/path');
 	});
+
+	it('redacts messages and causes inside an aggregate error', () => {
+		const error = new AggregateError([
+			new Error('cleanup failed', { cause: new Error('Stripe request failed: token=private-key') }),
+			new Error('warning failed at https://user:pw@example.com/path'),
+		]);
+
+		expect(serializeError(error)).toMatchObject({
+			errors: [
+				{ message: 'cleanup failed', cause: { message: 'Stripe request failed: token=***' } },
+				{ message: 'warning failed at https://***@example.com/path' },
+			],
+		});
+	});
 });
 
 describe('describeError', () => {

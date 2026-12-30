@@ -25,6 +25,7 @@ import {
 	claimBillingSync,
 	getOrganizationBilling,
 	listOrganizationTrialsPendingStripeProvisioning,
+	protectWorkspaceForSubscriptionCheckout,
 	type SubscriptionProjection,
 	updateSubscriptionProjection,
 } from '../../src/queries/billing.queries';
@@ -314,6 +315,21 @@ describe('billing consistency queries', () => {
 			billingStatus: 'active',
 			stripeSubscriptionId: 'sub_active',
 		});
+	});
+
+	it('cancels cleanup before Checkout and refuses Checkout after deactivation', async () => {
+		const org = s.organization;
+		const id = 'checkout-protection-org';
+		await db
+			.insert(org)
+			.values({ id, name: id, slug: id, cleanupNoticeId: 'old-notice', cleanupDeadlineAt: new Date(0) });
+
+		await expect(protectWorkspaceForSubscriptionCheckout(id)).resolves.toBe(true);
+		const [protectedWorkspace] = await db.select().from(org).where(eq(org.id, id));
+		expect(protectedWorkspace.cleanupCancelledAt).toBeInstanceOf(Date);
+
+		await db.update(org).set({ deactivatedAt: new Date() }).where(eq(org.id, id));
+		await expect(protectWorkspaceForSubscriptionCheckout(id)).resolves.toBe(false);
 	});
 
 	it('does not reset exhausted or pending one-shot jobs on duplicate enqueue', async () => {

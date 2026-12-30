@@ -3,13 +3,10 @@ import {
 	and,
 	type Column,
 	countDistinct,
-	desc,
 	eq,
-	exists,
 	gte,
 	inArray,
 	isNotNull,
-	lte,
 	notInArray,
 	or,
 	SQL,
@@ -17,7 +14,6 @@ import {
 	SQLWrapper,
 	sum,
 } from 'drizzle-orm';
-import type { SQLiteSelect } from 'drizzle-orm/sqlite-core';
 
 import { DECISION_PROVIDER_META } from '../agents/decision.providers';
 import { type PricedProvider, resolveModelPrices } from '../agents/model-prices';
@@ -25,7 +21,6 @@ import { PROVIDER_META } from '../agents/provider-meta';
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
-import { CHAT_ACTIVITY_SOURCES } from '../types/chat';
 import type { ModelCosts } from '../types/llm';
 import {
 	type Granularity,
@@ -40,7 +35,10 @@ import {
 } from '../types/usage';
 import { fillMissingDates, generateDateSeries, getLookbackTimestamp } from '../utils/date';
 import { getProjectAvailableModels, getProjectDeclaredModels } from '../utils/llm';
+import { selectOrgUserMessages } from './org-message-activity.queries';
 import { getAllProjectLlmConfigs } from './project-llm-config.queries';
+
+export { hasRecentOrgMessages } from './org-message-activity.queries';
 
 const COST_COLS = [
 	'provider',
@@ -101,7 +99,6 @@ const INFERENCE_COST_EXPR = {
 };
 
 const HIDDEN_BY_DEFAULT_USAGE_SOURCES: UsageSource[] = ['test'];
-const RECENT_ORG_MESSAGE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const TOTAL_COST_EXPR = sql<number>`${COST_EXPR.inputNoCache} + ${COST_EXPR.inputCacheRead} + ${COST_EXPR.inputCacheWrite} + ${COST_EXPR.output}`;
 
@@ -459,46 +456,6 @@ export const getOrgActiveUserCount = async (orgId: string, period: UsagePeriodRa
 	const [row] = await db.select({ activeUsers: countDistinct(messages.senderId) }).from(messages);
 	return row?.activeUsers ?? 0;
 };
-
-export async function hasRecentOrgMessages(orgId: string, now = new Date()): Promise<boolean> {
-	const [message] = await selectOrgActivityMessages(orgId, orgMessageWindowStart(now), now).limit(1);
-	return message !== undefined;
-}
-
-export function orgMessageWindowStart(now: Date): Date {
-	return new Date(now.getTime() - RECENT_ORG_MESSAGE_WINDOW_MS);
-}
-
-export function orgHasMessagesSince(orgId: Column, since: Date, until?: Date): SQL {
-	return exists(selectOrgActivityMessages(orgId, since, until));
-}
-
-export function selectLatestOrgActivityMessage(orgId: string | Column, since: Date, until?: Date) {
-	return selectOrgActivityMessages(orgId, since, until).orderBy(desc(s.chatMessage.createdAt)).limit(1);
-}
-
-function selectOrgActivityMessages(orgId: string | Column, since: Date, until?: Date) {
-	return selectOrgUserMessages(
-		db.select({ createdAt: s.chatMessage.createdAt }).from(s.chatMessage).$dynamic(),
-		orgId,
-		since,
-		and(inArray(s.chatMessage.source, CHAT_ACTIVITY_SOURCES), until && lte(s.chatMessage.createdAt, until)),
-	);
-}
-
-function selectOrgUserMessages<T extends SQLiteSelect>(query: T, orgId: string | Column, since: Date, filter?: SQL) {
-	return query
-		.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
-		.innerJoin(s.project, eq(s.chat.projectId, s.project.id))
-		.where(
-			and(
-				eq(s.project.orgId, orgId),
-				eq(s.chatMessage.role, 'user'),
-				gte(s.chatMessage.createdAt, since),
-				filter,
-			),
-		);
-}
 
 /** The providers usage can be filtered by: a decision-only vendor shows in the totals but is not one of them. */
 export const getUsedProviders = async (projectId: string, userId?: string): Promise<LlmProvider[]> => {

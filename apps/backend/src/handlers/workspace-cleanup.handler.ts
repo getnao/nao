@@ -7,6 +7,7 @@ import {
 	recordWorkspaceWarningDelivery,
 } from '../queries/organization.queries';
 import { emailService } from '../services/email';
+import { hasStripeBillingProtection } from '../services/stripe.service';
 import { buildWorkspaceCleanupEmail } from '../utils/email-builders';
 import { logger, serializeError } from '../utils/logger';
 
@@ -17,12 +18,25 @@ export async function workspaceCleanupHandler(): Promise<void> {
 		return;
 	}
 
+	const failures: unknown[] = [];
 	try {
-		await cleanupExpiredWorkspaces();
-	} finally {
+		await cleanupExpiredWorkspaces(new Date(), hasStripeBillingProtection);
+	} catch (error) {
+		failures.push(error);
+	}
+	try {
 		if (emailService.isEnabled()) {
 			await sendWorkspaceWarnings();
 		}
+	} catch (error) {
+		failures.push(error);
+	}
+
+	if (failures.length === 1) {
+		throw failures[0];
+	}
+	if (failures.length > 1) {
+		throw new AggregateError(failures, 'Workspace cleanup and warnings both failed');
 	}
 }
 

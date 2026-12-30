@@ -676,6 +676,16 @@ export async function listCloudSubscriptions(stripeCustomerIdValue: string): Pro
 	return subscriptions;
 }
 
+export async function hasStripeBillingProtection(stripeCustomerId: string): Promise<boolean> {
+	// Check open Checkout first so a session completing between the reads is covered by its subscription.
+	if (await findCheckoutSession(stripeCustomerId, 'open', (session) => session.mode === 'subscription')) {
+		return true;
+	}
+	return (await listCloudSubscriptions(stripeCustomerId)).some(
+		({ kind, subscription }) => kind === 'paid-cloud' && !isTerminalBillingStatus(subscription.status),
+	);
+}
+
 export async function getCloudSubscription(stripeSubscriptionId: string): Promise<Stripe.Subscription> {
 	const subscription = await findCloudSubscription(stripeSubscriptionId);
 	if (!subscription) {

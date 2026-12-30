@@ -6,6 +6,9 @@ import { db } from '../../src/db/db';
 import { workspaceCleanupHandler } from '../../src/handlers/workspace-cleanup.handler';
 import { cancelWorkspaceCleanup, getWorkspaceCleanupNotice } from '../../src/queries/organization.queries';
 import { emailService } from '../../src/services/email';
+import { hasStripeBillingProtection } from '../../src/services/stripe.service';
+import { serializeError } from '../../src/utils/logger';
+import { failUpdatesOf } from '../helpers/in-memory-db';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
@@ -25,6 +28,11 @@ vi.mock('../../src/services/email', () => ({
 	emailService: { isEnabled: vi.fn(), sendEmail: vi.fn() },
 }));
 
+vi.mock('../../src/services/stripe.service', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/stripe.service')>()),
+	hasStripeBillingProtection: vi.fn(),
+}));
+
 const DAY = 86_400_000;
 const NOW = Date.UTC(2027, 0, 3, 12);
 const PRIMARY_ADMIN = { id: 'admin', name: 'Admin', email: 'admin@example.com' };
@@ -38,6 +46,7 @@ beforeEach(async () => {
 	deployment.isCloud = true;
 	vi.mocked(emailService.isEnabled).mockReturnValue(true);
 	sendEmail.mockReset().mockResolvedValue(undefined);
+	vi.mocked(hasStripeBillingProtection).mockReset();
 	await db.insert(s.user).values([PRIMARY_ADMIN, SECOND_ADMIN, MEMBER]);
 });
 
@@ -137,6 +146,59 @@ describe('hourly workspace cleanup', () => {
 		const [project] = await db.select().from(s.project).where(eq(s.project.orgId, 'upgrades'));
 		expect(project.envVars).toEqual({ EXAMPLE: 'value' });
 		expect(sendEmail).not.toHaveBeenCalled();
+	});
+
+	it.each(['protected', 'unavailable', 'unprotected'] as const)(
+		'handles a %s Stripe billing check before deleting credentials',
+		async (result) => {
+			await seedWorkspace('expired', { cleanupNoticeId: 'old-notice', cleanupDeadlineAt: new Date(NOW - DAY) });
+			await db.insert(s.organizationBilling).values({ orgId: 'expired', stripeCustomerId: 'cus_pending' });
+			const check = vi.mocked(hasStripeBillingProtection);
+			if (result === 'unavailable') {
+				check.mockRejectedValue(new Error('Stripe unavailable'));
+				await expect(workspaceCleanupHandler()).rejects.toThrow('Workspace cleanup failed');
+			} else {
+				check.mockResolvedValue(result === 'protected');
+				await workspaceCleanupHandler();
+			}
+
+			expect(check).toHaveBeenCalledExactlyOnceWith('cus_pending');
+			expect((await readWorkspace('expired')).deactivatedAt).toEqual(
+				result === 'unprotected' ? new Date(NOW) : null,
+			);
+			const [project] = await db.select().from(s.project).where(eq(s.project.orgId, 'expired'));
+			expect(project.envVars).toEqual(result === 'unprotected' ? {} : { EXAMPLE: 'value' });
+		},
+	);
+
+	it('reports both failures when cleanup and warning creation fail in the same run', async () => {
+		await seedWorkspace('expired', { cleanupNoticeId: 'old-notice', cleanupDeadlineAt: new Date(NOW - DAY) });
+		await db.insert(s.organizationBilling).values({ orgId: 'expired', stripeCustomerId: 'cus_pending' });
+		await seedWorkspace('idle');
+		vi.mocked(hasStripeBillingProtection).mockRejectedValue(new Error('Stripe unavailable'));
+
+		const restoreUpdates = failUpdatesOf(db, 'organization');
+		try {
+			const error = await workspaceCleanupHandler().catch((error: unknown) => error);
+			expect(error).toBeInstanceOf(AggregateError);
+			const logError = serializeError(error);
+			expect(logError).toMatchObject({
+				errors: [
+					{
+						errors: [
+							{
+								message: 'Workspace cleanup failed for organization expired',
+								cause: { message: 'Stripe unavailable' },
+							},
+						],
+					},
+					{ errors: [{ message: 'Workspace warning failed for organization idle' }] },
+				],
+			});
+			expect(JSON.stringify(logError)).toContain('disk full');
+		} finally {
+			restoreUpdates();
+		}
 	});
 
 	it('does not arm cleanup until SMTP accepts a warning, then retries only the missing delivery', async () => {

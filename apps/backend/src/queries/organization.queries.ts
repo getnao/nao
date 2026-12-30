@@ -1,5 +1,5 @@
 import type { MemberStatus, UserRole } from '@nao/shared/types';
-import { and, asc, count, eq, exists, gt, inArray, isNotNull, isNull, lte, not, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, exists, gt, inArray, isNotNull, isNull, lte, not, or, type SQL, sql } from 'drizzle-orm';
 
 import s, { DBOrganization, DBOrgMember, NewOrganization, NewOrgMember } from '../db/abstractSchema';
 import { db, type DBExecutor } from '../db/db';
@@ -12,9 +12,13 @@ import { getConfiguredProjectPaths, getProjectNameFromPath } from '../utils/proj
 import { isDomainCoveredBy } from '../utils/utils';
 import { organizationHasLivePaidSubscription } from './billing.queries';
 import { clearOrganizationWarehouseProvisioningCredentialsSteps } from './onboarding/warehouse-provisioning-job.queries';
+import {
+	orgHasMessagesSince,
+	orgMessageWindowStart,
+	selectLatestOrgActivityMessage,
+} from './org-message-activity.queries';
 import * as projectQueries from './project.queries';
 import * as ssoProviderQueries from './sso-provider.queries';
-import { orgHasMessagesSince, orgMessageWindowStart, selectLatestOrgActivityMessage } from './usage.queries';
 import * as userQueries from './user.queries';
 
 const WORKSPACE_WARNING_PERIOD_MS = 5 * 24 * 60 * 60 * 1000;
@@ -164,7 +168,10 @@ export async function recordWorkspaceWarningDelivery(
 	return notice;
 }
 
-export async function cleanupExpiredWorkspaces(now = new Date()): Promise<void> {
+export async function cleanupExpiredWorkspaces(
+	now = new Date(),
+	hasStripeBillingProtection?: (stripeCustomerId: string) => Promise<boolean>,
+): Promise<void> {
 	const org = s.organization;
 	const openNotice = and(isNotNull(org.cleanupNoticeId), isNull(org.cleanupCancelledAt), isNull(org.deactivatedAt));
 	const paid = organizationHasLivePaidSubscription(org.id);
@@ -184,25 +191,33 @@ export async function cleanupExpiredWorkspaces(now = new Date()): Promise<void> 
 
 	const expired = and(openNotice, lte(org.cleanupDeadlineAt, now), not(paid));
 	const candidates = await db
-		.select({ id: org.id, noticeId: org.cleanupNoticeId, deadline: org.cleanupDeadlineAt })
+		.select({
+			id: org.id,
+			noticeId: org.cleanupNoticeId,
+			deadline: org.cleanupDeadlineAt,
+			stripeCustomerId: s.organizationBilling.stripeCustomerId,
+		})
 		.from(org)
+		.leftJoin(s.organizationBilling, eq(s.organizationBilling.orgId, org.id))
 		.where(expired);
 	const failures: Error[] = [];
 
-	for (const { id, noticeId, deadline } of candidates) {
+	for (const { id, noticeId, deadline, stripeCustomerId } of candidates) {
 		if (!noticeId || !deadline) {
 			continue;
 		}
 		try {
+			if (
+				stripeCustomerId &&
+				(!hasStripeBillingProtection || (await hasStripeBillingProtection(stripeCustomerId)))
+			) {
+				continue;
+			}
 			const since = workspaceActivityStart(now, deadline);
 			const resumed = orgHasMessagesSince(org.id, since);
 			await runStepsInTransaction(function* () {
 				const notice = and(eq(org.id, id), eq(org.cleanupNoticeId, noticeId), expired);
-				// Wait for in-flight message saves before taking the snapshot used to check for activity.
-				const [locked] = yield* rows((tx) =>
-					lockForNoKeyUpdate(tx.select({ id: org.id }).from(org).where(notice)),
-				);
-				if (!locked) {
+				if (!(yield* lockWorkspaceForCleanup(notice))) {
 					return;
 				}
 
@@ -241,6 +256,16 @@ export async function cleanupExpiredWorkspaces(now = new Date()): Promise<void> 
 	if (failures.length > 0) {
 		throw new AggregateError(failures, `Workspace cleanup failed for ${failures.length} organization(s)`);
 	}
+}
+
+/** Waits for in-flight message and billing writes before cleanup rechecks eligibility. */
+function* lockWorkspaceForCleanup(notice: SQL | undefined): Steps<boolean> {
+	if (!notice) {
+		return false;
+	}
+	const org = s.organization;
+	const [locked] = yield* rows((tx) => lockForNoKeyUpdate(tx.select({ id: org.id }).from(org).where(notice)));
+	return Boolean(locked);
 }
 
 function* purgeWorkspaceCredentials(orgId: string, now: Date): Steps<void> {

@@ -14,6 +14,7 @@ let client: ReturnType<typeof postgres>;
 let appDb: ReturnType<typeof drizzle>;
 let schema: typeof import('../../src/db/pg-schema');
 let chats: typeof import('../../src/queries/chat.queries');
+let billing: typeof import('../../src/queries/billing.queries');
 let cleanupExpiredWorkspaces: typeof import('../../src/queries/organization.queries').cleanupExpiredWorkspaces;
 let steps: typeof import('../../src/db/query-steps');
 
@@ -35,6 +36,7 @@ describe.skipIf(!serverUrl)('workspace cleanup on PostgreSQL', () => {
 		vi.stubEnv('CLOUD_GITHUB_PROJECT_SKIP_PUBLISHING', 'true');
 		schema = await import('../../src/db/pg-schema');
 		chats = await import('../../src/queries/chat.queries');
+		billing = await import('../../src/queries/billing.queries');
 		({ cleanupExpiredWorkspaces } = await import('../../src/queries/organization.queries'));
 		steps = await import('../../src/db/query-steps');
 	});
@@ -110,6 +112,59 @@ describe.skipIf(!serverUrl)('workspace cleanup on PostgreSQL', () => {
 			await Promise.allSettled([blocker, cleanup, writer]);
 		}
 	});
+
+	it('waits for a paid subscription projection before deciding whether to delete credentials', async () => {
+		const workspace = await seedWorkspace('paid-first');
+		const stripeCustomerId = 'cus_paid';
+		await appDb.insert(schema.organizationBilling).values({ orgId: workspace.id, stripeCustomerId });
+		const { token } = await billing.claimBillingSync(workspace.id, stripeCustomerId);
+		const locked = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const blocker = client.begin(async (tx) => {
+			await tx`select org_id from organization_billing where org_id = ${workspace.id} for update`;
+			locked.resolve();
+			await release.promise;
+		});
+		let projection: Promise<boolean> | undefined;
+		let cleanup: Promise<void> | undefined;
+		try {
+			await Promise.race([locked.promise, blocker]);
+			projection = billing.updateSubscriptionProjection(workspace.id, token, {
+				billingPlan: 'cloud_unlimited_monthly_v1',
+				billingStatus: 'active',
+				stripeCustomerId,
+				stripeSubscriptionId: 'sub_paid',
+				stripePriceId: 'price_paid',
+				seatQuantity: 1,
+				stripeSubscriptionScheduleId: null,
+				pendingBillingPlan: null,
+				pendingSeatQuantity: null,
+				trialStartedAt: null,
+				trialEndsAt: null,
+				currentPeriodStartsAt: null,
+				currentPeriodEndsAt: null,
+				cancellationScheduled: false,
+				hasDefaultPaymentMethod: true,
+				billingAccessEndsAt: null,
+			});
+			await expectWaitingQuery('update "organization_billing"%');
+			let cleanupFinished = false;
+			cleanup = cleanupExpiredWorkspaces(new Date(), async () => false).then(() => {
+				cleanupFinished = true;
+			});
+			await expectWaitingQuery('%for no key update%', () => cleanupFinished);
+			release.resolve();
+			await expect(projection).resolves.toBe(true);
+			await cleanup;
+			expect(await workspace.read()).toMatchObject({
+				deactivatedAt: null,
+				envVars: { TEST_SECRET: 'example' },
+			});
+		} finally {
+			release.resolve();
+			await Promise.allSettled([blocker, projection, cleanup]);
+		}
+	});
 });
 
 async function seedWorkspace(id: string) {
@@ -134,6 +189,7 @@ async function seedWorkspace(id: string) {
 	});
 	await appDb.insert(schema.chat).values({ id: chatId, projectId, userId });
 	return {
+		id,
 		userId,
 		projectId,
 		chatId,
@@ -152,9 +208,12 @@ async function seedWorkspace(id: string) {
 	};
 }
 
-async function expectWaitingQuery(pattern: string) {
+async function expectWaitingQuery(pattern: string, finished?: () => boolean) {
 	await vi.waitFor(
 		async () => {
+			if (finished?.()) {
+				return;
+			}
 			const [result] = await client<{ waiting: boolean }[]>`
 			select exists (
 				select 1 from pg_stat_activity where datname = current_database()

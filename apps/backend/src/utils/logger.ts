@@ -11,19 +11,32 @@ interface LogOptions {
 	logToConsole?: boolean;
 }
 
-/** Extracts structured error info (name, message, stack) from unknown caught values. */
+const MAX_CAUSE_DEPTH = 5;
+
+/** Extracts structured error info from unknown caught values. */
 export function serializeError(error: unknown): Record<string, unknown> {
+	return serializeErrorDetails(error, MAX_CAUSE_DEPTH);
+}
+
+function serializeErrorDetails(error: unknown, remainingDepth: number): Record<string, unknown> {
 	if (error instanceof Error) {
-		return {
+		const details: Record<string, unknown> = {
 			name: error.name,
 			message: redactSecrets(error.message),
 			stack: error.stack ? redactSecrets(error.stack) : error.stack,
 		};
+		if (remainingDepth > 0) {
+			if (error.cause !== undefined) {
+				details.cause = serializeErrorDetails(error.cause, remainingDepth - 1);
+			}
+			if (error instanceof AggregateError) {
+				details.errors = error.errors.map((entry: unknown) => serializeErrorDetails(entry, remainingDepth - 1));
+			}
+		}
+		return details;
 	}
 	return { value: redactSecrets(String(error)) };
 }
-
-const MAX_CAUSE_DEPTH = 5;
 
 /**
  * Joins an error's message with those of its `cause` chain, so wrapper errors such as

@@ -161,6 +161,7 @@ export async function createCloudTrialCheckoutForAdmin(input: AdminBillingChecko
 	}
 	const quantity = await planQuantity(input.planKey, input.seats);
 	const stripeCustomerId = await ensureCloudCustomer(organization, input.userId);
+	await requireActiveWorkspaceForCheckout(organization.id);
 	const createCheckout = () =>
 		createCloudCheckoutSession({
 			planKey: input.planKey,
@@ -304,6 +305,7 @@ export async function createCloudResubscribeForAdmin(input: AdminBillingCheckout
 	}
 	const quantity = await planQuantity(input.planKey, input.seats);
 	const stripeCustomerId = await ensureCloudCustomer(organization, input.userId);
+	await requireActiveWorkspaceForCheckout(organization.id);
 	return createCloudResubscribeSession({
 		planKey: input.planKey,
 		quantity,
@@ -361,6 +363,12 @@ async function loadReconciledCloudBillingOrganization(organizationId: string): P
 		organizationIdHint: organization.id,
 	});
 	return loadCloudBillingOrganization(organizationId);
+}
+
+async function requireActiveWorkspaceForCheckout(organizationId: string): Promise<void> {
+	if (!(await billingQueries.protectWorkspaceForSubscriptionCheckout(organizationId))) {
+		throw new CloudBillingManagementInputError('This workspace has been deactivated');
+	}
 }
 
 async function ensureCloudCustomer(organization: OrganizationWithBilling, userId: string): Promise<string> {
