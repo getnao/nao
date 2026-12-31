@@ -7,6 +7,7 @@ from .confluence.provider import ConfluenceSyncProvider
 from .databases.provider import DatabaseSyncProvider
 from .notion.provider import NotionSyncProvider
 from .obsidian.provider import ObsidianSyncProvider
+from .powerbi.provider import PowerBISyncProvider
 from .repositories.provider import RepositorySyncProvider
 from .semantic_layer.provider import SemanticLayerSyncProvider
 
@@ -18,6 +19,7 @@ PROVIDER_REGISTRY: dict[str, SyncProvider] = {
     "repositories": RepositorySyncProvider(),
     "databases": DatabaseSyncProvider(),
     "semantics": SemanticLayerSyncProvider(),
+    "powerbi": PowerBISyncProvider(),
 }
 
 # Aliases mapping shortcut names to canonical provider names
@@ -33,6 +35,8 @@ PROVIDER_ALIASES: dict[str, str] = {
     "semantic_layer": "semantics",
     "semantic-layer": "semantics",
     "sl": "semantics",
+    "power-bi": "powerbi",
+    "pbi": "powerbi",
 }
 
 # Default providers in order of execution
@@ -98,6 +102,7 @@ __all__ = [
     "DatabaseSyncProvider",
     "RepositorySyncProvider",
     "SemanticLayerSyncProvider",
+    "PowerBISyncProvider",
     "PROVIDER_REGISTRY",
     "PROVIDER_ALIASES",
     "PROVIDER_CHOICES",

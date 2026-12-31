@@ -184,6 +184,8 @@ notion:
   pages: [page]
 confluence:
   base_url: https://acme.atlassian.net/wiki
+powerbi:
+  tenant_id: tenant
 llm:
   providers:
     - provider: openai
@@ -224,6 +226,8 @@ llm:
 				'objects.githubusercontent.com',
 				'api.notion.com',
 				'acme.atlassian.net',
+				'login.microsoftonline.com',
+				'api.fabric.microsoft.com',
 				'api.openai.com',
 				'bedrock-runtime.ap-southeast-2.amazonaws.com',
 				'europe-west1-aiplatform.googleapis.com',

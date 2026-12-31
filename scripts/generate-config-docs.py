@@ -52,6 +52,7 @@ from nao_core.config.llm import (  # noqa: E402
 from nao_core.config.mcp import McpConfig  # noqa: E402
 from nao_core.config.notion import NotionConfig  # noqa: E402
 from nao_core.config.obsidian import ObsidianConfig  # noqa: E402
+from nao_core.config.powerbi import PowerBIConfig, PowerBISemanticModel  # noqa: E402
 from nao_core.config.repos.base import RepoConfig, RepoTarget  # noqa: E402
 from nao_core.config.skills import SkillsConfig  # noqa: E402
 from nao_core.config.slack import SlackConfig  # noqa: E402
@@ -306,6 +307,17 @@ def _section_skills() -> str:
     return "\n".join(parts)
 
 
+def _section_powerbi() -> str:
+    parts: list[str] = []
+    parts.append("## PowerBIConfig\n")
+    parts.append(_fields_table(PowerBIConfig))
+    parts.append("")
+    parts.append("### PowerBISemanticModel\n")
+    parts.append(_fields_table(PowerBISemanticModel))
+    parts.append("")
+    return "\n".join(parts)
+
+
 def _example_yaml() -> str:
     return """\
 ## Example
@@ -424,6 +436,7 @@ def generate_markdown() -> str:
     parts.append(_section_slack())
     parts.append(_section_mcp())
     parts.append(_section_skills())
+    parts.append(_section_powerbi())
     parts.append(_example_yaml())
 
     # JSON Schema appendix

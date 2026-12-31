@@ -48,7 +48,15 @@ import { escapeRegExp } from './utils';
 const DATABASE_TEMPLATES = ['columns', 'preview', 'profiling', 'query_history', 'ai_summary'] as const;
 const DEFAULT_DATABASE_TEMPLATES = ['columns', 'preview'] as const;
 const MAX_SYNC_TEMPLATE_SIZE = 1024 * 1024;
-const SYNC_CONFIG_SECTIONS = ['databases', 'repos', 'notion', 'confluence', 'obsidian', 'semantic_layer'] as const;
+const SYNC_CONFIG_SECTIONS = [
+	'databases',
+	'repos',
+	'notion',
+	'confluence',
+	'obsidian',
+	'semantic_layer',
+	'powerbi',
+] as const;
 const TEMPLATE_EXCLUDED_DIRECTORIES = new Set([
 	'templates',
 	'.git',
@@ -83,6 +91,7 @@ export type ContextPresence = {
 	/** Project-relative path of the rules file, `RULES.md` unless nao_config.yaml sets `rules_file`. */
 	rulesFile?: string;
 	semantics: boolean;
+	powerbiSemantics?: boolean;
 	docs: boolean;
 	notionDocs: boolean;
 	databases: boolean;
@@ -467,6 +476,7 @@ export function extractContextPresence(projectFolder: string): ContextPresence {
 		rules: fs.existsSync(path.join(projectFolder, rulesFile)),
 		rulesFile,
 		semantics: hasDirectoryContent(path.join(projectFolder, 'semantics')),
+		powerbiSemantics: hasDirectoryContent(path.join(projectFolder, 'semantics', 'powerbi')),
 		docs: hasDirectoryContent(path.join(projectFolder, 'docs')),
 		notionDocs: hasDirectoryContent(path.join(projectFolder, 'docs', 'notion')),
 		databases: hasDirectoryContent(path.join(projectFolder, 'databases')),

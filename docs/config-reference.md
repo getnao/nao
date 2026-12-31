@@ -24,6 +24,7 @@ Values wrapped in `${{ env('VAR') }}` or `{{ env('VAR') }}` are resolved from en
 | `test`           | [TestConfig](#testconfig)                   | No       | `null`  | The defaults used by `nao test`                                                                                             |
 | `semantic_layer` | [SemanticLayerConfig](#semanticlayerconfig) | No       | `null`  | The semantic layer (dbt MetricFlow) the agent can query                                                                     |
 | `tableau`        | [TableauConfig](#tableauconfig)             | No       | `null`  | The Tableau connection                                                                                                      |
+| `powerbi`        | [PowerBIConfig](#powerbiconfig)             | No       | `null`  | The Power BI semantic models synced as business definitions                                                                 |
 | `query_tag`      | [QueryTagConfig](#querytagconfig)           | No       | `null`  | The comment added to every SQL query sent to a warehouse                                                                    |
 | `rules_file`     | string                                      | No       | `null`  | The agent rules file, `RULES.md` by default. It can live in a synced repository, e.g. 'repos/business_context/nao/RULES.md' |
 
@@ -456,6 +457,23 @@ Used for `ai_summary` generation when `annotation_model` is not set.
 | Property      | Type   | Required | Default | Description               |
 | ------------- | ------ | -------- | ------- | ------------------------- |
 | `folder_path` | string | **Yes**  | —       | Path to the skills folder |
+
+## PowerBIConfig
+
+| Property          | Type                                            | Required | Default | Description                                      |
+| ----------------- | ----------------------------------------------- | -------- | ------- | ------------------------------------------------ |
+| `tenant_id`       | string                                          | **Yes**  | —       | Microsoft Entra (Azure AD) tenant ID             |
+| `client_id`       | string                                          | **Yes**  | —       | Application (client) ID of the service principal |
+| `client_secret`   | string                                          | **Yes**  | —       | Client secret of the service principal           |
+| `semantic_models` | [PowerBISemanticModel](#powerbisemanticmodel)[] | **Yes**  | —       | The semantic models to sync                      |
+
+### PowerBISemanticModel
+
+| Property            | Type   | Required | Default | Description                                                                                                  |
+| ------------------- | ------ | -------- | ------- | ------------------------------------------------------------------------------------------------------------ |
+| `name`              | string | **Yes**  | —       | Folder name of the model under semantics/powerbi/, unique regardless of case (letters, digits, '\_' and '-') |
+| `workspace_id`      | string | **Yes**  | —       | ID of the Power BI / Fabric workspace that holds the semantic model                                          |
+| `semantic_model_id` | string | **Yes**  | —       | ID of the semantic model (called dataset in older Power BI screens)                                          |
 
 ## Example
 
