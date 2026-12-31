@@ -10,6 +10,7 @@ import type { InboxSearch } from '@/lib/inbox-actions';
 import { AutomationsFeed, inboxLayoutStorage, isTypingTarget } from '@/components/automations-feed';
 import { applyFeedFilters, FeedFilterBar, useFeedFilters } from '@/components/feed-filter-bar';
 import { InboxActionsBar, InboxReviewHeader, remainingReviewItems } from '@/components/inbox-actions-bar';
+import { CHAT_REVIEW_DECLINE_COPY } from '@/components/inbox-request-actions';
 import { MobileHeader } from '@/components/mobile-header';
 import { SidePanel } from '@/components/side-panel/side-panel';
 import { SidePanelHeader } from '@/components/side-panel/side-panel-header';
@@ -21,12 +22,14 @@ import { StoryPanelHostProvider } from '@/contexts/story-panel-host';
 import { useSidePanel } from '@/hooks/use-side-panel';
 import {
 	getItemStoryId,
-	getRowSecurityReview,
+	getReview,
 	isInboxProblem,
 	isPendingApproverRequest,
 	waitingActionItems,
 } from '@/lib/inbox-actions';
 import { foldFeedItems, unreadFeedEvents } from '@/lib/inbox-folds';
+import { getSafeRedirectPath } from '@/lib/safe-redirect';
+import { invalidateChatReviewCaches } from '@/hooks/use-chat-reviews';
 import { Button } from '@/components/ui/button';
 import { IconSegmentedToggle } from '@/components/ui/icon-segmented-toggle';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -113,8 +116,9 @@ function InboxPage() {
 	/** The row shown first is never selected, so the inbox entry saves it to land on it again, even once read. */
 	function openNotification(notificationId: string, linkUrl: string | null, fromInbox: InboxSearch) {
 		markRead.mutate({ notificationId });
-		if (linkUrl) {
-			void setInboxSearch(fromInbox).then(() => navigate({ to: linkUrl, state: { fromInbox } }));
+		const path = getSafeRedirectPath(linkUrl);
+		if (path) {
+			void setInboxSearch(fromInbox).then(() => navigate({ href: path, state: { fromInbox } }));
 		}
 	}
 
@@ -173,27 +177,46 @@ function InboxPage() {
 			}),
 			queryClient.invalidateQueries({ queryKey: trpc.notification.unreadCount.queryKey() }),
 			queryClient.invalidateQueries({ queryKey: trpc.storyShare.pathKey() }),
+			invalidateChatReviewCaches(queryClient),
 		]);
 	}
-	const reviewRequest = useMutation(
+	const rowSecurityDecision = useMutation(
 		trpc.storyShare.reviewRowSecurityBypass.mutationOptions({ onSettled: invalidateRequestCaches }),
 	);
-	const { mutate: mutateReview, isPending: isReviewPending } = reviewRequest;
+	const chatReviewDecision = useMutation(
+		trpc.chatReview.decide.mutationOptions({ onSettled: invalidateRequestCaches }),
+	);
+	const [decidedItemId, setDecidedItemId] = useState<string | null>(null);
+	const isReviewPending = rowSecurityDecision.isPending || chatReviewDecision.isPending;
+	const decisionError = rowSecurityDecision.error ?? chatReviewDecision.error;
+	const { mutate: decideRowSecurity, reset: resetRowSecurityDecision } = rowSecurityDecision;
+	const { mutate: decideChatReview, reset: resetChatReviewDecision } = chatReviewDecision;
 
 	const handleReviewRequest = useCallback(
 		(item: AutomationFeedItem, isApproved: boolean, note?: string) => {
-			const review = getRowSecurityReview(item);
+			const review = getReview(item);
 			if (!review || isReviewPending) {
 				return;
 			}
-			mutateReview({
+			setDecidedItemId(item.id);
+			resetRowSecurityDecision();
+			resetChatReviewDecision();
+			if (review.kind === 'chat_review') {
+				decideChatReview({
+					reviewId: review.reviewId,
+					verdict: isApproved ? 'approved' : 'needs_changes',
+					comment: note,
+				});
+				return;
+			}
+			decideRowSecurity({
 				storyId: review.storyId,
 				isApproved,
 				note,
 				audienceLabel: review.audienceLabel ?? undefined,
 			});
 		},
-		[isReviewPending, mutateReview],
+		[isReviewPending, decideChatReview, decideRowSecurity, resetChatReviewDecision, resetRowSecurityDecision],
 	);
 
 	const automationItems = automations.data ?? [];
@@ -234,11 +257,9 @@ function InboxPage() {
 	const waitingItems = useMemo(() => waitingActionItems(feedItems), [feedItems]);
 	const reviewItem = waitingItems.find((item) => item.id === reviewId) ?? null;
 	const reviewIndex = reviewItem ? waitingItems.findIndex((item) => item.id === reviewItem.id) : -1;
-	const reviewedFeedId =
-		feedItems.find((item) => getRowSecurityReview(item)?.storyId === reviewRequest.variables?.storyId)?.id ?? null;
-	const reviewingFeedId = isReviewPending ? reviewedFeedId : null;
+	const reviewingFeedId = isReviewPending ? decidedItemId : null;
 	const reviewError =
-		reviewRequest.error && reviewedFeedId ? { itemId: reviewedFeedId, message: reviewRequest.error.message } : null;
+		decisionError && decidedItemId ? { itemId: decidedItemId, message: decisionError.message } : null;
 	const isLoading = config.isLoading || notifications.isLoading || (automationsEnabled && feed.isLoading);
 	const reviewCursorRef = useRef(0);
 	if (reviewIndex >= 0) {
@@ -347,6 +368,9 @@ function InboxPage() {
 						index={reviewIndex}
 						total={waitingItems.length}
 						canDecide={isPendingApproverRequest(reviewItem) && !isReviewPending}
+						declineLabel={
+							getReview(reviewItem)?.kind === 'chat_review' ? CHAT_REVIEW_DECLINE_COPY.label : undefined
+						}
 						onApprove={() => handleReviewRequest(reviewItem, true)}
 						onDecline={() => handleReviewRequest(reviewItem, false)}
 						onPrevious={goPreviousReview}

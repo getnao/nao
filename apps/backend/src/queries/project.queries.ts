@@ -48,6 +48,7 @@ import { HandlerError } from '../utils/error';
 import { toContainsLikePattern } from '../utils/like-pattern';
 import { isOpenProject } from '../utils/open-projects';
 import { getDefaultProjectPath } from '../utils/project-paths';
+import { chatReviewStatusExpr } from './chat-review.queries';
 import { createCostLookup, TOTAL_COST_EXPR } from './usage.queries';
 import { userHasPassword, userMemberStatus } from './user.queries';
 import { getImpersonatedGroupIds } from './user-group-impersonation.queries';
@@ -1003,6 +1004,7 @@ export const listProjectChats = async (
 			upvotes: upvotesExpr.as('upvotes'),
 			toolErrorCount: toolErrorCountExpr.as('toolErrorCount'),
 			toolAvailableCount: toolAvailableCountExpr.as('toolAvailableCount'),
+			reviewStatus: chatReviewStatusExpr.as('reviewStatus'),
 		})
 		.from(s.chat)
 		.innerJoin(s.user, eq(s.chat.userId, s.user.id))
@@ -1046,6 +1048,7 @@ export const listProjectChats = async (
 			upvotes: Number(row.upvotes ?? 0),
 			toolErrorCount: Number(row.toolErrorCount ?? 0),
 			toolAvailableCount: Number(row.toolAvailableCount ?? 0),
+			reviewStatus: row.reviewStatus ?? null,
 		})),
 		total: Number(total ?? 0),
 		facets,

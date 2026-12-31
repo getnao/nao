@@ -17,6 +17,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import type { ProjectChatListItem } from '@nao/shared/types';
 import { Avatar } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
+import { ChatReviewStatusBadge } from '@/components/chat-messages/chat-review';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import DiscordIcon from '@/components/icons/discord.svg';
 import MattermostIcon from '@/components/icons/mattermost.svg';
@@ -143,6 +144,15 @@ export function getChatsReplayColumns(): ColumnDef<ProjectChatListItem>[] {
 						)}
 					</div>
 				);
+			},
+		},
+		{
+			accessorKey: 'reviewStatus',
+			header: 'Review',
+			enableSorting: false,
+			cell: ({ row }) => {
+				const status = row.original.reviewStatus;
+				return status ? <ChatReviewStatusBadge status={status} className='h-4 px-1.5 text-xs' /> : null;
 			},
 		},
 		{

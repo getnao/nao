@@ -31,6 +31,7 @@ import { useCanUseSqlEditor } from '@/hooks/use-sql-assist';
 import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { brandingAssetUrl, useBranding } from '@/hooks/use-branding';
 import { useChatViewPreferences } from '@/hooks/use-chat-view-preferences';
+import { useRefreshReviewsOnNotification } from '@/hooks/use-chat-reviews';
 import { useGroupedChats } from '@/hooks/use-grouped-chats';
 import { useCloudSetupState } from '@/hooks/use-cloud-setup-state';
 import { resetLastAppLocation, useTrackLastAppLocation } from '@/hooks/use-last-app-location';
@@ -81,7 +82,9 @@ export function Sidebar() {
 	const isCloud = useIsCloud();
 	const automationsEnabled = config.data?.automationsEnabled === true;
 	const showAutomations = project.data != null && !isViewer && automationsEnabled;
-	const unreadCount = useUnreadCount(project.data?.id).data ?? 0;
+	const unreadCountData = useUnreadCount(project.data?.id).data;
+	const unreadCount = unreadCountData ?? 0;
+	useRefreshReviewsOnNotification(unreadCountData);
 	const unreadAutomationRunCount = useUnreadAutomationRunCount(showAutomations, project.data?.id).data ?? 0;
 	const hasInboxActivity = unreadCount > 0 || unreadAutomationRunCount > 0;
 	const { groupBy, filters, setGroupBy, toggleFilter } = useChatViewPreferences();

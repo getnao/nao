@@ -30,7 +30,7 @@ const listNewestNotifications = (userId: string, projectId: string, limit: numbe
 		.select()
 		.from(s.notification)
 		.where(
-			and(eq(s.notification.userId, userId), eq(s.notification.projectId, projectId), isNotAboutDeletedStory()),
+			and(eq(s.notification.userId, userId), eq(s.notification.projectId, projectId), isNotAboutDeletedSubject()),
 		)
 		.orderBy(desc(s.notification.createdAt))
 		.limit(limit)
@@ -45,11 +45,10 @@ const listWaitingNotifications = (userId: string, projectId: string) =>
 			and(
 				eq(s.notification.userId, userId),
 				eq(s.notification.projectId, projectId),
-				isNotAboutDeletedStory(),
+				isNotAboutDeletedSubject(),
 				or(
 					and(
 						eq(s.notification.category, 'request'),
-						eq(payloadField('kind'), 'row_security_review'),
 						eq(payloadField('role'), 'approver'),
 						eq(payloadField('status'), 'pending'),
 					),
@@ -79,7 +78,7 @@ export const countUnread = async (userId: string, projectId: string): Promise<nu
 				eq(s.notification.userId, userId),
 				eq(s.notification.projectId, projectId),
 				isNull(s.notification.readAt),
-				isNotAboutDeletedStory(),
+				isNotAboutDeletedSubject(),
 			),
 		)
 		.execute();
@@ -133,6 +132,17 @@ export const deleteNotifications = async (ids: string[]): Promise<void> => {
 	await db.delete(s.notification).where(inArray(s.notification.id, ids)).execute();
 };
 
+/** Checks the status as it deletes, as a decision can turn an item into its verdict after it was listed. */
+export const deletePendingNotifications = async (ids: string[]): Promise<void> => {
+	if (ids.length === 0) {
+		return;
+	}
+	await db
+		.delete(s.notification)
+		.where(and(inArray(s.notification.id, ids), eq(payloadField('status'), 'pending')))
+		.execute();
+};
+
 /** The user's item about a broken story, resolved or not, so a new failure updates it instead of adding another. */
 export const findStoryProblem = async (
 	userId: string,
@@ -184,7 +194,14 @@ export const hasStoryHealthAlert = async (
 	});
 };
 
-/** An item about a story only makes sense with it, and a story can be deleted by many paths without clearing them. */
+/**
+ * An item about a story or an answer only makes sense with it, and both can be deleted, or an answer replaced by an
+ * edit, by many paths without clearing the items about them.
+ */
+function isNotAboutDeletedSubject() {
+	return and(isNotAboutDeletedStory(), isNotAboutDeletedAnswer());
+}
+
 function isNotAboutDeletedStory() {
 	return or(
 		isNull(payloadField('storyId')),
@@ -193,6 +210,25 @@ function isNotAboutDeletedStory() {
 				.select({ id: s.story.id })
 				.from(s.story)
 				.where(eq(s.story.id, payloadField('storyId'))),
+		),
+	);
+}
+
+function isNotAboutDeletedAnswer() {
+	return or(
+		isNull(payloadField('messageId')),
+		exists(
+			db
+				.select({ id: s.chatMessage.id })
+				.from(s.chatMessage)
+				.innerJoin(s.chat, eq(s.chat.id, s.chatMessage.chatId))
+				.where(
+					and(
+						eq(s.chatMessage.id, payloadField('messageId')),
+						isNull(s.chatMessage.supersededAt),
+						isNull(s.chat.deletedAt),
+					),
+				),
 		),
 	);
 }
@@ -206,7 +242,7 @@ function isStoryProblem(storyId: string, kind: StoryProblemKind) {
 	);
 }
 
-function payloadField(field: 'kind' | 'role' | 'status' | 'storyId' | 'reason' | 'resolvedAt') {
+function payloadField(field: 'kind' | 'role' | 'status' | 'storyId' | 'messageId' | 'reason' | 'resolvedAt') {
 	return dbConfig.dialect === Dialect.Postgres
 		? sql<string | null>`${s.notification.payload}->>${field}`
 		: sql<string | null>`json_extract(${s.notification.payload}, ${`$.${field}`})`;

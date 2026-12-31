@@ -15,6 +15,7 @@ import { SidePanel } from '@/components/side-panel/side-panel';
 import { Avatar } from '@/components/ui/avatar';
 import { Spinner } from '@/components/ui/spinner';
 import { ChatMessagesReadonly } from '@/components/chat-messages/chat-messages-readonly';
+import { ChatReviewThread } from '@/components/chat-messages/chat-review';
 import { ChatStoryShortcut } from '@/components/chat-story-shortcut';
 import { StoryOpenButton } from '@/components/story-open-button';
 import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
@@ -134,13 +135,24 @@ export function ChatsReplayPanel({
 	});
 	const { data: session } = useSession();
 	const replay = chatReplayQuery.data;
-	const isOwner = session?.user?.id === replay?.chatOwnerId;
+	const userId = session?.user?.id;
+	const isOwner = userId === replay?.chatOwnerId;
 	const title = replay?.title ?? 'Chat replay';
 	const updatedAt = replay?.updatedAt;
 	const messages = replay?.messages ?? NO_MESSAGES;
 	const latestStorySlug = findStories(messages).at(-1)?.id;
 	const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
 	useOpenStoryOnLoad({ chatId, storySlug, contentReady, open: sidePanel.open });
+	const renderReviewThread = useCallback(
+		(message: UIMessage) => (
+			<ChatReviewThread
+				chatId={chatId}
+				messageId={message.id}
+				canDecide={(review) => review.requesterId !== userId}
+			/>
+		),
+		[chatId, userId],
+	);
 
 	return (
 		<ChatViewProvider expandOnError={true} toolCallDensity='compact'>
@@ -220,6 +232,7 @@ export function ChatsReplayPanel({
 												conversationContextRef={stickContextRef}
 												feedbackRecommendations={replay.feedbackRecommendations}
 												messageModels={replay.messageModels}
+												renderAssistantFooter={renderReviewThread}
 												showTimestamps
 												renderAllMessages
 												showQueryDataCopies
