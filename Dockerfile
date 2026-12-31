@@ -55,7 +55,7 @@ RUN npx vite build
 # =============================================================================
 # STAGE 5: Python/FastAPI dependencies, then the nao-core package on top
 # =============================================================================
-FROM python:3.12-slim AS python-deps
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS python-deps
 
 WORKDIR /app
 
@@ -67,7 +67,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libmariadb-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:latest@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /usr/local/bin/uv
 
 WORKDIR /app/cli
 
@@ -104,7 +104,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # =============================================================================
 # STAGE 6: Runtime image
 # =============================================================================
-FROM python:3.12-slim AS runtime
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS runtime
 
 # Install only runtime system packages — Node.js and Bun are copied from the
 # base stage below, avoiding the slow nodesource.com setup + npm install.
@@ -129,7 +129,7 @@ RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -sf ../lib/node_modules/bun/bin/bun.exe /usr/local/bin/bun \
     && ln -sf ../lib/node_modules/bun/bin/bunx.exe /usr/local/bin/bunx
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:latest@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /usr/local/bin/uv
 
 # Create non-root user and required directories
 RUN useradd -m -s /bin/bash nao \

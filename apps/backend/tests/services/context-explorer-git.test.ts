@@ -1,9 +1,23 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const HYBRID_KEX = 'mlkem768x25519-sha256';
+const NISTP384_KEX = 'ecdh-sha2-nistp384';
+const GIT_SSH_KEX_ALGORITHMS = `${HYBRID_KEX},${NISTP384_KEX}`;
+const FAILING_CLASSICAL_KEX = [
+	'curve25519-sha256',
+	'ecdh-sha2-nistp256',
+	'ecdh-sha2-nistp521',
+	'diffie-hellman-group14-sha256',
+	'diffie-hellman-group16-sha512',
+	'diffie-hellman-group18-sha512',
+	'diffie-hellman-group-exchange-sha256',
+] as const;
 
 vi.hoisted(() => {
 	process.env.MODE = 'test';
@@ -309,10 +323,24 @@ printf '%s|%s|%s' "$*" "$GIT_ASKPASS" "$GIT_SSH_COMMAND"
 		expect(publicArgv).toBe('fetch --no-tags https://example.com/nao/context.git main');
 		expect(publicAskpass).toBe('');
 		expect(sshArgv).toBe('fetch --no-tags git@example.com:nao/context.git main');
+		expect(sshCommand).toBe(`ssh -i '${keyPath}' -o IdentitiesOnly=yes -o KexAlgorithms=${GIT_SSH_KEX_ALGORITHMS}`);
 		expect(sshCommand).not.toContain('StrictHostKeyChecking=no');
 		expect(keyPath).toBeTruthy();
 		expect(fs.existsSync(keyPath ?? '')).toBe(false);
 	});
+
+	it.each(['github.com', 'bitbucket.org'] as const)(
+		'completes key exchange with %s using the hybrid or P-384',
+		async (peer) => {
+			const offered = await readPeerKexAlgorithms(peer);
+			if (!offered.includes(HYBRID_KEX) && !offered.includes(NISTP384_KEX)) {
+				expect.fail(
+					`${peer} offered neither ${HYBRID_KEX} nor ${NISTP384_KEX}; smallest failing method is ${smallestFailingKex(offered)}`,
+				);
+			}
+			expect(sshDryRunCompletesKeyExchange(peer)).toBe(true);
+		},
+	);
 
 	it('redacts OAuth credentials from live Git errors', () => {
 		const token = 'oauth-secret';
@@ -3161,4 +3189,148 @@ function currentBranch(dir: string): string {
 
 function gitOutput(cwd: string, args: string[]): string {
 	return runGit(cwd, args).toString().trim();
+}
+
+function smallestFailingKex(offered: string[]): string {
+	const match = FAILING_CLASSICAL_KEX.find((algorithm) => offered.includes(algorithm));
+	if (!match) {
+		throw new Error('peer offered neither the hybrid, P-384, nor a classical fallback');
+	}
+	return match;
+}
+
+function localClientKexAlgorithms(): string {
+	const supported = new Set(
+		execFileSync('ssh', ['-Q', 'kex'], { encoding: 'utf8' })
+			.split('\n')
+			.map((algorithm) => algorithm.trim())
+			.filter(Boolean),
+	);
+	const selected = GIT_SSH_KEX_ALGORITHMS.split(',').filter((algorithm) => supported.has(algorithm));
+	if (selected.length === 0) {
+		throw new Error('local ssh supports neither mlkem768x25519-sha256 nor ecdh-sha2-nistp384');
+	}
+	return selected.join(',');
+}
+
+function sshDryRunCompletesKeyExchange(peer: string): boolean {
+	try {
+		execFileSync(
+			'ssh',
+			[
+				'-vvv',
+				'-o',
+				'BatchMode=yes',
+				'-o',
+				'StrictHostKeyChecking=no',
+				'-o',
+				'UserKnownHostsFile=/dev/null',
+				'-o',
+				'ConnectTimeout=10',
+				'-o',
+				`KexAlgorithms=${localClientKexAlgorithms()}`,
+				'-T',
+				`git@${peer}`,
+			],
+			{ encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000 },
+		);
+		return true;
+	} catch (error) {
+		const stderr = sshErrorOutput(error);
+		if (stderr.includes('no matching key exchange method') || stderr.includes('Bad SSH2 KexAlgorithms')) {
+			return false;
+		}
+		return stderr.includes('Permission denied') || stderr.includes('Authentications that can continue');
+	}
+}
+
+function sshErrorOutput(error: unknown): string {
+	if (!error || typeof error !== 'object') {
+		return String(error);
+	}
+	const stderr = 'stderr' in error ? error.stderr : '';
+	const message = 'message' in error ? error.message : '';
+	return `${stderr ?? ''}${message ?? ''}`;
+}
+
+function readPeerKexAlgorithms(peer: string): Promise<string[]> {
+	return new Promise((resolve, reject) => {
+		const socket = net.connect({ host: peer, port: 22 });
+		const chunks: Buffer[] = [];
+		let banner = '';
+		let handshakeSent = false;
+		const timer = setTimeout(() => {
+			socket.destroy();
+			reject(new Error(`timed out reading SSH KEXINIT from ${peer}`));
+		}, 10_000);
+
+		socket.setTimeout(10_000);
+		socket.on('timeout', () => {
+			socket.destroy();
+			reject(new Error(`timed out reading SSH KEXINIT from ${peer}`));
+		});
+		socket.on('error', (error) => {
+			clearTimeout(timer);
+			reject(error);
+		});
+		socket.on('data', (chunk) => {
+			chunks.push(chunk);
+			let buffer = Buffer.concat(chunks);
+			if (!handshakeSent) {
+				const newline = buffer.indexOf(0x0a);
+				if (newline === -1) {
+					return;
+				}
+				banner = buffer.subarray(0, newline).toString('utf8');
+				if (!banner.startsWith('SSH-')) {
+					clearTimeout(timer);
+					socket.destroy();
+					reject(new Error(`unexpected SSH banner from ${peer}`));
+					return;
+				}
+				socket.write('SSH-2.0-nao-kex-probe\r\n');
+				handshakeSent = true;
+				buffer = buffer.subarray(newline + 1);
+				chunks.length = 0;
+				if (buffer.length > 0) {
+					chunks.push(buffer);
+				}
+			}
+
+			const packet = readSshPacket(Buffer.concat(chunks));
+			if (!packet) {
+				return;
+			}
+			clearTimeout(timer);
+			socket.end();
+			try {
+				resolve(kexAlgorithmsFromKexInit(packet));
+			} catch (error) {
+				reject(error);
+			}
+		});
+	});
+}
+
+function readSshPacket(buffer: Buffer): Buffer | undefined {
+	if (buffer.length < 5) {
+		return undefined;
+	}
+	const packetLength = buffer.readUInt32BE(0);
+	if (buffer.length < 4 + packetLength) {
+		return undefined;
+	}
+	const paddingLength = buffer[4] ?? 0;
+	return buffer.subarray(5, 4 + packetLength - paddingLength);
+}
+
+function kexAlgorithmsFromKexInit(payload: Buffer): string[] {
+	if (payload[0] !== 20) {
+		throw new Error('SSH peer did not send KEXINIT');
+	}
+	let offset = 17;
+	const nameListLength = payload.readUInt32BE(offset);
+	offset += 4;
+	const names = payload.subarray(offset, offset + nameListLength).toString('utf8');
+	return names.length === 0 ? [] : names.split(',');
 }

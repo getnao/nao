@@ -14,6 +14,8 @@ case "$1" in
 esac
 `;
 
+const GIT_SSH_KEX_ALGORITHMS = 'mlkem768x25519-sha256,ecdh-sha2-nistp384';
+
 export interface GitOAuthCredential {
 	token: string;
 	username: string;
@@ -139,7 +141,7 @@ function runGitWithSshKey(cwd: string, args: string[], sshKey: string, timeout: 
 	const keyPath = path.join(helperDirectory, 'key');
 	try {
 		fs.writeFileSync(keyPath, sshKey, { mode: 0o600 });
-		const sshCommand = `${process.env.GIT_SSH_COMMAND?.trim() || 'ssh'} -i ${quoteShellArgument(keyPath)} -o IdentitiesOnly=yes`;
+		const sshCommand = `${process.env.GIT_SSH_COMMAND?.trim() || 'ssh'} -i ${quoteShellArgument(keyPath)} -o IdentitiesOnly=yes -o KexAlgorithms=${GIT_SSH_KEX_ALGORITHMS}`;
 		return execFileSync('git', args, {
 			cwd,
 			stdio: 'pipe',
