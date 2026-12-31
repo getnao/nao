@@ -1,4 +1,10 @@
-import type { TestAssertion, TestComparisonTolerances, TestToolCall, TestVerdict } from '../types/test-run';
+import type {
+	TestAssertion,
+	TestCheckResult,
+	TestComparisonTolerances,
+	TestToolCall,
+	TestVerdict,
+} from '../types/test-run';
 import { compareTestData } from './test-data-comparison';
 
 export interface TestVerification {
@@ -16,10 +22,17 @@ export function evaluateTestVerdict(input: {
 	assertions: TestAssertion[];
 	toolCalls: TestToolCall[];
 	hasReferenceSql: boolean;
+	dataCheckId?: string | null;
 	verification: TestVerification | null;
 	tolerances?: TestComparisonTolerances;
 }): TestVerdict {
-	const assertionsVerdict = evaluateAssertions(input.assertions, input.toolCalls);
+	const assertionResults = input.assertions.map((assertion) => evaluateTestAssertion(assertion, input.toolCalls));
+	const assertionsVerdict = combineAssertionResults(assertionResults);
+	const checks: TestCheckResult[] = assertionResults.map((result, index) => ({
+		type: 'tool',
+		...(input.assertions[index].id && { id: input.assertions[index].id }),
+		...result,
+	}));
 
 	if (input.verification) {
 		const dataVerdict = compareTestData(
@@ -31,30 +44,68 @@ export function evaluateTestVerdict(input: {
 			},
 			input.tolerances,
 		);
+		checks.unshift({
+			type: 'data',
+			...(input.dataCheckId && { id: input.dataCheckId }),
+			passed: dataVerdict.passed,
+			message: dataVerdict.message,
+			decidedBy: dataVerdict.decidedBy ?? 'strict',
+		});
+		const passed = assertionsVerdict.passed && dataVerdict.passed;
 		return {
-			passed: assertionsVerdict.passed && dataVerdict.passed,
+			passed,
+			strictPassed: passed,
 			message: combineCheckMessages(assertionsVerdict.message, dataVerdict.message),
 			comparison: dataVerdict.comparison,
+			decidedBy: dataVerdict.decidedBy,
+			checks,
+			judgeCost: null,
 		};
 	}
 
 	if (input.assertions.length > 0 && !input.hasReferenceSql) {
-		return assertionsVerdict;
+		return { ...assertionsVerdict, strictPassed: assertionsVerdict.passed, checks, judgeCost: null };
 	}
 
 	if (input.assertions.length > 0) {
 		return {
 			passed: false,
+			strictPassed: false,
 			message: combineCheckMessages(assertionsVerdict.message, 'no verification data'),
 			comparison: null,
+			decidedBy: 'hard_failure',
+			checks: [
+				{
+					type: 'data',
+					...(input.dataCheckId && { id: input.dataCheckId }),
+					passed: false,
+					message: 'no verification data',
+					decidedBy: 'hard_failure',
+				},
+				...checks,
+			],
+			judgeCost: null,
 		};
 	}
 
-	return { passed: true, message: 'no verification', comparison: null };
+	return {
+		passed: true,
+		strictPassed: true,
+		message: 'no verification',
+		comparison: null,
+		checks: [],
+		judgeCost: null,
+	};
 }
 
 export function evaluateAssertions(assertions: TestAssertion[], toolCalls: TestToolCall[]): TestVerdict {
 	const results = assertions.map((assertion) => evaluateTestAssertion(assertion, toolCalls));
+	return combineAssertionResults(results);
+}
+
+function combineAssertionResults(
+	results: Pick<TestVerdict, 'passed' | 'message'>[],
+): Pick<TestVerdict, 'passed' | 'message' | 'comparison'> {
 	return {
 		passed: results.every((result) => result.passed),
 		message: results.map((result) => result.message).join('; '),

@@ -253,19 +253,28 @@ Connects the CLI to your nao account: it opens the app in your browser, asks you
 nao test
 ```
 
-Runs test cases defined as YAML files in `tests/`. Each test has a `name`, `prompt`, and optional expected `sql` and/or `assertions`. Results are saved to `tests/outputs/`.
+Runs test cases defined as YAML files in `tests/`. Each test has a `name`, `prompt`, and optional `checks`. Results are saved to `tests/outputs/`.
 
-Final-output checks use reference `sql` (dataframe equality). Intermediate agent actions use `assertions` against the run's tool-call trace — for example, requiring a clarifying follow-up:
+Data checks compare the answer with reference SQL. Tool checks inspect the run's tool-call trace. Judge checks apply a plain-English rule with the model under test:
 
 ```yaml
 name: ambiguous_revenue_period
 prompt: What was the revenue?
-assertions:
-  - type: tool_call
-    tool: clarification
+checks:
+    - type: data
+      id: revenue
+      sql: SELECT SUM(amount) AS revenue FROM orders
+    - type: tool
+      tool: clarification
+    - type: judge
+      rule: The answer states the revenue clearly.
+    - type: judge
+      rule: Differences are formatting only.
+      reviews: revenue
+      when: failed
 ```
 
-`tool_call` assertions can also require a specific tool (e.g. `execute_sql`), optional arg subset match via `args` (omit it to match any call; an empty mapping is rejected), and `min_count`. SQL verification and assertions can be combined; the run passes only if every check passes. A test file with an invalid `assertions` block fails the whole run instead of being skipped.
+`tool` checks accept an optional `args` subset and `min_count`. A judge with `when: failed` runs only when the data check it names fails and can rescue that check. The CLI reports both the deterministic strict rate and the final judged rate. Old top-level `sql`, `database`, and `assertions` files remain supported.
 
 Options:
 
@@ -296,7 +305,7 @@ test:
     comparison:
         rtol: 0.00001
         atol: 0.00000001
-        decimals: 2
+        # decimals: 2  # opt in to rounding before comparison
 ```
 
 ### Schedule the tests

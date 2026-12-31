@@ -8,11 +8,12 @@ import {
 } from '../types/test-run';
 
 type Cell = TestDataCell;
+type PresentCell = Exclude<Cell, null>;
 type ColumnKind = 'integer' | 'float' | 'other';
 
 interface NormalizedTable {
 	kinds: ColumnKind[];
-	/** Floats rounded, as the verdict compares them. */
+	/** Floats rounded when `decimals` is set, as the verdict compares them. */
 	rows: Cell[][];
 	/** The same rows before rounding, as the diff shows them. */
 	unroundedRows: Cell[][];
@@ -43,13 +44,24 @@ const EU_NUMBER = /^[\d.]+,\d+$/;
 const EU_THOUSANDS = /^\d{1,3}(\.\d{3})+$/;
 const LEADING_ZERO = /^0\d/;
 const UTC_TIMESTAMP = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(:\d{2})?(\.\d+)?)?\s*(?:Z|UTC|[+-]00:?00)?$/;
+const OFFSET_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
+const SCIENTIFIC_NUMBER = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)[eE][+-]?\d+$/;
+const ACCOUNTING_NUMBER = /^\((.+)\)$/;
+const TRAILING_CURRENCY = /^(.+?)\s*[$€£¥₹]$/;
+const PERCENTAGE = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))%$/;
+const BOOLEAN_TEXT = /^(true|false)$/i;
+const YEAR = /^\d{4}$/;
+const QUARTER = /^(\d{4})-Q([1-4])$/i;
+const ISO_WEEK = /^(\d{4})-W(\d{1,2})$/i;
+const MONTH_NAME =
+	/^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})$/i;
 const MIDNIGHT = '00:00:00';
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MONTH = /^\d{4}-\d{2}$/;
-const MONTH_START = /^\d{4}-\d{2}-01$/;
 
 /**
  * Compares the agent answer to the expected rows the way `nao test` always has: column order,
- * row order and display formatting are ignored, floats are rounded, then numbers are compared
+ * row order and display formatting are ignored, floats are rounded when `decimals` is set, then numbers are compared
  * within tolerances.
  */
 export function compareTestData(
@@ -57,48 +69,57 @@ export function compareTestData(
 	tolerances: TestComparisonTolerances = DEFAULT_TEST_COMPARISON_TOLERANCES,
 ): TestVerdict {
 	if (actual === null) {
-		return failed(error || 'no data returned');
+		return failed(error || 'no data returned', 'hard_failure');
 	}
 	const actualColumns = collectColumns(actual);
 	const expectedDataColumns = collectColumns(expected);
-	const actualIsEmpty = actual.length === 0 || actualColumns.length === 0;
-	const expectedIsEmpty = expected.length === 0 || expectedDataColumns.length === 0;
+	const actualIsEmpty = actual.length === 0;
+	const expectedIsEmpty = expected.length === 0;
 	if (actualIsEmpty && expectedIsEmpty) {
-		return passed('both empty');
+		return passed('both empty', 'strict');
 	}
 	if (actualIsEmpty) {
-		return failed('actual is empty');
+		return failed('actual is empty', 'hard_failure');
 	}
 	if (expectedIsEmpty) {
-		return failed('expected is empty');
+		return failed('expected is empty', 'hard_failure');
 	}
 
 	const columns = comparedColumns(expected, expectedColumns);
 	const missingColumns = columns.filter((column) => !actualColumns.includes(column));
 	if (missingColumns.length > 0) {
-		return failed(`missing columns: ${missingColumns.join(', ')}`);
+		return failed(`missing columns: ${missingColumns.join(', ')}`, 'hard_failure');
 	}
 	const missingExpectedColumns = columns.filter((column) => !expectedDataColumns.includes(column));
 	if (missingExpectedColumns.length > 0) {
-		return failed(`expected data is missing columns: ${missingExpectedColumns.join(', ')}`);
+		return failed(`expected data is missing columns: ${missingExpectedColumns.join(', ')}`, 'hard_failure');
 	}
 	if (actual.length !== expected.length) {
-		return failed(`row count: ${actual.length} vs ${expected.length}`);
+		return failed(`row count: ${actual.length} vs ${expected.length}`, 'strict');
 	}
 
 	const sortedColumns = [...columns].sort();
-	const { actualTable, expectedTable } = normalizeTables(actual, expected, sortedColumns, tolerances.decimals);
+	const { actualTable, expectedTable } = normalizeTables(actual, expected, sortedColumns, tolerances.decimals, false);
 
 	if (areTablesEqual(actualTable, expectedTable)) {
-		return passed('match');
+		return passed('match', 'strict');
 	}
 	if (areTablesClose(actualTable, expectedTable, tolerances)) {
-		return passed('match (approximate)');
+		return passed('match (approximate)', 'strict');
+	}
+
+	const normalized = normalizeTables(actual, expected, sortedColumns, tolerances.decimals, true);
+	if (
+		areTablesEqual(normalized.actualTable, normalized.expectedTable) ||
+		areTablesClose(normalized.actualTable, normalized.expectedTable, tolerances)
+	) {
+		return passed('match (normalized)', 'normalized');
 	}
 	return {
 		passed: false,
 		message: 'values differ',
-		comparison: describeDifferences(actualTable, expectedTable, sortedColumns),
+		comparison: describeDifferences(normalized.actualTable, normalized.expectedTable, sortedColumns),
+		decidedBy: 'normalized',
 	};
 }
 
@@ -126,14 +147,20 @@ export function buildTestDataDiff(
 
 	const sortedColumns = [...columns].sort();
 	const displayOrder = columns.map((column) => sortedColumns.indexOf(column));
-	const { actualTable, expectedTable } = normalizeTables(actual, expected, sortedColumns, tolerances.decimals);
+	const { actualTable, expectedTable, sortOrder } = normalizeTables(
+		actual,
+		expected,
+		sortedColumns,
+		tolerances.decimals,
+		true,
+	);
 	const toDisplayOrder = <T>(values: T[]) => displayOrder.map((index) => values[index]);
 	const actualRows = toDiffSideRows(actualTable);
 	const expectedRows = toDiffSideRows(expectedTable);
 	const pairs =
 		actualRows.length === expectedRows.length
 			? actualRows.map((row, index) => ({ actualRow: row, expectedRow: expectedRows[index] }))
-			: mergeSortedRows(actualRows, expectedRows);
+			: mergeSortedRows(actualRows, expectedRows, sortOrder);
 	const rows = pairs.map(({ actualRow, expectedRow }) => {
 		return {
 			expected: expectedRow ? toDisplayOrder(expectedRow.shown) : null,
@@ -144,7 +171,10 @@ export function buildTestDataDiff(
 							sortedColumns.map((_, index) =>
 								cellStatus(actualRow.compared[index], expectedRow.compared[index], {
 									isNumeric:
-										actualTable.kinds[index] !== 'other' && expectedTable.kinds[index] !== 'other',
+										actualTable.kinds[index] !== 'other' &&
+										expectedTable.kinds[index] !== 'other' &&
+										(actualTable.kinds[index] === 'float' ||
+											expectedTable.kinds[index] === 'float'),
 									tolerances,
 								}),
 							),
@@ -176,10 +206,10 @@ export function comparedColumns(expected: Record<string, unknown>[], expectedCol
 export function orderRecordsForComparison(
 	records: Record<string, unknown>[],
 	columns: string[],
-	decimals: number = DEFAULT_TEST_COMPARISON_TOLERANCES.decimals,
+	decimals?: number,
 ): Record<string, unknown>[] {
 	const sortedColumns = [...(columns.length > 0 ? columns : collectColumns(records))].sort();
-	const { rows } = normalizeRows(records, sortedColumns, decimals);
+	const { rows } = roundFloatColumns(normalizeStrictRows(records, sortedColumns), sortedColumns, decimals);
 	return rows
 		.map((row, index) => ({ row, record: records[index] }))
 		.sort((left, right) => compareRows(left.row, right.row))
@@ -193,6 +223,7 @@ export function orderRecordsForComparison(
 function mergeSortedRows(
 	actual: DiffSideRow[],
 	expected: DiffSideRow[],
+	sortOrder: number[],
 ): { actualRow?: DiffSideRow; expectedRow?: DiffSideRow }[] {
 	const pairs: { actualRow?: DiffSideRow; expectedRow?: DiffSideRow }[] = [];
 	let actualIndex = 0;
@@ -203,7 +234,7 @@ function mergeSortedRows(
 				? 1
 				: expectedIndex >= expected.length
 					? -1
-					: compareRows(actual[actualIndex].compared, expected[expectedIndex].compared);
+					: compareRows(actual[actualIndex].compared, expected[expectedIndex].compared, sortOrder);
 		if (order === 0) {
 			pairs.push({ actualRow: actual[actualIndex++], expectedRow: expected[expectedIndex++] });
 		} else if (order < 0) {
@@ -267,7 +298,7 @@ function parseNumericString(value: string): number | null {
 		parsed = Number(unsigned.replaceAll('.', ''));
 	}
 
-	if (parsed === null || Number.isNaN(parsed)) {
+	if (parsed === null || Number.isNaN(parsed) || (Number.isInteger(parsed) && !Number.isSafeInteger(parsed))) {
 		return null;
 	}
 	return negative ? -parsed : parsed;
@@ -287,19 +318,36 @@ function normalizeTables(
 	actual: Record<string, unknown>[],
 	expected: Record<string, unknown>[],
 	columns: string[],
-	decimals: number,
-): { actualTable: NormalizedTable; expectedTable: NormalizedTable } {
-	const actualTable = normalizeRows(actual, columns, decimals);
-	const expectedTable = normalizeRows(expected, columns, decimals);
-	columns.forEach((_, index) => {
-		alignMonthColumn(actualTable.rows, expectedTable.rows, index);
-		alignMonthColumn(actualTable.unroundedRows, expectedTable.unroundedRows, index);
-	});
-	return { actualTable: sortTable(actualTable), expectedTable: sortTable(expectedTable) };
+	decimals: number | undefined,
+	loose = false,
+): { actualTable: NormalizedTable; expectedTable: NormalizedTable; sortOrder: number[] } {
+	const actualRows = normalizeStrictRows(actual, columns);
+	const expectedRows = normalizeStrictRows(expected, columns);
+	if (loose) {
+		columns.forEach((_, index) => normalizeColumnPair(actualRows, expectedRows, index));
+	}
+	const actualTable = roundFloatColumns(actualRows, columns, decimals);
+	const expectedTable = roundFloatColumns(expectedRows, columns, decimals);
+	const sortOrder = columnSortOrder(actualTable.kinds, expectedTable.kinds, loose);
+	return {
+		actualTable: sortTable(actualTable, sortOrder),
+		expectedTable: sortTable(expectedTable, sortOrder),
+		sortOrder,
+	};
 }
 
-function sortTable({ kinds, rows, unroundedRows }: NormalizedTable): NormalizedTable {
-	const order = rows.map((_, index) => index).sort((left, right) => compareRows(rows[left], rows[right]));
+/** One column order for both tables, so rows sorted on each side still line up when merged. */
+function columnSortOrder(actualKinds: ColumnKind[], expectedKinds: ColumnKind[], labelsFirst: boolean): number[] {
+	const indexes = actualKinds.map((_, index) => index);
+	if (!labelsFirst) {
+		return indexes;
+	}
+	const isLabel = (index: number) => actualKinds[index] === 'other' || expectedKinds[index] === 'other';
+	return indexes.sort((left, right) => Number(!isLabel(left)) - Number(!isLabel(right)));
+}
+
+function sortTable({ kinds, rows, unroundedRows }: NormalizedTable, sortOrder: number[]): NormalizedTable {
+	const order = rows.map((_, index) => index).sort((left, right) => compareRows(rows[left], rows[right], sortOrder));
 	return {
 		kinds,
 		rows: order.map((index) => rows[index]),
@@ -307,19 +355,24 @@ function sortTable({ kinds, rows, unroundedRows }: NormalizedTable): NormalizedT
 	};
 }
 
-function normalizeRows(records: Record<string, unknown>[], columns: string[], decimals: number): NormalizedTable {
-	const unroundedRows = records.map((record) => columns.map((column) => normalizeValue(record[column])));
-	const kinds = columns.map((_, index) => inferColumnKind(unroundedRows.map((row) => row[index])));
-	const roundedRows = unroundedRows.map((row) =>
-		row.map((cell, index) =>
-			kinds[index] === 'float' && typeof cell === 'number' ? roundForComparison(cell, decimals) : cell,
-		),
-	);
-	return { kinds, rows: roundedRows, unroundedRows };
+function normalizeStrictRows(records: Record<string, unknown>[], columns: string[]): Cell[][] {
+	return records.map((record) => columns.map((column) => normalizeStrictValue(record[column])));
 }
 
-function normalizeValue(value: unknown): Cell {
-	const cell = toCell(normalizeFormattedNumber(value));
+function roundFloatColumns(unroundedRows: Cell[][], columns: string[], decimals: number | undefined): NormalizedTable {
+	const kinds = columns.map((_, index) => inferColumnKind(unroundedRows.map((row) => row[index])));
+	const rows = unroundedRows.map((row) =>
+		row.map((cell, index) =>
+			decimals !== undefined && kinds[index] === 'float' && typeof cell === 'number'
+				? roundForComparison(cell, decimals)
+				: cell,
+		),
+	);
+	return { kinds, rows, unroundedRows };
+}
+
+function normalizeStrictValue(value: unknown): Cell {
+	const cell = toCell(value);
 	return typeof cell === 'string' ? normalizeTimestamp(cell) : cell;
 }
 
@@ -344,31 +397,233 @@ function normalizeTimestamp(value: string): string {
 	return `${date}T${time}${significantFraction}`;
 }
 
-/**
- * A month is often returned as its first day (`2018-04-01`) on one side and as `2018-04` on the
- * other: when a column holds only months on one side and only first days of months on the other,
- * the first days are truncated to their month.
- */
-function alignMonthColumn(actual: Cell[][], expected: Cell[][], index: number): void {
-	if (holdsOnly(actual, index, MONTH) && holdsOnly(expected, index, MONTH_START)) {
-		truncateToMonth(expected, index);
-	} else if (holdsOnly(expected, index, MONTH) && holdsOnly(actual, index, MONTH_START)) {
-		truncateToMonth(actual, index);
+function normalizeColumnPair(actual: Cell[][], expected: Cell[][], index: number): void {
+	normalizeTimezoneColumn(actual, index);
+	normalizeTimezoneColumn(expected, index);
+	normalizePeriodColumnPair(actual, expected, index);
+	normalizePercentageColumnPair(actual, expected, index);
+	normalizeNumberColumnPair(actual, expected, index);
+	normalizeBooleanColumn(actual, index);
+	normalizeBooleanColumn(expected, index);
+	normalizeLabelColumnPair(actual, expected, index);
+}
+
+function normalizeTimezoneColumn(rows: Cell[][], index: number): void {
+	convertPresentCells(rows, index, toUtcTimestamp);
+}
+
+function toUtcTimestamp(cell: PresentCell): Cell {
+	if (typeof cell !== 'string' || !OFFSET_TIMESTAMP.test(cell.trim())) {
+		return cell;
+	}
+	const text = cell
+		.trim()
+		.replace(/([+-]\d{2})$/, '$1:00')
+		.replace(' ', 'T');
+	const fraction = /\.\d+/.exec(text)?.[0] ?? '';
+	const timestamp = Date.parse(text.replace(fraction, ''));
+	return Number.isNaN(timestamp)
+		? cell
+		: normalizeTimestamp(new Date(timestamp).toISOString().replace('.000Z', `${fraction}Z`));
+}
+
+function normalizePeriodColumnPair(actual: Cell[][], expected: Cell[][], index: number): void {
+	const isPeriodColumn = (rows: Cell[][]) => everyPresentCell(rows, index, (cell) => parsePeriod(cell) !== null);
+	if (!isPeriodColumn(actual) || !isPeriodColumn(expected)) {
+		return;
+	}
+	const hasCoarsePeriod = [...actual, ...expected].some((row) => parsePeriod(row[index])?.isCoarse);
+	if (!hasCoarsePeriod) {
+		return;
+	}
+	const toPeriodStart = (cell: PresentCell) => parsePeriod(cell)?.value ?? cell;
+	convertPresentCells(actual, index, toPeriodStart);
+	convertPresentCells(expected, index, toPeriodStart);
+}
+
+function parsePeriod(value: Cell): { value: string; isCoarse: boolean } | null {
+	const text = typeof value === 'number' && Number.isInteger(value) ? String(value) : value;
+	if (typeof text !== 'string') {
+		return null;
+	}
+	if (DATE.test(text)) {
+		return { value: text, isCoarse: false };
+	}
+	if (MONTH.test(text)) {
+		return { value: `${text}-01`, isCoarse: true };
+	}
+	if (YEAR.test(text)) {
+		return { value: `${text}-01-01`, isCoarse: true };
+	}
+	const quarter = QUARTER.exec(text);
+	if (quarter) {
+		return {
+			value: `${quarter[1]}-${String((Number(quarter[2]) - 1) * 3 + 1).padStart(2, '0')}-01`,
+			isCoarse: true,
+		};
+	}
+	const monthName = MONTH_NAME.exec(text);
+	if (monthName) {
+		const month = new Date(`${monthName[1]} 1, 2000`).getMonth() + 1;
+		return { value: `${monthName[2]}-${String(month).padStart(2, '0')}-01`, isCoarse: true };
+	}
+	const week = ISO_WEEK.exec(text);
+	if (week) {
+		const date = isoWeekStart(Number(week[1]), Number(week[2]));
+		return date ? { value: date, isCoarse: true } : null;
+	}
+	return null;
+}
+
+function isoWeekStart(year: number, week: number): string | null {
+	if (week < 1 || week > 53) {
+		return null;
+	}
+	const januaryFourth = new Date(Date.UTC(year, 0, 4));
+	const day = januaryFourth.getUTCDay() || 7;
+	januaryFourth.setUTCDate(januaryFourth.getUTCDate() - day + 1 + (week - 1) * 7);
+	return januaryFourth.toISOString().slice(0, 10);
+}
+
+function normalizePercentageColumnPair(actual: Cell[][], expected: Cell[][], index: number): void {
+	if (isPercentageColumn(actual, index) && isNumericColumn(expected, index)) {
+		convertPercentages(actual, index);
+	} else if (isPercentageColumn(expected, index) && isNumericColumn(actual, index)) {
+		convertPercentages(expected, index);
 	}
 }
 
-function holdsOnly(rows: Cell[][], index: number, pattern: RegExp): boolean {
-	const present = rows.map((row) => row[index]).filter((cell) => cell !== null);
-	return present.length > 0 && present.every((cell) => typeof cell === 'string' && pattern.test(cell));
+function isPercentageColumn(rows: Cell[][], index: number): boolean {
+	return everyPresentCell(rows, index, (cell) => typeof cell === 'string' && PERCENTAGE.test(cell.trim()));
 }
 
-function truncateToMonth(rows: Cell[][], index: number): void {
+function isNumericColumn(rows: Cell[][], index: number): boolean {
+	return everyPresentCell(rows, index, (cell) => typeof cell === 'number');
+}
+
+function convertPercentages(rows: Cell[][], index: number): void {
+	convertPresentCells(rows, index, (cell) => {
+		const match = typeof cell === 'string' ? PERCENTAGE.exec(cell.trim()) : null;
+		return match ? Number(match[1]) / 100 : cell;
+	});
+}
+
+/**
+ * Digit-only text (`110001`) stays text when neither side holds numbers, so identifiers compare exactly instead of
+ * within the float tolerance.
+ */
+function normalizeNumberColumnPair(actual: Cell[][], expected: Cell[][], index: number): void {
+	const keepDigitText = !isNumericColumn(actual, index) && !isNumericColumn(expected, index);
+	normalizeNumberColumn(actual, index, keepDigitText);
+	normalizeNumberColumn(expected, index, keepDigitText);
+}
+
+function normalizeNumberColumn(rows: Cell[][], index: number, keepDigitText: boolean): void {
+	const decimalComma = presentCells(rows, index).some(
+		(cell) => typeof cell === 'string' && /,\d{1,2}$/.test(cell.trim()),
+	);
+	convertPresentCells(rows, index, (cell) => {
+		const normalized = typeof cell === 'string' ? normalizeLooseNumber(cell, decimalComma, keepDigitText) : null;
+		if (normalized === null) {
+			return cell;
+		}
+		return Number.isNaN(normalized) ? null : normalized;
+	});
+}
+
+function normalizeLooseNumber(value: string, decimalComma: boolean, keepDigitText: boolean): number | null {
+	const text = value.trim();
+	if (text.startsWith('+') || (keepDigitText && /^\d{5,}$/.test(text))) {
+		return null;
+	}
+	if (/^nan$/i.test(text)) {
+		return Number.NaN;
+	}
+	if (SCIENTIFIC_NUMBER.test(text)) {
+		return Number(text);
+	}
+	const accounting = ACCOUNTING_NUMBER.exec(text);
+	if (accounting) {
+		const parsed = normalizeFormattedNumber(accounting[1]);
+		return typeof parsed === 'number' ? -parsed : null;
+	}
+	const trailingCurrency = TRAILING_CURRENCY.exec(text);
+	const withoutCurrency = trailingCurrency?.[1] ?? text;
+	if (decimalComma && EU_NUMBER.test(withoutCurrency)) {
+		return Number(withoutCurrency.replaceAll('.', '').replace(',', '.'));
+	}
+	if (/^\d{1,3}(,\d{3})$/.test(withoutCurrency)) {
+		return null;
+	}
+	const parsed = normalizeFormattedNumber(withoutCurrency);
+	return typeof parsed === 'number' ? parsed : null;
+}
+
+function normalizeBooleanColumn(rows: Cell[][], index: number): void {
+	const isBooleanColumn = everyPresentCell(
+		rows,
+		index,
+		(cell) => typeof cell === 'boolean' || (typeof cell === 'string' && BOOLEAN_TEXT.test(cell.trim())),
+	);
+	if (isBooleanColumn) {
+		convertPresentCells(rows, index, (cell) =>
+			typeof cell === 'string' ? cell.trim().toLowerCase() === 'true' : cell,
+		);
+	}
+}
+
+function normalizeLabelColumnPair(actual: Cell[][], expected: Cell[][], index: number): void {
+	if (hasLabelCollision(actual, index) || hasLabelCollision(expected, index)) {
+		return;
+	}
+	normalizeLabels(actual, index);
+	normalizeLabels(expected, index);
+}
+
+function hasLabelCollision(rows: Cell[][], index: number): boolean {
+	const labels = presentCells(rows, index).filter(
+		(cell): cell is string => typeof cell === 'string' && isPlainLabel(cell),
+	);
+	const normalized = new Map<string, string>();
+	for (const label of labels) {
+		const key = label.trim().toLowerCase();
+		const existing = normalized.get(key);
+		if (existing !== undefined && existing !== label) {
+			return true;
+		}
+		normalized.set(key, label);
+	}
+	return false;
+}
+
+function normalizeLabels(rows: Cell[][], index: number): void {
+	convertPresentCells(rows, index, (cell) =>
+		typeof cell === 'string' && isPlainLabel(cell) ? cell.trim().toLowerCase() : cell,
+	);
+}
+
+function isPlainLabel(value: string): boolean {
+	const text = value.trim();
+	return !text.startsWith('{') && !text.startsWith('[');
+}
+
+/** Nulls never decide whether a column fits: it fits when it holds at least one value and every value fits. */
+function everyPresentCell(rows: Cell[][], index: number, fits: (cell: PresentCell) => boolean): boolean {
+	const present = presentCells(rows, index);
+	return present.length > 0 && present.every(fits);
+}
+
+function convertPresentCells(rows: Cell[][], index: number, convert: (cell: PresentCell) => Cell): void {
 	for (const row of rows) {
 		const cell = row[index];
-		if (typeof cell === 'string') {
-			row[index] = cell.slice(0, 7);
+		if (cell !== null) {
+			row[index] = convert(cell);
 		}
 	}
+}
+
+function presentCells(rows: Cell[][], index: number): PresentCell[] {
+	return rows.map((row) => row[index]).filter((cell): cell is PresentCell => cell !== null);
 }
 
 function toCell(value: unknown): Cell {
@@ -379,13 +634,28 @@ function toCell(value: unknown): Cell {
 		return Number.isNaN(value) ? null : value;
 	}
 	if (typeof value === 'bigint') {
-		return Number(value);
+		return value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER)
+			? Number(value)
+			: value.toString();
 	}
 	if (typeof value === 'string' || typeof value === 'boolean') {
 		return value;
 	}
 	if (value instanceof Date) {
 		return value.toISOString();
+	}
+	return stableStringify(value);
+}
+
+function stableStringify(value: unknown): string {
+	if (Array.isArray(value)) {
+		return `[${value.map(stableStringify).join(',')}]`;
+	}
+	if (value !== null && typeof value === 'object') {
+		return `{${Object.entries(value)
+			.sort(([left], [right]) => left.localeCompare(right))
+			.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`)
+			.join(',')}}`;
 	}
 	return JSON.stringify(value);
 }
@@ -395,13 +665,12 @@ function inferColumnKind(values: Cell[]): ColumnKind {
 	if (present.length === 0 || !present.every((value) => typeof value === 'number')) {
 		return 'other';
 	}
-	const hasMissingValues = present.length !== values.length;
-	return !hasMissingValues && present.every((value) => Number.isInteger(value)) ? 'integer' : 'float';
+	return present.every((value) => Number.isInteger(value)) ? 'integer' : 'float';
 }
 
 /**
  * Rounds to `decimals` decimals, but keeps at least `decimals` significant digits so that small values such as
- * ratios do not collapse to 0 (0.0036 stays 0.0036 with 2 decimals). Mirrors `round_float` of the Python CLI.
+ * ratios do not collapse to 0 (0.0036 stays 0.0036 with 2 decimals).
  */
 function roundForComparison(value: number, decimals: number): number {
 	if (value === 0 || decimals === 0 || !Number.isFinite(value)) {
@@ -430,8 +699,8 @@ function roundHalfEven(value: number, decimals: number): number {
 	return (floor % 2 === 0 ? floor : floor + 1) / factor;
 }
 
-function compareRows(left: Cell[], right: Cell[]): number {
-	for (let index = 0; index < left.length; index++) {
+function compareRows(left: Cell[], right: Cell[], indexes = left.map((_, index) => index)): number {
+	for (const index of indexes) {
 		const order = compareCells(left[index], right[index]);
 		if (order !== 0) {
 			return order;
@@ -473,7 +742,8 @@ function areTablesClose(
 ): boolean {
 	return actual.kinds.every((actualKind, index) => {
 		const expectedKind = expected.kinds[index];
-		const isNumeric = actualKind !== 'other' && expectedKind !== 'other';
+		const isNumeric =
+			actualKind !== 'other' && expectedKind !== 'other' && (actualKind === 'float' || expectedKind === 'float');
 		if (!isNumeric && actualKind !== expectedKind) {
 			return false;
 		}
@@ -518,10 +788,10 @@ function formatCell(cell: Cell): string {
 	return cell === null ? 'null' : JSON.stringify(cell);
 }
 
-function passed(message: string): TestVerdict {
-	return { passed: true, message, comparison: null };
+function passed(message: string, decidedBy: NonNullable<TestVerdict['decidedBy']>): TestVerdict {
+	return { passed: true, message, comparison: null, decidedBy };
 }
 
-function failed(message: string): TestVerdict {
-	return { passed: false, message, comparison: null };
+function failed(message: string, decidedBy: NonNullable<TestVerdict['decidedBy']>): TestVerdict {
+	return { passed: false, message, comparison: null, decidedBy };
 }

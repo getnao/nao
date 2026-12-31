@@ -281,6 +281,8 @@ function testDefinition(hash: string) {
 		sql: 'select 100 as total',
 		databaseId: null,
 		assertions: [],
+		dataCheckId: null,
+		judges: [],
 		tags: [],
 		owner: null,
 		hash,

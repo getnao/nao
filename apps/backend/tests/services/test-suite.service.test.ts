@@ -69,6 +69,75 @@ describe('discoverTests', () => {
 		]);
 	});
 
+	it('parses checks and converts legacy fields to the same internal shape', () => {
+		const checked = parseTestContent(
+			'checked.yml',
+			[
+				'prompt: Revenue',
+				'checks:',
+				'  - type: data',
+				'    id: revenue',
+				'    sql: select 1',
+				'    database: warehouse',
+				'  - type: tool',
+				'    tool: execute_sql',
+				'  - type: judge',
+				'    rule: Formatting differences only.',
+				'    reviews: revenue',
+				'    when: failed',
+			].join('\n'),
+		);
+		const legacy = parseTestContent(
+			'legacy.yml',
+			'prompt: Revenue\nsql: select 1\ndatabase: warehouse\nassertions:\n  - type: tool_call\n    tool: execute_sql',
+		);
+
+		expect(checked).toMatchObject({
+			sql: 'select 1',
+			databaseId: 'warehouse',
+			dataCheckId: 'revenue',
+			assertions: [{ type: 'tool_call', tool: 'execute_sql', min_count: 1 }],
+			judges: [{ type: 'judge', rule: 'Formatting differences only.', reviews: 'revenue', when: 'failed' }],
+		});
+		expect(legacy).toMatchObject({
+			sql: 'select 1',
+			databaseId: 'warehouse',
+			dataCheckId: null,
+			assertions: [{ type: 'tool_call', tool: 'execute_sql', min_count: 1 }],
+			judges: [],
+		});
+	});
+
+	it.each([
+		[
+			'mixes checks and legacy fields',
+			'prompt: A\nsql: select 1\nchecks:\n  - type: data\n    sql: select 1',
+			'cannot be combined',
+		],
+		[
+			'has two data checks',
+			'prompt: A\nchecks:\n  - type: data\n    sql: select 1\n  - type: data\n    sql: select 2',
+			'at most one data check',
+		],
+		[
+			'has duplicate ids',
+			'prompt: A\nchecks:\n  - type: data\n    id: result\n    sql: select 1\n  - type: tool\n    id: result\n    tool: execute_sql',
+			'duplicate check id',
+		],
+		[
+			'reviews an unknown check',
+			'prompt: A\nchecks:\n  - type: judge\n    rule: Correct\n    reviews: unknown',
+			'must name a data check id',
+		],
+		[
+			'uses when failed without reviews',
+			'prompt: A\nchecks:\n  - type: judge\n    rule: Correct\n    when: failed',
+			"requires 'reviews'",
+		],
+	])('rejects a file that %s', (_, content, error) => {
+		expect(parseTestContent('invalid.yml', content)).toMatchObject({ error: expect.stringContaining(error) });
+	});
+
 	it('reports invalid files instead of skipping them silently', () => {
 		writeTestFile('broken.yml', 'prompt: [unclosed');
 		writeTestFile('no-prompt.yml', 'name: Missing prompt');
@@ -181,7 +250,7 @@ describe('extractConfiguredTestSettings', () => {
 			attempts: 1,
 			threads: null,
 			maxConcurrentThreads: null,
-			tolerances: { rtol: 1e-5, atol: 1e-8, decimals: 2 },
+			tolerances: { rtol: 1e-5, atol: 1e-8 },
 			schedules: [],
 			errors: [],
 		});

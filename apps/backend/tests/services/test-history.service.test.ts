@@ -346,7 +346,7 @@ describe('getTestHistory', () => {
 			.execute();
 		await db
 			.update(s.testRunResult)
-			.set({ details: storedRows([{ month: 'jan', total: 90 }]) })
+			.set({ details: storedRows([{ month: 'jan', total: 90.5 }]) })
 			.execute();
 
 		const [run] = await getTestHistory(PROJECT_ID, 'revenue.yml', DEFAULT_TEST_COMPARISON_TOLERANCES);
@@ -528,6 +528,8 @@ function testDefinition(path: string, hash: string): TestDefinition {
 		sql: null,
 		databaseId: null,
 		assertions: [],
+		dataCheckId: null,
+		judges: [],
 		tags: [],
 		owner: null,
 		hash,

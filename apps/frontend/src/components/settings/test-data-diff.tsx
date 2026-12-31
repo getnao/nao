@@ -500,6 +500,10 @@ function areNumbers(actual: Cell, expected: Cell): boolean {
 
 /** The cells show the values before rounding, which alone do not tell why two close numbers differ. */
 function describeNumberComparison({ decimals, rtol, atol }: Tolerances): string {
+	const tolerances = `compared with rtol ${rtol} and atol ${atol}`;
+	if (decimals === undefined) {
+		return `Numbers ${tolerances}`;
+	}
 	const significantDigits = decimals > 0 ? ` (at least ${formatCount(decimals, 'significant digit')})` : '';
-	return `Floats rounded to ${formatCount(decimals, 'decimal')}${significantDigits}, then numbers compared with rtol ${rtol} and atol ${atol}`;
+	return `Floats rounded to ${formatCount(decimals, 'decimal')}${significantDigits}, then numbers ${tolerances}`;
 }

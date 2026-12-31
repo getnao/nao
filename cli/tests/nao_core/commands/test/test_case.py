@@ -1,50 +1,56 @@
 import pytest
 
-from nao_core.commands.test.assertions import ToolCallAssertion
 from nao_core.commands.test.case import InvalidTestFileError, discover_tests
 from nao_core.commands.test.case import TestCase as NaoTestCase
 
 
-def test_discover_tests_is_recursive(tmp_path):
+def test_discover_tests_sends_recursive_files_to_backend_validation(tmp_path):
     (tmp_path / "tests" / "revenue").mkdir(parents=True)
     (tmp_path / "tests" / "revenue" / "mrr.yml").write_text("prompt: how much mrr\n")
     (tmp_path / "tests" / "ops" / "sla").mkdir(parents=True)
     (tmp_path / "tests" / "ops" / "sla" / "uptime.yaml").write_text("prompt: uptime\n")
+    received = []
 
-    cases = discover_tests(tmp_path)
+    def validate(files):
+        received.extend(files)
+        return {
+            "tests": [
+                {
+                    "path": file["path"],
+                    "name": file["path"].split("/")[-1].split(".")[0],
+                    "prompt": file["content"].removeprefix("prompt: ").strip(),
+                    "checks": [],
+                }
+                for file in files
+            ],
+            "invalidFiles": [],
+        }
 
-    names = {c.name for c in cases}
-    assert names == {"mrr", "uptime"}
+    cases = discover_tests(tmp_path, validate)
+
+    assert received == [
+        {"path": "ops/sla/uptime.yaml", "content": "prompt: uptime\n"},
+        {"path": "revenue/mrr.yml", "content": "prompt: how much mrr\n"},
+    ]
+    assert {case.name for case in cases} == {"mrr", "uptime"}
 
 
-@pytest.mark.parametrize(
-    ("database_line", "expected_database"),
-    [("database: bigquery-prod\n", "bigquery-prod"), ("", None)],
-    ids=["reads_the_database_field", "leaves_database_unset_when_absent"],
-)
-def test_from_yaml_database(tmp_path, database_line, expected_database):
-    test_file = tmp_path / "revenue.yml"
-    test_file.write_text(f"prompt: total revenue\nsql: select 1\n{database_line}")
+def test_discover_tests_uses_backend_validated_fields(tmp_path):
+    test_file = tmp_path / "tests" / "revenue.yml"
+    test_file.parent.mkdir()
+    test_file.write_text("legacy yaml is opaque to the cli")
+    checks = [{"type": "data", "sql": "select 1"}, {"type": "judge", "criteria": "clear"}]
 
-    case = NaoTestCase.from_yaml(test_file)
-
-    assert case.database == expected_database
-
-
-def test_from_yaml_keeps_unquoted_dates_of_assertion_args_as_strings(tmp_path):
-    test_file = tmp_path / "revenue.yml"
-    test_file.write_text(
-        "prompt: revenue since january\n"
-        "assertions:\n"
-        "  - type: tool_call\n"
-        "    tool: query_metrics\n"
-        "    args:\n"
-        "      start_date: 2025-01-01\n"
+    cases = discover_tests(
+        tmp_path,
+        lambda files: {
+            "tests": [{"path": "revenue.yml", "name": "Revenue", "prompt": "total revenue", "checks": checks}],
+            "invalidFiles": [],
+        },
     )
 
-    case = NaoTestCase.from_yaml(test_file)
-
-    assert case.assertions == [ToolCallAssertion(tool="query_metrics", args={"start_date": "2025-01-01"})]
+    assert cases == [NaoTestCase(name="Revenue", prompt="total revenue", file_path=test_file, checks=checks)]
+    assert cases[0].reference_sql == "select 1"
 
 
 def test_discover_tests_ignores_outputs_dir(tmp_path):
@@ -53,39 +59,44 @@ def test_discover_tests_ignores_outputs_dir(tmp_path):
     (tmp_path / "tests" / "outputs").mkdir()
     (tmp_path / "tests" / "outputs" / "results.yml").write_text("prompt: not a test\n")
 
-    cases = discover_tests(tmp_path)
+    received = []
+
+    def validate(files):
+        received.extend(files)
+        return {
+            "tests": [{"path": "real.yml", "name": "real", "prompt": "real", "checks": []}],
+            "invalidFiles": [],
+        }
+
+    cases = discover_tests(tmp_path, validate)
 
     assert {c.name for c in cases} == {"real"}
+    assert [file["path"] for file in received] == ["real.yml"]
 
 
-def test_from_yaml_parses_assertions(tmp_path):
-    test_file = tmp_path / "ambiguous.yml"
-    test_file.write_text("prompt: revenue?\nassertions:\n  - type: tool_call\n    tool: clarification\n")
-
-    case = NaoTestCase.from_yaml(test_file)
-
-    assert case.sql is None
-    assert case.assertions == [ToolCallAssertion(tool="clarification")]
-
-
-def test_discover_tests_fails_when_a_test_has_malformed_assertions(tmp_path):
+def test_discover_tests_reports_every_read_and_backend_validation_error(tmp_path):
     (tmp_path / "tests").mkdir()
-    (tmp_path / "tests" / "valid.yml").write_text("prompt: fine\n")
-    (tmp_path / "tests" / "broken.yml").write_text(
-        "prompt: revenue?\nassertions:\n  - type: tool_call\n    tol: clarification\n"
-    )
-
-    with pytest.raises(InvalidTestFileError, match="broken.yml"):
-        discover_tests(tmp_path)
-
-
-def test_discover_tests_reports_every_broken_test_file(tmp_path):
-    (tmp_path / "tests").mkdir()
-    (tmp_path / "tests" / "first.yml").write_text("prompt: p\nassertions: not-a-list\n")
+    (tmp_path / "tests" / "first.yml").write_text("prompt: p\n")
     (tmp_path / "tests" / "second.yml").write_text("sql: select 1\n")
+    (tmp_path / "tests" / "unreadable.yml").mkdir()
+    received = []
+
+    def validate(files):
+        received.extend(file["path"] for file in files)
+        return {
+            "tests": [],
+            "invalidFiles": [
+                {"path": "first.yml", "error": "checks must be a list"},
+                {"path": "second.yml", "error": "prompt is required"},
+            ],
+        }
 
     with pytest.raises(InvalidTestFileError) as excinfo:
-        discover_tests(tmp_path)
+        discover_tests(tmp_path, validate)
 
     assert "first.yml" in str(excinfo.value)
+    assert "checks must be a list" in str(excinfo.value)
     assert "second.yml" in str(excinfo.value)
+    assert "prompt is required" in str(excinfo.value)
+    assert "unreadable.yml" in str(excinfo.value)
+    assert received == ["first.yml", "second.yml"]

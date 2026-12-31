@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 	resolveSemanticLayerMode: vi.fn(),
 	retrieveProjectById: vi.fn(),
 	runTest: vi.fn(),
+	runJudge: vi.fn(),
 	runVerification: vi.fn(),
 }));
 
@@ -48,6 +49,7 @@ vi.mock('../../src/services/test-agent.service', () => ({
 	},
 	testAgentService: {
 		runTest: mocks.runTest,
+		runJudge: mocks.runJudge,
 		runVerification: mocks.runVerification,
 	},
 }));
@@ -85,6 +87,7 @@ describe('test routes', () => {
 			durationMs: 1,
 		});
 		mocks.runVerification.mockResolvedValue({ data: [], sql: null, error: null });
+		mocks.runJudge.mockResolvedValue({ passed: true, reason: 'Formatting only.', cost: 0.001 });
 	});
 
 	it('returns the verdict computed from the assertions and the verified data', async () => {
@@ -100,7 +103,191 @@ describe('test routes', () => {
 
 		expect(reply.send).toHaveBeenCalledWith(
 			expect.objectContaining({
-				verdict: { passed: true, message: 'tool_call: execute_sql; match', comparison: null },
+				verdict: expect.objectContaining({
+					passed: true,
+					strictPassed: true,
+					message: 'tool_call: execute_sql; match (normalized)',
+					comparison: null,
+				}),
+			}),
+		);
+	});
+
+	it('validates raw files and converts legacy checks before a run starts', async () => {
+		const app = { addHook: vi.fn(), post: vi.fn(), get: vi.fn() };
+		await testRoutes(app as never);
+		const [, options, handler] = app.post.mock.calls.find(([routePath]) => routePath === '/validate')!;
+		const reply = createReply();
+
+		await handler(
+			{
+				body: options.schema.body.parse({
+					files: [
+						{ path: 'valid.yml', content: 'prompt: Revenue\nsql: select 1' },
+						{ path: 'invalid.yml', content: 'name: Missing prompt' },
+					],
+				}),
+			},
+			reply,
+		);
+
+		expect(reply.send).toHaveBeenCalledWith({
+			tests: [
+				{
+					path: 'valid.yml',
+					name: 'valid',
+					prompt: 'Revenue',
+					checks: [{ type: 'data', sql: 'select 1' }],
+				},
+			],
+			invalidFiles: [{ path: 'invalid.yml', error: expect.any(String) }],
+		});
+	});
+
+	it.each([
+		{ difference: 'a value', answer: [{ total: 11 }] },
+		{ difference: 'the row count', answer: [{ total: 10 }, { total: 20 }] },
+	])('lets a data check that differs on $difference be rescued by its judge', async ({ answer }) => {
+		mocks.executeQuery.mockResolvedValue({ data: [{ total: 10 }], columns: ['total'] });
+		mocks.runVerification.mockResolvedValue({ data: answer, sql: 'select total', error: null });
+
+		const reply = await runExpectedQuery({
+			prompt: 'Question',
+			checks: [
+				{ type: 'data', id: 'answer', sql: 'select 10' },
+				{ type: 'judge', rule: 'Allow this difference.', reviews: 'answer', when: 'failed' },
+			],
+		});
+
+		expect(mocks.runJudge).toHaveBeenCalledOnce();
+		expect(reply.send).toHaveBeenCalledWith(
+			expect.objectContaining({
+				verdict: expect.objectContaining({
+					passed: true,
+					strictPassed: false,
+					judgeCost: 0.001,
+					checks: expect.arrayContaining([
+						expect.objectContaining({ type: 'judge', status: 'passed', reason: 'Formatting only.' }),
+					]),
+				}),
+			}),
+		);
+	});
+
+	it('keeps the strict verdict when a judge cannot run', async () => {
+		mocks.executeQuery.mockResolvedValue({ data: [{ total: 10 }], columns: ['total'] });
+		mocks.runVerification.mockResolvedValue({ data: [{ total: 10 }], sql: 'select 10', error: null });
+		mocks.runJudge.mockRejectedValueOnce(new Error('judge outage'));
+		const costs = { inputNoCache: 1, output: 2 };
+
+		const reply = await runExpectedQuery({
+			prompt: 'Question',
+			checks: [
+				{ type: 'data', id: 'answer', sql: 'select 10' },
+				{ type: 'judge', rule: 'Explains the total.' },
+			],
+			meta: { costs },
+		});
+
+		expect(mocks.runJudge).toHaveBeenCalledWith(
+			'project-id',
+			'user-id',
+			expect.any(Object),
+			expect.any(Object),
+			costs,
+		);
+		expect(reply.status).not.toHaveBeenCalled();
+		expect(reply.send).toHaveBeenCalledWith(
+			expect.objectContaining({
+				verdict: expect.objectContaining({
+					passed: false,
+					strictPassed: true,
+					checks: [
+						expect.objectContaining({ type: 'data', passed: true }),
+						expect.objectContaining({
+							type: 'judge',
+							status: 'not_judged',
+							reason: 'The judge could not run: judge outage',
+						}),
+					],
+				}),
+			}),
+		);
+	});
+
+	it('does not judge a hard failure', async () => {
+		mocks.executeQuery.mockResolvedValue({ data: [{ total: 10 }], columns: ['total'] });
+		mocks.runVerification.mockResolvedValue({ data: [{ amount: 10 }], sql: 'select 10', error: null });
+
+		const reply = await runExpectedQuery({
+			prompt: 'Question',
+			checks: [
+				{ type: 'data', id: 'answer', sql: 'select 10' },
+				{ type: 'judge', rule: 'Allow formatting.', reviews: 'answer', when: 'failed' },
+			],
+		});
+
+		expect(mocks.runJudge).not.toHaveBeenCalled();
+		expect(reply.send).toHaveBeenCalledWith(
+			expect.objectContaining({
+				verdict: expect.objectContaining({
+					passed: false,
+					checks: expect.arrayContaining([expect.objectContaining({ type: 'judge', status: 'not_judged' })]),
+				}),
+			}),
+		);
+	});
+
+	it('skips a fallback judge when its data check passed', async () => {
+		mocks.executeQuery.mockResolvedValue({ data: [{ total: 10 }], columns: ['total'] });
+		mocks.runVerification.mockResolvedValue({ data: [{ total: 10 }], sql: 'select 10', error: null });
+
+		const reply = await runExpectedQuery({
+			prompt: 'Question',
+			checks: [
+				{ type: 'data', id: 'answer', sql: 'select 10' },
+				{ type: 'judge', rule: 'Allow formatting.', reviews: 'answer', when: 'failed' },
+			],
+		});
+
+		expect(mocks.runJudge).not.toHaveBeenCalled();
+		expect(reply.send).toHaveBeenCalledWith(
+			expect.objectContaining({
+				verdict: expect.objectContaining({
+					passed: true,
+					checks: expect.arrayContaining([expect.objectContaining({ type: 'judge', status: 'skipped' })]),
+				}),
+			}),
+		);
+	});
+
+	it('does not send a large answer to the judge', async () => {
+		const expected = Array.from({ length: 51 }, (_, index) => ({ total: index }));
+		const actual = expected.map((row) => ({ total: row.total + 1 }));
+		mocks.executeQuery.mockResolvedValue({ data: expected, columns: ['total'] });
+		mocks.runVerification.mockResolvedValue({ data: actual, sql: 'select total', error: null });
+
+		const reply = await runExpectedQuery({
+			prompt: 'Question',
+			checks: [
+				{ type: 'data', id: 'answer', sql: 'select total' },
+				{ type: 'judge', rule: 'Allow formatting.', reviews: 'answer', when: 'failed' },
+			],
+		});
+
+		expect(mocks.runJudge).not.toHaveBeenCalled();
+		expect(reply.send).toHaveBeenCalledWith(
+			expect.objectContaining({
+				verdict: expect.objectContaining({
+					passed: false,
+					checks: expect.arrayContaining([
+						expect.objectContaining({
+							type: 'judge',
+							status: 'not_judged',
+							reason: 'The reviewed answer is too large to judge.',
+						}),
+					]),
+				}),
 			}),
 		);
 	});

@@ -78,6 +78,14 @@ describe('TestDataDiffView', () => {
 		);
 	});
 
+	it('does not mention rounding when the project sets no decimals', () => {
+		render(<TestDataDiffView diff={{ ...DIFF, tolerances: { rtol: 0.001, atol: 0 } }} sides={SIDES} />);
+
+		expect(screen.getByText(/compared with rtol/).textContent).toBe(
+			'Numbers compared with rtol 0.001 and atol 0. Set in test.comparison',
+		);
+	});
+
 	it('leaves the comparison settings out when no number differs', () => {
 		render(<TestDataDiffView diff={{ ...DIFF, extraColumns: [], rows: [DIFF.rows[1]] }} sides={SIDES} />);
 
