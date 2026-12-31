@@ -361,6 +361,9 @@ export type SemanticLayerMode = (typeof SEMANTIC_LAYER_MODES)[number];
 
 export const DEFAULT_SEMANTIC_LAYER_MODE: SemanticLayerMode = 'prioritized';
 
+/** `semantic_layer.type` of a project whose metrics come from an Apache Ossie file. */
+export const OSSIE_SEMANTIC_LAYER = 'ossie';
+
 export const SIDEBAR_MODES = ['classic', 'tasks'] as const;
 export type SidebarMode = (typeof SIDEBAR_MODES)[number];
 

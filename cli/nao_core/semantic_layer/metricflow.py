@@ -19,8 +19,6 @@ from nao_core.text_files import read_text
 if TYPE_CHECKING:
     from metricflow.engine.metricflow_engine import MetricFlowEngine
 
-    from nao_core.config.semantic_layer import SemanticLayerConfig
-
 
 class SemanticLayerError(Exception):
     """A semantic query could not be compiled (unknown metric, invalid filter, unsupported dialect...)."""
@@ -53,14 +51,6 @@ METRICFLOW_DIALECTS: dict[str, str] = {
 # Where `nao sync` copies the manifest so the runtime never depends on the dbt project being around.
 # `.meta/` is hidden from the agent's file tools: the manifest is an engine artifact, not context.
 SYNCED_MANIFEST_RELATIVE_PATH = Path(".meta") / "semantic_layer" / "semantic_manifest.json"
-
-
-def runtime_manifest_path(semantic_layer: "SemanticLayerConfig", project_path: Path) -> Path:
-    """Prefer the synced copy of the manifest, falling back to the configured source path."""
-    synced = project_path / SYNCED_MANIFEST_RELATIVE_PATH
-    if synced.is_file():
-        return synced
-    return semantic_layer.resolve_manifest_path(project_path)
 
 
 def metricflow_dialect_for(database_type: str) -> str:
@@ -155,8 +145,8 @@ class MetricFlowSemanticLayer:
             where_constraints=list(query.where) or None,
             order_by_names=list(query.order_by) or None,
             limit=query.limit,
-            time_constraint_start=_parse_time(query.start_time, "start_time"),
-            time_constraint_end=_parse_time(query.end_time, "end_time"),
+            time_constraint_start=parse_time(query.start_time, "start_time"),
+            time_constraint_end=parse_time(query.end_time, "end_time"),
         )
         try:
             explained = self._engine.explain(request)
@@ -278,7 +268,7 @@ def _dimension_info(dimension: Any) -> DimensionInfo:
     )
 
 
-def _parse_time(value: str | None, name: str) -> datetime.datetime | None:
+def parse_time(value: str | None, name: str) -> datetime.datetime | None:
     if value is None or value.strip() == "":
         return None
     try:

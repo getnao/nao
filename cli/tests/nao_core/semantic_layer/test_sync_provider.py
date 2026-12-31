@@ -3,11 +3,16 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import pytest
+
+from nao_core.commands.sync.providers.base import SyncResult
 from nao_core.commands.sync.providers.semantic_layer.provider import SemanticLayerSyncProvider
 from nao_core.config import NaoConfig
-from nao_core.config.semantic_layer import SemanticLayerConfig
+from nao_core.config.databases.duckdb import DuckDBConfig
+from nao_core.config.semantic_layer import SemanticLayerConfig, SemanticLayerType
 
 FIXTURE_MANIFEST = Path(__file__).parent / "semantic_manifest.json"
+FIXTURE_OSSIE_MODEL = Path(__file__).parent / "ossie" / "shop.ossie.yaml"
 MANIFEST_PATH = "dbt/target/semantic_manifest.json"
 SEMANTIC_LAYER = SemanticLayerConfig(manifest_path=MANIFEST_PATH)
 
@@ -122,6 +127,62 @@ def test_sync_reports_missing_manifest(tmp_path: Path) -> None:
     assert not result.success
     assert result.error is not None
     assert "not found" in result.error
+
+
+def _sync_ossie(project: Path, database_names: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[SyncResult, str]:
+    shutil.copy(FIXTURE_OSSIE_MODEL, project / "model.yaml")
+    config = NaoConfig(
+        project_name="p",
+        databases=[DuckDBConfig(name=name, path=":memory:") for name in database_names],
+        semantic_layer=SemanticLayerConfig(type=SemanticLayerType.OSSIE, manifest_path="model.yaml"),
+    )
+    provider = SemanticLayerSyncProvider()
+    provider.pre_sync(config, project / "semantics")
+    result = provider.sync(provider.get_items(config), project / "semantics", project_path=project)
+    return result, " ".join(capsys.readouterr().out.split())
+
+
+def test_ossie_sync_lists_every_unsupported_metric(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    result, printed = _sync_ossie(tmp_path, ["warehouse"], capsys)
+
+    output = tmp_path / "semantics"
+    assert result.success
+    assert result.get_summary() == "9 metrics, 16 dimensions, 4 not supported"
+    assert "metric dax_revenue: it is only written for DAX" in printed
+    unsupported = (output / "unsupported.md").read_text()
+    assert "| `dax_revenue` | metric | it is only written for DAX | `SUM(Orders[Amount])` |" in unsupported
+    assert unsupported.count("| metric |") == 4
+    assert not (output / "metrics" / "dax_revenue.md").exists()
+    assert "Revenue excludes taxes." in (output / "README.md").read_text()
+    assert (tmp_path / ".meta" / "semantic_layer" / "ossie_model.yaml").read_text() == FIXTURE_OSSIE_MODEL.read_text()
+
+
+def test_ossie_metric_docs_only_offer_metric_time_when_it_exists(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _sync_ossie(tmp_path, ["warehouse"], capsys)
+
+    metrics = tmp_path / "semantics" / "metrics"
+    assert '"group_by": ["metric_time__month"]' in (metrics / "orders__total_revenue.md").read_text()
+    assert '"metric_time' not in (metrics / "customers__customer_count.md").read_text()
+
+
+def test_ossie_sync_needs_to_know_the_database(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    result, _ = _sync_ossie(tmp_path, ["one", "two"], capsys)
+
+    assert result.error is not None
+    assert "semantic_layer.database" in result.error
+
+
+def test_metricflow_sync_removes_the_unsupported_list_of_ossie(tmp_path: Path) -> None:
+    project = _project_with_manifest(tmp_path)
+    output = project / "semantics"
+    output.mkdir()
+    (output / "unsupported.md").write_text("old")
+
+    SemanticLayerSyncProvider().sync([SEMANTIC_LAYER], output, project_path=project)
+
+    assert not (output / "unsupported.md").exists()
 
 
 def _synced_manifest(project: Path) -> Path:

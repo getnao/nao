@@ -196,6 +196,18 @@ describe('SystemPrompt semantic layer block', () => {
 		expect(markdown).toContain('shown in the execute_sql or execute_semantic_query tool output');
 	});
 
+	it('promises metric_time on every metric for MetricFlow, not for Ossie', () => {
+		const toolNames = ['execute_sql', 'execute_semantic_query'];
+		const everyMetric = 'every metric supports **metric_time**';
+		const ossie = renderToMarkdown(
+			SystemPrompt({ semanticLayerMode: 'prioritized', semanticLayerType: 'ossie', toolNames }),
+		);
+
+		expect(render('prioritized', toolNames)).toContain(everyMetric);
+		expect(ossie).not.toContain(everyMetric);
+		expect(ossie).toContain('**semantics/unsupported.md**');
+	});
+
 	it('keeps the definitions as context only when the tool is absent', () => {
 		const markdown = render('disabled', ['execute_sql']);
 		expect(markdown).toContain('## Semantic layer');

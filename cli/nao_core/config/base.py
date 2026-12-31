@@ -84,7 +84,7 @@ class NaoConfig(BaseModel):
     skills: SkillsConfig | None = Field(default=None, description="The Skills configuration")
     test: TestConfig | None = Field(default=None, description="The defaults used by `nao test`")
     semantic_layer: SemanticLayerConfig | None = Field(
-        default=None, description="The semantic layer (dbt MetricFlow) the agent can query"
+        default=None, description="The semantic layer (dbt MetricFlow or Apache Ossie) the agent can query"
     )
     tableau: TableauConfig | None = Field(default=None, description="The Tableau connection")
     query_tag: QueryTagConfig | None = Field(

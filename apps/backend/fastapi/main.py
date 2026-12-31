@@ -91,13 +91,11 @@ from nao_core.config.secrets import (  # noqa: E402
 )
 from nao_core.context import get_context_provider  # noqa: E402
 from nao_core.semantic_layer import (  # noqa: E402
-    MetricFlowSemanticLayer,
     SemanticLayerError,
     SemanticLayerUnavailableError,
     SemanticQuery,
     SemanticQueryError,
-    metricflow_dialect_for,
-    runtime_manifest_path,
+    load_semantic_layer,
 )
 from warehouse_provisioning import (  # noqa: E402
     ConfluenceContextValidationError,
@@ -1576,10 +1574,7 @@ def _load_semantic_layer(project_folder: str, env_vars: dict[str, str] | None):
         )
 
     db_config = _resolve_semantic_layer_database(config, semantic_layer.database)
-    dialect = metricflow_dialect_for(db_config.type)
-    engine = MetricFlowSemanticLayer.load(
-        runtime_manifest_path(semantic_layer, project_path), dialect
-    )
+    engine = load_semantic_layer(semantic_layer, project_path, db_config.type)
     return engine, db_config, config
 
 

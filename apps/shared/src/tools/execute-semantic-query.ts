@@ -11,7 +11,7 @@ export const InputSchema = z.object({
 		.array(z.string())
 		.optional()
 		.describe(
-			'Dimensions or entities to group by, as entity__dimension names (e.g. "customer__region"). Time dimensions take a granularity suffix: "metric_time__month", "order__ordered_at__week". Every metric supports metric_time.',
+			'Dimensions or entities to group by, as entity__dimension names (e.g. "customer__region"). Time dimensions take a granularity suffix: "metric_time__month", "order__ordered_at__week". Use metric_time only with metrics whose file lists it.',
 		),
 	where: z
 		.array(z.string())

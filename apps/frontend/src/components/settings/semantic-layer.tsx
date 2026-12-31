@@ -36,7 +36,7 @@ export function SettingsSemanticLayer({ isAdmin }: SettingsSemanticLayerProps) {
 	return (
 		<SettingsCard
 			title='Semantic layer'
-			description='Decide how the agent uses the dbt MetricFlow semantic layer declared in nao_config.yaml.'
+			description='Decide how the agent uses the semantic layer (dbt MetricFlow or Apache Ossie) declared in nao_config.yaml.'
 		>
 			<SettingsControlRow
 				id={MODE_SELECT_ID}

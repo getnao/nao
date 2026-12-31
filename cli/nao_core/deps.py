@@ -146,7 +146,7 @@ def get_required_extras(config: NaoConfig) -> list[str]:
         extras.append("confluence")
         seen.add("confluence")
 
-    if config.semantic_layer and "semantic-layer" not in seen:
+    if _uses_metricflow(config) and "semantic-layer" not in seen:
         extras.append("semantic-layer")
         seen.add("semantic-layer")
 
@@ -199,6 +199,11 @@ def install_extras(extras: list[str]) -> bool:
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+def _uses_metricflow(config: NaoConfig) -> bool:
+    """nao compiles Ossie models itself, so only MetricFlow needs a package."""
+    return config.semantic_layer is not None and config.semantic_layer.type.value == "metricflow"
 
 
 def _resolve_extra(provider_or_type: str) -> str | None:

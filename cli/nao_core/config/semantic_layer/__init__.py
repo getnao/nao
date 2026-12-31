@@ -10,6 +10,7 @@ class SemanticLayerType(str, Enum):
     """Supported semantic layer engines."""
 
     METRICFLOW = "metricflow"
+    OSSIE = "ossie"
 
 
 class SemanticLayerConfig(BaseModel):
@@ -22,11 +23,12 @@ class SemanticLayerConfig(BaseModel):
 
     type: SemanticLayerType = Field(
         default=SemanticLayerType.METRICFLOW,
-        description="The semantic layer engine. Only `metricflow` (dbt Semantic Layer) is supported today.",
+        description="The semantic layer format: `metricflow` (dbt Semantic Layer) or `ossie` (Apache Ossie).",
     )
     manifest_path: str = Field(
         description=(
-            "Path to the `semantic_manifest.json` produced by `dbt parse` (relative to nao_config.yaml or absolute)."
+            "Path to the definitions, relative to nao_config.yaml or absolute: the `semantic_manifest.json` produced "
+            "by `dbt parse` for `metricflow`, or the YAML or JSON model for `ossie`."
         ),
     )
     database: str | None = Field(
