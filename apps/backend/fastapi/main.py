@@ -949,13 +949,19 @@ def require_internal_secret(
     provided: Annotated[str | None, Header(alias="X-Nao-Internal-Secret")] = None,
 ):
     """Only the nao backend, which shares BETTER_AUTH_SECRET, may call internal routes."""
-    expected = os.environ.get("BETTER_AUTH_SECRET")
+    expected = _current_auth_secret()
     if not expected:
         raise HTTPException(
             status_code=503, detail="BETTER_AUTH_SECRET is not configured"
         )
     if provided is None or not secrets.compare_digest(provided, expected):
         raise HTTPException(status_code=401, detail="Invalid internal secret")
+
+
+def _current_auth_secret() -> str | None:
+    """The first of BETTER_AUTH_SECRETS (`2:<current>,1:<previous>`) when the secret is being rotated."""
+    current = os.environ.get("BETTER_AUTH_SECRETS", "").split(",")[0]
+    return current.partition(":")[2].strip() or os.environ.get("BETTER_AUTH_SECRET")
 
 
 internal_only = [Depends(require_internal_secret)]

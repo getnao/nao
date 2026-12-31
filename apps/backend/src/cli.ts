@@ -5,6 +5,7 @@
  * Usage:
  *   nao-chat-server migrate
  *   nao-chat-server serve [--port <port>] [--host <host>]
+ *   nao-chat-server reencrypt-secrets [--replace-signing-keys]
  *   nao-chat-server render-rules < RULES.md
  *   nao-chat-server (defaults to serve)
  */
@@ -110,6 +111,8 @@ COMMANDS:
     serve           Run migrations and start the chat server (default)
     migrate         Run database migrations only
     reset-password  Reset a user's password directly in the local database
+    reencrypt-secrets
+                    Move stored secrets to the current BETTER_AUTH_SECRETS version
     groups          Lint or format groups.yaml
     render-rules    Print the RULES.md read from stdin as a user in no group sees it
 
@@ -123,6 +126,9 @@ SERVE OPTIONS:
 RESET-PASSWORD OPTIONS:
     --email <email>   Email of the user whose password should be reset
 
+REENCRYPT-SECRETS OPTIONS:
+    --replace-signing-keys  Also replace the keys that sign MCP access tokens, after a leak
+
 GROUPS COMMANDS:
     groups lint
     groups format
@@ -132,6 +138,7 @@ ENVIRONMENT VARIABLES:
                         SQLite:     sqlite:./path/to/db.sqlite
                         PostgreSQL: postgres://user:pass@host:port/database
     BETTER_AUTH_SECRET  Secret key for signing auth sessions (auto-generated if not set)
+    BETTER_AUTH_SECRETS Versioned secrets, to rotate the one above: 2:<new>,1:<previous>
 
 EXAMPLES:
     # SQLite (default: sqlite:./db.sqlite)
@@ -168,7 +175,10 @@ function parseArgs(args: string[]): { command: string; options: Record<string, s
 			}
 		} else if (!arg.startsWith('-')) {
 			// First non-flag argument is the command
-			if (command === 'serve' && ['migrate', 'serve', 'reset-password', 'render-rules'].includes(arg)) {
+			if (
+				command === 'serve' &&
+				['migrate', 'serve', 'reset-password', 'reencrypt-secrets', 'render-rules'].includes(arg)
+			) {
 				command = arg;
 			}
 			i++;
@@ -251,6 +261,29 @@ async function runResetPassword(options: Record<string, string>): Promise<void> 
 	console.log(`   Temporary password: ${temporaryPassword}`);
 	console.log(`   You'll be prompted to choose a new password after logging in.\n`);
 	process.exit(0);
+}
+
+async function runReencryptSecrets(options: Record<string, string>): Promise<void> {
+	const { deleteSigningKeys, reencryptStoredSecrets } = await import('./services/secret-rotation.service');
+	try {
+		if (options['replace-signing-keys']) {
+			await deleteSigningKeys();
+			console.log('✓ Deleted the MCP signing keys, new ones are created on the next sign-in');
+		}
+		const { reencrypted, unreadable } = await reencryptStoredSecrets();
+		console.log(`✓ Re-encrypted ${reencrypted} stored secrets`);
+		if (Object.keys(unreadable).length > 0) {
+			console.error('❌ No configured secret can read these values, they were left as they are:');
+			for (const [column, count] of Object.entries(unreadable)) {
+				console.error(`   ${column}: ${count}`);
+			}
+			process.exit(1);
+		}
+		process.exit(0);
+	} catch (error) {
+		console.error(`❌ ${error instanceof Error ? error.message : String(error)}`);
+		process.exit(1);
+	}
 }
 
 async function runMigrateCommand(): Promise<void> {
@@ -341,6 +374,9 @@ async function main(): Promise<void> {
 			break;
 		case 'reset-password':
 			await runResetPassword(options);
+			break;
+		case 'reencrypt-secrets':
+			await runReencryptSecrets(options);
 			break;
 		case 'serve':
 			await runServe(options);

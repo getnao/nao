@@ -272,7 +272,8 @@ async function createAuthInstance(baseURL: string) {
 	];
 
 	return betterAuth({
-		secret: env.BETTER_AUTH_SECRET,
+		secret: env.BETTER_AUTH_UNVERSIONED_SECRET,
+		secrets: env.BETTER_AUTH_SECRETS.length > 0 ? env.BETTER_AUTH_SECRETS : undefined,
 		baseURL,
 		basePath: '/api/auth',
 		database: drizzleAdapter(db, {

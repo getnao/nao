@@ -34,6 +34,7 @@ services:
             # Authentication & API Keys
             # =================================================================
             BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+            BETTER_AUTH_SECRETS: ${BETTER_AUTH_SECRETS:-}
             OPENAI_API_KEY: ${OPENAI_API_KEY}
             ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
 

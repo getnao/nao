@@ -298,7 +298,18 @@ All values under `secrets` are stored in a Kubernetes `Secret` object. In produc
 
 | Key | Env var | Description |
 |-----|---------|-------------|
-| `secrets.betterAuthSecret` | `BETTER_AUTH_SECRET` | **Required.** Signs user sessions. Generate with `openssl rand -base64 32`. Changing this value invalidates all active sessions. |
+| `secrets.betterAuthSecret` | `BETTER_AUTH_SECRET` | **Required.** Signs user sessions and encrypts stored credentials. Generate with `openssl rand -base64 32`. Changing this value alone makes stored credentials unreadable: rotate it as described below. |
+| `secrets.betterAuthSecrets` | `BETTER_AUTH_SECRETS` | Versioned secrets, only to rotate the one above: `2:<new>,1:<previous>`. The first one is in use. |
+
+##### Rotating the auth secret
+
+1. Keep `BETTER_AUTH_SECRET` as it is, set `BETTER_AUTH_SECRETS` to `2:<new>,1:<previous>` and restart. Everyone is signed out, and links signed with the previous secret (such as unsubscribe links in past emails) stop working.
+2. Once no instance runs with the previous settings, run `nao-chat-server reencrypt-secrets` in the container. It can run while the app is in use, and again if it is interrupted. If it lists unreadable values, those credentials have to be entered again.
+3. Set `BETTER_AUTH_SECRET` to the new secret and `BETTER_AUTH_SECRETS` to `2:<new>`, then restart. Keep `BETTER_AUTH_SECRETS` from then on: it tells which version encrypted the stored values. The next rotation uses version 3.
+
+Versions of nao without `BETTER_AUTH_SECRETS` cannot read values saved after step 1.
+
+If the previous secret leaked, run step 2 with `--replace-signing-keys`, which makes MCP clients renew their access token. If the database may have leaked with it, also change the stored credentials at their source: re-encrypting does not protect a copy.
 
 #### Database
 

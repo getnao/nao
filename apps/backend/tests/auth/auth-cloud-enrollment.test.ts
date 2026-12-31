@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
 	enqueueOnce: vi.fn(),
 	env: {
 		BETTER_AUTH_SECRET: 'test-secret-at-least-twenty-characters',
+		BETTER_AUTH_SECRETS: [],
+		BETTER_AUTH_UNVERSIONED_SECRET: 'test-secret-at-least-twenty-characters',
 		CLOUD_BILLING_ENABLED: true,
 		DEFAULT_USER_ROLE: 'user',
 		ENABLE_USER_LOGIN: true,

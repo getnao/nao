@@ -22,6 +22,24 @@ const optionalNonEmptyString = z
 	.optional()
 	.transform((value) => value?.trim() || undefined);
 
+/** Same format as better-auth, which reads this variable too: `2:<current>,1:<previous>`. */
+const versionedSecrets = z
+	.string()
+	.optional()
+	.transform((value, context): { version: number; value: string }[] => {
+		const entries = parseCommaSeparatedList(value).map((entry) => /^(\d+):\s*(.{20,})$/.exec(entry));
+		const secrets = entries.flatMap((entry) => (entry ? [{ version: Number(entry[1]), value: entry[2] }] : []));
+		if (secrets.length < entries.length || new Set(secrets.map(({ version }) => version)).size < secrets.length) {
+			context.addIssue({
+				code: 'custom',
+				message:
+					'must look like "2:<current secret>,1:<previous secret>", with distinct versions and secrets of at least 20 characters',
+			});
+			return z.NEVER;
+		}
+		return secrets;
+	});
+
 const projectHostApprovals = z
 	.string()
 	.optional()
@@ -207,6 +225,7 @@ const baseRawEnvSchema = z.object({
 
 	BETTER_AUTH_URL: z.url({ message: 'BETTER_AUTH_URL must be a valid URL' }).default('http://localhost:5005/'),
 	BETTER_AUTH_SECRET: z.string().min(20).default(crypto.randomBytes(32).toString('hex')),
+	BETTER_AUTH_SECRETS: versionedSecrets,
 	REDIS_URL: z
 		.string()
 		.optional()
@@ -726,7 +745,13 @@ const envSchema = rawEnvSchema
 	.refine((e) => !e.WRAPPED_SNAPSHOT_PATH || e.MODE === 'dev', {
 		message: 'WRAPPED_SNAPSHOT_PATH serves one deck to every member, so it only works with MODE=dev',
 		path: ['WRAPPED_SNAPSHOT_PATH'],
-	});
+	})
+	/** `BETTER_AUTH_SECRET` is always the secret in use, so whatever signs with it follows a rotation. */
+	.transform((data) => ({
+		...data,
+		BETTER_AUTH_SECRET: data.BETTER_AUTH_SECRETS[0]?.value ?? data.BETTER_AUTH_SECRET,
+		BETTER_AUTH_UNVERSIONED_SECRET: data.BETTER_AUTH_SECRET,
+	}));
 
 const result = envSchema.safeParse(process.env);
 

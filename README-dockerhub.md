@@ -43,6 +43,7 @@ docker run -d \
 | `OPENAI_API_KEY`           | No\*     | OpenAI API key                                                                |
 | `ANTHROPIC_API_KEY`        | No\*     | Anthropic API key                                                             |
 | `BETTER_AUTH_SECRET`       | No       | Secret key for authentication                                                 |
+| `BETTER_AUTH_SECRETS`      | No       | Versioned secrets to rotate the one above: `2:<new>,1:<previous>`             |
 | `DB_URI`                   | No       | PostgreSQL connection string (uses SQLite if not set)                         |
 | `SERVER_PORT`              | No       | Port to listen to                                                             |
 | `NAO_CONTEXT_SOURCE`       | No       | `local` (default), `git`, or `api`                                            |

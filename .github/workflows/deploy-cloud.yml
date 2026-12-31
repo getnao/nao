@@ -123,6 +123,7 @@ jobs:
                           -e "SHUTDOWN_DRAIN_DELAY_MS=10000" \
                           -e "BETTER_AUTH_URL=https://${{ env.CLOUD_DOMAIN }}" \
                           -e "BETTER_AUTH_SECRET=${{ secrets.BETTER_AUTH_SECRET }}" \
+                          -e "BETTER_AUTH_SECRETS=${{ secrets.BETTER_AUTH_SECRETS }}" \
                           -e "NAO_BACKOFFICE_API_KEY=${{ secrets.NAO_BACKOFFICE_API_KEY }}" \
                           -e "NAO_MANAGED_OPENAI_API_KEY=${{ secrets.NAO_MANAGED_OPENAI_API_KEY }}" \
                           -e "SIGNUP_SCREENING_URL=http://nao-signup-screening:5060" \
