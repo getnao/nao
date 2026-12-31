@@ -289,6 +289,29 @@ class DatabaseConfig(BaseModel, ABC):
             cursor = conn.raw_sql(sql)  # type: ignore[union-attr]
 
             if hasattr(cursor, "fetchdf"):
+                description = getattr(cursor, "description", None) or ()
+                columns = [column[0] for column in description]
+                column_types = [str(column[1]) for column in description]
+                has_float = any(kind in ("FLOAT", "DOUBLE") for kind in column_types)
+                has_uhugeint = any("UHUGEINT" in kind for kind in column_types)
+                has_exact_number = any(kind.startswith("DECIMAL(") or kind == "HUGEINT" for kind in column_types)
+                if (
+                    hasattr(cursor, "to_arrow_table")
+                    and len(set(columns)) == len(columns)
+                    and (has_float or (has_exact_number and not has_uhugeint))
+                ):
+                    if has_uhugeint or any(
+                        re.search(r"\b(VARIANT|UNION|MAP|INTERVAL)\b", kind) for kind in column_types
+                    ):
+                        return TabularResult(columns=columns, rows=cursor.fetchall())
+                    import pandas as pd  # noqa: F811
+                    from pyarrow.types import is_floating
+
+                    return cursor.to_arrow_table().to_pandas(
+                        date_as_object=has_exact_number,
+                        integer_object_nulls=True,
+                        types_mapper=lambda dtype: pd.ArrowDtype(dtype) if is_floating(dtype) else None,
+                    )
                 return cursor.fetchdf()
             if hasattr(cursor, "to_dataframe"):
                 return cursor.to_dataframe()

@@ -76,6 +76,18 @@ def test_save_preserves_metabase_api_key(tmp_path):
     assert saved_config.metabase.api_key.get_secret_value() == "secret-key"
 
 
+@pytest.mark.parametrize("declared", [None, {"main.orders": ["amount"]}])
+def test_config_does_not_save_totals_declarations(tmp_path: Path, declared: dict[str, list[str]] | None):
+    database: dict[str, object] = {"type": "duckdb", "name": "warehouse", "path": "warehouse.duckdb"}
+    if declared is not None:
+        database["additive_columns"] = declared
+    config = NaoConfig.model_validate({"project_name": "acme", "databases": [database]})
+    config.save(tmp_path)
+
+    saved_database = yaml.safe_load((tmp_path / "nao_config.yaml").read_text())["databases"][0]
+    assert "additive_columns" not in saved_database
+
+
 @pytest.mark.parametrize(
     ("first", "second"),
     [

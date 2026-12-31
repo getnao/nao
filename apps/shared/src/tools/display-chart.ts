@@ -277,6 +277,14 @@ export const TableInputSchema = z.object({
 		'Original table columns retained by the editor for reverting user changes. Do not set this field.',
 	).optional(),
 	conditional_formats: ColumnConditionalFormatsSchema.optional(),
+	show_totals: z
+		.boolean()
+		.describe('Totals row preference saved by the table editor. Do not set this field.')
+		.optional(),
+	totals_scope: z
+		.enum(['returned', 'matching'])
+		.describe('Totals scope saved by the table editor. Do not set this field.')
+		.optional(),
 });
 
 export type ChartInput = z.infer<typeof ChartInputSchema>;
@@ -335,6 +343,8 @@ const BaseInputSchema = z.object({
 	conditional_formats: ColumnConditionalFormatsSchema.describe(
 		'Conditional formatting rules for table columns. Only used when chart_type is "table".',
 	).optional(),
+	show_totals: TableInputSchema.shape.show_totals,
+	totals_scope: TableInputSchema.shape.totals_scope,
 });
 
 export const InputSchema = BaseInputSchema.superRefine((input, context) => {

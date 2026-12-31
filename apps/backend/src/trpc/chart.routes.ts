@@ -1,18 +1,60 @@
 import { isBuiltinChartType } from '@nao/shared/chart-types';
-import { displayChart } from '@nao/shared/tools';
+import { displayChart, executeSql } from '@nao/shared/tools';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
 import { generateChartImage } from '../components/generate-chart';
 import { getChartOwnerInfo, getDisplayConfigByToolCallId, updateChartConfig } from '../queries/chart-image';
-import { getExecuteSqlPartByQueryIdInChat } from '../queries/execute-sql.queries';
-import { getDisplaySettings } from '../queries/project.queries';
+import { getExecuteSqlPartByQueryIdInChat, getStoredTableQuery } from '../queries/execute-sql.queries';
+import { getDisplaySettings, getUserRoleInProject } from '../queries/project.queries';
+import { calculateTableTotals, getTableTotalsOptions } from '../services/table-totals.service';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { canUserViewChatContent } from '../utils/chat-access';
 import { logger } from '../utils/logger';
-import { projectProtectedProcedure, protectedProcedure } from './trpc';
+import { assertCanRunStoredQuery, projectProtectedProcedure, protectedProcedure } from './trpc';
+
+const tableSourceProcedure = protectedProcedure
+	.input(z.object({ toolCallId: z.string(), sourceToolCallId: z.string() }))
+	.input(executeSql.OutputSchema.pick({ revision: true }))
+	.use(async ({ input, ctx, next }) => {
+		const owner = await getChartOwnerInfo(input.toolCallId);
+		if (!owner || !(await canUserViewChatContent(owner.chatId, owner.projectId, ctx.user.id))) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Table not found.' });
+		}
+		const config = await getDisplayConfigByToolCallId(input.toolCallId);
+		if (!displayChart.isTableInput(config)) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Table not found.' });
+		}
+		const query = await getStoredTableQuery(owner.chatId, config.query_id);
+		if (!query || query.toolCallId !== input.sourceToolCallId) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Table query not found.' });
+		}
+		if (query.revision !== input.revision) {
+			throw new TRPCError({
+				code: 'CONFLICT',
+				message: 'The table query has changed. Refresh the chat to see its latest results.',
+			});
+		}
+		return next({ ctx: { tableOwner: owner, tableConfig: config, tableQuery: query } });
+	});
 
 export const chartRoutes = {
+	getTableTotalsOptions: tableSourceProcedure.query(({ ctx }) =>
+		getTableTotalsOptions(ctx.tableOwner.projectId, ctx.tableQuery),
+	),
+
+	calculateTableTotals: tableSourceProcedure.mutation(async ({ ctx }) => {
+		const { tableOwner, user } = ctx;
+		if (tableOwner.userId !== user.id) {
+			throw new TRPCError({ code: 'FORBIDDEN', message: 'Only the table owner can calculate matching totals.' });
+		}
+		if (!ctx.tableConfig.show_totals) {
+			throw new TRPCError({ code: 'BAD_REQUEST', message: 'Enable totals for this table first.' });
+		}
+		assertCanRunStoredQuery(tableOwner.projectId, await getUserRoleInProject(tableOwner.projectId, user.id));
+		return calculateTableTotals(tableOwner, ctx.tableQuery);
+	}),
+
 	download: projectProtectedProcedure
 		.input(
 			z.object({

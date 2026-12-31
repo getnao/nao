@@ -8,7 +8,7 @@ import { trpc } from '@/main';
 type QueryRow = Record<string, unknown>;
 
 /** Where to load the rows of a query part the chat only holds a preview of. */
-export interface QueryRowsSource {
+export interface QueryRowsSource extends Pick<executeSql.Output, 'revision'> {
 	chatId: string;
 	toolCallId: string;
 	queryId: string;
@@ -25,15 +25,15 @@ interface TablePageState {
 
 export function useQueryRowsSource(
 	toolCallId: string | undefined,
-	output: Pick<executeSql.Output, 'id' | 'row_count' | 'is_preview'> | null | undefined,
+	output: Pick<executeSql.Output, 'id' | 'row_count' | 'is_preview' | 'revision'> | null | undefined,
 ): QueryRowsSource | undefined {
 	const chatId = useOptionalAgentContext()?.chatId;
 	return useMemo(() => {
 		if (!chatId || !toolCallId || !output?.is_preview) {
 			return undefined;
 		}
-		return { chatId, toolCallId, queryId: output.id, totalRows: output.row_count };
-	}, [chatId, toolCallId, output?.id, output?.row_count, output?.is_preview]);
+		return { chatId, toolCallId, queryId: output.id, totalRows: output.row_count, revision: output.revision };
+	}, [chatId, toolCallId, output?.id, output?.row_count, output?.is_preview, output?.revision]);
 }
 
 /** The whole result: a preview output gets its remaining rows from the server, and is null if they fail to load. */
@@ -51,7 +51,15 @@ export function useFullQueryOutput<T extends executeSql.Output>(
 		if (!output || !data) {
 			return { output: shouldLoad && isError ? null : output, isLoadingRows: shouldLoad && isLoading };
 		}
-		return { output: { ...output, data: data.rows, is_preview: false }, isLoadingRows: false };
+		return {
+			output: {
+				...output,
+				data: data.rows,
+				non_finite_row_indexes: data.non_finite_row_indexes,
+				is_preview: false,
+			},
+			isLoadingRows: false,
+		};
 	}, [output, data, shouldLoad, isLoading, isError]);
 }
 
@@ -94,9 +102,7 @@ export function useServerPaginatedRows(
 		...trpc.chat.getQueryRows.queryOptions(
 			source && !isWithinPreview
 				? {
-						chatId: source.chatId,
-						toolCallId: source.toolCallId,
-						queryId: source.queryId,
+						...allRowsInput(source),
 						offset,
 						limit: page.pageSize,
 						sort: page.sort ?? undefined,
@@ -126,5 +132,6 @@ export function useServerPaginatedRows(
 }
 
 function allRowsInput(source: QueryRowsSource) {
-	return { chatId: source.chatId, toolCallId: source.toolCallId, queryId: source.queryId, offset: 0 };
+	const { chatId, toolCallId, queryId, revision } = source;
+	return { chatId, toolCallId, queryId, revision, offset: 0 };
 }

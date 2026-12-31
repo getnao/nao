@@ -2,6 +2,7 @@ import { type CSSProperties, memo, type ReactNode, useEffect, useMemo, useState 
 
 import { type ClassNameMerger, joinClassNames } from './class-names';
 import type { DateFormatSettings } from './date';
+import { formatCount } from './pluralize';
 import { partAttributes } from './story-parts';
 import {
 	formatCellValue,
@@ -11,11 +12,13 @@ import {
 	type SortDirection,
 	sortTableRows,
 } from './story-table-utils';
+import type { TableInput } from './tools/display-chart';
 
 type TableRow = Record<string, unknown>;
 
 export interface TablePaginationProps {
 	totalRows: number;
+	rowCountLabel?: string;
 	pageIndex: number;
 	pageSize: number;
 	pageCount: number;
@@ -46,6 +49,13 @@ export interface TableColumnHeaderProps {
 
 export interface TableDisplayProps {
 	data: TableRow[];
+	unreadableCells?: ReadonlyMap<TableRow, ReadonlySet<string>>;
+	rowTotals?: {
+		values: ReadonlyMap<string, string | null>;
+		scope?: TableInput['totals_scope'];
+		approximateColumns?: ReadonlySet<string>;
+		skippedValueCounts?: ReadonlyMap<string, number>;
+	};
 	serverPagination?: TableServerPagination;
 	columns?: string[];
 	columnLabels?: Record<string, string>;
@@ -82,10 +92,16 @@ interface TablePaging {
 }
 
 const MAX_COLUMN_SAMPLE_ROWS = 100;
+const TOTAL_NUMBER_FORMAT = new Intl.NumberFormat();
+const TOTAL_DIGIT_FORMAT = new Intl.NumberFormat(undefined, { useGrouping: false });
+const TOTAL_DECIMAL_SEPARATOR =
+	TOTAL_NUMBER_FORMAT.formatToParts(0.1).find(({ type }) => type === 'decimal')?.value ?? '.';
 
 /** `nao-table-display__*` classes let surfaces without Tailwind (sandboxed custom stories) style the same markup. */
 export const TableDisplay = memo(function TableDisplay({
 	data,
+	unreadableCells,
+	rowTotals,
 	serverPagination,
 	columns,
 	columnLabels,
@@ -122,6 +138,10 @@ export const TableDisplay = memo(function TableDisplay({
 	const hasRows = data.length > 0;
 	const paging = useTablePaging(data, resolvedColumns, maxRowsBeforePagination, serverPagination);
 	const { pageData, pageIndex, pageSize, sort: activeSort } = paging;
+	const totalsLabel = rowTotals
+		? `Totals: ${rowTotals.scope === 'matching' ? 'all results' : 'returned rows'}`
+		: undefined;
+	const rowCountLabel = totalsLabel ? `${formatCount(paging.totalRows, 'row')} · ${totalsLabel}` : undefined;
 
 	useEffect(() => onVisibleRowsChange?.(pageData), [onVisibleRowsChange, pageData]);
 
@@ -207,6 +227,7 @@ export const TableDisplay = memo(function TableDisplay({
 						{hasRows ? (
 							pageData.map((row, rowIndex) => {
 								const category = rowCategory(row, resolvedColumns, dateFormat);
+								const unreadableColumns = unreadableCells?.get(row);
 								return (
 									<tr
 										key={rowIndex}
@@ -221,7 +242,10 @@ export const TableDisplay = memo(function TableDisplay({
 											const value = row[column];
 											const isNull = value === null || value === undefined;
 											const background = cellBackground?.(column, value);
-											const cellText = isNull ? 'NULL' : formatCellValue(value, dateFormat);
+											const isUnreadable = unreadableColumns?.has(column);
+											const cellText = isUnreadable
+												? 'Unreadable'
+												: formatCellValue(value, dateFormat);
 											return (
 												<td
 													key={`${rowIndex}-${column}`}
@@ -244,9 +268,11 @@ export const TableDisplay = memo(function TableDisplay({
 														columnClassName?.(column),
 													)}
 												>
-													{isNull ? (
+													{isUnreadable ? (
+														<span className='italic text-muted-foreground'>{cellText}</span>
+													) : isNull ? (
 														<span className='nao-table-display__null italic text-muted-foreground/60'>
-															NULL
+															{cellText}
 														</span>
 													) : (
 														cellText
@@ -268,6 +294,57 @@ export const TableDisplay = memo(function TableDisplay({
 							</tr>
 						)}
 					</tbody>
+					{rowTotals && (
+						<tfoot className='border-t bg-panel font-semibold text-foreground'>
+							<tr className='[&>*:not(:last-child)]:shadow-[inset_-1px_0_0_0_var(--border)]'>
+								<th scope='row' className='px-3 py-2 text-center' aria-label={totalsLabel}>
+									Σ
+								</th>
+								{resolvedColumns.map((column) => {
+									const total = rowTotals.values.get(column);
+									const skipped = rowTotals.skippedValueCounts?.get(column) ?? 0;
+									const formattedTotal = total == null ? null : formatTotal(total);
+									const totalLabel =
+										formattedTotal !== null && rowTotals.approximateColumns?.has(column) ? (
+											<span title='Approximate total'>
+												<span className='sr-only'>Approximately </span>
+												<span aria-hidden='true'>≈ </span>
+												{formattedTotal}
+											</span>
+										) : (
+											formattedTotal
+										);
+									return (
+										<td
+											key={column}
+											className={cn(
+												'px-3 py-1 text-right font-mono text-[11px] tabular-nums whitespace-nowrap',
+												columnClassName?.(column),
+											)}
+											style={columnStyle?.(column)}
+										>
+											{total != null &&
+												(skipped > 0 ? (
+													<>
+														<div className='flex items-center justify-end gap-1.5'>
+															<span className='rounded-full border px-1.5 py-0.5 font-sans text-[10px] leading-none font-medium'>
+																Subtotal
+															</span>
+															<span>{totalLabel}</span>
+														</div>
+														<div className='mt-0.5 font-sans text-[11px] font-normal text-muted-foreground'>
+															{formatCount(skipped, 'unreadable value')} skipped
+														</div>
+													</>
+												) : (
+													totalLabel
+												))}
+										</td>
+									);
+								})}
+							</tr>
+						</tfoot>
+					)}
 				</table>
 			</div>
 
@@ -275,6 +352,7 @@ export const TableDisplay = memo(function TableDisplay({
 				renderPagination({
 					compact: compactFooter,
 					totalRows: paging.totalRows,
+					rowCountLabel,
 					pageIndex,
 					pageSize,
 					pageCount: paging.pageCount,
@@ -289,13 +367,21 @@ export const TableDisplay = memo(function TableDisplay({
 					)}
 				>
 					<span className={cn('text-muted-foreground', compactFooter ? 'text-xs' : 'text-sm')}>
-						{paging.totalRows} rows
+						{rowCountLabel ?? `${paging.totalRows} rows`}
 					</span>
 				</div>
 			) : null}
 		</div>
 	);
 });
+
+function formatTotal(value: string): string {
+	const [whole, fraction] = value.split('.');
+	const formattedWhole = TOTAL_NUMBER_FORMAT.format(whole === '-0' ? -0 : BigInt(whole));
+	return fraction
+		? `${formattedWhole}${TOTAL_DECIMAL_SEPARATOR}${fraction.replace(/\d/g, (digit) => TOTAL_DIGIT_FORMAT.format(Number(digit)))}`
+		: formattedWhole;
+}
 
 function useTablePaging(
 	data: TableRow[],

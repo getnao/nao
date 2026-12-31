@@ -229,6 +229,35 @@ class ExecuteSQLResponse(BaseModel):
     row_count: int
     columns: list[str]
     dialect: str | None = None
+    non_finite_value_counts: list[tuple[str, int]]
+    non_finite_row_indexes: list[tuple[str, list[int]]]
+    exact_column_sums: list[tuple[str, str]]
+    approximate_column_sums: list[tuple[str, str]]
+
+
+class TableTotalsOptionsRequest(StrictRequestModel):
+    sql: str
+    columns: list[str]
+    nao_project_folder: str
+    database_id: str | None = None
+    dialect: str | None = None
+    env_vars: dict[str, str] | None = None
+
+
+class TableTotalsOptions(BaseModel):
+    summable_columns: list[str]
+    can_total_all_matching_rows: bool = False
+
+
+class TableTotalsRequest(ExecuteSQLRequest):
+    columns: list[str]
+    dialect: str | None = None
+
+
+class TableTotalsResult(BaseModel):
+    count: str
+    sums: list[tuple[str, str | None]]
+    approximate_columns: list[str]
 
 
 class ValidateSQLResponse(BaseModel):

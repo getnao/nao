@@ -51,6 +51,29 @@ describe('registerMcpTool', () => {
 		expect(result.structuredContent).toEqual({ limit: 10 });
 	});
 
+	it('lists and validates zod 3 tuples in a tool result', async () => {
+		const column = zodV3.string();
+		const output = { sums: [['amount', 10]], columns: ['amount'] };
+		const server = new McpServer({ name: 'test', version: '0.0.0' });
+		registerMcpTool(server, createMcpContext(), {
+			name: 'sum_columns',
+			title: 'Sum Columns',
+			description: 'Sums numeric columns.',
+			outputSchema: {
+				sums: zodV3.array(zodV3.tuple([column, zodV3.number()])),
+				columns: zodV3.array(column),
+			},
+			annotations: NAO_DATA_READ_ONLY_TOOL,
+			handler: async () => jsonToolResult(output),
+		});
+		await connect(server);
+
+		await client!.listTools();
+		const result = await client!.callTool({ name: 'sum_columns', arguments: {} });
+
+		expect(result.structuredContent).toEqual(output);
+	});
+
 	it('passes the arguments, not the request context, to a tool without an input schema', async () => {
 		const handler = vi.fn(async () => jsonToolResult({}));
 		const server = new McpServer({ name: 'test', version: '0.0.0' });

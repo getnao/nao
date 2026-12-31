@@ -53,4 +53,56 @@ describe('TableDisplay', () => {
 		expect(markup).toContain('value="Customer ID"');
 		expect(markup).toContain('>1</td>');
 	});
+
+	it('shows grouped totals by scope and labels only the approximate columns', () => {
+		const markup = renderToStaticMarkup(
+			<TableDisplay
+				data={[
+					{ region: 'North', orders: 50, revenue: 10.5 },
+					{ region: 'South', orders: 40, revenue: 1.5 },
+				]}
+				rowTotals={{
+					scope: 'matching',
+					values: new Map([
+						['orders', '120'],
+						['revenue', '12.5'],
+					]),
+					approximateColumns: new Set(['revenue']),
+				}}
+				renderPagination={() => null}
+			/>,
+		);
+
+		expect(markup).toContain('>2 rows · Totals: all results</span>');
+		expect(markup).toContain('>120</td>');
+		expect(markup).toContain(`title="Approximate total"`);
+		expect(markup).toContain(`≈ </span>${(12.5).toLocaleString()}</span></td>`);
+	});
+
+	it('renders exact totals without rounding wide integers or decimal places', () => {
+		const markup = renderToStaticMarkup(
+			<TableDisplay
+				data={[{ count: null, money: null, tiny: null }]}
+				rowTotals={{
+					values: new Map([
+						['count', '9007199254740993'],
+						['money', '123456789012345.68'],
+						['tiny', '-0.00000000000000000000001'],
+					]),
+				}}
+				renderPagination={() => null}
+			/>,
+		);
+
+		const decimalSeparator = new Intl.NumberFormat()
+			.formatToParts(0.1)
+			.find(({ type }) => type === 'decimal')?.value;
+		expect(markup).toContain(`>${9007199254740993n.toLocaleString()}</td>`);
+		expect(markup).toContain(
+			`>${123456789012345n.toLocaleString()}${decimalSeparator}${(68).toLocaleString()}</td>`,
+		);
+		expect(markup).toContain(
+			`>${(-0).toLocaleString()}${decimalSeparator}${(0).toLocaleString().repeat(22)}${(1).toLocaleString()}</td>`,
+		);
+	});
 });

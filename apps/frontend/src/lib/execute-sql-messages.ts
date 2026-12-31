@@ -150,9 +150,7 @@ function applyQueryResultToMessages(
 			if (partIndex !== latestPartIndex) {
 				return part;
 			}
-			const toolPart = part as UIToolPart<'execute_sql'>;
-			const previousRevision = toolPart.output?.revision ?? 0;
-			return { ...toolPart, input, output: { ...output, revision: previousRevision + 1 } } as typeof part;
+			return { ...part, input, output } as typeof part;
 		});
 		return { ...message, parts };
 	});

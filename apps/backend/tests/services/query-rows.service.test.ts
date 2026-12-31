@@ -29,6 +29,21 @@ describe('getQueryRowsPage', () => {
 		expect(getQueryToolOutputInChat).toHaveBeenCalledWith('chat-1', 'call-1');
 	});
 
+	it.each([undefined, '542b8232-c313-4cb0-97ce-ccf2f5007707'])(
+		'refuses to load rows of a newer persisted result for revision %s',
+		async (revision) => {
+			vi.mocked(getQueryToolOutputInChat).mockResolvedValue({
+				id: 'query_abc',
+				columns: ['amount'],
+				data: ROWS,
+				row_count: ROWS.length,
+				revision: '04800a19-b2e1-46c5-ad58-8abcbedb1cfc',
+			});
+
+			expect(await getQueryRowsPage({ ...REQUEST, revision })).toBeNull();
+		},
+	);
+
 	it('sorts every row before slicing the page', async () => {
 		mockPersistedRows(ROWS);
 
@@ -45,15 +60,34 @@ describe('getQueryRowsPage', () => {
 		expect(page?.rows).toEqual(ROWS.slice(1));
 	});
 
+	it('returns unreadable cell positions only with the full result in its original order', async () => {
+		const rows = [{ amount: null }, { amount: 10 }, { amount: null }];
+		mockPersistedRows(rows, [['amount', [0]]]);
+
+		expect(await getQueryRowsPage(REQUEST)).toEqual({
+			columns: ['amount'],
+			rows,
+			totalRows: 3,
+			non_finite_row_indexes: [['amount', [0]]],
+		});
+		expect(await getQueryRowsPage({ ...REQUEST, offset: 1 })).not.toHaveProperty('non_finite_row_indexes');
+		expect(await getQueryRowsPage({ ...REQUEST, limit: 1 })).not.toHaveProperty('non_finite_row_indexes');
+		expect(await getQueryRowsPage({ ...REQUEST, sort: { column: 'amount', direction: 'asc' } })).not.toHaveProperty(
+			'non_finite_row_indexes',
+		);
+	});
+
 	it('falls back to the running agent for a query of the current turn', async () => {
 		vi.mocked(getQueryToolOutputInChat).mockResolvedValue(null);
-		const getQueryResult = vi.fn().mockReturnValue({ columns: ['amount'], data: ROWS });
+		const revision = '04800a19-b2e1-46c5-ad58-8abcbedb1cfc';
+		const getQueryResult = vi.fn().mockReturnValue({ columns: ['amount'], data: ROWS, revision });
 		vi.mocked(agentService.get).mockReturnValue({ getQueryResult } as never);
 
-		const page = await getQueryRowsPage({ ...REQUEST, limit: 1 });
+		const page = await getQueryRowsPage({ ...REQUEST, limit: 1, revision });
 
 		expect(getQueryResult).toHaveBeenCalledWith('query_abc');
 		expect(page).toEqual({ columns: ['amount'], rows: [{ amount: 30 }], totalRows: 5 });
+		expect(await getQueryRowsPage(REQUEST)).toBeNull();
 	});
 
 	it('ignores a persisted part holding another query', async () => {
@@ -105,12 +139,13 @@ describe('getChatQueryResult', () => {
 	});
 });
 
-function mockPersistedRows(rows: Record<string, unknown>[]) {
+function mockPersistedRows(rows: Record<string, unknown>[], nonFiniteRowIndexes?: [string, number[]][]) {
 	vi.mocked(getQueryToolOutputInChat).mockResolvedValue({
 		_version: '1',
 		data: rows,
 		row_count: rows.length,
 		columns: ['amount'],
 		id: 'query_abc',
+		non_finite_row_indexes: nonFiniteRowIndexes,
 	});
 }

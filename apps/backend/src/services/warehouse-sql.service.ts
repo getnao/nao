@@ -1,4 +1,5 @@
 import type { WarehouseColumnSecurity, WarehouseRowSecurity } from '@nao/shared';
+import type { executeSql } from '@nao/shared/tools';
 
 import { env } from '../env';
 import type { ChatlessToolContext, ToolContext } from '../types/tools';
@@ -17,7 +18,10 @@ export interface WarehouseSqlOptions {
 	queryTag?: RunSqlQueryTag | null;
 }
 
-export interface WarehouseSqlResult {
+export interface WarehouseSqlResult extends Pick<
+	executeSql.Output,
+	'exact_column_sums' | 'approximate_column_sums' | 'non_finite_value_counts' | 'non_finite_row_indexes'
+> {
 	data: Record<string, unknown>[];
 	row_count: number;
 	columns: string[];
@@ -98,7 +102,7 @@ export function buildWarehouseSqlOptions(
 
 /** Posts `payload` to a FastAPI route that runs SQL, together with the access that SQL runs under. */
 export async function requestWarehouseSql<T>(
-	path: '/execute_sql' | '/validate_sql' | '/dbt_charts/render',
+	path: '/execute_sql' | '/validate_sql' | '/dbt_charts/render' | '/table_totals',
 	payload: Record<string, unknown>,
 	options: WarehouseSqlOptions,
 ): Promise<T> {

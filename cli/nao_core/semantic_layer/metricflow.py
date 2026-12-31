@@ -7,7 +7,9 @@ nao never lets MetricFlow talk to a warehouse: the compiled SQL is handed to the
 from __future__ import annotations
 
 import datetime
+import json
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -61,6 +63,32 @@ def runtime_manifest_path(semantic_layer: "SemanticLayerConfig", project_path: P
     if synced.is_file():
         return synced
     return semantic_layer.resolve_manifest_path(project_path)
+
+
+def load_sum_measure_columns(manifest_path: Path) -> dict[tuple[str, str, str], set[str]]:
+    try:
+        manifest = json.loads(read_text(manifest_path))
+    except (OSError, ValueError):
+        return {}
+    models = manifest.get("semantic_models") if isinstance(manifest, dict) else None
+    columns_by_relation: dict[tuple[str, str, str], set[str]] = {}
+    for model in models if isinstance(models, list) else ():
+        relation = model.get("node_relation") if isinstance(model, dict) else None
+        if not isinstance(relation, dict):
+            continue
+        catalog, schema, table = (relation.get(key) for key in ("database", "schema_name", "alias"))
+        if not all(isinstance(part, str) and part for part in (catalog, schema, table)):
+            continue
+        measures = model.get("measures")
+        for measure in measures if isinstance(measures, list) else ():
+            if not isinstance(measure, dict) or measure.get("agg") != "sum":
+                continue
+            if measure.get("non_additive_dimension") is not None or measure.get("agg_params") is not None:
+                continue
+            column = measure.get("expr")
+            if isinstance(column, str) and re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", column):
+                columns_by_relation.setdefault((catalog, schema, table), set()).add(column)
+    return columns_by_relation
 
 
 def metricflow_dialect_for(database_type: str) -> str:

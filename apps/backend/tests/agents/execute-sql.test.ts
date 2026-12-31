@@ -144,12 +144,17 @@ describe('execute_sql in-place edit of a query created in the current turn', () 
 
 		expect(getExecuteSqlPartByQueryIdInChat).toHaveBeenCalledWith('chat-1', created.id);
 		expect(edited.id).toBe(created.id);
+		expect(edited.revision).toEqual(expect.any(String));
 		expect(context.queryResults.get(created.id)).toEqual({
 			columns: ['n'],
 			data: [{ n: 1 }],
 			sqlQuery: 'SELECT 2 AS n',
+			revision: edited.revision,
 		});
 		expect(updateExecuteSqlPart).not.toHaveBeenCalled();
+
+		const rerun = await executeTool(executeSqlTool, { sql_query: 'SELECT 2 AS n', query_id: created.id }, context);
+		expect(rerun.revision).not.toBe(edited.revision);
 	});
 
 	it('refuses to edit a same-turn semantic query as SQL', async () => {

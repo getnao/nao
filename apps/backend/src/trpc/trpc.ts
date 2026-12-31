@@ -1,3 +1,4 @@
+import type { UserRole } from '@nao/shared/types';
 import { initTRPC, TRPCError } from '@trpc/server';
 import type { CreateFastifyContextOptions } from '@trpc/server/adapters/fastify';
 import superjson from 'superjson';
@@ -17,6 +18,7 @@ import { isOrganizationRoleMappingActive } from '../services/sso-group-mapping.s
 import { canSeeAdvancedSettings } from '../services/user-group-feature-access.service';
 import { isTrialAvailable } from '../types/billing';
 import { HandlerError } from '../utils/error';
+import { isOpenProject } from '../utils/open-projects';
 import { consumeRateLimit, type RateLimitBucket, RateLimitExceededError } from '../utils/rate-limiter';
 import { parseCookieHeader } from '../utils/story-guest-cookie';
 import { convertHeaders } from '../utils/utils';
@@ -284,6 +286,15 @@ export const canSendProcedure = projectProtectedProcedure.use(async ({ ctx, next
 });
 
 export const cloudBillingCanSendProcedure = canSendProcedure.use(selectedProjectBillingMiddleware);
+
+export function assertCanRunStoredQuery(projectId: string, role: UserRole | null): void {
+	if (!role) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'You do not have access to this project.' });
+	}
+	if (role === 'viewer' && !isOpenProject(projectId)) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'Viewers cannot perform this action' });
+	}
+}
 
 export function resourceProjectProcedure<T extends { projectId: string }>(
 	inputField: string,

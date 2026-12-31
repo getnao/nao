@@ -25,7 +25,8 @@ import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import type { DragEndEvent, DragStartEvent } from '@dnd-kit/core';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type { DateFormatSettings } from '@nao/shared/date';
-import type { TableColumnHeaderProps } from '@nao/shared/table-display';
+import type { TableColumnHeaderProps, TableDisplayProps } from '@nao/shared/table-display';
+import type { executeSql } from '@nao/shared/tools';
 import type { DataExportFormat } from '@/components/export-data-menu';
 import { ExportDataMenu } from '@/components/export-data-menu';
 import { TableDisplay } from '@/components/tool-calls/display-table';
@@ -53,6 +54,8 @@ interface DataTableCardProps {
 	columns: string[];
 	columnLabels?: Record<string, string>;
 	data: Record<string, unknown>[];
+	nonFiniteRowIndexes?: executeSql.Output['non_finite_row_indexes'];
+	rowTotals?: TableDisplayProps['rowTotals'];
 	title?: string;
 	className?: string;
 	tableContainerClassName?: string;
@@ -72,6 +75,8 @@ export const DataTableCard = memo(
 		columns,
 		columnLabels,
 		data,
+		nonFiniteRowIndexes,
+		rowTotals,
 		title,
 		className,
 		tableContainerClassName,
@@ -98,6 +103,10 @@ export const DataTableCard = memo(
 		const overlayCellBackground = useMemo(
 			() => createCellBackgroundResolver(data, conditionalFormats),
 			[data, conditionalFormats],
+		);
+		const unreadableCells = useMemo(
+			() => indexUnreadableCells(data, nonFiniteRowIndexes),
+			[data, nonFiniteRowIndexes],
 		);
 
 		const resolvedColumns = columns.length > 0 ? columns : inferColumns(data);
@@ -175,6 +184,8 @@ export const DataTableCard = memo(
 		const table = (
 			<TableDisplay
 				data={data}
+				unreadableCells={unreadableCells}
+				rowTotals={rowTotals}
 				columns={resolvedColumns}
 				columnLabels={columnLabels}
 				tableContainerClassName={tableContainerClassName}
@@ -279,6 +290,7 @@ export const DataTableCard = memo(
 										width={activeColumnWidth}
 										dateFormat={dateFormat}
 										cellBackground={overlayCellBackground}
+										unreadableCells={unreadableCells}
 									/>
 								) : null}
 							</DragOverlay>
@@ -319,6 +331,8 @@ export const DataTableCard = memo(
 						</div>
 						<TableDisplay
 							data={data}
+							unreadableCells={unreadableCells}
+							rowTotals={rowTotals}
 							columns={resolvedColumns}
 							columnLabels={columnLabels}
 							className='min-h-0 min-w-0 overflow-hidden rounded-lg border'
@@ -441,12 +455,14 @@ function DraggedColumnOverlay({
 	width,
 	dateFormat,
 	cellBackground,
+	unreadableCells,
 }: {
 	column: EditableTableColumn;
 	rows: Record<string, unknown>[];
 	width: number;
 	dateFormat: DateFormatSettings;
 	cellBackground: ((column: string, value: unknown) => string | undefined) | undefined;
+	unreadableCells?: TableDisplayProps['unreadableCells'];
 }) {
 	const label = column.label?.trim() || formatColumnLabel(column.key);
 
@@ -467,7 +483,9 @@ function DraggedColumnOverlay({
 						className='h-7 truncate border-b border-border/50 px-3 py-1 font-mono text-[11px] leading-5 last:border-b-0'
 						style={{ backgroundColor: cellBackground?.(column.key, value) }}
 					>
-						{value === null || value === undefined ? (
+						{unreadableCells?.get(row)?.has(column.key) ? (
+							<span className='italic text-muted-foreground'>Unreadable</span>
+						) : value === null || value === undefined ? (
 							<span className='italic text-muted-foreground/60'>NULL</span>
 						) : (
 							formatCellValue(value, dateFormat)
@@ -477,6 +495,28 @@ function DraggedColumnOverlay({
 			})}
 		</div>
 	);
+}
+
+function indexUnreadableCells(
+	data: DataTableCardProps['data'],
+	nonFiniteRowIndexes: DataTableCardProps['nonFiniteRowIndexes'],
+): TableDisplayProps['unreadableCells'] {
+	if (!nonFiniteRowIndexes?.length) {
+		return undefined;
+	}
+	const cells = new Map<Record<string, unknown>, Set<string>>();
+	for (const [column, indexes] of nonFiniteRowIndexes) {
+		for (const index of indexes) {
+			const row = data[index];
+			if (!row || row[column] !== null) {
+				continue;
+			}
+			const columns = cells.get(row) ?? new Set<string>();
+			columns.add(column);
+			cells.set(row, columns);
+		}
+	}
+	return cells;
 }
 
 function sameColumns(left: EditableTableColumn[], right: EditableTableColumn[]): boolean {
