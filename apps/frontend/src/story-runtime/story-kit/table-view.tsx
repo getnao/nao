@@ -91,7 +91,7 @@ export function TableView({
 	);
 }
 
-function columnLabelsOf(columns: ResolvedColumn[]): Record<string, string> {
+export function columnLabelsOf(columns: ResolvedColumn[]): Record<string, string> {
 	return Object.fromEntries(
 		columns.flatMap((column) => (column.label === undefined ? [] : [[column.key, column.label]])),
 	);

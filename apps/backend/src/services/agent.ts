@@ -71,6 +71,7 @@ import {
 	ForkMetadata,
 	Mention,
 	MessageCustomDataParts,
+	MessageSource,
 	ShownStoryFilters,
 	SteerPart,
 	TokenCost,
@@ -236,6 +237,7 @@ export function getMentionedConnectors(mentions: Mention[] | undefined, access: 
 
 const MAX_SCHEMA_TABLES_WITH_COLUMNS = 15;
 const MAX_SCHEMA_TABLES_NAMED = 200;
+const TABLE_TOOL_CALL_SOURCES = new Set<MessageSource>(['web', 'contextEditor', 'automationEditor']);
 
 const EXISTING_STORY_FIRST = `If a story in /${STORY_LIBRARY_MOUNT} already answers the request, whatever its format, hand it over instead of creating a duplicate and offer to build a new one`;
 
@@ -1077,7 +1079,7 @@ export class AgentManager {
 					canMakeStoriesLive:
 						mcpServers.includes(NAO_INTERNAL_MCP_SERVER) &&
 						this._toolContext.userGroupFeatures.includes('storyCreation'),
-					queryTablesEnabled: this._profile.source === 'web',
+					canRenderTableToolCalls: TABLE_TOOL_CALL_SOURCES.has(this._profile.source),
 				},
 			}),
 		);

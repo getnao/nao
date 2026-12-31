@@ -407,6 +407,7 @@ function toKitBlock(chart: displayChart.Input): StoryKitBlockRef {
 			props: {
 				queryId: chart.query_id,
 				title: chart.title || undefined,
+				columns: chart.columns,
 				conditionalFormats: sanitizeConditionalFormats(chart.conditional_formats),
 			},
 		};

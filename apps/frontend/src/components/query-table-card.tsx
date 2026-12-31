@@ -37,6 +37,7 @@ export function QueryTableCard({ table, data, columns, chatId, leadingHeader, he
 		<DataTableCard
 			data={selected.rows}
 			columns={selected.columns}
+			columnLabels={table.columnLabels}
 			title={table.title}
 			chatId={chatId}
 			conditionalFormats={table.conditionalFormats}

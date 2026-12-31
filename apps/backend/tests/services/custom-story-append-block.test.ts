@@ -1,5 +1,6 @@
 import '../../src/env';
 
+import { splitCodeIntoSegments } from '@nao/shared/story-segments';
 import { parseStoryTabs } from '@nao/shared/story-tabs';
 import { eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +19,7 @@ import {
 	saveCustomStoryFiles,
 	StoryBlockEditError,
 } from '../../src/services/story-block-edit';
+import { parseKitSource } from '../../src/utils/story-kit-jsx';
 
 const { buildStoryApp } = vi.hoisted(() => ({
 	buildStoryApp: vi.fn(async () => ({
@@ -63,6 +65,7 @@ const TABBED_STORY_ID = 'story-3';
 const BAR_CHART_CALL = 'bar-chart-call';
 const PLUGIN_CHART_CALL = 'plugin-chart-call';
 const ADMIN_CHART_CALL = 'admin-chart-call';
+const TABLE_CALL = 'table-call';
 const CHART_INPUT = {
 	query_id: 'query_orders',
 	x_axis_key: 'month',
@@ -220,6 +223,10 @@ describe('custom story file edits', () => {
 	});
 
 	describe('appending a chart shown in a chat', () => {
+		const tableQueryId = 'query_table';
+		const orderCountKey = 'Orders, total';
+		const editedColumns = [{ key: orderCountKey, label: 'Order count' }, { key: 'month' }];
+
 		beforeAll(async () => {
 			await db
 				.insert(s.chat)
@@ -240,6 +247,26 @@ describe('custom story file edits', () => {
 				type: 'tool-display_chart',
 				toolName: 'display_chart',
 				toolInput: { ...CHART_INPUT, query_id: 'query_admin', chart_type: 'bar' },
+			});
+			const tableQuery = ordersQueryPart(tableQueryId);
+			await insertChatPart(CHART_CHAT_ID, 'table-sql', {
+				...tableQuery,
+				toolInput: { sql_query: `select month, count(*) as "${orderCountKey}" from orders group by 1` },
+				toolOutput: {
+					...tableQuery.toolOutput,
+					columns: ['month', orderCountKey],
+					data: [{ month: 'Jan', [orderCountKey]: 3 }],
+				},
+			});
+			await insertChatPart(CHART_CHAT_ID, TABLE_CALL, {
+				type: 'tool-display_chart',
+				toolName: 'display_chart',
+				toolInput: {
+					chart_type: 'table',
+					query_id: tableQueryId,
+					columns: editedColumns,
+					original_columns: [{ key: 'month' }, { key: orderCountKey }],
+				},
 			});
 			await db
 				.insert(s.story)
@@ -292,6 +319,35 @@ describe('custom story file edits', () => {
 			const [overview, details] = parseStoryTabs(latest?.code ?? '') ?? [];
 			expect(overview.innerCode).toContain('<chart query_id="query_orders" chart_type="bar"');
 			expect(details.innerCode).not.toContain('<chart');
+		});
+
+		it.each([
+			{ format: 'classic', chatId: CHART_CHAT_ID, storySlug: 'orders' },
+			{ format: 'custom', chatId: 'chat-1', storySlug: 'revenue' },
+		])('keeps edited table column order and labels in a $format story', async ({ format, chatId, storySlug }) => {
+			await appendChatChart({
+				chatId,
+				authorId: 'user-1',
+				storySlug,
+				sourceChatId: CHART_CHAT_ID,
+				toolCallId: TABLE_CALL,
+			});
+
+			if (format === 'classic') {
+				const latest = await storyQueries.getLatestVersionByChatAndSlug(chatId, storySlug);
+				const table = splitCodeIntoSegments(latest?.code ?? '').find((segment) => segment.type === 'table');
+				expect(table?.table).toMatchObject({
+					queryId: tableQueryId,
+					columns: [orderCountKey, 'month'],
+					columnLabels: { [orderCountKey]: 'Order count' },
+				});
+			} else {
+				const [published] = await storyFileQueries.listVersionFiles(await latestVersionId());
+				const table = parseKitSource(published.path, published.content)?.elements.find(
+					({ component }) => component === 'DataTable',
+				);
+				expect(table?.attributes.find(({ name }) => name === 'columns')?.value).toEqual(editedColumns);
+			}
 		});
 
 		it.each([

@@ -127,7 +127,7 @@ describe('Block', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Export data' }));
 		fireEvent.click(screen.getByRole('button', { name: 'CSV' }));
 
-		expect(host.exportTable).toHaveBeenCalledWith('csv', 'Revenue', ['amount'], ROWS);
+		expect(host.exportTable).toHaveBeenCalledWith('csv', 'Revenue', ['amount'], ROWS, undefined);
 	});
 });
 

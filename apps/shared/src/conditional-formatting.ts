@@ -276,7 +276,7 @@ function resolveColorScale(rule: ColorScaleRule, value: number, range: ColumnRan
 	}
 
 	const ratio = max === min ? 1 : clamp01((value - min) / (max - min));
-	const { minColor, maxColor } = scaleEndpoints(rule);
+	const { minColor, maxColor } = getColorScaleEndpoints(rule);
 	return interpolateColor(minColor, maxColor, ratio);
 }
 
@@ -286,7 +286,7 @@ function resolveColorScale(rule: ColorScaleRule, value: number, range: ColumnRan
  * main `color` (low tint / high); otherwise it falls back to the default scale.
  * So `color` + a single explicit endpoint keeps the `color`-derived other end.
  */
-function scaleEndpoints(rule: ColorScaleRule): { minColor: string; maxColor: string } {
+export function getColorScaleEndpoints(rule: ColorScaleRule): { minColor: string; maxColor: string } {
 	const derived = rule.color ? parseCssColor(rule.color) : null;
 	return {
 		minColor: rule.minColor ?? (derived ? toRgbaString(derived, SCALE_MIN_ALPHA) : DEFAULT_SCALE_MIN_COLOR),
