@@ -90,7 +90,7 @@ class NaoConfig(BaseModel):
     )
     tableau: TableauConfig | None = Field(default=None, description="The Tableau connection")
     powerbi: PowerBIConfig | None = Field(
-        default=None, description="The Power BI semantic models synced as business definitions"
+        default=None, description="The Power BI connection, for semantic model sync and report migration"
     )
     query_tag: QueryTagConfig | None = Field(
         default=None, description="The comment added to every SQL query sent to a warehouse"

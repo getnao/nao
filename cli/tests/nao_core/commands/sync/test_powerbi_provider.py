@@ -7,7 +7,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from nao_core.commands.sync.providers.powerbi.client import PowerBIClient
+from nao_core.commands.sync.providers.powerbi.client import PowerBIClient, PowerBIError
 from nao_core.commands.sync.providers.powerbi.provider import PowerBISyncProvider, context_path
 from nao_core.config.powerbi import PowerBIConfig, PowerBISemanticModel
 
@@ -163,3 +163,25 @@ def test_sync_continues_with_the_next_model_when_a_request_fails(tmp_path: Path)
 )
 def test_context_path_keeps_only_tmdl_parts_inside_the_model_folder(definition_path, expected):
     assert context_path(definition_path) == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"error": {"code": "TooLarge", "message": "More than 100000 rows"}},
+        {"results": [{"error": {"code": "TooLarge", "message": "More than 100000 rows"}, "tables": [{"rows": []}]}]},
+        {
+            "results": [
+                {"tables": [{"rows": [{"[x]": 1}], "error": {"code": "TooLarge", "message": "More than 100000 rows"}}]}
+            ]
+        },
+    ],
+)
+def test_execute_dax_rejects_a_partial_result_returned_with_a_success_status(body: dict):
+    def route(request: httpx.Request) -> httpx.Response:
+        is_sign_in = request.url.host == "login.microsoftonline.com"
+        return httpx.Response(200, json={"access_token": "token"} if is_sign_in else body)
+
+    with PowerBIClient(powerbi_config([SALES_MODEL]), transport=httpx.MockTransport(route)) as client:
+        with pytest.raises(PowerBIError, match="incomplete result: TooLarge - More than 100000 rows"):
+            client.execute_dax("ws-1", "sm-1", "EVALUATE orders")

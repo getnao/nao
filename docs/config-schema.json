@@ -2826,7 +2826,7 @@
 			"type": "object"
 		},
 		"PowerBIConfig": {
-			"description": "Power BI semantic models read through the Fabric REST API with a service principal.",
+			"description": "Power BI access through the Fabric and Power BI REST APIs with a service principal.",
 			"properties": {
 				"tenant_id": {
 					"description": "Microsoft Entra (Azure AD) tenant ID",
@@ -2844,16 +2844,15 @@
 					"type": "string"
 				},
 				"semantic_models": {
-					"description": "The semantic models to sync",
+					"description": "The semantic models to sync. Leave empty to only migrate reports with `nao migrate powerbi`",
 					"items": {
 						"$ref": "#/$defs/PowerBISemanticModel"
 					},
-					"minItems": 1,
 					"title": "Semantic Models",
 					"type": "array"
 				}
 			},
-			"required": ["tenant_id", "client_id", "client_secret", "semantic_models"],
+			"required": ["tenant_id", "client_id", "client_secret"],
 			"title": "PowerBIConfig",
 			"type": "object"
 		},
@@ -4951,7 +4950,7 @@
 				}
 			],
 			"default": null,
-			"description": "The Power BI semantic models synced as business definitions"
+			"description": "The Power BI connection, for semantic model sync and report migration"
 		},
 		"query_tag": {
 			"anyOf": [
