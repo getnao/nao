@@ -388,6 +388,17 @@ powerbi:
 
 Then run `nao sync -p powerbi`. Fabric returns no definition for some Direct Lake models, and refuses models with an encrypted sensitivity label unless the service principal may remove that label in Microsoft Purview. The sync reports these models and keeps their previous files.
 
+#### Query the measures as governed metrics
+
+nao can also translate the measures from DAX to SQL itself, so a measure always runs with the same formula. An admin turns this on under **Settings > Semantic layer**; it is off by default. The agent then queries the measures with `execute_semantic_query`, on the warehouse tables the model loads.
+
+- The sync writes `semantics/powerbi/queryable.md`, which lists the measures nao can translate, their dimensions, and the measures it refuses with the reason.
+- nao refuses a measure when its SQL could give another number than Power BI: time intelligence such as `TOTALYTD`, `ALL`, `USERELATIONSHIP`, many-to-many relationships, calculated tables, and tables that Power Query filters or reshapes. The agent still reads their DAX definitions as business logic.
+- Supported sources are SQL Server, Fabric, Snowflake, BigQuery, Databricks, PostgreSQL and Redshift.
+- With several databases configured, set `powerbi.database` to the name of the one that holds the model's tables.
+- A project that configures `semantic_layer` keeps using MetricFlow, and its Power BI models stay context only.
+- Compare a few measures with your Power BI report before relying on them. Dividing by zero gives a blank, where the DAX `/` operator gives infinity.
+
 ## Development
 
 ### Building the package

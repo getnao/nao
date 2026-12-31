@@ -27,7 +27,7 @@ import {
 	withSatisfiedFeatureDependencies,
 } from '@nao/shared';
 import { DEFAULT_MEMBER_BUDGET_PERIOD } from '@nao/shared/member-budget';
-import { DEFAULT_SEMANTIC_LAYER_MODE, SEMANTIC_LAYER_MODES, USER_ROLE_LABELS, USER_ROLES } from '@nao/shared/types';
+import { defaultSemanticLayerMode, SEMANTIC_LAYER_MODES, USER_ROLE_LABELS, USER_ROLES } from '@nao/shared/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Lock } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -854,7 +854,10 @@ export function UserGroupEditor({
 									<UserGroupSemanticLayerMode
 										value={semanticLayerMode}
 										projectMode={
-											agentSettings.data?.semanticLayer?.mode ?? DEFAULT_SEMANTIC_LAYER_MODE
+											agentSettings.data?.semanticLayer?.mode ??
+											defaultSemanticLayerMode(
+												agentSettings.data?.capabilities?.semanticLayerType,
+											)
 										}
 										allUsersMode={allUsersGroup?.semanticLayerMode ?? null}
 										isDefaultGroup={existingGroup?.isDefault === true}

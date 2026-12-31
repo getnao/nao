@@ -4,7 +4,7 @@ import {
 	normalizeProjectColumnSecurity,
 	normalizeProjectRowSecurity,
 } from '@nao/shared';
-import { DEFAULT_SEMANTIC_LAYER_MODE } from '@nao/shared/types';
+import { defaultSemanticLayerMode } from '@nao/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { ChevronLeft } from 'lucide-react';
@@ -62,7 +62,7 @@ function UserGroupUserDetailPage() {
 		agentSettings.data.capabilities?.semanticLayer === true
 			? (effectiveAccess.data.semanticLayerModeOverride ??
 				agentSettings.data.semanticLayer?.mode ??
-				DEFAULT_SEMANTIC_LAYER_MODE)
+				defaultSemanticLayerMode(agentSettings.data.capabilities.semanticLayerType))
 			: null;
 
 	return (

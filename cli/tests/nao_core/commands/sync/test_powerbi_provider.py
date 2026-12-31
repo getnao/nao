@@ -90,6 +90,8 @@ def test_sync_follows_the_export_operation_and_writes_the_tmdl_files(tmp_path: P
         "  - measure `Total Revenue`: Revenue before refunds.\n"
         "  - calculated column `Size Band`\n"
     ) in readme
+    queryable = (tmp_path / "queryable.md").read_text()
+    assert "- `Total Revenue` (`sales`): `Sales` has no direct warehouse table: the table has no source" in queryable
 
 
 def failed_export(request: httpx.Request) -> httpx.Response:
@@ -135,7 +137,7 @@ def test_sync_keeps_the_previous_files_when_the_export_fails(tmp_path: Path, res
 
     assert result.error and expected_error in result.error
     assert previous.read_text() == SALES_TMDL
-    assert {path.name for path in tmp_path.iterdir()} == {"sales", "README.md"}
+    assert {path.name for path in tmp_path.iterdir()} == {"sales", "README.md", "queryable.md"}
 
 
 def test_sync_continues_with_the_next_model_when_a_request_fails(tmp_path: Path):

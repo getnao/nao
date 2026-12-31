@@ -8,10 +8,11 @@ from itertools import takewhile
 from pathlib import PurePosixPath
 from typing import Any
 
-from nao_core.commands.sync.providers.powerbi.provider import (
+from nao_core.semantic_layer.powerbi.tmdl import (
     TMDL_OBJECT,
     TmdlObject,
     indentation,
+    table_name,
     tmdl_objects,
     unquote_name,
 )
@@ -19,7 +20,6 @@ from nao_core.commands.sync.providers.powerbi.provider import (
 FIELD_KINDS = {"column", "measure", "aggregation", "hierarchy_level"}
 # ponytail: import partitions embed their data or long M scripts; past this size the source is truncated.
 PARTITION_CHARACTERS = 4000
-TABLE_LINE = re.compile(r"^table\s+('(?:[^']|'')*'|\S+)", re.MULTILINE)
 # `'Sales Territory'[Region]`, `orders[amount]`, a bare `[Net Revenue]`, or a table on its own as in `COUNTROWS(orders)`.
 # Strings and comments match first, so the names inside them are skipped; a word before `(` is a function.
 DAX_REFERENCE = re.compile(
@@ -126,8 +126,8 @@ def read_tables(model_files: dict[str, str]) -> dict[str, list[TmdlObject]]:
     tables = {}
     for path, tmdl in model_files.items():
         parts = PurePosixPath(path).parts
-        if parts[:2] == ("definition", "tables") and path.endswith(".tmdl") and (match := TABLE_LINE.search(tmdl)):
-            tables[unquote_name(match.group(1))] = tmdl_objects(tmdl)
+        if parts[:2] == ("definition", "tables") and path.endswith(".tmdl") and (name := table_name(tmdl)):
+            tables[name] = tmdl_objects(tmdl)
     return tables
 
 

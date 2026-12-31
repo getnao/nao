@@ -75,7 +75,7 @@ const EXECUTE_SEMANTIC_QUERY_DESCRIPTION =
 	'to SQL with the official definitions and runs it on the database the layer is configured for.\n\n' +
 	'USE WHEN: the question maps to a governed metric whose official definition must be preserved.\n' +
 	'Metric definitions are under `semantics/metrics` in the project context; dimension definitions are in ' +
-	'`semantics/dimensions.md`.\n\n' +
+	'`semantics/dimensions.md`. For Power BI models, both are in `semantics/powerbi/queryable.md`.\n\n' +
 	'The result has the same shape as an `execute_sql` result, including a `query_id` accepted by `display_chart` ' +
 	'and story embeds.';
 

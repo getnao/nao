@@ -9,12 +9,15 @@ export function NaoContextStructure({
 	repoNames = [],
 	contextPresence,
 	rulesInPrompt = false,
+	warehouseSqlEnabled = true,
 }: {
 	templates?: string[];
 	repoNames?: string[];
 	contextPresence?: ContextPresence;
 	/** True when the prompt embeds the full RULES.md in a `UserRulesSection`. */
 	rulesInPrompt?: boolean;
+	/** False when the run may only reach the warehouse through the semantic layer. */
+	warehouseSqlEnabled?: boolean;
 }) {
 	const visibleTemplates =
 		templates && templates.length > 0
@@ -44,8 +47,10 @@ export function NaoContextStructure({
 									{' '}
 									<Code>semantics/powerbi/</Code> holds Power BI semantic models: the DAX measures and
 									calculated columns behind Power BI reports. <Code>semantics/powerbi/README.md</Code>{' '}
-									lists every one of them by file: look up any metric or category the user names
-									there, then translate its definition to SQL and run it with execute_sql.
+									lists every one of them by file: look up any metric or category the user names there
+									{warehouseSqlEnabled
+										? ', then translate its definition to SQL and run it with execute_sql.'
+										: ' to explain what it means.'}
 								</>
 							)}
 						</ListItem>

@@ -155,8 +155,8 @@ class MetricFlowSemanticLayer:
             where_constraints=list(query.where) or None,
             order_by_names=list(query.order_by) or None,
             limit=query.limit,
-            time_constraint_start=_parse_time(query.start_time, "start_time"),
-            time_constraint_end=_parse_time(query.end_time, "end_time"),
+            time_constraint_start=parse_time(query.start_time, "start_time"),
+            time_constraint_end=parse_time(query.end_time, "end_time"),
         )
         try:
             explained = self._engine.explain(request)
@@ -278,7 +278,7 @@ def _dimension_info(dimension: Any) -> DimensionInfo:
     )
 
 
-def _parse_time(value: str | None, name: str) -> datetime.datetime | None:
+def parse_time(value: str | None, name: str) -> datetime.datetime | None:
     if value is None or value.strip() == "":
         return None
     try:

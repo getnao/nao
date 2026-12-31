@@ -6,7 +6,9 @@ export const InputSchema = z.object({
 	metrics: z
 		.array(z.string())
 		.min(1)
-		.describe('Metric names as documented in semantics/metrics/, e.g. ["revenue", "orders"].'),
+		.describe(
+			'Metric names as documented in semantics/metrics/ (or semantics/powerbi/queryable.md for Power BI models), e.g. ["revenue", "orders"].',
+		),
 	group_by: z
 		.array(z.string())
 		.optional()
