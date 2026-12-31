@@ -1,3 +1,4 @@
+import { type Attachment, Message, parseMarkdown } from 'chat';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProjectSlackBot } from '../../src/services/slack';
@@ -59,14 +60,7 @@ describe('ProjectSlackBot answering status', () => {
 	])('shows "%s" in the placeholder card', async (appName, expectedStatus) => {
 		slackHarness.getAppName.mockResolvedValue(appName);
 		const bot = new ProjectSlackBot(config);
-		const thread = {
-			id: 'slack:C123:1700000000.000100',
-			post: vi.fn(),
-		} as unknown as ConversationContext['thread'];
-		const userMessage = {
-			text: 'question',
-			author: { userId: 'slack-user' },
-		} as ConversationContext['userMessage'];
+		const { thread, userMessage } = createSlackMessage();
 
 		await bot['_handleWorkFlow'](thread, userMessage, { fetchUnseenMessages: false });
 
@@ -74,4 +68,47 @@ describe('ProjectSlackBot answering status', () => {
 		expect(placeholder.text).toBe(expectedStatus);
 		expect(JSON.stringify(placeholder.blocks)).toContain(expectedStatus);
 	});
+
+	it.each([true, false])('reports a failed image download once (card edit succeeds: %s)', async (canEdit) => {
+		slackHarness.getAppName.mockResolvedValue('nao');
+		if (!canEdit) {
+			slackHarness.chatUpdate.mockResolvedValueOnce({ ok: false, error: 'message_not_found' });
+		}
+		const { thread, userMessage, post } = createSlackMessage([
+			{
+				type: 'image',
+				mimeType: 'image/png',
+				fetchData: async () => {
+					throw new Error('Slack denied the download');
+				},
+			},
+		]);
+
+		await new ProjectSlackBot(config)['_handleWorkFlow'](thread, userMessage, { fetchUnseenMessages: false });
+
+		const error = expect.stringContaining('Failed to process image attachment: Slack denied the download');
+		expect(slackHarness.chatUpdate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: error }));
+		if (canEdit) {
+			expect(post).not.toHaveBeenCalled();
+		} else {
+			expect(post).toHaveBeenCalledExactlyOnceWith(error);
+		}
+	});
 });
+
+function createSlackMessage(attachments: Attachment[] = []) {
+	const threadId = 'slack:C123:1700000000.000100';
+	const post = vi.fn();
+	const thread = { id: threadId, post } as unknown as ConversationContext['thread'];
+	const userMessage = new Message({
+		id: '1700000000.000100',
+		threadId,
+		text: 'question',
+		formatted: parseMarkdown('question'),
+		raw: {},
+		author: { userId: 'slack-user', userName: 'user', fullName: 'User', isBot: false, isMe: false },
+		metadata: { dateSent: new Date(), edited: false },
+		attachments,
+	});
+	return { thread, userMessage, post };
+}

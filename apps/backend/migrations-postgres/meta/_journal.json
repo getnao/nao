@@ -960,6 +960,13 @@
       "when": 1798149452976,
       "tag": "0136_shared_story_guest",
       "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "7",
+      "when": 1798536570596,
+      "tag": "0137_add_slack_history_cursor",
+      "breakpoints": true
     }
   ]
 }

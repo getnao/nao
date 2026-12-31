@@ -603,6 +603,8 @@ export const chat = sqliteTable(
 		isStarred: integer('is_starred', { mode: 'boolean' }).default(false).notNull(),
 		deletedAt: integer('deleted_at', { mode: 'timestamp_ms' }),
 		slackThreadId: text('slack_thread_id'),
+		lastProcessedSlackTs: text('last_processed_slack_ts'),
+		slackHistoryRetryTs: text('slack_history_retry_ts'),
 		teamsThreadId: text('teams_thread_id'),
 		telegramThreadId: text('telegram_thread_id'),
 		mattermostThreadId: text('mattermost_thread_id'),
@@ -671,6 +673,7 @@ export const chatMessage = sqliteTable(
 		isForked: integer('isForked', { mode: 'boolean' }),
 		citations: text('citations', { mode: 'json' }).$type<CitationData[]>(),
 		discordMessageId: text('discord_message_id'),
+		slackMessageKey: text('slack_message_key'),
 		createdAt: integer('created_at', { mode: 'timestamp_ms' })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

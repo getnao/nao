@@ -9,6 +9,7 @@ const slackHarness = vi.hoisted(() => ({
 	authTest: vi.fn(),
 	chatPostMessage: vi.fn(),
 	conversationsReplies: vi.fn(),
+	getChatBySlackThread: vi.fn(),
 	slackUsersInfo: vi.fn(),
 	startedWorkflows: vi.fn(),
 	validateUserAccess: vi.fn(),
@@ -27,7 +28,7 @@ vi.mock('@slack/web-api', async (importOriginal) => ({
 vi.mock('../../src/db/db', () => ({ db: {} }));
 vi.mock('../../src/queries/chat.queries', () => ({
 	getChat: vi.fn().mockResolvedValue([{ id: 'chat-1', messages: [] }]),
-	getChatBySlackThread: vi.fn().mockResolvedValue(null),
+	getChatBySlackThread: slackHarness.getChatBySlackThread,
 }));
 vi.mock('../../src/services/cloud-billing-access.service', () => ({
 	assertProjectCloudBillingAccess: slackHarness.startedWorkflows,
@@ -60,6 +61,7 @@ describe('ProjectSlackBot message handling', () => {
 		vi.clearAllMocks();
 		slackHarness.sharedClaims.clear();
 		slackHarness.savedMessageTexts = [];
+		slackHarness.getChatBySlackThread.mockReset().mockResolvedValue(null);
 		slackHarness.startedWorkflows.mockResolvedValue(undefined);
 		slackHarness.validateUserAccess.mockResolvedValue(undefined);
 		slackHarness.chatPostMessage.mockResolvedValue({
@@ -205,6 +207,23 @@ describe('ProjectSlackBot message handling', () => {
 		expect(slackHarness.savedMessageTexts).toEqual(['create a customer chart', 'use percentages']);
 	});
 
+	it.each(['thread', 'mention'] as const)(
+		'handles an untagged image-only reply according to %s mode',
+		async (replyMode) => {
+			slackHarness.getChatBySlackThread.mockResolvedValue({ id: 'chat-1' });
+			const pod = new ProjectSlackBot(createSlackConfig({ ...config, replyMode }));
+
+			await deliver(pod, 'message', {
+				ts: '1760942787.000100',
+				threadTs: MESSAGE_TS,
+				text: '',
+				files: [{ mimetype: 'image/png' }],
+			});
+
+			expect(slackHarness.startedWorkflows).toHaveBeenCalledTimes(replyMode === 'thread' ? 1 : 0);
+		},
+	);
+
 	it('shuts down the Chat SDK state when disposed', async () => {
 		const pod = new ProjectSlackBot(config);
 		const shutdown = vi.spyOn(pod['_bot'], 'shutdown').mockResolvedValue(undefined);
@@ -240,7 +259,7 @@ function deliverThreadReply(bot: ProjectSlackBot, ts: string, text: string): Pro
 async function deliver(
 	bot: ProjectSlackBot,
 	eventType: 'message' | 'app_mention',
-	options: { ts?: string; text?: string; threadTs?: string } = {},
+	options: { ts?: string; text?: string; threadTs?: string; files?: { mimetype: string }[] } = {},
 ): Promise<void> {
 	const adapter = bot['_bot'].getAdapter('slack') as unknown as {
 		_client: {
@@ -271,6 +290,7 @@ async function deliver(
 			user: 'U_USER',
 			text: options.text ?? `<@${BOT_USER_ID}> how much goa we had yesterday`,
 			ts: options.ts ?? MESSAGE_TS,
+			files: options.files,
 			...(options.threadTs ? { thread_ts: options.threadTs } : {}),
 			channel: 'C_CHANNEL',
 			channel_type: 'channel',
