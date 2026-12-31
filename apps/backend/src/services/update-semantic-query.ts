@@ -35,7 +35,7 @@ type SemanticQueryUpdate = {
 export async function updateSemanticQueryInChat(opts: SemanticQueryEditOptions): Promise<SemanticQueryUpdate> {
 	const { existing, context, input } = await prepareSemanticQueryEditContext(opts);
 	const output = await withCompileErrorsAsBadRequest(() =>
-		runSemanticQuery(input, context, opts.queryId as `query_${string}`),
+		runSemanticQuery(input, context, { queryId: opts.queryId as `query_${string}` }),
 	);
 	await updateSemanticQueryPart(existing.toolCallId, input, output);
 
@@ -44,7 +44,9 @@ export async function updateSemanticQueryInChat(opts: SemanticQueryEditOptions):
 
 export async function previewSemanticQueryInChat(opts: SemanticQueryEditOptions): Promise<executeSemanticQuery.Output> {
 	const { context, input } = await prepareSemanticQueryEditContext(opts);
-	return withCompileErrorsAsBadRequest(() => runSemanticQuery(input, context, opts.queryId as `query_${string}`));
+	return withCompileErrorsAsBadRequest(() =>
+		runSemanticQuery(input, context, { queryId: opts.queryId as `query_${string}` }),
+	);
 }
 
 /** Compiles without running anything on the warehouse, to tell whether the definitions changed since the query ran. */

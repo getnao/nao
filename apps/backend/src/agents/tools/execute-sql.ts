@@ -32,6 +32,7 @@ type SameTurnQueryOptions = {
 type ExecuteQueryOptions = {
 	/** The metric query the semantic layer compiled this SQL from: it may reach the warehouse even when hand-written SQL may not. */
 	semanticQuery?: SemanticQuery;
+	abortSignal?: AbortSignal;
 };
 
 export async function executeQuery(
@@ -99,6 +100,7 @@ export async function executeQuery(
 		columnSecurity: context.warehouseColumnSecurity,
 		rowSecurity: context.warehouseRowSecurity ?? { enforced: false },
 		queryTag: context.sqlQueryTag,
+		signal: options.abortSignal,
 	});
 	const id = query_id ?? (`query_${crypto.randomUUID().slice(0, 8)}` as const);
 
@@ -181,10 +183,11 @@ function withTemplateWarnings(output: executeSql.Output, templateWarnings: strin
 async function updateExistingQuery(
 	input: executeSql.Input & { query_id: `query_${string}` },
 	context: ToolContext,
+	options: ExecuteQueryOptions,
 ): Promise<executeSql.Output> {
 	const existing = await getExecuteSqlPartByQueryIdInChat(context.chatId, input.query_id);
 	if (!existing) {
-		return updateSameTurnQuery(input, context);
+		return updateSameTurnQuery(input, context, options);
 	}
 	if (existing.toolName === EXECUTE_SEMANTIC_QUERY_TOOL_NAME) {
 		throw semanticQueryNotEditableError(input.query_id);
@@ -198,7 +201,7 @@ async function updateExistingQuery(
 		...(saveTo && { save_to: saveTo }),
 	};
 
-	const output = await executeQuery({ ...nextInput, query_id: input.query_id }, context);
+	const output = await executeQuery({ ...nextInput, query_id: input.query_id }, context, options);
 	await updateExecuteSqlPart(existing.toolCallId, nextInput, output);
 	return output;
 }
@@ -211,6 +214,7 @@ async function updateExistingQuery(
 async function updateSameTurnQuery(
 	input: executeSql.Input & { query_id: `query_${string}` },
 	context: ToolContext,
+	options: ExecuteQueryOptions,
 ): Promise<executeSql.Output> {
 	const sameTurnResult = context.queryResults.get(input.query_id);
 	if (!sameTurnResult) {
@@ -221,7 +225,7 @@ async function updateSameTurnQuery(
 	if (sameTurnResult.semanticQuery) {
 		throw semanticQueryNotEditableError(input.query_id);
 	}
-	return executeQuery(input, context);
+	return executeQuery(input, context, options);
 }
 
 function semanticQueryNotEditableError(queryId: string): Error {
@@ -259,11 +263,11 @@ const executeSqlTool = createTool<executeSql.Input, executeSql.Output>({
 	description: buildExecuteSqlToolDescription(),
 	inputSchema: schemas.InputSchema,
 	outputSchema: schemas.OutputSchema,
-	execute: async (input, context) => {
+	execute: async (input, context, { abortSignal }) => {
 		if (input.query_id) {
-			return updateExistingQuery({ ...input, query_id: input.query_id }, context);
+			return updateExistingQuery({ ...input, query_id: input.query_id }, context, { abortSignal });
 		}
-		return executeQuery(input, context);
+		return executeQuery(input, context, { abortSignal });
 	},
 	toModelOutput: ({ output }) => renderToModelOutput(ExecuteSqlOutput({ output }), output),
 });
