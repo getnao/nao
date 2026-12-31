@@ -2,8 +2,8 @@ import { TRPCError } from '@trpc/server';
 
 import { env } from '../env';
 import * as contextRecommendationQueries from '../queries/context-recommendation.queries';
-import { decryptSecret, encryptSecret } from '../utils/encryption';
 import { logger } from '../utils/logger';
+import { openCredential, sealCredential } from '../utils/secret-vault';
 import * as github from './github';
 import {
 	type InternalRepoProvider,
@@ -62,7 +62,7 @@ export async function getSharedGithubTokenStatus(projectId: string): Promise<Sha
 	if (!config?.encryptedGithubAccessToken) {
 		return { configured: false };
 	}
-	const token = decryptStoredToken(config.encryptedGithubAccessToken, projectId);
+	const token = await decryptStoredToken(config.encryptedGithubAccessToken, projectId);
 	if (!token) {
 		return {
 			configured: true,
@@ -85,7 +85,8 @@ export async function saveSharedGithubToken(projectId: string, token: string): P
 					cause: error,
 				});
 	});
-	await contextRecommendationQueries.updateConfig(projectId, { encryptedGithubAccessToken: encryptSecret(token) });
+	const encryptedGithubAccessToken = await sealCredential({ projectId }, token);
+	await contextRecommendationQueries.updateConfig(projectId, { encryptedGithubAccessToken });
 	return account;
 }
 
@@ -138,10 +139,10 @@ function isRejectedToken(error: unknown): boolean {
 	return error instanceof github.GithubApiError && (error.status === 401 || error.status === 403);
 }
 
-/** Null when the app secret changed since the token was saved, for nao to fall back to personal accounts. */
-function decryptStoredToken(encryptedToken: string, projectId: string): string | null {
+/** Null when the key that encrypted it changed since the token was saved, for nao to fall back to personal accounts. */
+async function decryptStoredToken(encryptedToken: string, projectId: string): Promise<string | null> {
 	try {
-		return decryptSecret(encryptedToken);
+		return await openCredential({ projectId }, encryptedToken);
 	} catch {
 		logger.warn(`The shared GitHub access token of project ${projectId} cannot be decrypted.`, {
 			source: 'system',

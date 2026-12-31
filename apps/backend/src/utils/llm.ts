@@ -32,6 +32,7 @@ import type {
 	ProviderSettings,
 } from '../types/llm';
 import { type ConfigLlm, type ConfigLlmProvider, findConfigLlmProvider, readProjectConfigLlm } from './nao-config-llm';
+import { openProjectEnvVars } from './project-env-vars';
 import { fetchPublicUrl } from './safe-fetch';
 
 export { getDefaultModelId };
@@ -258,7 +259,7 @@ export async function getProjectConfigLlm(
 	if (!project?.path) {
 		return null;
 	}
-	return readProjectConfigLlm(project.path, (project.envVars as Record<string, string>) ?? {});
+	return readProjectConfigLlm(project.path, await openProjectEnvVars(project));
 }
 
 /** Credentials from nao_config.yaml, topped up from the environment for whatever it leaves out. */

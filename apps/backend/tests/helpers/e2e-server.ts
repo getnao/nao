@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import Database from 'better-sqlite3';
 import { exportSPKI, generateKeyPair, SignJWT } from 'jose';
 import pg from 'pg';
 import superjson, { type SuperJSONResult } from 'superjson';
@@ -179,11 +180,24 @@ async function enterpriseLicenseEnv(): Promise<Record<string, string>> {
 	return { NAO_LICENSE: token, NAO_LICENSE_PUBLIC_KEY: await exportSPKI(publicKey) };
 }
 
-async function runOnPostgres(serverUrl: string, statement: string): Promise<void> {
+/** What someone holding a copy of the server's database reads in it. */
+export async function readDatabase<T>(databaseUrl: string, query: string): Promise<T[]> {
+	if (!databaseUrl.startsWith('sqlite:')) {
+		return runOnPostgres<T>(databaseUrl, query);
+	}
+	const database = new Database(databaseUrl.slice('sqlite:'.length), { readonly: true });
+	try {
+		return database.prepare(query).all() as T[];
+	} finally {
+		database.close();
+	}
+}
+
+async function runOnPostgres<T>(serverUrl: string, statement: string): Promise<T[]> {
 	const client = new pg.Client({ connectionString: serverUrl });
 	await client.connect();
 	try {
-		await client.query(statement);
+		return (await client.query(statement)).rows as T[];
 	} finally {
 		await client.end();
 	}

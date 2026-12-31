@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { DBProject } from '../db/abstractSchema';
+import type { StoredSecret } from '../types/stored-secret';
 import { extractConfiguredDatabases, extractRequiredEnvVars } from '../utils/nao-config';
 import { getProcessEnvSourcedVarNames } from '../utils/utils';
 import { getProjectRuntimeEnvVars } from './project-runtime-env';
@@ -32,7 +33,11 @@ export async function getProjectReadiness(project: Pick<DBProject, 'id' | 'path'
 	return assessProjectReadiness({ path: project.path, envVars: { ...envVars, ...processEnvVars } });
 }
 
-export function assessProjectReadiness(project: Pick<DBProject, 'path' | 'envVars'>): ProjectReadiness {
+/** Only looks at which variables are set, so it takes their values encrypted or not. */
+export function assessProjectReadiness(project: {
+	path: DBProject['path'];
+	envVars: Record<string, string | StoredSecret>;
+}): ProjectReadiness {
 	const hasPath = isSet(project.path);
 	const directoryExists = hasPath && isDirectory(project.path!);
 	const naoConfigExists = directoryExists && isReadableFile(path.join(project.path!, 'nao_config.yaml'));
@@ -72,6 +77,6 @@ function isReadableFile(filePath: string): boolean {
 	}
 }
 
-function isSet(value: string | null | undefined): value is string {
+function isSet(value: unknown): value is string {
 	return typeof value === 'string' && value.trim().length > 0;
 }

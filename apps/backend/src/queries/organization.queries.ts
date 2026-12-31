@@ -8,6 +8,7 @@ import { env } from '../env';
 import { getActiveProjectPaths } from '../services/multi-project.service';
 import { OrgRole } from '../types/organization';
 import { getConfiguredProjectPaths, getProjectNameFromPath } from '../utils/project-paths';
+import { openSecret, sealSecret } from '../utils/secret-vault';
 import { isDomainCoveredBy } from '../utils/utils';
 import * as projectQueries from './project.queries';
 import * as ssoProviderQueries from './sso-provider.queries';
@@ -145,17 +146,24 @@ export const getUserRoleInOrg = async (orgId: string, userId: string): Promise<O
 	return member?.role ?? null;
 };
 
+/** Keeps the stored client secret when none is given. */
 export const updateGoogleSettings = async (
 	orgId: string,
-	settings: {
+	{
+		googleClientSecret,
+		...settings
+	}: {
 		googleClientId: string | null;
-		googleClientSecret: string | null;
+		googleClientSecret?: string;
 		googleAuthDomains: string | null;
 	},
 ): Promise<DBOrganization> => {
 	const [updated] = await db
 		.update(s.organization)
-		.set(settings)
+		.set({
+			...settings,
+			...(googleClientSecret && { googleClientSecret: await sealSecret({ orgId }, googleClientSecret) }),
+		})
 		.where(eq(s.organization.id, orgId))
 		.returning()
 		.execute();
@@ -293,15 +301,19 @@ function parseEmailDomains(domains: string | null): string[] {
 		.filter(Boolean);
 }
 
-function buildGoogleConfig(org: DBOrganization | null, includeEnvFallback: boolean) {
+async function buildGoogleConfig(org: DBOrganization | null, includeEnvFallback: boolean) {
 	const envClientId = includeEnvFallback ? env.GOOGLE_CLIENT_ID : undefined;
 	const envClientSecret = includeEnvFallback ? env.GOOGLE_CLIENT_SECRET : undefined;
 	const envAuthDomains = includeEnvFallback ? env.GOOGLE_AUTH_DOMAINS : undefined;
 
+	const storedClientSecret = org?.googleClientSecret
+		? await openSecret({ orgId: org.id }, org.googleClientSecret)
+		: '';
+
 	return {
 		orgId: org?.id,
 		clientId: org?.googleClientId || envClientId || '',
-		clientSecret: org?.googleClientSecret || envClientSecret || '',
+		clientSecret: storedClientSecret || envClientSecret || '',
 		authDomains: org?.googleAuthDomains || envAuthDomains || '',
 		usingDbOverride: !!(org?.googleClientId && org?.googleClientSecret),
 	};

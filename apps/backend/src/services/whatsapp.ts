@@ -18,7 +18,7 @@ import * as imageQueries from '../queries/image.queries';
 import * as projectQueries from '../queries/project.queries';
 import { WhatsappConfig } from '../queries/project-whatsapp-config.queries';
 import * as projectWhatsappLinkQueries from '../queries/project-whatsapp-link.queries';
-import { getUser, getUserByMessagingProviderCode } from '../queries/user.queries';
+import { consumeMessagingProviderCode, getUser } from '../queries/user.queries';
 import { UIChat, UIMessage, UIMessagePart } from '../types/chat';
 import { ConversationContext, StreamState, ToolCallEntry } from '../types/messaging-provider';
 import { createChatTitle } from '../utils/ai';
@@ -180,10 +180,10 @@ class WhatsappService {
 			return;
 		}
 
-		const user = await getUserByMessagingProviderCode(code);
+		const user = await consumeMessagingProviderCode(code);
 		if (!user) {
 			await thread.post(
-				'❌ Invalid linking code. Copy the latest Linking Code from Settings > Project > WhatsApp and send `/login <your-linking-code>` again.',
+				'❌ Invalid or expired linking code. Copy the latest Linking Code from Settings > Project > WhatsApp and send `/login <your-linking-code>` again.',
 			);
 			return;
 		}

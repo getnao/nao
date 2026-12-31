@@ -25,9 +25,9 @@ import {
 	saveMcpUserTokens,
 	upsertMcpOAuthClient,
 } from '../queries/mcp-oauth.queries';
-import { decryptSecret, encryptSecret } from '../utils/encryption';
 import { logger } from '../utils/logger';
 import { fetchPublicUrl } from '../utils/safe-fetch';
+import { openCredential, sealCredential } from '../utils/secret-vault';
 
 const BASE_URL = env.BETTER_AUTH_URL.replace(/\/+$/, '');
 /** Redirect URI to whitelist on a provider app when using a pre-registered OAuth client. */
@@ -90,7 +90,7 @@ export async function getValidAccessToken(opts: {
 		return null;
 	}
 
-	const accessToken = decryptSecret(row.accessToken);
+	const accessToken = await openCredential({ userId: opts.userId }, row.accessToken);
 	const stillValid = !row.expiresAt || row.expiresAt.getTime() - Date.now() > TOKEN_EXPIRY_BUFFER_MS;
 	if (stillValid) {
 		return accessToken;
@@ -105,19 +105,14 @@ export async function getValidAccessToken(opts: {
 		if (!clientInformation) {
 			return null;
 		}
+		const refreshToken = await openCredential({ userId: opts.userId }, row.refreshToken);
 		const tokens = await refreshAuthorization(info.authorizationServerUrl, {
 			metadata: info.authorizationServerMetadata,
 			clientInformation,
-			refreshToken: decryptSecret(row.refreshToken),
+			refreshToken,
 			fetchFn: mcpFetch,
 		});
-		const isRenewed = await renewMcpUserTokens(
-			opts.userId,
-			opts.projectId,
-			opts.server,
-			row.refreshToken,
-			toStoredTokens(tokens),
-		);
+		const isRenewed = await saveRenewedTokens(opts, refreshToken, await toStoredTokens(opts.userId, tokens));
 		return isRenewed ? tokens.access_token : await readStoredAccessToken(opts);
 	} catch (error) {
 		logger.error(`MCP OAuth refresh failed: ${opts.server}`, {
@@ -167,19 +162,38 @@ export async function completeAuthorization(opts: {
 	}
 }
 
+/**
+ * Returns false when the user disconnected or signed in again during the refresh. The background job may
+ * encrypt the same refresh token again in between: it is still the used one, so the save is tried again.
+ */
+async function saveRenewedTokens(
+	opts: { userId: string; projectId: string; server: string },
+	usedRefreshToken: string,
+	renewed: Awaited<ReturnType<typeof toStoredTokens>>,
+): Promise<boolean> {
+	const row = await getMcpUserToken(opts.userId, opts.projectId, opts.server);
+	if (!row?.refreshToken || (await openCredential({ userId: opts.userId }, row.refreshToken)) !== usedRefreshToken) {
+		return false;
+	}
+	return (
+		(await renewMcpUserTokens(opts.userId, opts.projectId, opts.server, row.refreshToken, renewed)) ||
+		saveRenewedTokens(opts, usedRefreshToken, renewed)
+	);
+}
+
 async function readStoredAccessToken(opts: {
 	userId: string;
 	projectId: string;
 	server: string;
 }): Promise<string | null> {
 	const row = await getMcpUserToken(opts.userId, opts.projectId, opts.server);
-	return row?.accessToken ? decryptSecret(row.accessToken) : null;
+	return row?.accessToken ? openCredential({ userId: opts.userId }, row.accessToken) : null;
 }
 
-function toStoredTokens(tokens: OAuthTokens) {
+async function toStoredTokens(userId: string, tokens: OAuthTokens) {
 	return {
-		accessToken: encryptSecret(tokens.access_token),
-		refreshToken: tokens.refresh_token ? encryptSecret(tokens.refresh_token) : null,
+		accessToken: await sealCredential({ userId }, tokens.access_token),
+		refreshToken: tokens.refresh_token ? await sealCredential({ userId }, tokens.refresh_token) : null,
 		expiresAt: tokens.expires_in !== undefined ? new Date(Date.now() + tokens.expires_in * 1000) : null,
 		scope: tokens.scope ?? null,
 	};
@@ -226,17 +240,18 @@ function clientInformationFromConfig(staticClient: McpOAuthClientConfig): OAuthC
 	return { client_id: staticClient.clientId, client_secret: staticClient.clientSecret };
 }
 
-function clientInformationFromRow(row: DBMcpOAuthClient): OAuthClientInformationMixed {
+async function clientInformationFromRow(row: DBMcpOAuthClient): Promise<OAuthClientInformationMixed> {
+	const owner = { projectId: row.projectId };
 	if (row.clientData) {
 		try {
-			return JSON.parse(decryptSecret(row.clientData)) as OAuthClientInformationMixed;
+			return JSON.parse(await openCredential(owner, row.clientData)) as OAuthClientInformationMixed;
 		} catch {
 			// Fall back to the discrete columns below
 		}
 	}
 	return {
 		client_id: row.clientId,
-		client_secret: row.clientSecret ? decryptSecret(row.clientSecret) : undefined,
+		client_secret: row.clientSecret ? await openCredential(owner, row.clientSecret) : undefined,
 	};
 }
 
@@ -272,10 +287,11 @@ class DbOAuthClientProvider implements OAuthClientProvider {
 	}
 
 	async saveClientInformation(info: OAuthClientInformationMixed): Promise<void> {
+		const owner = { projectId: this.opts.projectId };
 		await upsertMcpOAuthClient(this.opts.projectId, this.opts.server, {
 			clientId: info.client_id,
-			clientSecret: info.client_secret ? encryptSecret(info.client_secret) : null,
-			clientData: encryptSecret(JSON.stringify(info)),
+			clientSecret: info.client_secret ? await sealCredential(owner, info.client_secret) : null,
+			clientData: await sealCredential(owner, JSON.stringify(info)),
 		});
 	}
 
@@ -284,10 +300,11 @@ class DbOAuthClientProvider implements OAuthClientProvider {
 		if (!row?.accessToken) {
 			return undefined;
 		}
+		const owner = { userId: this.opts.userId };
 		return {
-			access_token: decryptSecret(row.accessToken),
+			access_token: await openCredential(owner, row.accessToken),
 			token_type: 'Bearer',
-			refresh_token: row.refreshToken ? decryptSecret(row.refreshToken) : undefined,
+			refresh_token: row.refreshToken ? await openCredential(owner, row.refreshToken) : undefined,
 			scope: row.scope ?? undefined,
 			expires_in: row.expiresAt
 				? Math.max(0, Math.floor((row.expiresAt.getTime() - Date.now()) / 1000))
@@ -296,7 +313,12 @@ class DbOAuthClientProvider implements OAuthClientProvider {
 	}
 
 	async saveTokens(tokens: OAuthTokens): Promise<void> {
-		await saveMcpUserTokens(this.opts.userId, this.opts.projectId, this.opts.server, toStoredTokens(tokens));
+		await saveMcpUserTokens(
+			this.opts.userId,
+			this.opts.projectId,
+			this.opts.server,
+			await toStoredTokens(this.opts.userId, tokens),
+		);
 	}
 
 	redirectToAuthorization(authorizationUrl: URL): void {
@@ -304,7 +326,8 @@ class DbOAuthClientProvider implements OAuthClientProvider {
 	}
 
 	async saveCodeVerifier(codeVerifier: string): Promise<void> {
-		await saveMcpCodeVerifier(this.opts.userId, this.opts.projectId, this.opts.server, encryptSecret(codeVerifier));
+		const { userId, projectId, server } = this.opts;
+		await saveMcpCodeVerifier(userId, projectId, server, await sealCredential({ userId }, codeVerifier));
 	}
 
 	async codeVerifier(): Promise<string> {
@@ -312,7 +335,7 @@ class DbOAuthClientProvider implements OAuthClientProvider {
 		if (!row?.codeVerifier) {
 			throw new Error('Missing PKCE code verifier for MCP authorization');
 		}
-		return decryptSecret(row.codeVerifier);
+		return openCredential({ userId: this.opts.userId }, row.codeVerifier);
 	}
 
 	async invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery'): Promise<void> {

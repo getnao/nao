@@ -47,7 +47,9 @@ import type { ListProjectChatsResponse, ProjectChatsFacetKey, UserWithRole } fro
 import { HandlerError } from '../utils/error';
 import { toContainsLikePattern } from '../utils/like-pattern';
 import { isOpenProject } from '../utils/open-projects';
+import { openProjectEnvVars } from '../utils/project-env-vars';
 import { getDefaultProjectPath } from '../utils/project-paths';
+import { sealSecrets } from '../utils/secret-vault';
 import { createCostLookup, TOTAL_COST_EXPR } from './usage.queries';
 import { userHasPassword, userMemberStatus } from './user.queries';
 import { getImpersonatedGroupIds } from './user-group-impersonation.queries';
@@ -696,7 +698,7 @@ const defaultUserGroupValues = (projectId: string, id?: string) => ({
 
 export const getEnvVars = async (projectId: string): Promise<Record<string, string>> => {
 	const project = await getProjectById(projectId);
-	return (project?.envVars as Record<string, string>) ?? {};
+	return project ? openProjectEnvVars(project) : {};
 };
 
 export const getProjectEnvVarsByIdentity = async (
@@ -709,10 +711,11 @@ export const getProjectEnvVarsByIdentity = async (
 		.where(and(eq(s.project.id, projectId), orgId === null ? isNull(s.project.orgId) : eq(s.project.orgId, orgId)))
 		.limit(1)
 		.execute();
-	return project?.envVars ?? null;
+	return project ? openProjectEnvVars({ id: projectId, envVars: project.envVars }) : null;
 };
 
-export const updateEnvVars = async (projectId: string, envVars: Record<string, string>): Promise<void> => {
+export const updateEnvVars = async (projectId: string, values: Record<string, string>): Promise<void> => {
+	const envVars = await sealSecrets({ projectId }, values);
 	await db.update(s.project).set({ envVars }).where(eq(s.project.id, projectId)).execute();
 };
 

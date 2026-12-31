@@ -117,12 +117,12 @@ import {
 import { McpEndpointSettings } from '../types/mcp-endpoint';
 import { MEMORY_CATEGORIES } from '../types/memory';
 import {
-	DiscordSettings,
-	MattermostSettings,
-	SlackSettings,
-	TeamsSettings,
-	TelegramSettings,
-	WhatsappSettings,
+	type StoredDiscordSettings,
+	type StoredMattermostSettings,
+	type StoredSlackSettings,
+	type StoredTeamsSettings,
+	type StoredTelegramSettings,
+	type StoredWhatsappSettings,
 } from '../types/messaging-provider';
 import {
 	EXAMPLE_CHAT_ALLOWANCE_SCOPES,
@@ -137,6 +137,7 @@ import {
 	type WarehouseProvisioningWarning,
 } from '../types/onboarding/warehouse-provisioning';
 import { ORG_ROLES } from '../types/organization';
+import type { StoredSecret } from '../types/stored-secret';
 import type { StoryQuerySources } from '../types/story-cache';
 import {
 	StoredTestRunPlan,
@@ -161,9 +162,11 @@ export const user = pgTable('user', {
 	image: text('image'),
 	requiresPasswordReset: boolean('requires_password_reset').default(false).notNull(),
 	memoryEnabled: boolean('memory_enabled').default(true).notNull(),
+	/** Keyed hash of the current linking code, never the code itself. */
 	messagingProviderCode: text('messaging_provider_code').unique(),
-	githubAccessToken: text('github_access_token'),
-	gitlabAccessToken: text('gitlab_access_token'),
+	messagingProviderCodeExpiresAt: timestamp('messaging_provider_code_expires_at'),
+	githubAccessToken: text('github_access_token').$type<StoredSecret>(),
+	gitlabAccessToken: text('gitlab_access_token').$type<StoredSecret>(),
 	deactivatedAt: timestamp('deactivated_at'),
 	twoFactorEnabled: boolean('two_factor_enabled').default(false).notNull(),
 	createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -213,9 +216,9 @@ export const account = pgTable(
 		userId: text('user_id')
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
-		accessToken: text('access_token'),
-		refreshToken: text('refresh_token'),
-		idToken: text('id_token'),
+		accessToken: text('access_token').$type<StoredSecret>(),
+		refreshToken: text('refresh_token').$type<StoredSecret>(),
+		idToken: text('id_token').$type<StoredSecret>(),
 		accessTokenExpiresAt: timestamp('access_token_expires_at'),
 		refreshTokenExpiresAt: timestamp('refresh_token_expires_at'),
 		scope: text('scope'),
@@ -270,7 +273,7 @@ export const organization = pgTable('organization', {
 	slug: text('slug').notNull().unique(),
 	// SSO config
 	googleClientId: text('google_client_id'),
-	googleClientSecret: text('google_client_secret'),
+	googleClientSecret: text('google_client_secret').$type<StoredSecret>(),
 	googleAuthDomains: text('google_auth_domains'), // comma-separated list
 	bypassBilling: boolean('bypass_billing').default(false).notNull(),
 	license: text('license'),
@@ -396,14 +399,14 @@ export const project = pgTable(
 		disabledMcpServers: jsonb('disabled_mcp_servers').$type<string[]>().notNull().default([]),
 		disabledMcpTools: jsonb('disabled_mcp_tools').$type<string[]>().notNull().default([]),
 
-		envVars: jsonb('env_vars').$type<Record<string, string>>().notNull().default({}),
+		envVars: jsonb('env_vars').$type<Record<string, StoredSecret>>().notNull().default({}),
 
-		slackSettings: jsonb('slack_settings').$type<SlackSettings>(),
-		teamsSettings: jsonb('teams_settings').$type<TeamsSettings>(),
-		telegramSettings: jsonb('telegram_settings').$type<TelegramSettings>(),
-		mattermostSettings: jsonb('mattermost_settings').$type<MattermostSettings>(),
-		discordSettings: jsonb('discord_settings').$type<DiscordSettings>(),
-		whatsappSettings: jsonb('whatsapp_settings').$type<WhatsappSettings>(),
+		slackSettings: jsonb('slack_settings').$type<StoredSlackSettings>(),
+		teamsSettings: jsonb('teams_settings').$type<StoredTeamsSettings>(),
+		telegramSettings: jsonb('telegram_settings').$type<StoredTelegramSettings>(),
+		mattermostSettings: jsonb('mattermost_settings').$type<StoredMattermostSettings>(),
+		discordSettings: jsonb('discord_settings').$type<StoredDiscordSettings>(),
+		whatsappSettings: jsonb('whatsapp_settings').$type<StoredWhatsappSettings>(),
 		mcpEndpointSettings: jsonb('mcp_endpoint_settings').$type<McpEndpointSettings>(),
 		displaySettings: jsonb('display_settings').$type<DisplaySettings>(),
 		mapSettings: jsonb('map_settings').$type<MapSettings>(),
@@ -853,8 +856,8 @@ export const projectLlmConfig = pgTable(
 			.$type<LlmCredentialSource>()
 			.notNull()
 			.default('database'),
-		apiKey: text('api_key').notNull(),
-		credentials: jsonb('credentials').$type<Record<string, string>>(),
+		apiKey: text('api_key').$type<StoredSecret>().notNull(),
+		credentials: jsonb('credentials').$type<Record<string, StoredSecret>>(),
 		enabledModels: jsonb('enabled_models').$type<string[]>().default([]).notNull(),
 		customModels: jsonb('custom_models')
 			.$type<
@@ -900,8 +903,8 @@ export const projectDecisionConfig = pgTable(
 			.notNull()
 			.references(() => project.id, { onDelete: 'cascade' }),
 		provider: text('provider').$type<DecisionProvider>().notNull(),
-		apiKey: pgEncryptedText('api_key'),
-		credentials: jsonb('credentials').$type<Record<string, string>>(),
+		apiKey: text('api_key'),
+		credentials: jsonb('credentials').$type<Record<string, StoredSecret>>(),
 		baseUrl: text('base_url'),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 		updatedAt: timestamp('updated_at')

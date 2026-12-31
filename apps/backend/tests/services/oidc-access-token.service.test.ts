@@ -3,7 +3,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
+import { env } from '../../src/env';
 import { getOidcAccessTokenForUser, MIN_ACCESS_TOKEN_VALIDITY_MS } from '../../src/services/oidc-access-token.service';
+import { encryptStoredSecrets } from '../../src/services/secret-encryption.service';
+import * as vault from '../../src/utils/secret-vault';
 
 const oidc = vi.hoisted(() => ({ configured: true, cloud: false, assertSafeHost: vi.fn() }));
 
@@ -89,6 +92,8 @@ describe('getOidcAccessTokenForUser', () => {
 	});
 
 	afterEach(() => {
+		env.NAO_ENCRYPTION_KEY = undefined;
+		vi.restoreAllMocks();
 		vi.useRealTimers();
 		vi.unstubAllGlobals();
 	});
@@ -198,6 +203,24 @@ describe('getOidcAccessTokenForUser', () => {
 
 		const [account] = await db.select().from(s.account).where(eq(s.account.id, ACCOUNT_ID));
 		expect(account).toMatchObject({ accessToken: null, refreshToken: null });
+	});
+
+	it('saves the rotated refresh token when the stored one is encrypted again at the same time', async () => {
+		await insertAccount({ accessTokenExpiresAt: new Date(Date.now() - 1000) });
+		fetchMock.mockImplementation(
+			respondLikeOkta({ access_token: 'fresh-token', refresh_token: 'rotated-refresh', expires_in: 3600 }),
+		);
+		env.NAO_ENCRYPTION_KEY = 'master-key-'.padEnd(40, 'k');
+		const { sealSecret } = vault;
+		vi.spyOn(vault, 'sealSecret').mockImplementationOnce(async (owner, plaintext) => {
+			await encryptStoredSecrets();
+			return sealSecret(owner, plaintext);
+		});
+
+		await expect(getOidcAccessTokenForUser(USER_ID, PROJECT_ID)).resolves.toBe('fresh-token');
+
+		const [account] = await db.select().from(s.account).where(eq(s.account.id, ACCOUNT_ID));
+		await expect(vault.openSecret({ userId: USER_ID }, account.refreshToken!)).resolves.toBe('rotated-refresh');
 	});
 
 	it('uses the token another replica saved after redeeming the same refresh token first', async () => {

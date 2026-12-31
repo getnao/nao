@@ -1,3 +1,4 @@
+import type { WithOpenedSecrets } from '../types/stored-secret';
 import dbConfig, { Dialect } from './dbConfig';
 import * as pgSchema from './pg-schema';
 import * as sqliteSchema from './sqlite-schema';
@@ -54,11 +55,15 @@ export type NewProjectWhatsappLink = typeof sqliteSchema.projectWhatsappLink.$in
 export type DBProjectDiscordLink = typeof sqliteSchema.projectDiscordLink.$inferSelect;
 export type NewProjectDiscordLink = typeof sqliteSchema.projectDiscordLink.$inferInsert;
 
-export type DBProjectLlmConfig = typeof sqliteSchema.projectLlmConfig.$inferSelect;
-export type NewProjectLlmConfig = typeof sqliteSchema.projectLlmConfig.$inferInsert;
+export type StoredProjectLlmConfig = typeof sqliteSchema.projectLlmConfig.$inferSelect;
+/** With its secrets decrypted, as the queries return it. */
+export type DBProjectLlmConfig = WithOpenedSecrets<StoredProjectLlmConfig>;
+export type NewProjectLlmConfig = WithOpenedSecrets<typeof sqliteSchema.projectLlmConfig.$inferInsert>;
 
-export type DBProjectDecisionConfig = typeof sqliteSchema.projectDecisionConfig.$inferSelect;
-export type NewProjectDecisionConfig = typeof sqliteSchema.projectDecisionConfig.$inferInsert;
+export type StoredProjectDecisionConfig = typeof sqliteSchema.projectDecisionConfig.$inferSelect;
+/** With its secrets decrypted, as the queries return it. */
+export type DBProjectDecisionConfig = WithOpenedSecrets<StoredProjectDecisionConfig>;
+export type NewProjectDecisionConfig = WithOpenedSecrets<typeof sqliteSchema.projectDecisionConfig.$inferInsert>;
 
 export type DBOrganization = typeof sqliteSchema.organization.$inferSelect;
 export type NewOrganization = typeof sqliteSchema.organization.$inferInsert;

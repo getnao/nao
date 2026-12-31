@@ -17,7 +17,7 @@ vi.mock('../../src/queries/project.queries', () => ({
 }));
 vi.mock('../../src/queries/user.queries', () => ({
 	getUser: mocks.getUser,
-	getUserByMessagingProviderCode: vi.fn(),
+	consumeMessagingProviderCode: vi.fn(),
 }));
 vi.mock('../../src/services/agent', () => ({
 	agentService: { create: mocks.createAgent },

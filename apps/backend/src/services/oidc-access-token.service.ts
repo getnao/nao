@@ -8,9 +8,11 @@ import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import { env, isCloud } from '../env';
 import { getSsoProviderByProjectId } from '../queries/sso-provider.queries';
+import type { StoredSecret } from '../types/stored-secret';
 import { logger, serializeError } from '../utils/logger';
 import { memoizeUntilRejected } from '../utils/memoize-until-rejected';
 import { assertSafeHost } from '../utils/safe-fetch';
+import { openSecret, sealSecret } from '../utils/secret-vault';
 import { getOidcProviderId, isOidcConfigured } from './oidc-auth.service';
 import { readOidcConfig } from './organization-sso.service';
 
@@ -32,13 +34,17 @@ interface OidcClient {
 
 interface OidcAccount {
 	id: string;
+	userId: string;
 	accessToken: string | null;
 	accessTokenExpiresAt: Date | null;
 	refreshToken: string | null;
+	/** As the database holds it: each encryption of a token differs, so only this form can be compared in a query. */
+	storedRefreshToken: StoredSecret | null;
 }
 
 const ACCOUNT_TOKEN_COLUMNS = {
 	id: s.account.id,
+	userId: s.account.userId,
 	accessToken: s.account.accessToken,
 	accessTokenExpiresAt: s.account.accessTokenExpiresAt,
 	refreshToken: s.account.refreshToken,
@@ -113,12 +119,27 @@ async function findOidcAccount(userId: string, providerId: string): Promise<Oidc
 		.from(s.account)
 		.where(and(eq(s.account.userId, userId), eq(s.account.providerId, providerId)))
 		.limit(1);
-	return account;
+	return account && openAccount(account);
 }
 
 async function findAccountById(accountId: string): Promise<OidcAccount | undefined> {
 	const [account] = await db.select(ACCOUNT_TOKEN_COLUMNS).from(s.account).where(eq(s.account.id, accountId));
-	return account;
+	return account && openAccount(account);
+}
+
+async function openAccount(
+	stored: Omit<OidcAccount, 'accessToken' | 'refreshToken' | 'storedRefreshToken'> & {
+		accessToken: StoredSecret | null;
+		refreshToken: StoredSecret | null;
+	},
+): Promise<OidcAccount> {
+	const owner = { userId: stored.userId };
+	return {
+		...stored,
+		accessToken: stored.accessToken && (await openSecret(owner, stored.accessToken)),
+		refreshToken: stored.refreshToken && (await openSecret(owner, stored.refreshToken)),
+		storedRefreshToken: stored.refreshToken,
+	};
 }
 
 function isValidLongEnough(expiresAt: Date | null): boolean {
@@ -150,15 +171,11 @@ async function refreshAndStore(accountId: string, refreshToken: string, client: 
 		if (!tokens.accessToken) {
 			return null;
 		}
-		await db
-			.update(s.account)
-			.set({
-				accessToken: tokens.accessToken,
-				accessTokenExpiresAt: tokens.accessTokenExpiresAt ?? null,
-				refreshToken: tokens.refreshToken ?? refreshToken,
-			})
-			.where(and(eq(s.account.id, accountId), eq(s.account.refreshToken, refreshToken)))
-			.execute();
+		await replaceTokens(accountId, refreshToken, {
+			accessToken: tokens.accessToken,
+			accessTokenExpiresAt: tokens.accessTokenExpiresAt ?? null,
+			refreshToken: tokens.refreshToken ?? refreshToken,
+		});
 		return tokens.accessToken;
 	} catch (error) {
 		const rotatedElsewhere = await waitForTokenRotatedElsewhere(accountId, refreshToken);
@@ -170,6 +187,35 @@ async function refreshAndStore(accountId: string, refreshToken: string, client: 
 			context: { error: serializeError(error) },
 		});
 		return null;
+	}
+}
+
+/**
+ * Saves nothing when the refresh token that was redeemed is no longer the stored one. The background job may
+ * encrypt that same token again in between: it is still the redeemed one, so the save is tried again.
+ */
+async function replaceTokens(
+	accountId: string,
+	redeemedRefreshToken: string,
+	tokens: { accessToken: string; accessTokenExpiresAt: Date | null; refreshToken: string },
+): Promise<void> {
+	const account = await findAccountById(accountId);
+	if (!account?.storedRefreshToken || account.refreshToken !== redeemedRefreshToken) {
+		return;
+	}
+	const owner = { userId: account.userId };
+	const saved = await db
+		.update(s.account)
+		.set({
+			accessToken: await sealSecret(owner, tokens.accessToken),
+			accessTokenExpiresAt: tokens.accessTokenExpiresAt,
+			refreshToken: await sealSecret(owner, tokens.refreshToken),
+		})
+		.where(and(eq(s.account.id, accountId), eq(s.account.refreshToken, account.storedRefreshToken)))
+		.returning({ id: s.account.id })
+		.execute();
+	if (saved.length === 0) {
+		await replaceTokens(accountId, redeemedRefreshToken, tokens);
 	}
 }
 

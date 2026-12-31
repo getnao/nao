@@ -113,12 +113,12 @@ import {
 import { McpEndpointSettings } from '../types/mcp-endpoint';
 import { MEMORY_CATEGORIES } from '../types/memory';
 import {
-	DiscordSettings,
-	MattermostSettings,
-	SlackSettings,
-	TeamsSettings,
-	TelegramSettings,
-	WhatsappSettings,
+	type StoredDiscordSettings,
+	type StoredMattermostSettings,
+	type StoredSlackSettings,
+	type StoredTeamsSettings,
+	type StoredTelegramSettings,
+	type StoredWhatsappSettings,
 } from '../types/messaging-provider';
 import {
 	EXAMPLE_CHAT_ALLOWANCE_SCOPES,
@@ -133,6 +133,7 @@ import {
 	type WarehouseProvisioningWarning,
 } from '../types/onboarding/warehouse-provisioning';
 import { ORG_ROLES } from '../types/organization';
+import type { StoredSecret } from '../types/stored-secret';
 import type { StoryQuerySources } from '../types/story-cache';
 import {
 	StoredTestRunPlan,
@@ -157,9 +158,11 @@ export const user = sqliteTable('user', {
 	image: text('image'),
 	requiresPasswordReset: integer('requires_password_reset', { mode: 'boolean' }).default(false).notNull(),
 	memoryEnabled: integer('memory_enabled', { mode: 'boolean' }).default(true).notNull(),
+	/** Keyed hash of the current linking code, never the code itself. */
 	messagingProviderCode: text('messaging_provider_code').unique(),
-	githubAccessToken: text('github_access_token'),
-	gitlabAccessToken: text('gitlab_access_token'),
+	messagingProviderCodeExpiresAt: integer('messaging_provider_code_expires_at', { mode: 'timestamp_ms' }),
+	githubAccessToken: text('github_access_token').$type<StoredSecret>(),
+	gitlabAccessToken: text('gitlab_access_token').$type<StoredSecret>(),
 	deactivatedAt: integer('deactivated_at', { mode: 'timestamp_ms' }),
 	twoFactorEnabled: integer('two_factor_enabled', { mode: 'boolean' }).default(false).notNull(),
 	createdAt: integer('created_at', { mode: 'timestamp_ms' })
@@ -215,9 +218,9 @@ export const account = sqliteTable(
 		userId: text('user_id')
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
-		accessToken: text('access_token'),
-		refreshToken: text('refresh_token'),
-		idToken: text('id_token'),
+		accessToken: text('access_token').$type<StoredSecret>(),
+		refreshToken: text('refresh_token').$type<StoredSecret>(),
+		idToken: text('id_token').$type<StoredSecret>(),
 		accessTokenExpiresAt: integer('access_token_expires_at', {
 			mode: 'timestamp_ms',
 		}),
@@ -280,7 +283,7 @@ export const organization = sqliteTable('organization', {
 	slug: text('slug').notNull().unique(),
 	// SSO config
 	googleClientId: text('google_client_id'),
-	googleClientSecret: text('google_client_secret'),
+	googleClientSecret: text('google_client_secret').$type<StoredSecret>(),
 	googleAuthDomains: text('google_auth_domains'), // comma-separated list
 	bypassBilling: integer('bypass_billing', { mode: 'boolean' }).default(false).notNull(),
 	license: text('license'),
@@ -412,14 +415,14 @@ export const project = sqliteTable(
 		disabledMcpServers: text('disabled_mcp_servers', { mode: 'json' }).$type<string[]>().notNull().default([]),
 		disabledMcpTools: text('disabled_mcp_tools', { mode: 'json' }).$type<string[]>().notNull().default([]),
 
-		envVars: text('env_vars', { mode: 'json' }).$type<Record<string, string>>().notNull().default({}),
+		envVars: text('env_vars', { mode: 'json' }).$type<Record<string, StoredSecret>>().notNull().default({}),
 
-		slackSettings: text('slack_settings', { mode: 'json' }).$type<SlackSettings>(),
-		teamsSettings: text('teams_settings', { mode: 'json' }).$type<TeamsSettings>(),
-		telegramSettings: text('telegram_settings', { mode: 'json' }).$type<TelegramSettings>(),
-		mattermostSettings: text('mattermost_settings', { mode: 'json' }).$type<MattermostSettings>(),
-		discordSettings: text('discord_settings', { mode: 'json' }).$type<DiscordSettings>(),
-		whatsappSettings: text('whatsapp_settings', { mode: 'json' }).$type<WhatsappSettings>(),
+		slackSettings: text('slack_settings', { mode: 'json' }).$type<StoredSlackSettings>(),
+		teamsSettings: text('teams_settings', { mode: 'json' }).$type<StoredTeamsSettings>(),
+		telegramSettings: text('telegram_settings', { mode: 'json' }).$type<StoredTelegramSettings>(),
+		mattermostSettings: text('mattermost_settings', { mode: 'json' }).$type<StoredMattermostSettings>(),
+		discordSettings: text('discord_settings', { mode: 'json' }).$type<StoredDiscordSettings>(),
+		whatsappSettings: text('whatsapp_settings', { mode: 'json' }).$type<StoredWhatsappSettings>(),
 		mcpEndpointSettings: text('mcp_endpoint_settings', { mode: 'json' }).$type<McpEndpointSettings>(),
 		displaySettings: text('display_settings', { mode: 'json' }).$type<DisplaySettings>(),
 		mapSettings: text('map_settings', { mode: 'json' }).$type<MapSettings>(),
@@ -895,8 +898,8 @@ export const projectLlmConfig = sqliteTable(
 			.$type<LlmCredentialSource>()
 			.notNull()
 			.default('database'),
-		apiKey: text('api_key').notNull(),
-		credentials: text('credentials', { mode: 'json' }).$type<Record<string, string>>(),
+		apiKey: text('api_key').$type<StoredSecret>().notNull(),
+		credentials: text('credentials', { mode: 'json' }).$type<Record<string, StoredSecret>>(),
 		enabledModels: text('enabled_models', { mode: 'json' }).$type<string[]>().default([]).notNull(),
 		customModels: text('custom_models', { mode: 'json' })
 			.$type<
@@ -944,8 +947,8 @@ export const projectDecisionConfig = sqliteTable(
 			.notNull()
 			.references(() => project.id, { onDelete: 'cascade' }),
 		provider: text('provider').$type<DecisionProvider>().notNull(),
-		apiKey: sqliteEncryptedText('api_key'),
-		credentials: text('credentials', { mode: 'json' }).$type<Record<string, string>>(),
+		apiKey: text('api_key'),
+		credentials: text('credentials', { mode: 'json' }).$type<Record<string, StoredSecret>>(),
 		baseUrl: text('base_url'),
 		createdAt: integer('created_at', { mode: 'timestamp_ms' })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)

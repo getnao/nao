@@ -6,11 +6,17 @@ import { db } from '../db/db';
 import { env } from '../env';
 import type { DiscordSettings } from '../types/messaging-provider';
 import { takeFirstOrThrow } from '../utils/queries';
-import { toLlmSelectedModel, updateProjectSettings } from './project-settings.queries';
+import { EMPTY_SECRET, sealSecret } from '../utils/secret-vault';
+import {
+	listOpenedProjectSettings,
+	openProjectSettings,
+	toLlmSelectedModel,
+	updateProjectSettings,
+} from './project-settings.queries';
 
 export const getProjectDiscordConfig = async (projectId: string): Promise<DiscordConfig | null> => {
 	const [project] = await db.select().from(s.project).where(eq(s.project.id, projectId)).execute();
-	return project ? toDiscordConfig(project.id, project.discordSettings) : null;
+	return project ? toDiscordConfig(project.id, await openProjectSettings(project, 'discordSettings')) : null;
 };
 
 export const upsertProjectDiscordConfig = async (data: {
@@ -32,7 +38,7 @@ export const upsertProjectDiscordConfig = async (data: {
 			.update(s.project)
 			.set({
 				discordSettings: {
-					discordBotToken: data.botToken,
+					discordBotToken: await sealSecret({ projectId: data.projectId }, data.botToken),
 					discordApplicationId: data.applicationId,
 					discordPublicKey: data.publicKey,
 					discordLlmProvider: data.modelProvider ?? '',
@@ -51,7 +57,7 @@ export const upsertProjectDiscordConfig = async (data: {
 		`Project not found: ${data.projectId}`,
 	);
 
-	const config = toDiscordConfig(updated.id, updated.discordSettings);
+	const config = toDiscordConfig(updated.id, await openProjectSettings(updated, 'discordSettings'));
 	if (!config) {
 		throw new Error(`Discord configuration not found after update: ${data.projectId}`);
 	}
@@ -66,7 +72,7 @@ export const updateProjectDiscordModel = async (
 ): Promise<void> => {
 	await updateProjectSettings(projectId, 'discordSettings', (existing) => ({
 		...existing,
-		discordBotToken: existing?.discordBotToken ?? '',
+		discordBotToken: existing?.discordBotToken ?? EMPTY_SECRET,
 		discordApplicationId: existing?.discordApplicationId ?? '',
 		discordPublicKey: existing?.discordPublicKey ?? '',
 		discordLlmProvider: modelProvider ?? '',
@@ -80,9 +86,9 @@ export const deleteProjectDiscordConfig = async (projectId: string): Promise<voi
 };
 
 export const listProjectsWithDiscordEnabled = async (): Promise<DiscordConfig[]> => {
-	const projects = await db.select().from(s.project).execute();
+	const projects = await listOpenedProjectSettings('discordSettings');
 	return projects
-		.map((project) => toDiscordConfig(project.id, project.discordSettings))
+		.map(({ projectId, settings }) => toDiscordConfig(projectId, settings))
 		.filter((config): config is DiscordConfig => config !== null);
 };
 

@@ -1,6 +1,6 @@
 import * as sandboxSecretQueries from '../queries/sandbox-secret.queries';
 import { SandboxSecretSummary } from '../queries/sandbox-secret.queries';
-import { decryptSecret, encryptSecret } from '../utils/encryption';
+import { openCredential, sealCredential } from '../utils/secret-vault';
 
 /** What the model is allowed to know about a secret: its name and what it is for, never its value. */
 export interface SandboxSecretDefinition {
@@ -19,7 +19,7 @@ export const sandboxSecretService = {
 		return sandboxSecretQueries.listSandboxSecretSummaries(userId, projectId);
 	},
 
-	set(
+	async set(
 		userId: string,
 		projectId: string,
 		input: { name: string; value: string; description?: string | null },
@@ -28,7 +28,7 @@ export const sandboxSecretService = {
 			userId,
 			projectId,
 			name: input.name,
-			encryptedValue: encryptSecret(input.value),
+			encryptedValue: await sealCredential({ userId }, input.value),
 			description: normalizeDescription(input.description),
 		});
 	},
@@ -67,7 +67,12 @@ export const sandboxSecretService = {
 
 	async resolve(userId: string, projectId: string): Promise<ResolvedSandboxSecret[]> {
 		const secrets = await sandboxSecretQueries.listSandboxSecrets(userId, projectId);
-		return secrets.map(({ name, encryptedValue }) => ({ name, value: decryptSecret(encryptedValue) }));
+		return Promise.all(
+			secrets.map(async ({ name, encryptedValue }) => ({
+				name,
+				value: await openCredential({ userId }, encryptedValue),
+			})),
+		);
 	},
 };
 

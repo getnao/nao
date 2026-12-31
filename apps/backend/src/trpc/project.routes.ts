@@ -1218,14 +1218,6 @@ export const projectRoutes = {
 			return await userQueries.regenerateMessagingProviderCode(input.userId);
 		}),
 
-	getCurrentUserMessagingProviderCode: projectProtectedProcedure.query(async ({ ctx }) => {
-		const user = await userQueries.getUser({ id: ctx.user.id });
-		if (!user) {
-			throw new TRPCError({ code: 'NOT_FOUND', message: 'User not found' });
-		}
-		return user.messagingProviderCode;
-	}),
-
 	regenerateCurrentUserMessagingProviderCode: projectProtectedProcedure.mutation(async ({ ctx }) => {
 		return await userQueries.regenerateMessagingProviderCode(ctx.user.id);
 	}),

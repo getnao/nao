@@ -314,6 +314,8 @@ jobs:
                         -e "OTEL_EXPORTER_OTLP_HEADERS=signoz-ingestion-key=${{ secrets.SIGNOZ_INGESTION_KEY }}" \
                         -e "OTEL_SERVICE_NAME=moon" \
                         -e "BETTER_AUTH_SECRET=${{ secrets.BETTER_AUTH_SECRET }}" \
+                        -e "NAO_ENCRYPTION_KMS_KEY_RING=${{ vars.MOON_ENCRYPTION_KMS_KEY_RING }}" \
+                        -e 'NAO_ENCRYPTION_KMS_CREDENTIALS=${{ secrets.MOON_ENCRYPTION_KMS_CREDENTIALS }}' \
                         -e "ENABLE_USER_SIGNUP=false" \
                         -e "ENABLE_CONVERSATION_FEEDBACK_PROMPT=false" \
                         -e "BETA_SUBAGENTS_ENABLED=true" \

@@ -116,7 +116,6 @@ describe('email verification auth routes', () => {
 			email: 'new@example.com',
 			password: 'password123',
 			requiresPasswordReset: false,
-			messagingProviderCode: '',
 		};
 		mocks.signUpEmail.mockResolvedValue({ error: null });
 
@@ -145,7 +144,6 @@ describe('email verification auth routes', () => {
 			email: 'new@example.com',
 			password: 'password123',
 			requiresPasswordReset: false,
-			messagingProviderCode: '',
 		};
 		mocks.signUpEmail.mockResolvedValue({ error: null });
 

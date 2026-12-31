@@ -4,12 +4,18 @@ import { eq } from 'drizzle-orm';
 import s, { DBProject } from '../db/abstractSchema';
 import { db } from '../db/db';
 import { env } from '../env';
-import { SlackReplyMode, SlackTransportMode } from '../types/messaging-provider';
-import { toLlmSelectedModel, updateProjectSettings } from './project-settings.queries';
+import { MESSAGING_SECRET_FIELDS, SlackReplyMode, SlackTransportMode } from '../types/messaging-provider';
+import { EMPTY_SECRET, sealFields } from '../utils/secret-vault';
+import {
+	listOpenedProjectSettings,
+	openProjectSettings,
+	toLlmSelectedModel,
+	updateProjectSettings,
+} from './project-settings.queries';
 
 export const getProjectSlackConfig = async (projectId: string): Promise<SlackConfig | null> => {
 	const [project] = await db.select().from(s.project).where(eq(s.project.id, projectId)).execute();
-	const settings = project?.slackSettings;
+	const settings = project ? await openProjectSettings(project, 'slackSettings') : null;
 
 	if (!settings?.slackBotToken) {
 		return null;
@@ -61,21 +67,20 @@ export const upsertProjectSlackConfig = async (data: {
 	modelSelection?: LlmSelectedModel;
 	replyMode: SlackReplyMode;
 }> => {
+	const secrets = await sealSlackSecrets(data);
 	const updated = await updateProjectSettings(data.projectId, 'slackSettings', (existing) => ({
-		slackBotToken: data.botToken,
-		slackSigningSecret: data.signingSecret,
+		...secrets,
 		slackllmProvider: data.modelProvider ?? '',
 		slackllmModelId: data.modelId ?? '',
 		slackllmConfigId: data.llmConfigId,
 		autoCreateUsersEnabled: existing?.autoCreateUsersEnabled ?? false,
 		autoCreateUsersDomains: existing?.autoCreateUsersDomains ?? [],
 		slackTransportMode: data.transportMode,
-		slackAppToken: data.appToken ?? '',
 		slackReplyMode: toSlackReplyMode(existing?.slackReplyMode),
 		slackDmThreadsEnabled: existing?.slackDmThreadsEnabled,
 	}));
 
-	const settings = updated.slackSettings;
+	const settings = await openProjectSettings(updated, 'slackSettings');
 	return {
 		botToken: settings?.slackBotToken || '',
 		signingSecret: settings?.slackSigningSecret || '',
@@ -98,11 +103,10 @@ export const applySlackTransportSettings = async (data: {
 	transportMode: SlackTransportMode;
 	appToken: string;
 }): Promise<void> => {
+	const secrets = await sealSlackSecrets(data);
 	await updateProjectSettings(data.projectId, 'slackSettings', (existing) => ({
-		slackBotToken: data.botToken,
-		slackSigningSecret: data.signingSecret,
+		...secrets,
 		slackTransportMode: data.transportMode,
-		slackAppToken: data.appToken,
 		slackSettingsSource: 'env',
 		slackllmProvider: existing?.slackllmProvider ?? '',
 		slackllmModelId: existing?.slackllmModelId ?? '',
@@ -121,15 +125,15 @@ export const updateProjectSlackModel = async (
 	llmConfigId: string | null,
 ): Promise<void> => {
 	await updateProjectSettings(projectId, 'slackSettings', (existing) => ({
-		slackBotToken: existing?.slackBotToken ?? '',
-		slackSigningSecret: existing?.slackSigningSecret ?? '',
+		slackBotToken: existing?.slackBotToken ?? EMPTY_SECRET,
+		slackSigningSecret: existing?.slackSigningSecret ?? EMPTY_SECRET,
 		slackllmProvider: modelProvider ?? '',
 		slackllmModelId: modelId ?? '',
 		slackllmConfigId: llmConfigId ?? undefined,
 		autoCreateUsersEnabled: existing?.autoCreateUsersEnabled ?? false,
 		autoCreateUsersDomains: existing?.autoCreateUsersDomains ?? [],
 		slackTransportMode: existing?.slackTransportMode ?? 'webhook',
-		slackAppToken: existing?.slackAppToken ?? '',
+		slackAppToken: existing?.slackAppToken ?? EMPTY_SECRET,
 		slackReplyMode: toSlackReplyMode(existing?.slackReplyMode),
 		slackDmThreadsEnabled: existing?.slackDmThreadsEnabled,
 		// A model change edits a UI-managed field; credential ownership is untouched.
@@ -195,15 +199,14 @@ export interface SlackConfig {
 }
 
 export const listSocketModeSlackConfigs = async (): Promise<SlackConfig[]> => {
-	const projects = await db.select().from(s.project).execute();
+	const projects = await listOpenedProjectSettings('slackSettings');
 	const configs: SlackConfig[] = [];
-	for (const project of projects) {
-		const settings = project.slackSettings;
-		if (!settings?.slackBotToken || settings.slackTransportMode !== 'socket' || !settings.slackAppToken) {
+	for (const { projectId, settings } of projects) {
+		if (!settings.slackBotToken || settings.slackTransportMode !== 'socket' || !settings.slackAppToken) {
 			continue;
 		}
 		configs.push({
-			projectId: project.id,
+			projectId,
 			botToken: settings.slackBotToken,
 			signingSecret: settings.slackSigningSecret ?? '',
 			redirectUrl: env.BETTER_AUTH_URL || 'http://localhost:3000/',
@@ -223,6 +226,18 @@ export const listSocketModeSlackConfigs = async (): Promise<SlackConfig[]> => {
 	}
 	return configs;
 };
+
+function sealSlackSecrets(data: { projectId: string; botToken: string; signingSecret: string; appToken?: string }) {
+	return sealFields(
+		{ projectId: data.projectId },
+		{
+			slackBotToken: data.botToken,
+			slackSigningSecret: data.signingSecret,
+			slackAppToken: data.appToken ?? '',
+		},
+		MESSAGING_SECRET_FIELDS.slackSettings,
+	);
+}
 
 function toSlackReplyMode(replyMode: string | null | undefined): SlackReplyMode {
 	return replyMode === 'mention' ? 'mention' : 'thread';

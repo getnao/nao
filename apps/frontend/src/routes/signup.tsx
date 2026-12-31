@@ -32,7 +32,7 @@ export function SignUp() {
 	const verificationCallbackURL = buildEmailVerificationCallbackUrl(safeRedirect);
 
 	const form = useForm({
-		defaultValues: { name: '', email: '', password: '', requiresPasswordReset: false, messagingProviderCode: '' },
+		defaultValues: { name: '', email: '', password: '', requiresPasswordReset: false },
 		onSubmit: async ({ value }) => {
 			setServerError(undefined);
 			const signUpData = { ...value, callbackURL: verificationCallbackURL };

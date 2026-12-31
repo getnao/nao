@@ -1,8 +1,10 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, or } from 'drizzle-orm';
 
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import { runStepsInTransaction, write } from '../db/query-steps';
+import type { StoredSecret } from '../types/stored-secret';
+import { openSecret } from '../utils/secret-vault';
 
 const CREDENTIAL_PROVIDER_ID = 'credential';
 
@@ -24,7 +26,7 @@ export const getIdToken = async (userId: string, providerId: string): Promise<st
 		.limit(1)
 		.execute();
 
-	return account?.idToken ?? null;
+	return openToken(userId, account?.idToken);
 };
 
 export interface LoginTokens {
@@ -45,7 +47,44 @@ export const getLoginTokens = async (userId: string, providerId: string): Promis
 		.limit(1)
 		.execute();
 
-	return account ?? null;
+	return account
+		? {
+				...account,
+				idToken: await openToken(userId, account.idToken),
+				accessToken: await openToken(userId, account.accessToken),
+			}
+		: null;
+};
+
+export const getRefreshToken = async (userId: string, providerId: string): Promise<string | null> => {
+	const [account] = await db
+		.select({ refreshToken: s.account.refreshToken })
+		.from(s.account)
+		.where(and(eq(s.account.userId, userId), eq(s.account.providerId, providerId)))
+		.limit(1)
+		.execute();
+
+	return openToken(userId, account?.refreshToken);
+};
+
+/** Forgets the sign-in tokens of every account of these providers; the accounts themselves stay. */
+export const clearAccountTokens = async (providerIds: string[]): Promise<void> => {
+	await db
+		.update(s.account)
+		.set({
+			accessToken: null,
+			refreshToken: null,
+			idToken: null,
+			accessTokenExpiresAt: null,
+			refreshTokenExpiresAt: null,
+		})
+		.where(
+			and(
+				inArray(s.account.providerId, providerIds),
+				or(isNotNull(s.account.accessToken), isNotNull(s.account.refreshToken), isNotNull(s.account.idToken)),
+			),
+		)
+		.execute();
 };
 
 export const hasAccountForProvider = async (userId: string, providerId: string): Promise<boolean> => {
@@ -74,3 +113,7 @@ export const updateAccountPassword = async (
 		);
 	});
 };
+
+async function openToken(userId: string, stored: StoredSecret | null | undefined): Promise<string | null> {
+	return stored ? openSecret({ userId }, stored) : null;
+}

@@ -5,11 +5,12 @@ import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import { env } from '../env';
 import { takeFirstOrThrow } from '../utils/queries';
-import { toLlmSelectedModel, updateProjectSettings } from './project-settings.queries';
+import { EMPTY_SECRET, sealSecret } from '../utils/secret-vault';
+import { openProjectSettings, toLlmSelectedModel, updateProjectSettings } from './project-settings.queries';
 
 export const getProjectTelegramConfig = async (projectId: string): Promise<TelegramConfig | null> => {
 	const [project] = await db.select().from(s.project).where(eq(s.project.id, projectId)).execute();
-	const settings = project?.telegramSettings;
+	const settings = project ? await openProjectSettings(project, 'telegramSettings') : null;
 
 	if (!settings?.telegramBotToken) {
 		return null;
@@ -42,7 +43,7 @@ export const upsertProjectTelegramConfig = async (data: {
 			.update(s.project)
 			.set({
 				telegramSettings: {
-					telegramBotToken: data.botToken,
+					telegramBotToken: await sealSecret({ projectId: data.projectId }, data.botToken),
 					telegramLlmProvider: data.modelProvider ?? '',
 					telegramLlmModelId: data.modelId ?? '',
 					telegramLlmConfigId: data.llmConfigId,
@@ -54,7 +55,7 @@ export const upsertProjectTelegramConfig = async (data: {
 		`Project not found: ${data.projectId}`,
 	);
 
-	const settings = updated.telegramSettings;
+	const settings = await openProjectSettings(updated, 'telegramSettings');
 	return {
 		botToken: settings?.telegramBotToken || '',
 		modelSelection: toLlmSelectedModel(
@@ -72,7 +73,7 @@ export const updateProjectTelegramModel = async (
 	llmConfigId: string | null,
 ): Promise<void> => {
 	await updateProjectSettings(projectId, 'telegramSettings', (existing) => ({
-		telegramBotToken: existing?.telegramBotToken ?? '',
+		telegramBotToken: existing?.telegramBotToken ?? EMPTY_SECRET,
 		telegramLlmProvider: modelProvider ?? '',
 		telegramLlmModelId: modelId ?? '',
 		telegramLlmConfigId: llmConfigId ?? undefined,

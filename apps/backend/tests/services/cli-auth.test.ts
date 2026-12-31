@@ -5,8 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
 	createSession: vi.fn(),
 	createVerificationValue: vi.fn(),
-	findVerificationValue: vi.fn(),
-	deleteVerificationByIdentifier: vi.fn(),
+	consumeVerificationValue: vi.fn(),
 	isTrustedOrigin: vi.fn(),
 	authMiddleware: vi.fn(),
 }));
@@ -14,11 +13,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../src/auth', () => ({
 	getAuth: vi.fn(async () => ({
 		$context: Promise.resolve({
+			secret: 'test-secret',
 			internalAdapter: {
 				createSession: mocks.createSession,
 				createVerificationValue: mocks.createVerificationValue,
-				findVerificationValue: mocks.findVerificationValue,
-				deleteVerificationByIdentifier: mocks.deleteVerificationByIdentifier,
+				consumeVerificationValue: mocks.consumeVerificationValue,
 			},
 			isTrustedOrigin: mocks.isTrustedOrigin,
 		}),
@@ -29,6 +28,7 @@ vi.mock('../../src/middleware/auth', () => ({ authMiddleware: mocks.authMiddlewa
 
 import { cliAuthRoutes } from '../../src/routes/cli-auth';
 import { createCliAuthorizationCode, exchangeCliAuthorizationCode } from '../../src/services/cli-auth.service';
+import { signSessionToken } from '../../src/utils/session-bearer';
 
 const TRUSTED_ORIGIN = 'http://localhost:5005';
 
@@ -53,38 +53,21 @@ describe('cli-auth service', () => {
 		expect(expiresAt.getTime()).toBeGreaterThan(Date.now());
 	});
 
-	it('exchanges a valid code for a new CLI session token and consumes it', async () => {
-		mocks.findVerificationValue.mockResolvedValue({
-			identifier: 'cli-auth:some-code',
-			value: 'user-1',
-			expiresAt: new Date(Date.now() + 60_000),
-		});
+	it('exchanges a valid code for a signed CLI session token', async () => {
+		mocks.consumeVerificationValue.mockResolvedValue({ value: 'user-1' });
 		mocks.createSession.mockResolvedValue({ token: 'session-token' });
 
 		const token = await exchangeCliAuthorizationCode('some-code');
 
-		expect(token).toBe('session-token');
-		expect(mocks.findVerificationValue).toHaveBeenCalledWith('cli-auth:some-code');
-		expect(mocks.deleteVerificationByIdentifier).toHaveBeenCalledWith('cli-auth:some-code');
+		expect(token).toBe(await signSessionToken('session-token', 'test-secret'));
+		expect(mocks.consumeVerificationValue).toHaveBeenCalledWith('cli-auth:some-code');
 		expect(mocks.createSession).toHaveBeenCalledWith('user-1', false, { userAgent: 'nao-cli' });
 	});
 
-	it('returns null for an unknown code', async () => {
-		mocks.findVerificationValue.mockResolvedValue(null);
+	it('returns null for an unknown, used or expired code', async () => {
+		mocks.consumeVerificationValue.mockResolvedValue(null);
 
 		expect(await exchangeCliAuthorizationCode('unknown')).toBeNull();
-		expect(mocks.deleteVerificationByIdentifier).not.toHaveBeenCalled();
-	});
-
-	it('returns null for an expired code and still consumes it', async () => {
-		mocks.findVerificationValue.mockResolvedValue({
-			identifier: 'cli-auth:expired-code',
-			value: 'user-1',
-			expiresAt: new Date(Date.now() - 1_000),
-		});
-
-		expect(await exchangeCliAuthorizationCode('expired-code')).toBeNull();
-		expect(mocks.deleteVerificationByIdentifier).toHaveBeenCalledWith('cli-auth:expired-code');
 		expect(mocks.createSession).not.toHaveBeenCalled();
 	});
 });

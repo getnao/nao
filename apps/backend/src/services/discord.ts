@@ -15,7 +15,7 @@ import * as feedbackQueries from '../queries/feedback.queries';
 import * as projectQueries from '../queries/project.queries';
 import { type DiscordConfig, listProjectsWithDiscordEnabled } from '../queries/project-discord-config.queries';
 import * as discordLinkQueries from '../queries/project-discord-link.queries';
-import { getUser, getUserByMessagingProviderCode } from '../queries/user.queries';
+import { consumeMessagingProviderCode, getUser } from '../queries/user.queries';
 import { UIChat, UIMessage, UIMessagePart } from '../types/chat';
 import { ConversationContext, StreamState, ToolCallEntry } from '../types/messaging-provider';
 import { createChatTitle } from '../utils/ai';
@@ -378,9 +378,9 @@ class ProjectDiscordBot {
 			return;
 		}
 
-		const user = await getUserByMessagingProviderCode(code);
+		const user = await consumeMessagingProviderCode(code);
 		if (!user) {
-			await thread.post('❌ Invalid linking code. Check your code in the project settings.');
+			await thread.post('❌ Invalid or expired linking code. Get a new one in the project settings.');
 			return;
 		}
 

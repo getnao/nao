@@ -37,7 +37,9 @@ import { omitRedundantTokenExpiry } from './mcp/token-response';
 import { verifyJwtWithLocalJwks } from './mcp/verify-jwt';
 import * as orgQueries from './queries/organization.queries';
 import * as projectQueries from './queries/project.queries';
+import { TRUSTED_DEVICE_IDENTIFIER_PREFIX } from './queries/two-factor.queries';
 import * as userQueries from './queries/user.queries';
+import { protectAccountTokens } from './services/account-token-storage.service';
 import { initializeSelfHostedUserAfterCreation } from './services/auth-user-onboarding.service';
 import {
 	assertCloudSsoSignInAllowed,
@@ -275,12 +277,14 @@ async function createAuthInstance(baseURL: string) {
 		secret: env.BETTER_AUTH_SECRET,
 		baseURL,
 		basePath: '/api/auth',
-		database: drizzleAdapter(db, {
-			provider: dbConfig.dialect === Dialect.Postgres ? 'pg' : 'sqlite',
-			schema: dbConfig.schema,
-		}),
+		database: protectAccountTokens(
+			drizzleAdapter(db, {
+				provider: dbConfig.dialect === Dialect.Postgres ? 'pg' : 'sqlite',
+				schema: dbConfig.schema,
+			}),
+		),
 		plugins: [
-			bearer(),
+			bearer({ requireSignature: true }),
 			jwt(),
 			sessionRotation(),
 			oauthProvider({
@@ -297,6 +301,13 @@ async function createAuthInstance(baseURL: string) {
 		],
 		disabledPaths: getCloudSsoDisabledPaths(),
 		trustedOrigins: baseURL ? [baseURL, ...(env.MODE === 'dev' ? ['http://localhost:3000'] : [])] : undefined,
+		verification: {
+			storeIdentifier: {
+				default: 'hashed',
+				// resetUserTwoFactor finds these by prefix, and they only work with a cookie signed by the app secret.
+				overrides: { [TRUSTED_DEVICE_IDENTIFIER_PREFIX]: 'plain' },
+			},
+		},
 		emailVerification: emailVerificationEnabled
 			? {
 					sendVerificationEmail: async ({ user, url }) => {
@@ -532,7 +543,6 @@ async function createAuthInstance(baseURL: string) {
 		user: {
 			additionalFields: {
 				requiresPasswordReset: { type: 'boolean', default: false, input: false },
-				messagingProviderCode: { type: 'string', default: '', input: false },
 				deactivatedAt: { type: 'date', required: false, input: false },
 			},
 		},

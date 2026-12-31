@@ -6,19 +6,18 @@ import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
 import { lockForUpdate } from '../db/lock-for-update';
 import { llmProviderSchema } from '../types/llm';
+import {
+	MESSAGING_SECRET_FIELDS,
+	type MessagingSettings,
+	type ProjectMessagingSettingsKey,
+} from '../types/messaging-provider';
+import { logger, serializeError } from '../utils/logger';
 import { takeFirstOrThrow } from '../utils/queries';
-
-/** The provider settings blobs on `project` that hold more than one writer-editable field. */
-export type ProjectMessagingSettingsKey =
-	| 'slackSettings'
-	| 'teamsSettings'
-	| 'telegramSettings'
-	| 'mattermostSettings'
-	| 'whatsappSettings'
-	| 'discordSettings';
+import { openFields } from '../utils/secret-vault';
 
 /**
- * Rebuilds one of a project's messaging settings blobs in a transaction.
+ * Rebuilds one of a project's messaging settings blobs in a transaction. Secrets stay as they are
+ * stored: `build` keeps the existing ones and gets new ones already sealed.
  *
  * The body is written twice because the SQLite drivers are synchronous: better-sqlite3 rejects a
  * Promise-returning transaction callback outright, and Bun commits before an async body's awaited
@@ -62,6 +61,45 @@ export const updateProjectSettings = async <K extends ProjectMessagingSettingsKe
 		}
 		return tx.update(s.project).set(values).where(eq(s.project.id, projectId)).returning().get() ?? current;
 	});
+};
+
+/** The settings of a project with their secrets decrypted. */
+export const openProjectSettings = async <K extends ProjectMessagingSettingsKey>(
+	project: DBProject,
+	key: K,
+): Promise<MessagingSettings[K] | null> => {
+	const stored = project[key];
+	if (!stored) {
+		return null;
+	}
+	return openFields<MessagingSettings[K], never>(
+		{ projectId: project.id },
+		stored as never,
+		MESSAGING_SECRET_FIELDS[key] as readonly string[] as readonly never[],
+	);
+};
+
+/** The settings of every project that has some. One unreadable project does not take the others down. */
+export const listOpenedProjectSettings = async <K extends ProjectMessagingSettingsKey>(
+	key: K,
+): Promise<{ projectId: string; settings: MessagingSettings[K] }[]> => {
+	const projects = await db.select().from(s.project).execute();
+	const opened = await Promise.all(
+		projects.map(async (project) => {
+			try {
+				const settings = await openProjectSettings(project, key);
+				return settings && { projectId: project.id, settings };
+			} catch (error) {
+				logger.error(`Failed to decrypt the ${key} of project ${project.id}`, {
+					source: 'system',
+					projectId: project.id,
+					context: { error: serializeError(error) },
+				});
+				return null;
+			}
+		}),
+	);
+	return opened.filter((entry) => entry !== null);
 };
 
 /** A model selection stored as loose strings in project settings, dropped when the provider is unknown. */

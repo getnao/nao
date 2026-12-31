@@ -190,6 +190,14 @@ function setResolvedEnvValue(resolved: Record<string, unknown>, name: string, va
 	resolved[name] = value;
 }
 
+const encryptionKeySchema = z
+	.string()
+	.optional()
+	.transform((val) => val?.trim() || undefined)
+	.pipe(z.string().min(32, { message: 'must be at least 32 characters long' }).optional());
+
+const kmsCredentialsSchema = z.object({ client_email: z.string().min(1), private_key: z.string().min(1) });
+
 const baseRawEnvSchema = z.object({
 	MODE: z.enum(['dev', 'prod', 'test']).default('dev'),
 
@@ -207,6 +215,42 @@ const baseRawEnvSchema = z.object({
 
 	BETTER_AUTH_URL: z.url({ message: 'BETTER_AUTH_URL must be a valid URL' }).default('http://localhost:5005/'),
 	BETTER_AUTH_SECRET: z.string().min(20).default(crypto.randomBytes(32).toString('hex')),
+
+	/** Master key that encrypts the secrets stored in the database. Losing it makes them unreadable. */
+	NAO_ENCRYPTION_KEY: encryptionKeySchema,
+	/** The key NAO_ENCRYPTION_KEY replaces, kept until every secret is encrypted with the new one. */
+	NAO_ENCRYPTION_PREVIOUS_KEY: encryptionKeySchema,
+	/** Google Cloud KMS key ring used instead: each owner gets its own key there, and no key ever reaches this server. */
+	NAO_ENCRYPTION_KMS_KEY_RING: z
+		.string()
+		.optional()
+		.transform((val) => val?.trim() || undefined)
+		.pipe(
+			z
+				.string()
+				.regex(/^projects\/[\w.:-]+\/locations\/[\w-]+\/keyRings\/[\w-]+$/, {
+					message: 'NAO_ENCRYPTION_KMS_KEY_RING must look like projects/…/locations/…/keyRings/…',
+				})
+				.optional(),
+		),
+	/** JSON key of the service account that may create and use keys in that key ring. Unset, the default Google credentials are used. */
+	NAO_ENCRYPTION_KMS_CREDENTIALS: z
+		.string()
+		.optional()
+		.transform((val, ctx) => {
+			if (!val?.trim()) {
+				return undefined;
+			}
+			try {
+				return kmsCredentialsSchema.parse(JSON.parse(val));
+			} catch {
+				ctx.addIssue({
+					code: 'custom',
+					message: 'NAO_ENCRYPTION_KMS_CREDENTIALS must be the JSON key of a Google service account',
+				});
+				return z.NEVER;
+			}
+		}),
 	REDIS_URL: z
 		.string()
 		.optional()
@@ -759,6 +803,16 @@ if (result.data.NAO_STORAGE_BACKEND === 's3' && !result.data.NAO_STORAGE_S3_BUCK
 }
 
 export const env = result.data;
+
+/** Read once, then hidden from the processes nao starts and from anything that looks up `process.env` by name. */
+const MASTER_KEY_VARIABLES = [
+	'NAO_ENCRYPTION_KEY',
+	'NAO_ENCRYPTION_PREVIOUS_KEY',
+	'NAO_ENCRYPTION_KMS_CREDENTIALS',
+] as const;
+for (const name of MASTER_KEY_VARIABLES) {
+	delete process.env[name];
+}
 
 /**
  * TEST ONLY — re-parse `process.env` into the exported `env` object so tests

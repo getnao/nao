@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Loader2, RefreshCcw, Unlink } from 'lucide-react';
 import { SettingsCard } from '../ui/settings-card';
 import { Button } from '@/components/ui/button';
 import { useSession } from '@/lib/auth-client';
 import { trpc } from '@/main';
+
+const CODE_REFRESH_INTERVAL_MS = 2 * 60 * 1000;
 
 type MessagingProvider = 'discord' | 'mattermost' | 'telegram' | 'whatsapp';
 
@@ -59,7 +61,6 @@ export function LinkingCodesCard({ provider }: LinkingCodesCardProps) {
 		...trpc.project.getDiscordConfig.queryOptions(),
 		enabled: provider === 'discord',
 	});
-	const currentCode = useQuery(trpc.project.getCurrentUserMessagingProviderCode.queryOptions());
 	const linkedAccounts = useQuery({
 		...trpc.project.getCurrentUserWhatsappLinks.queryOptions(),
 		enabled: provider === 'whatsapp',
@@ -74,33 +75,29 @@ export function LinkingCodesCard({ provider }: LinkingCodesCardProps) {
 		discord: discordConfig,
 	}[provider];
 	const isConfigured = Boolean(configQuery.data?.projectConfig);
-	const code = currentCode.data ?? '';
+	const code = regenerateCode.data ?? '';
 	const [copied, setCopied] = useState(false);
 
-	const handleRegenerate = async () => {
-		await regenerateCode.mutateAsync();
-		await queryClient.invalidateQueries(trpc.project.getCurrentUserMessagingProviderCode.queryOptions());
-	};
-
-	const handleRegenerateRef = useRef(handleRegenerate);
-	handleRegenerateRef.current = handleRegenerate;
+	const { mutate: requestNewCode, isPending: isRequestingCode } = regenerateCode;
 
 	useEffect(() => {
-		if (!user?.id || currentCode.isLoading || regenerateCode.isPending) {
+		if (user?.id) {
+			requestNewCode();
+		}
+	}, [requestNewCode, user?.id]);
+
+	useEffect(() => {
+		if (!user?.id || isRequestingCode) {
 			return;
 		}
-
-		if (!currentCode.data) {
-			handleRegenerateRef.current().catch(console.error);
-		}
-
-		const interval = setInterval(() => handleRegenerateRef.current().catch(console.error), 2 * 60 * 1000);
+		const interval = setInterval(() => requestNewCode(), CODE_REFRESH_INTERVAL_MS);
 		return () => clearInterval(interval);
-	}, [currentCode.data, currentCode.isLoading, regenerateCode.isPending, user?.id]);
+	}, [isRequestingCode, requestNewCode, user?.id]);
 
 	const handleUnlink = async (whatsappUserId: string) => {
 		await unlinkWhatsapp.mutateAsync({ whatsappUserId });
 		await queryClient.invalidateQueries(trpc.project.getCurrentUserWhatsappLinks.queryOptions());
+		requestNewCode();
 	};
 
 	const handleCopy = async () => {
@@ -117,12 +114,7 @@ export function LinkingCodesCard({ provider }: LinkingCodesCardProps) {
 			title='Linking Code'
 			description={labels.loginHint}
 			action={
-				<Button
-					variant='outline'
-					size='sm'
-					onClick={() => handleRegenerate().catch(console.error)}
-					disabled={regenerateCode.isPending}
-				>
+				<Button variant='outline' size='sm' onClick={() => requestNewCode()} disabled={isRequestingCode}>
 					<RefreshCcw className='size-3.5' />
 					Refresh code
 				</Button>
