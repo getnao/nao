@@ -4,11 +4,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from nao_core.commands.sync.cleanup import DatabaseSyncState
 from nao_core.commands.sync.providers.databases.provider import sync_database
+from nao_core.config.databases.base import TableQueryAccessProbeError
 from nao_core.config.databases.column_catalog import (
     column_catalog_path,
     load_column_catalog,
     merge_column_catalog,
+    remove_column_catalog_tables,
     write_column_catalog,
 )
 
@@ -141,6 +144,98 @@ def test_full_sync_preserves_failed_table_and_refreshes_other_column_results(tmp
     }
 
 
+def test_sync_removes_context_and_catalog_for_query_denied_tables(tmp_path: Path):
+    project_path = tmp_path / "project"
+    config = _database_config()
+    config.connect.return_value.list_tables.return_value = ["allowed", "denied"]
+    config.get_table_query_access_errors.return_value = {("main", "denied"): "403 Access Denied"}
+    config.create_context.return_value = _context([{"name": "id", "type": "INTEGER"}])
+    denied_path = project_path / "databases" / "type=duckdb" / "database=analytics" / "schema=main" / "table=denied"
+    denied_path.mkdir(parents=True)
+    catalog_path = column_catalog_path(project_path, "duckdb", "database=analytics")
+    write_column_catalog(
+        catalog_path,
+        {
+            "main": {
+                "allowed": [{"name": "old_id", "type": "INTEGER"}],
+                "denied": [{"name": "secret", "type": "VARCHAR"}],
+            }
+        },
+    )
+
+    state = _sync(config, project_path)
+
+    assert state.tables_synced == 1
+    assert state.tables_access_denied == 1
+    assert not denied_path.exists()
+    assert load_column_catalog(catalog_path) == {
+        "main": {"allowed": [{"name": "id", "type": "INTEGER"}]},
+    }
+
+
+def test_sync_cleans_all_denied_context_before_failing(tmp_path: Path):
+    project_path = tmp_path / "project"
+    config = _database_config()
+    config.connect.return_value.list_tables.return_value = ["users", "orders"]
+    config.get_table_query_access_errors.return_value = {
+        ("main", "users"): "403 Access Denied",
+        ("main", "orders"): "403 Access Denied",
+    }
+    db_path = project_path / "databases" / "type=duckdb" / "database=analytics"
+    (db_path / "schema=main" / "table=users").mkdir(parents=True)
+    (db_path / "schema=main" / "table=orders").mkdir(parents=True)
+    catalog_path = column_catalog_path(project_path, "duckdb", "database=analytics")
+    write_column_catalog(
+        catalog_path,
+        {
+            "main": {
+                "users": [{"name": "id", "type": "INTEGER"}],
+                "orders": [{"name": "id", "type": "INTEGER"}],
+            }
+        },
+    )
+
+    with pytest.raises(RuntimeError, match="Query access denied for all 2 discovered tables"):
+        _sync(config, project_path)
+
+    assert not (db_path / "schema=main").exists()
+    assert load_column_catalog(catalog_path) == {}
+
+
+def test_sync_cleans_confirmed_denials_before_raising_an_unrelated_probe_failure(tmp_path: Path):
+    project_path = tmp_path / "project"
+    config = _database_config()
+    config.connect.return_value.list_tables.return_value = ["denied", "temporarily_unavailable"]
+    config.get_table_query_access_errors.side_effect = TableQueryAccessProbeError(
+        {("main", "denied"): "403 Access Denied"},
+        RuntimeError("network timeout"),
+    )
+    db_path = project_path / "databases" / "type=duckdb" / "database=analytics"
+    denied_path = db_path / "schema=main" / "table=denied"
+    unavailable_path = db_path / "schema=main" / "table=temporarily_unavailable"
+    denied_path.mkdir(parents=True)
+    unavailable_path.mkdir(parents=True)
+    catalog_path = column_catalog_path(project_path, "duckdb", "database=analytics")
+    write_column_catalog(
+        catalog_path,
+        {
+            "main": {
+                "denied": [{"name": "secret", "type": "VARCHAR"}],
+                "temporarily_unavailable": [{"name": "id", "type": "INTEGER"}],
+            }
+        },
+    )
+
+    with pytest.raises(RuntimeError, match="network timeout"):
+        _sync(config, project_path)
+
+    assert not denied_path.exists()
+    assert unavailable_path.exists()
+    assert load_column_catalog(catalog_path) == {
+        "main": {"temporarily_unavailable": [{"name": "id", "type": "INTEGER"}]},
+    }
+
+
 def test_merge_column_catalog_preserves_selected_schemas_on_full_sync():
     existing = {
         "synced": {"old": [{"name": "old_id", "type": "INTEGER"}]},
@@ -177,6 +272,30 @@ def test_merge_column_catalog_preserves_selected_tables_on_full_sync():
     }
 
 
+def test_remove_column_catalog_tables_removes_denied_tables_and_empty_schemas(tmp_path: Path):
+    catalog_path = tmp_path / "columns.json"
+    write_column_catalog(
+        catalog_path,
+        {
+            "main": {
+                "allowed": [{"name": "id", "type": "INTEGER"}],
+                "denied": [{"name": "secret", "type": "VARCHAR"}],
+            },
+            "private": {"denied": [{"name": "secret", "type": "VARCHAR"}]},
+        },
+    )
+
+    removed = remove_column_catalog_tables(
+        catalog_path,
+        {("main", "denied"), ("private", "denied"), ("missing", "table")},
+    )
+
+    assert removed == 2
+    assert load_column_catalog(catalog_path) == {
+        "main": {"allowed": [{"name": "id", "type": "INTEGER"}]},
+    }
+
+
 def test_load_column_catalog_returns_empty_for_invalid_utf8(tmp_path: Path):
     catalog_path = tmp_path / "columns.json"
     catalog_path.write_bytes(b"\xff\xfe")
@@ -204,6 +323,7 @@ def _database_config() -> MagicMock:
     config.get_schemas.return_value = ["main"]
     config.matches_pattern.return_value = True
     config.get_semantic_views.return_value = []
+    config.get_table_query_access_errors.return_value = {}
     return config
 
 
@@ -213,7 +333,7 @@ def _context(columns: list[dict[str, str]] | None) -> MagicMock:
     return context
 
 
-def _sync(config: MagicMock, project_path: Path, select: list[str] | None = None) -> None:
+def _sync(config: MagicMock, project_path: Path, select: list[str] | None = None) -> DatabaseSyncState:
     progress = MagicMock()
     progress.add_task.return_value = "task"
     engine = MagicMock()
@@ -225,7 +345,7 @@ def _sync(config: MagicMock, project_path: Path, select: list[str] | None = None
         ),
         patch("nao_core.commands.sync.providers.databases.provider.UI._console"),
     ):
-        sync_database(
+        return sync_database(
             config,
             project_path / "databases",
             progress,
