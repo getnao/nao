@@ -1,5 +1,6 @@
 name: total_revenue
 prompt: What is the total revenue from all orders?
+# Target database `name` from nao_config.yaml for the reference SQL (optional for single-database projects, required for multi-database setups).
+database: duckdb-jaffle-shop
 sql: |
-  SELECT SUM(amount) as total_revenue
-  FROM orders
+  SELECT SUM(amount) AS total_revenue FROM orders
