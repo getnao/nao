@@ -43,23 +43,25 @@ export type TestComparisonTolerances = z.infer<typeof testComparisonTolerancesSc
 
 export const DEFAULT_TEST_COMPARISON_TOLERANCES: TestComparisonTolerances = testComparisonTolerancesSchema.parse({});
 
-export const testAssertionSchema = z
-	.object({
-		type: z.literal('tool_call'),
-		id: z.string().trim().min(1).optional(),
-		tool: z.string().trim().min(1),
-		args: z
-			.record(z.string(), z.unknown())
-			.refine((args) => Object.keys(args).length > 0, {
-				message: "'args' must not be empty; omit 'args' to match any call to the tool",
-			})
-			.optional(),
-		min_count: z.number().int().min(1).default(1),
-	})
-	.strict();
-export type TestAssertion = z.infer<typeof testAssertionSchema>;
-
 const checkIdSchema = z.string().trim().min(1).optional();
+
+/** The tool call a `tool` check, or a legacy `tool_call` assertion, looks for. */
+const toolCallMatcherShape = {
+	id: checkIdSchema,
+	tool: z.string().trim().min(1),
+	args: z
+		.record(z.string(), z.unknown())
+		.refine((args) => Object.keys(args).length > 0, {
+			message: "'args' must not be empty; omit 'args' to match any call to the tool",
+		})
+		.optional(),
+	/** `subset` also lets the lists of `args` hold extra items, in any order. */
+	match: z.enum(['exact', 'subset']).optional(),
+	min_count: z.number().int().min(1).default(1),
+};
+
+export const testAssertionSchema = z.object({ type: z.literal('tool_call'), ...toolCallMatcherShape }).strict();
+export type TestAssertion = z.infer<typeof testAssertionSchema>;
 
 export const testDataCheckSchema = z
 	.object({
@@ -70,20 +72,7 @@ export const testDataCheckSchema = z
 	})
 	.strict();
 
-export const testToolCheckSchema = z
-	.object({
-		type: z.literal('tool'),
-		id: checkIdSchema,
-		tool: z.string().trim().min(1),
-		args: z
-			.record(z.string(), z.unknown())
-			.refine((args) => Object.keys(args).length > 0, {
-				message: "'args' must not be empty; omit 'args' to match any call to the tool",
-			})
-			.optional(),
-		min_count: z.number().int().min(1).default(1),
-	})
-	.strict();
+export const testToolCheckSchema = z.object({ type: z.literal('tool'), ...toolCallMatcherShape }).strict();
 
 export const testJudgeCheckSchema = z
 	.object({

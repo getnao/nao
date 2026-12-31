@@ -9,6 +9,7 @@ import { z } from 'zod/v4';
 import {
 	type InvalidTestFile,
 	type NewTestFile,
+	type TestAssertion,
 	testAssertionSchema,
 	type TestCheck,
 	testChecksSchema,
@@ -91,18 +92,7 @@ export function testDefinitionToChecks(test: TestCheckFields): TestCheck[] {
 			...(test.databaseId && { database: test.databaseId }),
 		});
 	}
-	checks.push(
-		...test.assertions.map(
-			({ id, tool, args, min_count }): TestToolCheck => ({
-				type: 'tool',
-				...(id && { id }),
-				tool,
-				...(args && { args }),
-				min_count,
-			}),
-		),
-		...test.judges,
-	);
+	checks.push(...test.assertions.map(toToolCheck), ...test.judges);
 	return checks;
 }
 
@@ -112,17 +102,17 @@ export function checksToTestFields(checks: TestCheck[]): TestCheckFields {
 		sql: dataCheck?.sql ?? null,
 		databaseId: dataCheck?.database ?? null,
 		dataCheckId: dataCheck?.id ?? null,
-		assertions: checks
-			.filter((check): check is TestToolCheck => check.type === 'tool')
-			.map(({ id, tool, args, min_count }) => ({
-				type: 'tool_call',
-				...(id && { id }),
-				tool,
-				...(args && { args }),
-				min_count,
-			})),
+		assertions: checks.filter((check): check is TestToolCheck => check.type === 'tool').map(toToolAssertion),
 		judges: checks.filter((check) => check.type === 'judge'),
 	};
+}
+
+function toToolCheck(assertion: TestAssertion): TestToolCheck {
+	return { ...assertion, type: 'tool' };
+}
+
+function toToolAssertion(check: TestToolCheck): TestAssertion {
+	return { ...check, type: 'tool_call' };
 }
 
 /** Candidate explorer paths for a new test file, the first one free being used. */

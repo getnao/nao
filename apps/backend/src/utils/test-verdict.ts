@@ -117,9 +117,9 @@ function evaluateTestAssertion(
 	assertion: TestAssertion,
 	toolCalls: TestToolCall[],
 ): Pick<TestVerdict, 'passed' | 'message'> {
-	const { tool, args, min_count: minCount } = assertion;
+	const { tool, args, match, min_count: minCount } = assertion;
 	const matchCount = toolCalls.filter(
-		(call) => call.toolName === tool && (args === undefined || isArgsSubset(args, call.args ?? {})),
+		(call) => call.toolName === tool && (args === undefined || isArgsSubset(args, call.args ?? {}, match)),
 	).length;
 
 	if (matchCount >= minCount) {
@@ -128,7 +128,7 @@ function evaluateTestAssertion(
 
 	if (args !== undefined) {
 		const sameToolCount = toolCalls.filter((call) => call.toolName === tool).length;
-		const expectedArgs = JSON.stringify(args);
+		const expectedArgs = match === 'subset' ? `${JSON.stringify(args)} (subset)` : JSON.stringify(args);
 		return {
 			passed: false,
 			message: sameToolCount
@@ -146,7 +146,10 @@ function evaluateTestAssertion(
 	};
 }
 
-function describeMatchedAssertion({ tool, args, min_count: minCount }: TestAssertion, matchCount: number): string {
+function describeMatchedAssertion(
+	{ tool, args, match, min_count: minCount }: TestAssertion,
+	matchCount: number,
+): string {
 	if (minCount === 1 && args === undefined) {
 		return `tool_call: ${tool}`;
 	}
@@ -155,17 +158,26 @@ function describeMatchedAssertion({ tool, args, min_count: minCount }: TestAsser
 		details.push(`min ${minCount}`);
 	}
 	if (args !== undefined) {
-		details.push('args matched');
+		details.push(match === 'subset' ? 'args matched as a subset' : 'args matched');
 	}
 	return `tool_call: ${tool} (${details.join(', ')})`;
 }
 
-/** Expected values must appear in the actual args: objects match recursively, everything else by equality. */
-function isArgsSubset(expected: unknown, actual: unknown): boolean {
+/**
+ * Expected values must appear in the actual args: objects match recursively, everything else by equality.
+ * With `subset`, a list matches a list holding each of its items, in any order.
+ */
+function isArgsSubset(expected: unknown, actual: unknown, match: TestAssertion['match']): boolean {
 	if (isPlainObject(expected)) {
 		return (
 			isPlainObject(actual) &&
-			Object.entries(expected).every(([key, value]) => key in actual && isArgsSubset(value, actual[key]))
+			Object.entries(expected).every(([key, value]) => key in actual && isArgsSubset(value, actual[key], match))
+		);
+	}
+	if (match === 'subset' && Array.isArray(expected)) {
+		return (
+			Array.isArray(actual) &&
+			expected.every((item) => actual.some((candidate) => isArgsSubset(item, candidate, match)))
 		);
 	}
 	return isDeepEqual(expected, actual);

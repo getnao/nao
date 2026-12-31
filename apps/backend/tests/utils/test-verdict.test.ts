@@ -120,6 +120,28 @@ describe('evaluateAssertions', () => {
 		});
 	});
 
+	it.each([
+		{ match: 'subset', metrics: ['npr_projects', 'project_count'], passed: true },
+		{ match: 'subset', metrics: ['project_count', 'npr_projects'], passed: true },
+		{ match: 'subset', metrics: ['project_count'], passed: false },
+		{ match: undefined, metrics: ['npr_projects', 'project_count'], passed: false },
+	] as const)('with match $match, expected metrics against $metrics pass: $passed', ({ match, metrics, passed }) => {
+		const verdict = evaluateAssertions(
+			[
+				{
+					type: 'tool_call',
+					tool: 'execute_semantic_query',
+					args: { metrics: ['npr_projects'] },
+					match,
+					min_count: 1,
+				},
+			],
+			[{ toolName: 'execute_semantic_query', args: { metrics: [...metrics] } }],
+		);
+
+		expect(verdict.passed).toBe(passed);
+	});
+
 	it('reports how many calls matched when the minimum count is not reached', () => {
 		const verdict = evaluateAssertions(
 			[{ type: 'tool_call', tool: 'execute_sql', min_count: 2 }],
