@@ -5,7 +5,6 @@ import {
 	ArrowRightLeft,
 	CircleDollarSign,
 	Send,
-	ArrowUpRight,
 	Bell,
 	BellPlus,
 	BotIcon,
@@ -14,6 +13,7 @@ import {
 	ChevronRight,
 	EyeOff,
 	FlaskConical,
+	Hand,
 	InboxIcon,
 	Loader2,
 	Mail,
@@ -30,7 +30,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Streamdown } from 'streamdown';
 import { splitCodeIntoSegments } from '@nao/shared/story-segments';
-import { NOTIFICATION_CATEGORY_LABELS } from '@nao/shared/types';
+import { isResolvedProblem, NOTIFICATION_CATEGORY_LABELS } from '@nao/shared/types';
 import type { displayChart } from '@nao/shared/tools';
 import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock } from '@nao/shared/story-segments';
 import type {
@@ -39,9 +39,11 @@ import type {
 	SharedNotificationPayload,
 	ShareRole,
 	StoryHealthNotificationPayload,
+	StoryProblemProgress,
 	StoryRefreshNotificationPayload,
 	StorySubscriptionNotificationPayload,
 	StoryTransferNotificationPayload,
+	RowSecurityReviewNotificationPayload,
 } from '@nao/shared/types';
 import type { ComponentType, ReactNode } from 'react';
 
@@ -50,7 +52,7 @@ import GithubIcon from '@/components/icons/github-icon.svg';
 import SlackIcon from '@/components/icons/slack.svg';
 import { SegmentList } from '@/components/story-rendering';
 import { StoryChartEmbed, StoryMapEmbed, StoryTableEmbed } from '@/components/story-embeds';
-import { getFeedItemActor, isFeedItemUnread } from '@/components/feed-filter-bar';
+import { getFeedItemActor } from '@/components/feed-filter-bar';
 import { ChartDisplay } from '@/components/tool-calls/display-chart';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -61,6 +63,13 @@ import { createLocalStorage } from '@/lib/local-storage';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 import { markdownLinkSafety } from '@/components/external-link-dialog';
+import { InboxRequestDetailActions, InboxRequestRowActions, InboxOpenButton } from '@/components/inbox-request-actions';
+import {
+	getRowSecurityReview,
+	getRowSecurityReviewFromNotification,
+	isPendingApproverRequest,
+} from '@/lib/inbox-actions';
+import { feedEvents, getDayLabel, isFeedItemUnread } from '@/lib/inbox-folds';
 
 export type AutomationFeedRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -103,6 +112,7 @@ export type AutomationFeedAutomationItem = {
 		text: string | null;
 		charts: AutomationFeedChart[];
 	};
+	folded?: AutomationFeedItem[];
 };
 
 export type ShareVisibility = 'project' | 'specific';
@@ -120,6 +130,7 @@ export type NotificationFeedItem = {
 		payload: Record<string, unknown> | null;
 		readAt: string | Date | null;
 	};
+	folded?: AutomationFeedItem[];
 };
 
 export type AutomationFeedItem = AutomationFeedAutomationItem | NotificationFeedItem;
@@ -142,6 +153,13 @@ type FeedActions = {
 	onCancelRun?: (runId: string) => void;
 	cancellingRunId?: string | null;
 	onOpenNotification?: (notificationId: string, linkUrl: string | null) => void;
+	onReviewRequest?: (item: NotificationFeedItem, isApproved: boolean, note?: string) => void;
+	reviewingRequestId?: string | null;
+	reviewError?: { itemId: string; message: string } | null;
+	upcomingItems?: AutomationFeedItem[];
+	listHeader?: ReactNode;
+	initialSelectedId?: string | null;
+	onSelectedIdChange?: (id: string | null) => void;
 };
 
 type FeedShortcut = 'next' | 'previous' | 'open' | 'toggleRead';
@@ -159,6 +177,7 @@ const FEED_SHORTCUTS: Record<string, FeedShortcut> = {
 export function AutomationsFeed({
 	items,
 	layout = 'split',
+	mode = 'feed',
 	isLoading,
 	hasAutomations,
 	canCreateAutomation,
@@ -166,16 +185,31 @@ export function AutomationsFeed({
 }: FeedActions & {
 	items: AutomationFeedItem[];
 	layout?: InboxLayout;
+	mode?: 'feed' | 'review';
 	isLoading: boolean;
 	hasAutomations: boolean;
 	canCreateAutomation: boolean;
 }) {
 	if (isLoading && items.length === 0) {
-		return <FeedSkeleton />;
+		return (
+			<div className='flex min-h-0 flex-1 flex-col'>
+				{actions.listHeader}
+				<FeedSkeleton />
+			</div>
+		);
 	}
 
 	if (items.length === 0) {
-		return <FeedEmptyState hasAutomations={hasAutomations} canCreateAutomation={canCreateAutomation} />;
+		return (
+			<div className='flex min-h-0 flex-1 flex-col'>
+				{actions.listHeader}
+				<FeedEmptyState hasAutomations={hasAutomations} canCreateAutomation={canCreateAutomation} />
+			</div>
+		);
+	}
+
+	if (mode === 'review') {
+		return <ReviewInbox items={items} upcomingItems={actions.upcomingItems ?? []} actions={actions} />;
 	}
 
 	return layout === 'split' ? (
@@ -185,8 +219,61 @@ export function AutomationsFeed({
 	);
 }
 
+function ReviewInbox({
+	items,
+	upcomingItems,
+	actions,
+}: {
+	items: AutomationFeedItem[];
+	upcomingItems: AutomationFeedItem[];
+	actions: FeedActions;
+}) {
+	const item = items[0];
+	if (!item) {
+		return null;
+	}
+	return (
+		<div className='min-h-0 flex-1 overflow-y-auto bg-muted/20'>
+			<div className='mx-auto flex max-w-2xl flex-col gap-10 px-4 py-8 md:px-10 md:py-10'>
+				<div className='relative'>
+					{upcomingItems.length > 1 && (
+						<div className='absolute inset-x-8 -bottom-5 h-full rounded-2xl border bg-background/60' />
+					)}
+					{upcomingItems.length > 0 && (
+						<div className='absolute inset-x-4 -bottom-2.5 h-full rounded-2xl border bg-background/85' />
+					)}
+					<div className='relative rounded-2xl border bg-background p-8 shadow-md md:p-8'>
+						<ItemDetail item={item} actions={actions} layout='review' />
+					</div>
+				</div>
+				{upcomingItems.length > 0 && (
+					<section className='flex flex-col gap-1.5 px-1'>
+						<h2 className='text-xs font-medium tracking-wide text-muted-foreground uppercase'>
+							Next in the pile
+						</h2>
+						<ul className='flex flex-col gap-1.5'>
+							{upcomingItems.map((upcoming) => {
+								const summary = getItemSummary(upcoming);
+								return (
+									<li
+										key={upcoming.id}
+										className='flex items-center gap-2 truncate text-sm text-muted-foreground'
+									>
+										{summary.avatar}
+										<span className='truncate'>{summary.title}</span>
+									</li>
+								);
+							})}
+						</ul>
+					</section>
+				)}
+			</div>
+		</div>
+	);
+}
+
 function SplitInbox({ items, actions }: { items: AutomationFeedItem[]; actions: FeedActions }) {
-	const [selectedId, setSelectedId] = useState<string | null>(null);
+	const [selectedId, setSelectedId] = useSelectedFeedItem(actions);
 	const selectedItem = items.find((item) => item.id === selectedId) ?? items[0];
 	const toggleRead = (item: AutomationFeedItem) => actions.onSetRead?.(item, isFeedItemUnread(item));
 
@@ -196,15 +283,17 @@ function SplitInbox({ items, actions }: { items: AutomationFeedItem[]; actions: 
 	}
 
 	useFeedKeyboard({ items, activeId: selectedItem.id, onActivate: select, onOpen: select, onToggleRead: toggleRead });
+	useScrollFeedItemIntoView(items, selectedId);
 
 	return (
 		<div className='flex min-h-0 flex-1'>
 			<div
 				className={cn(
-					'w-full shrink-0 overflow-y-auto border-r md:w-[360px] lg:w-[420px]',
+					'isolate w-full shrink-0 overflow-y-auto border-r md:w-[360px] lg:w-[420px]',
 					selectedId && 'hidden md:block',
 				)}
 			>
+				{actions.listHeader}
 				<DayGroups items={items}>
 					{(item) => (
 						<ItemSummary
@@ -214,6 +303,9 @@ function SplitInbox({ items, actions }: { items: AutomationFeedItem[]; actions: 
 							isSelected={item.id === selectedItem.id}
 							onSelect={() => select(item)}
 							onToggleRead={() => toggleRead(item)}
+							onOpenRequest={() => select(item)}
+							onReviewRequest={actions.onReviewRequest}
+							reviewing={actions.reviewingRequestId === item.id}
 						/>
 					)}
 				</DayGroups>
@@ -237,13 +329,13 @@ function SplitInbox({ items, actions }: { items: AutomationFeedItem[]; actions: 
 }
 
 function RowsInbox({ items, actions }: { items: AutomationFeedItem[]; actions: FeedActions }) {
-	const [activeId, setActiveId] = useState<string | null>(null);
-	const [expandedId, setExpandedId] = useState<string | null>(null);
+	const [expandedId, setExpandedId] = useSelectedFeedItem(actions);
+	const [activeId, setActiveId] = useState<string | null>(expandedId);
 	const toggleRead = (item: AutomationFeedItem) => actions.onSetRead?.(item, isFeedItemUnread(item));
 
 	function toggleExpanded(item: AutomationFeedItem) {
 		setActiveId(item.id);
-		setExpandedId((current) => (current === item.id ? null : item.id));
+		setExpandedId(expandedId === item.id ? null : item.id);
 		markRead(item, actions);
 	}
 
@@ -254,9 +346,11 @@ function RowsInbox({ items, actions }: { items: AutomationFeedItem[]; actions: F
 		onOpen: toggleExpanded,
 		onToggleRead: toggleRead,
 	});
+	useScrollFeedItemIntoView(items, expandedId);
 
 	return (
-		<div className='min-h-0 flex-1 overflow-y-auto'>
+		<div className='@container isolate min-h-0 flex-1 overflow-y-auto'>
+			{actions.listHeader}
 			<DayGroups items={items}>
 				{(item) => (
 					<div key={item.id}>
@@ -266,6 +360,9 @@ function RowsInbox({ items, actions }: { items: AutomationFeedItem[]; actions: F
 							isSelected={item.id === activeId}
 							onSelect={() => toggleExpanded(item)}
 							onToggleRead={() => toggleRead(item)}
+							onOpenRequest={() => toggleExpanded(item)}
+							onReviewRequest={actions.onReviewRequest}
+							reviewing={actions.reviewingRequestId === item.id}
 						/>
 						{item.id === expandedId && (
 							<div className='relative border-b bg-muted/20 py-6 pr-14 pl-4 md:pl-[4.75rem]'>
@@ -285,6 +382,30 @@ function RowsInbox({ items, actions }: { items: AutomationFeedItem[]; actions: F
 			</DayGroups>
 		</div>
 	);
+}
+
+/** The opened item starts from the one given by the page, so coming back to the inbox lands on it again. */
+function useSelectedFeedItem(actions: FeedActions): [string | null, (id: string | null) => void] {
+	const [selectedId, setSelectedId] = useState(actions.initialSelectedId ?? null);
+	const { onSelectedIdChange } = actions;
+	const select = useCallback(
+		(id: string | null) => {
+			setSelectedId(id);
+			onSelectedIdChange?.(id);
+		},
+		[onSelectedIdChange],
+	);
+	return [selectedId, select];
+}
+
+/** The id can come from the URL, so only a listed item's id reaches the selector. */
+function useScrollFeedItemIntoView(items: AutomationFeedItem[], itemId: string | null) {
+	const listedId = items.some((item) => item.id === itemId) ? itemId : null;
+	useEffect(() => {
+		if (listedId) {
+			document.querySelector(`[data-feed-item="${listedId}"]`)?.scrollIntoView({ block: 'nearest' });
+		}
+	}, [listedId]);
 }
 
 /** Inbox shortcuts: j/k or arrows move, o or Enter opens, u toggles read. */
@@ -332,7 +453,7 @@ function useFeedKeyboard({
 	}, [items, activeId]);
 }
 
-function isTypingTarget(target: EventTarget | null): boolean {
+export function isTypingTarget(target: EventTarget | null): boolean {
 	return (
 		target instanceof HTMLElement &&
 		(target.isContentEditable || Boolean(target.closest('input, textarea, select, [role="dialog"], [role="menu"]')))
@@ -367,20 +488,38 @@ function ItemSummary({
 	isSelected,
 	onSelect,
 	onToggleRead,
+	onOpenRequest,
+	onReviewRequest,
+	reviewing,
 }: {
 	item: AutomationFeedItem;
 	variant: 'stacked' | 'inline';
 	isSelected: boolean;
 	onSelect: () => void;
 	onToggleRead: () => void;
+	onOpenRequest?: () => void;
+	onReviewRequest?: FeedActions['onReviewRequest'];
+	reviewing?: boolean;
 }) {
 	const { avatar, title, preview, chart } = getItemSummary(item);
+	const foldLabel = describeFold(item);
+	const rowPreview = foldLabel ? (
+		<>
+			<span className='font-medium text-foreground/80'>{foldLabel}</span> · {preview}
+		</>
+	) : (
+		preview
+	);
 	const isUnread = isFeedItemUnread(item);
+	const pendingRequest = isPendingApproverRequest(item);
 	const startedAt = new Date(item.startedAt);
 	const timeAgo = useTimeAgo(startedAt.getTime());
 	const time = (
 		<time
-			className='shrink-0 text-xs text-muted-foreground tabular-nums group-hover:invisible group-has-focus-visible:invisible'
+			className={cn(
+				'shrink-0 text-xs text-muted-foreground tabular-nums',
+				!pendingRequest && 'group-hover:invisible group-has-focus-visible:invisible',
+			)}
 			title={startedAt.toLocaleString()}
 		>
 			{timeAgo.humanReadable}
@@ -389,24 +528,39 @@ function ItemSummary({
 	const thumbnail = chart && <ChartThumbnail chart={chart} />;
 	const titleClassName = cn('truncate text-sm', isUnread ? 'font-semibold text-foreground' : 'text-foreground/80');
 	const previewClassName = 'min-w-0 flex-1 truncate text-sm text-muted-foreground [&_p]:inline';
+	const requestActions =
+		pendingRequest && onReviewRequest && onOpenRequest ? (
+			<InboxRequestRowActions
+				item={item}
+				disabled={reviewing}
+				onOpen={() => onOpenRequest()}
+				onDecline={(current, note) => onReviewRequest(current, false, note)}
+			/>
+		) : null;
+	const isStackedRequest = variant === 'stacked' && requestActions;
 
 	return (
 		<div
 			data-feed-item={item.id}
-			className={cn('group relative border-b transition-colors', isSelected ? 'bg-accent' : 'hover:bg-accent/50')}
+			className={cn(
+				'group relative border-b transition-colors',
+				variant === 'inline' && 'flex flex-wrap items-center',
+				isSelected ? 'bg-accent' : 'hover:bg-accent/50',
+			)}
 		>
 			<button
 				type='button'
 				onClick={onSelect}
 				aria-current={isSelected}
 				className={cn(
-					'flex w-full cursor-pointer items-center gap-3 px-4 text-left outline-none md:px-6',
-					variant === 'stacked' ? 'py-3' : 'py-2.5',
+					'relative flex w-full min-w-0 flex-1 cursor-pointer items-center gap-3 px-4 text-left outline-none md:px-6',
+					isStackedRequest ? 'items-start pt-3 pb-1.5' : variant === 'stacked' ? 'py-3' : 'py-2.5',
 				)}
 			>
 				<span
 					className={cn(
 						'absolute left-1.5 size-1.5 rounded-full md:left-2.5',
+						isStackedRequest ? 'top-5' : 'top-1/2 -translate-y-1/2',
 						isUnread ? 'bg-primary' : 'bg-transparent',
 					)}
 				/>
@@ -418,27 +572,40 @@ function ItemSummary({
 							{time}
 						</div>
 						<div className='flex items-center gap-3'>
-							<div className={previewClassName}>{preview}</div>
+							<div className={previewClassName}>{rowPreview}</div>
 							{thumbnail}
 						</div>
 					</div>
 				) : (
 					<div className='flex min-w-0 flex-1 items-center gap-4'>
-						<span className={cn(titleClassName, 'w-40 shrink-0 md:w-64')}>{title}</span>
-						<div className={previewClassName}>{preview}</div>
+						<span className={cn(titleClassName, 'min-w-0 flex-1 @xl:w-40 @xl:flex-none @3xl:w-64')}>
+							{title}
+						</span>
+						<div className={cn(previewClassName, 'hidden @xl:block')}>{rowPreview}</div>
 						{thumbnail}
-						{time}
+						{!requestActions && time}
 					</div>
 				)}
 			</button>
-			<div
-				className={cn(
-					'absolute right-3 hidden group-hover:flex group-has-focus-visible:flex md:right-5',
-					variant === 'stacked' ? 'top-2' : 'top-1/2 -translate-y-1/2',
-				)}
-			>
-				<ReadToggleButton isUnread={isUnread} onToggle={onToggleRead} />
-			</div>
+			{variant === 'inline' && requestActions ? (
+				<>
+					<div className='order-last flex basis-full pr-4 pb-3 pl-14 md:pl-16 @2xl:order-none @2xl:basis-auto @2xl:pr-3 @2xl:pb-0 @2xl:pl-0'>
+						{requestActions}
+					</div>
+					<div className='flex shrink-0 items-center pr-4 md:pr-6'>{time}</div>
+				</>
+			) : isStackedRequest ? (
+				<div className='flex justify-end pr-4 pb-3 pl-14 md:pr-6 md:pl-16'>{requestActions}</div>
+			) : (
+				<div
+					className={cn(
+						'absolute right-3 hidden group-hover:flex group-has-focus-visible:flex md:right-5',
+						variant === 'stacked' ? 'top-2' : 'top-1/2 -translate-y-1/2',
+					)}
+				>
+					<ReadToggleButton isUnread={isUnread} onToggle={onToggleRead} />
+				</div>
+			)}
 		</div>
 	);
 }
@@ -480,7 +647,6 @@ function ItemAvatar({
 			<span
 				className={cn(
 					'absolute -right-1.5 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-background ring-1 ring-border',
-					tone === 'destructive' ? 'text-destructive' : 'text-muted-foreground',
 				)}
 			>
 				<Icon className='size-2' />
@@ -550,14 +716,39 @@ function ItemDetail({
 	item,
 	actions,
 	hideHeader = false,
+	layout = 'pane',
 }: {
 	item: AutomationFeedItem;
 	actions: FeedActions;
 	hideHeader?: boolean;
+	layout?: 'pane' | 'review';
+}) {
+	const detail = <EventDetail item={item} actions={actions} hideHeader={hideHeader} layout={layout} />;
+	const earlierEvents = listEarlierEvents(item);
+	if (earlierEvents.length === 0) {
+		return detail;
+	}
+	return (
+		<div className='flex flex-col gap-8'>
+			{detail}
+			<EarlierEvents leadTitle={getItemSummary(item).title} events={earlierEvents} actions={actions} />
+		</div>
+	);
+}
+
+function EventDetail({
+	item,
+	actions,
+	hideHeader,
+	layout = 'pane',
+}: {
+	item: AutomationFeedItem;
+	actions: FeedActions;
+	hideHeader: boolean;
+	layout?: 'pane' | 'review';
 }) {
 	const isUnread = isFeedItemUnread(item);
 	const readToggle = <ReadToggleButton isUnread={isUnread} onToggle={() => actions.onSetRead?.(item, isUnread)} />;
-
 	if (item.kind === 'notification') {
 		return (
 			<NotificationDetail
@@ -565,6 +756,10 @@ function ItemDetail({
 				onOpen={actions.onOpenNotification}
 				hideHeader={hideHeader}
 				readToggle={readToggle}
+				onReviewRequest={actions.onReviewRequest}
+				reviewing={actions.reviewingRequestId === item.id}
+				reviewError={actions.reviewError?.itemId === item.id ? actions.reviewError.message : undefined}
+				layout={layout}
 			/>
 		);
 	}
@@ -579,23 +774,153 @@ function ItemDetail({
 	);
 }
 
+type EarlierEvent = { id: string; at: Date; title: string; preview: ReactNode; event?: AutomationFeedItem };
+
+/**
+ * Only a folded run opens in place, to show its own report. Other events lead where the row does, so they show in
+ * full instead of opening the same link again.
+ */
+function EarlierEvents({
+	leadTitle,
+	events,
+	actions,
+}: {
+	leadTitle: string;
+	events: EarlierEvent[];
+	actions: FeedActions;
+}) {
+	const [expandedId, setExpandedId] = useState<string | null>(null);
+	return (
+		<section className='flex flex-col gap-2'>
+			<h3 className='text-xs font-medium tracking-wide text-muted-foreground uppercase'>Earlier</h3>
+			<ul className='flex flex-col divide-y rounded-lg border'>
+				{events.map(({ id, at, title, preview, event }) => {
+					const isExpanded = id === expandedId;
+					const isExpandable = event?.kind === 'automation';
+					const summary = (
+						<>
+							<time className='shrink-0 text-xs text-muted-foreground tabular-nums'>
+								{formatRequestWhen(at)}
+							</time>
+							<div
+								className={cn(
+									'min-w-0 flex-1 text-muted-foreground [&_p]:inline',
+									isExpandable && !isExpanded && 'truncate',
+								)}
+							>
+								{title !== leadTitle && <span className='font-medium text-foreground'>{title} · </span>}
+								{preview}
+							</div>
+						</>
+					);
+					if (!isExpandable) {
+						return (
+							<li key={id} className='flex items-baseline gap-3 px-3 py-2 text-sm'>
+								{summary}
+							</li>
+						);
+					}
+					return (
+						<li key={id} className='text-sm'>
+							<button
+								type='button'
+								aria-expanded={isExpanded}
+								onClick={() => setExpandedId(isExpanded ? null : id)}
+								className='flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-accent/50'
+							>
+								{summary}
+							</button>
+							{isExpanded && (
+								<div className='border-t px-3 py-4'>
+									<EventDetail item={event} actions={actions} hideHeader />
+								</div>
+							)}
+						</li>
+					);
+				})}
+			</ul>
+		</section>
+	);
+}
+
+/** The events folded into the row, and the failures a story problem kept as it was updated, newest first. */
+function listEarlierEvents(item: AutomationFeedItem): EarlierEvent[] {
+	const foldedEvents = (item.folded ?? []).map((event) => {
+		const { title, preview } = getItemSummary(event);
+		return { id: event.id, at: new Date(event.startedAt), title, preview, event };
+	});
+	const payload = item.kind === 'notification' ? (item.notification.payload as StoryProblemProgress | null) : null;
+	const keptFailures = (payload?.earlierFailures ?? []).map((failure) => ({
+		id: `${item.id}:${failure.failedAt}`,
+		at: new Date(failure.failedAt),
+		title: failure.title,
+		preview: <p>{failure.body}</p>,
+	}));
+	return [...keptFailures, ...foldedEvents].sort((first, second) => second.at.getTime() - first.at.getTime());
+}
+
+function describeFold(item: AutomationFeedItem): string | null {
+	if (!item.folded) {
+		return null;
+	}
+	const count = item.folded.length + 1;
+	if (item.kind === 'automation') {
+		return item.run.status === 'failed' ? `Failed ${count} times` : `${count} runs`;
+	}
+	const { category, payload } = item.notification;
+	if (category === 'feedback') {
+		const negativeCount = feedEvents(item).filter(
+			(event) => event.kind === 'notification' && event.notification.payload?.vote === 'down',
+		).length;
+		return negativeCount > 0 ? `${count} feedback, ${negativeCount} negative` : `${count} feedback`;
+	}
+	if (category === 'story_refresh' && payload?.status === 'refreshed') {
+		return `Refreshed ${count} times`;
+	}
+	return `${count} alerts`;
+}
+
 function NotificationDetail({
 	item,
 	onOpen,
 	hideHeader,
 	readToggle,
+	onReviewRequest,
+	reviewing,
+	reviewError,
+	layout,
 }: {
 	item: NotificationFeedItem;
 	onOpen?: (notificationId: string, linkUrl: string | null) => void;
 	hideHeader: boolean;
 	readToggle: ReactNode;
+	onReviewRequest?: FeedActions['onReviewRequest'];
+	reviewing?: boolean;
+	reviewError?: string;
+	layout: 'pane' | 'review';
 }) {
 	const { notification } = item;
 	const open = () => onOpen?.(notification.id, notification.linkUrl);
+	const review = getRowSecurityReview(item);
+	if (review) {
+		return (
+			<RequestReadingPane
+				item={item}
+				payload={review}
+				hideHeader={hideHeader}
+				readToggle={readToggle}
+				onOpen={notification.linkUrl ? open : undefined}
+				onReviewRequest={onReviewRequest}
+				reviewing={reviewing}
+				reviewError={reviewError}
+				layout={layout}
+			/>
+		);
+	}
 	const { Icon, tone, title, description, preview } = getNotificationPresentation(notification, open);
 
 	return (
-		<article className='flex flex-col gap-4'>
+		<article className='flex flex-col gap-6'>
 			{!hideHeader && (
 				<DetailHeader
 					icon={<FeedIcon Icon={Icon} tone={tone} label={getCategoryLabel(notification.category)} />}
@@ -607,13 +932,111 @@ function NotificationDetail({
 			<div className='text-sm text-muted-foreground'>{description}</div>
 			{preview}
 			{notification.linkUrl && (
-				<Button variant='outline' size='sm' className='self-start' onClick={open}>
-					{getOpenLabel(notification.linkUrl)}
-					<ArrowUpRight className='size-3.5' />
-				</Button>
+				<InboxOpenButton
+					label={getOpenLabel(notification.linkUrl)}
+					size='default'
+					className='self-start'
+					onClick={open}
+				/>
 			)}
 		</article>
 	);
+}
+
+function RequestReadingPane({
+	item,
+	payload,
+	hideHeader,
+	readToggle,
+	onOpen,
+	onReviewRequest,
+	reviewing,
+	reviewError,
+	layout,
+}: {
+	item: NotificationFeedItem;
+	payload: RowSecurityReviewNotificationPayload;
+	hideHeader: boolean;
+	readToggle: ReactNode;
+	onOpen?: () => void;
+	onReviewRequest?: FeedActions['onReviewRequest'];
+	reviewing?: boolean;
+	reviewError?: string;
+	layout: 'pane' | 'review';
+}) {
+	const pending = payload.role === 'approver' && payload.status === 'pending';
+	const startedAt = new Date(item.startedAt);
+
+	return (
+		<article className='flex flex-col gap-6'>
+			{!hideHeader && (
+				<header className='flex items-start gap-3'>
+					<ItemAvatar actorName={payload.requesterName || null} Icon={Hand} label='Request' />
+					<div className='flex min-w-0 flex-1 flex-col'>
+						<h2
+							className={cn(
+								'tracking-tight',
+								layout === 'review' ? 'text-xl font-semibold' : 'text-lg leading-7 font-semibold',
+							)}
+						>
+							{payload.storyTitle}
+						</h2>
+						<p className={cn('text-muted-foreground', layout === 'review' ? 'text-sm' : 'text-xs')}>
+							{formatRequestWhen(startedAt)}
+						</p>
+					</div>
+					{layout !== 'review' && readToggle}
+				</header>
+			)}
+			<p className={cn('text-muted-foreground', layout === 'review' ? 'text-base' : 'text-sm')}>
+				<RequestPaneSentence payload={payload} />
+			</p>
+			{payload.audienceLabel && (
+				<div className='flex items-center gap-2 rounded-lg border px-4 py-3 text-sm'>
+					<Users className='size-4 text-muted-foreground' />
+					{payload.audienceLabel}
+				</div>
+			)}
+			{onReviewRequest && pending && (
+				<InboxRequestDetailActions
+					item={item}
+					disabled={reviewing}
+					layout={layout}
+					onReview={onReviewRequest}
+					onOpenStory={onOpen}
+				/>
+			)}
+			{reviewError && <p className='text-xs text-destructive'>{reviewError}</p>}
+			{!pending && payload.decidedByName && (
+				<p className='text-sm'>
+					{payload.status === 'approved' ? 'Approved' : 'Declined'} by{' '}
+					<span className='font-medium text-foreground'>{payload.decidedByName}</span>
+					{payload.note ? <>: “{payload.note}”</> : '.'}
+				</p>
+			)}
+			{!pending && item.notification.linkUrl && onOpen && (
+				<InboxOpenButton
+					label={payload.role === 'requester' ? 'Edit sharing' : getOpenLabel(item.notification.linkUrl)}
+					size='default'
+					className='self-start'
+					onClick={onOpen}
+				/>
+			)}
+		</article>
+	);
+}
+
+function formatRequestWhen(startedAt: Date): string {
+	const now = new Date();
+	const sameDay =
+		startedAt.getFullYear() === now.getFullYear() &&
+		startedAt.getMonth() === now.getMonth() &&
+		startedAt.getDate() === now.getDate();
+	const time = startedAt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+	if (sameDay) {
+		return `Today, ${time}`;
+	}
+	return `${startedAt.toLocaleDateString(undefined, { dateStyle: 'medium' })}, ${time}`;
 }
 
 function AutomationRunDetail({
@@ -785,8 +1208,16 @@ function getCategoryLabel(category: NotificationCategory): string {
 }
 
 function getOpenLabel(linkUrl: string): string {
-	return linkUrl.startsWith('/stories') ? 'Open story' : 'Open';
+	if (linkUrl.startsWith('/stories')) {
+		return 'Open story';
+	}
+	if (CHAT_LINK_PREFIXES.some((prefix) => linkUrl.startsWith(prefix))) {
+		return 'Open chat';
+	}
+	return 'Open';
 }
+
+const CHAT_LINK_PREFIXES = ['/settings/usage/replay/', '/shared-chat/'];
 
 function markRead(item: AutomationFeedItem, actions: FeedActions) {
 	if (isFeedItemUnread(item)) {
@@ -896,25 +1327,6 @@ function groupItemsByDay(items: AutomationFeedItem[]): FeedDayGroup[] {
 	return groups;
 }
 
-function getDayLabel(date: Date, today: Date): string {
-	const daysAgo = Math.round((startOfDay(today) - startOfDay(date)) / 86_400_000);
-	if (daysAgo <= 0) {
-		return 'Today';
-	}
-	if (daysAgo === 1) {
-		return 'Yesterday';
-	}
-	if (daysAgo < 7) {
-		return 'Last 7 days';
-	}
-	const isSameYear = date.getFullYear() === today.getFullYear();
-	return date.toLocaleDateString(undefined, { month: 'long', year: isSameYear ? undefined : 'numeric' });
-}
-
-function startOfDay(date: Date): number {
-	return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-}
-
 type NotificationPresentation = {
 	Icon: ComponentType<{ className?: string }>;
 	tone?: FeedIconTone;
@@ -932,6 +1344,7 @@ const NOTIFICATION_CATEGORY_ICONS: Record<NotificationCategory, ComponentType<{ 
 	subscription: BellPlus,
 	test_run: FlaskConical,
 	story_health: CircleDollarSign,
+	request: Hand,
 };
 
 function getNotificationPresentation(
@@ -944,9 +1357,9 @@ function getNotificationPresentation(
 		const isCost = (notification.payload as StoryHealthNotificationPayload | null)?.reason === 'cost';
 		return {
 			Icon: isCost ? CircleDollarSign : Send,
-			tone: isCost ? undefined : 'destructive',
+			tone: isCost || isResolvedProblem(notification.payload) ? undefined : 'destructive',
 			title: notification.title,
-			description: <p>{notification.body}</p>,
+			description: <ProblemSentence notification={notification} />,
 		};
 	}
 
@@ -973,9 +1386,9 @@ function getNotificationPresentation(
 		if (payload?.kind === 'story_refresh' && payload.status === 'failed') {
 			return {
 				Icon,
-				tone: 'destructive',
+				tone: payload.resolvedAt ? undefined : 'destructive',
 				title: payload.storyTitle ?? notification.title,
-				description: <p className='text-destructive'>{notification.body ?? 'Refresh failed.'}</p>,
+				description: <ProblemSentence notification={notification} className='text-destructive' />,
 			};
 		}
 		if (payload?.kind === 'story_refresh' && payload.status === 'refreshed') {
@@ -1010,6 +1423,16 @@ function getNotificationPresentation(
 		}
 	}
 
+	const review = getRowSecurityReviewFromNotification(notification);
+	if (review) {
+		return {
+			Icon: Hand,
+			title: review.storyTitle,
+			description: <RequestSentence payload={review} />,
+			preview: undefined,
+		};
+	}
+
 	if (notification.category === 'shared') {
 		const payload = notification.payload as SharedNotificationPayload | StoryTransferNotificationPayload | null;
 		if (payload?.kind === 'story_transfer') {
@@ -1041,6 +1464,93 @@ function getNotificationPresentation(
 		title: notification.title,
 		description: notification.body,
 	};
+}
+
+function ProblemSentence({
+	notification,
+	className,
+}: {
+	notification: NotificationFeedItem['notification'];
+	className?: string;
+}) {
+	const { failures = 1, resolvedAt } = (notification.payload ?? {}) as StoryProblemProgress;
+	if (resolvedAt) {
+		return (
+			<p>
+				<span className='font-medium text-foreground'>
+					{failures > 1 ? `Works again after ${failures} failures in a row.` : 'Works again.'}
+				</span>{' '}
+				{notification.body}
+			</p>
+		);
+	}
+	return (
+		<p className={className}>
+			{failures > 1 && `Failed ${failures} times in a row · `}
+			{notification.body}
+		</p>
+	);
+}
+
+function RequestSentence({ payload }: { payload: RowSecurityReviewNotificationPayload }) {
+	if (payload.role === 'requester' && payload.status === 'pending') {
+		return <p>{waitingForApprovalText(payload)}</p>;
+	}
+	if (payload.status === 'approved' && payload.decidedByName) {
+		return (
+			<p>
+				Approved by <span className='font-medium text-foreground'>{payload.decidedByName}</span>.
+			</p>
+		);
+	}
+	if (payload.status === 'declined' && payload.decidedByName) {
+		return (
+			<p>
+				Declined by <span className='font-medium text-foreground'>{payload.decidedByName}</span>
+				{payload.note ? <>: “{payload.note}”</> : '.'}
+			</p>
+		);
+	}
+	return (
+		<p>
+			<span className='font-medium text-foreground'>{payload.requesterName}</span> asks to share it with{' '}
+			{dataRightsPossessive(payload)} data rights.
+		</p>
+	);
+}
+
+function RequestPaneSentence({ payload }: { payload: RowSecurityReviewNotificationPayload }) {
+	if (payload.role === 'requester' && payload.status === 'pending') {
+		return <>{waitingForApprovalText(payload)}</>;
+	}
+	const possessive = dataRightsPossessive(payload);
+	const requester = <span className='font-medium text-foreground'>{payload.requesterName}</span>;
+	if (payload.status !== 'pending') {
+		return (
+			<>
+				{requester} asked to share this story with {possessive} data rights.
+			</>
+		);
+	}
+	return (
+		<>
+			{requester} asks to share this story with {possessive} data rights. Viewers would see {possessive} rows
+			instead of their own.
+		</>
+	);
+}
+
+function waitingForApprovalText(payload: RowSecurityReviewNotificationPayload): string {
+	const possessive = isRequesterTheOwner(payload) ? 'your' : `${payload.ownerName}'s`;
+	return `Waiting for an admin to approve sharing with ${possessive} row-level data rights.`;
+}
+
+function dataRightsPossessive(payload: RowSecurityReviewNotificationPayload): string {
+	return isRequesterTheOwner(payload) ? 'their' : `${payload.ownerName}'s`;
+}
+
+function isRequesterTheOwner(payload: RowSecurityReviewNotificationPayload): boolean {
+	return payload.ownerName === payload.requesterName;
 }
 
 function StoryTransferSentence({ payload }: { payload: StoryTransferNotificationPayload }) {
@@ -1098,6 +1608,8 @@ function StoryPreview({ storyId, onOpen }: { storyId: string; onOpen?: () => voi
 		<>
 			<SegmentList
 				segments={segments}
+				storyId={storyId}
+				isSharedStory
 				renderChart={renderChart}
 				renderTable={renderTable}
 				renderMap={renderMap}
@@ -1202,7 +1714,9 @@ function RunBody({
 			{output.charts.length > 0 && <ChartSlideshow charts={output.charts} />}
 			{output.text && (
 				<div className='markdown-small text-sm leading-relaxed'>
-					<Streamdown linkSafety={markdownLinkSafety}>{stripAssistantTags(output.text)}</Streamdown>
+					<Streamdown mode='static' linkSafety={markdownLinkSafety}>
+						{stripAssistantTags(output.text)}
+					</Streamdown>
 				</div>
 			)}
 		</div>
@@ -1289,7 +1803,7 @@ function ChartSlide({ chart }: { chart: AutomationFeedChart }) {
 			showLegend={chart.config.show_legend}
 			breakdownKey={chart.config.breakdown_key}
 			breakdownLimit={chart.config.breakdown_limit}
-			chartContentClassName='aspect-auto h-56'
+			height={224}
 		/>
 	);
 }

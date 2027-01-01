@@ -89,11 +89,28 @@ vi.mock('@/components/tool-calls/onboarding/warehouse-credentials-form', () => (
 
 vi.mock('@/components/tool-calls/onboarding/warehouse-table-selection', () => ({
 	getAllWarehouseTableKeys: () => new Set(['public.orders']),
-	getCompactWarehouseTableSelection: () => ({ schemas: [], tables: [] }),
-	WarehouseTableSelection: ({ onSubmit }: { onSubmit: () => void }) => (
-		<button type='button' onClick={onSubmit}>
-			Start setup
-		</button>
+	getCompactWarehouseTableSelection: () => ({
+		schemas: [],
+		tables: [
+			{ schema: 'analytics', table: 'orders' },
+			{ schema: 'analytics', table: 'customers' },
+		],
+	}),
+	WarehouseTableSelection: ({
+		onSelectionModeChange,
+		onSubmit,
+	}: {
+		onSelectionModeChange: (mode: 'all' | 'selected') => void;
+		onSubmit: () => void;
+	}) => (
+		<>
+			<button type='button' onClick={() => onSelectionModeChange('selected')}>
+				Select specific tables
+			</button>
+			<button type='button' onClick={onSubmit}>
+				Start setup
+			</button>
+		</>
 	),
 }));
 
@@ -152,6 +169,32 @@ describe('RequestWarehouseCredentialsToolCall', () => {
 			onboardingChatId: 'chat-1',
 			tableSelection: { mode: 'all' },
 		});
+	});
+
+	it('submits every selected table with its schema', async () => {
+		mocks.mutations.validate.mutateAsync.mockResolvedValue({
+			schemas: [{ schema: 'analytics', tables: ['orders', 'customers'] }],
+		});
+		render(<RequestWarehouseCredentialsToolCall toolPart={createToolPart()} />);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Submit credentials' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Select specific tables' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Start setup' }));
+
+		await waitFor(() =>
+			expect(mocks.mutations.start.mutateAsync).toHaveBeenCalledWith({
+				provider: 'postgres',
+				credentials: { host: 'localhost' },
+				onboardingChatId: 'chat-1',
+				tableSelection: {
+					mode: 'selected',
+					tables: [
+						{ schema: 'analytics', table: 'orders' },
+						{ schema: 'analytics', table: 'customers' },
+					],
+				},
+			}),
+		);
 	});
 
 	it('does not report to the agent when the connection check fails', async () => {

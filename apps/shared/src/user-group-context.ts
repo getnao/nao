@@ -180,13 +180,6 @@ export function parseStoredDatabaseContextAccess(value: unknown): DatabaseContex
 	});
 }
 
-export function serializeDatabaseContextAccess(access: DatabaseContextAccess): StoredDatabaseContextAccess {
-	return {
-		version: 3,
-		access: normalizeDatabaseContextAccess(access),
-	};
-}
-
 /**
  * Before MCP and skill grants existed every user reached every MCP server and project skill,
  * which the All Users group keeps granting.

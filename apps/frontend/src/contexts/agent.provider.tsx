@@ -7,7 +7,29 @@ import { useAgent, useSyncMessages } from '@/hooks/use-agent';
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
 import { useStreamEndSound } from '@/hooks/use-stream-end-sound';
 
+export type AgentActions = Pick<
+	AgentHelpers,
+	| 'chatId'
+	| 'mode'
+	| 'isReadonly'
+	| 'setMessages'
+	| 'queueOrSendMessage'
+	| 'editMessage'
+	| 'resendMessage'
+	| 'switchMessageVersion'
+	| 'submitQueuedMessageNow'
+	| 'steerQueuedMessage'
+	| 'cancelAgent'
+	| 'clearError'
+	| 'setSelectedModel'
+	| 'setMentions'
+	| 'setAdminMode'
+>;
+
 export const AgentContext = createContext<AgentHelpers | null>(null);
+const AgentActionsContext = createContext<AgentActions | null>(null);
+const AgentRunningContext = createContext<boolean>(false);
+const AgentErrorContext = createContext<Error | undefined>(undefined);
 const EMPTY_MESSAGES: UIMessage[] = [];
 const emptyMessagesStore = createAgentMessagesStore(EMPTY_MESSAGES);
 const AgentMessagesContext = createContext<AgentMessagesStore>(emptyMessagesStore);
@@ -22,6 +44,21 @@ export const useAgentContext = () => {
 };
 
 export const useOptionalAgentContext = () => useContext(AgentContext);
+
+/** Stable actions and identity fields that do not change on model switches, errors, or streaming state transitions. */
+export const useAgentActions = (): AgentActions => {
+	const actions = useContext(AgentActionsContext);
+	if (!actions) {
+		throw new Error('useAgentActions must be used within a AgentProvider');
+	}
+	return actions;
+};
+
+export const useOptionalAgentActions = (): AgentActions | null => useContext(AgentActionsContext);
+
+export const useAgentRunning = (): boolean => useContext(AgentRunningContext);
+
+export const useAgentError = (): Error | undefined => useContext(AgentErrorContext);
 
 export const useAgentMessages = () => useContext(AgentMessagesValueContext);
 
@@ -45,7 +82,7 @@ export interface Props {
 export const AgentProvider = ({ children, disableNavigation, mode = 'default', getRequestBody }: Props) => {
 	const agent = useAgent({ disableNavigation, mode, getRequestBody });
 	const [messagesStore] = useState(() => createAgentMessagesStore(agent.messages));
-	const value = useMemo<AgentHelpers>(
+	const actions = useMemo<AgentActions>(
 		() => ({
 			chatId: agent.chatId,
 			mode: agent.mode,
@@ -56,18 +93,10 @@ export const AgentProvider = ({ children, disableNavigation, mode = 'default', g
 			switchMessageVersion: agent.switchMessageVersion,
 			submitQueuedMessageNow: agent.submitQueuedMessageNow,
 			steerQueuedMessage: agent.steerQueuedMessage,
-			status: agent.status,
-			isRunning: agent.isRunning,
-			isCatchingUp: agent.isCatchingUp,
-			isLoadingMessages: agent.isLoadingMessages,
 			cancelAgent: agent.cancelAgent,
-			error: agent.error,
 			clearError: agent.clearError,
-			selectedModel: agent.selectedModel,
-			usesDefaultModel: agent.usesDefaultModel,
 			setSelectedModel: agent.setSelectedModel,
 			setMentions: agent.setMentions,
-			adminMode: agent.adminMode,
 			setAdminMode: agent.setAdminMode,
 		}),
 		[
@@ -80,19 +109,35 @@ export const AgentProvider = ({ children, disableNavigation, mode = 'default', g
 			agent.switchMessageVersion,
 			agent.submitQueuedMessageNow,
 			agent.steerQueuedMessage,
+			agent.cancelAgent,
+			agent.clearError,
+			agent.setSelectedModel,
+			agent.setMentions,
+			agent.setAdminMode,
+		],
+	);
+	const value = useMemo<AgentHelpers>(
+		() => ({
+			...actions,
+			status: agent.status,
+			isRunning: agent.isRunning,
+			isCatchingUp: agent.isCatchingUp,
+			isLoadingMessages: agent.isLoadingMessages,
+			error: agent.error,
+			selectedModel: agent.selectedModel,
+			usesDefaultModel: agent.usesDefaultModel,
+			adminMode: agent.adminMode,
+		}),
+		[
+			actions,
 			agent.status,
 			agent.isRunning,
 			agent.isCatchingUp,
 			agent.isLoadingMessages,
-			agent.cancelAgent,
 			agent.error,
-			agent.clearError,
 			agent.selectedModel,
 			agent.usesDefaultModel,
-			agent.setSelectedModel,
-			agent.setMentions,
 			agent.adminMode,
-			agent.setAdminMode,
 		],
 	);
 
@@ -108,13 +153,19 @@ export const AgentProvider = ({ children, disableNavigation, mode = 'default', g
 	useStreamEndSound(agent.isRunning);
 
 	return (
-		<AgentContext.Provider value={value}>
-			<AgentMessagesContext.Provider value={messagesStore}>
-				<AgentMessagesValueContext.Provider value={agent.messages}>
-					{children}
-				</AgentMessagesValueContext.Provider>
-			</AgentMessagesContext.Provider>
-		</AgentContext.Provider>
+		<AgentActionsContext.Provider value={actions}>
+			<AgentRunningContext.Provider value={agent.isRunning}>
+				<AgentErrorContext.Provider value={agent.error}>
+					<AgentContext.Provider value={value}>
+						<AgentMessagesContext.Provider value={messagesStore}>
+							<AgentMessagesValueContext.Provider value={agent.messages}>
+								{children}
+							</AgentMessagesValueContext.Provider>
+						</AgentMessagesContext.Provider>
+					</AgentContext.Provider>
+				</AgentErrorContext.Provider>
+			</AgentRunningContext.Provider>
+		</AgentActionsContext.Provider>
 	);
 };
 
@@ -128,7 +179,7 @@ export const ReadonlyAgentMessagesProvider = ({
 	children: React.ReactNode;
 }) => {
 	const [messagesStore] = useState(() => createAgentMessagesStore(messages));
-	const value = useMemo<AgentHelpers>(
+	const actions = useMemo<AgentActions>(
 		() => ({
 			chatId,
 			mode: 'default',
@@ -139,22 +190,28 @@ export const ReadonlyAgentMessagesProvider = ({
 			switchMessageVersion: noopPromise,
 			submitQueuedMessageNow: noopPromise,
 			steerQueuedMessage: noopPromise,
-			status: 'ready',
-			isRunning: false,
-			isCatchingUp: false,
-			isLoadingMessages: false,
 			cancelAgent: noopPromise,
-			error: undefined,
 			clearError: noop,
-			selectedModel: null,
-			usesDefaultModel: true,
 			setSelectedModel: noop,
 			setMentions: noop,
-			adminMode: false,
 			setAdminMode: noop,
 			isReadonly: true,
 		}),
 		[chatId],
+	);
+	const value = useMemo<AgentHelpers>(
+		() => ({
+			...actions,
+			status: 'ready',
+			isRunning: false,
+			isCatchingUp: false,
+			isLoadingMessages: false,
+			error: undefined,
+			selectedModel: null,
+			usesDefaultModel: true,
+			adminMode: false,
+		}),
+		[actions],
 	);
 
 	useLayoutEffect(() => {
@@ -163,11 +220,19 @@ export const ReadonlyAgentMessagesProvider = ({
 	}, [messagesStore, messages]);
 
 	return (
-		<AgentContext.Provider value={value}>
-			<AgentMessagesContext.Provider value={messagesStore}>
-				<AgentMessagesValueContext.Provider value={messages}>{children}</AgentMessagesValueContext.Provider>
-			</AgentMessagesContext.Provider>
-		</AgentContext.Provider>
+		<AgentActionsContext.Provider value={actions}>
+			<AgentRunningContext.Provider value={false}>
+				<AgentErrorContext.Provider value={undefined}>
+					<AgentContext.Provider value={value}>
+						<AgentMessagesContext.Provider value={messagesStore}>
+							<AgentMessagesValueContext.Provider value={messages}>
+								{children}
+							</AgentMessagesValueContext.Provider>
+						</AgentMessagesContext.Provider>
+					</AgentContext.Provider>
+				</AgentErrorContext.Provider>
+			</AgentRunningContext.Provider>
+		</AgentActionsContext.Provider>
 	);
 };
 

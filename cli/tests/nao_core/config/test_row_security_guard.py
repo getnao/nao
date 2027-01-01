@@ -322,3 +322,18 @@ def public_orders_config() -> FakeDatabaseConfig:
     config = FakeDatabaseConfig()
     config.connection.schemas = {"public": ["orders"]}
     return config
+
+
+def test_oracle_keeps_row_limiting_clause():
+    config = FakeDatabaseConfig()
+    config.type = "oracle"
+    config.connection.schemas = {"APP": ["ORDERS"]}
+
+    sql = enforce_row_security(
+        "SELECT id FROM app.orders FETCH FIRST 5 ROWS ONLY",
+        config,
+        {("APP", "ORDERS"): predicate_policy(["ID"], "ID = 7")},
+    )
+
+    assert "ID = 7" in sql
+    assert "FETCH FIRST 5 ROWS ONLY" in sql

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { TOOL_LABELS, pluralize } from '@nao/shared';
 import type { GroupablePart } from '@/types/ai';
-import { isReasoningPart } from '@/lib/ai';
+import { isFailedToolPart, isReasoningPart } from '@/lib/ai';
 import { getPartMcpServer, isMcpPart, isNaoInternalMcpServer } from '@/lib/mcp';
 import { getLatestToolActivityLabel } from '@/lib/tool-activity';
 import { useThrottledValue } from '@/hooks/use-throttled-value';
@@ -28,7 +28,7 @@ export const useToolGroupSummaryTitle = (opts: {
 		const latestToolLabel = isLoading && !isExpanded ? getLatestToolActivityLabel(parts, appName) : null;
 		const doneTitle = isLoading ? undefined : settledTitle;
 		const fullTitle = latestToolLabel ?? doneTitle ?? createAggregateTitle(parts, isLoading, appName);
-		const errorCount = parts.filter((part) => !isReasoningPart(part) && !!part.errorText).length;
+		const errorCount = parts.filter(isFailedToolPart).length;
 		if (!errorCount) {
 			return fullTitle;
 		}

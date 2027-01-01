@@ -1,44 +1,50 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
+import type { StoryElementCitation } from '@nao/shared/story-app';
 import type { DownloadFormat } from '@nao/shared/types';
-import type { StoryBlockEditPayload, StoryTableFormatEditRequest, StoryElementCitation } from '@nao/shared/story-app';
-import type {
-	StoryBlockEditTarget,
-	StoryTableFormatEditTarget,
-} from '@/components/custom-story/custom-story-block-edit';
-import type { CodeSelection } from '@/stores/ask-bar';
 
-import type { CustomStoryDataSource, CustomStoryFileSource } from '@/components/custom-story/story-data-options';
 import type { CustomStoryViewMode } from '@/components/custom-story/custom-story-view-mode';
+import type { CustomStoryDataSource, CustomStoryFileSource } from '@/components/custom-story/story-data-options';
 import type { StoryPageHeaderProps } from '@/components/story-page-header';
-import { STORY_ASK_BAR_INSET, StoryAskBar } from '@/components/story-ask-bar';
+import type { CodeSelection } from '@/stores/ask-bar';
 import {
-	CustomStoryBlockEditDialog,
-	CustomStoryTableFormatDialog,
+	CustomStoryBlockEditDialogs,
+	useCustomStoryBlockEdits,
+	useSaveChartSettings,
 } from '@/components/custom-story/custom-story-block-edit';
-import { ActionErrorBanner, CustomStoryBody, useActiveStoryTheme } from '@/components/custom-story/custom-story-body';
-import { CustomStoryFiles } from '@/components/custom-story/custom-story-files';
+import { ActionErrorBanner } from '@/components/action-error-banner';
+import { CustomStoryBody, useActiveStoryTheme } from '@/components/custom-story/custom-story-body';
+import { buildFixMessage, CustomStoryFiles, StoryBuildErrors } from '@/components/custom-story/custom-story-files';
 import { CustomStoryViewLayers } from '@/components/custom-story/custom-story-view-mode';
 import { useCustomStory, useStandaloneCustomStoryVersions } from '@/components/custom-story/use-custom-story';
 import { useCustomStoryDownload } from '@/components/custom-story/use-custom-story-download';
+import {
+	customStoryDraftPreviewKey,
+	customStoryUnsavedFiles,
+	useCustomStoryFileEdits,
+} from '@/components/custom-story/use-custom-story-file-edits';
 import { ShareDialog } from '@/components/share-dialog';
 import { SharedStoryHeader } from '@/components/shared-story-header';
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
 import { useStoryViewerSharing } from '@/components/side-panel/hooks/use-story-viewer-sharing';
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
 import { ArchivedBanner } from '@/components/side-panel/story-archived-banner';
+import { STORY_ASK_BAR_INSET, StoryAskBar } from '@/components/story-ask-bar';
+import { RowSecurityReviewBanner } from '@/components/row-security-review-banner';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
-import { StoryPageHeader } from '@/components/story-page-header';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
+import { StoryPageHeader } from '@/components/story-page-header';
+import { StoryUnsavedChangesDialog } from '@/components/story-unsaved-changes-dialog';
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
 import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
-import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
-import { useOnAskRequest } from '@/hooks/use-on-ask-request';
-import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh';
-import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
 import { useResolvedStory } from '@/hooks/use-mentioned-stories';
+import { useOnAskRequest } from '@/hooks/use-on-ask-request';
+import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh';
+import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
+import { useStoryExitGuard } from '@/hooks/use-story-exit-guard';
+import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { trpc, trpcClient } from '@/main';
 import { requestAsk, requestAskAboutCode } from '@/stores/ask-bar';
 
@@ -47,10 +53,17 @@ interface CustomStoryPreviewPageProps {
 	storySlug: string;
 	authorName?: string;
 	isOwner: boolean;
+	isReadonly?: boolean;
 }
 
 /** Full-page editable view of a custom story for its owner and its editors, with the same header as a classic story's page. */
-export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner }: CustomStoryPreviewPageProps) {
+export function CustomStoryPreviewPage({
+	chatId,
+	storySlug,
+	authorName,
+	isOwner,
+	isReadonly = false,
+}: CustomStoryPreviewPageProps) {
 	const story = useCustomStory(chatId, storySlug);
 	const { customStoryCreationEnabled } = useEffectiveUserGroupFeatures();
 	const { content } = story;
@@ -70,37 +83,36 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 	const [isSelectingElements, setIsSelectingElements] = useElementSelectionMode();
 	const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
 	const [isLiveSettingsOpen, setIsLiveSettingsOpen] = useState(false);
-	const [editTarget, setEditTarget] = useState<StoryBlockEditTarget | null>(null);
-	const [tableFormatTarget, setTableFormatTarget] = useState<StoryTableFormatEditTarget | null>(null);
-	const [hasFileChanges, setHasFileChanges] = useState(false);
+	const blockEdits = useCustomStoryBlockEdits({
+		storyId,
+		chatId,
+		storySlug,
+		versionNumber: content?.version.number,
+	});
 	const [questionChatId, setQuestionChatId] = useState<string | null>(null);
+	const fileEdits = useCustomStoryFileEdits(story.dataSource, content?.version.number ?? 0);
 	const presence = useStoryEditSession({
-		target: storyId ? { storyId, chatId, storySlug } : null,
-		isEditing: editTarget !== null || tableFormatTarget !== null || hasFileChanges,
+		target: isReadonly || !storyId ? null : { storyId, chatId, storySlug },
+		isEditing: !isReadonly && (blockEdits.isEditing || fileEdits.hasChanges),
 		conversationChatId: questionChatId,
 	});
-	const canEditBlocks = story.isViewingLatest && !story.isAgentRunning && !story.isArchived && presence.canEdit;
-	useCloseWhenUneditable(canEditBlocks, () => {
-		setEditTarget(null);
-		setTableFormatTarget(null);
+	const canChangeVersion = !isReadonly && story.isViewingLatest && !story.isAgentRunning && !story.isArchived;
+	const canEditBlocks = canChangeVersion && presence.canEditBlocks;
+	const canSaveFiles = canChangeVersion && presence.canEdit && customStoryCreationEnabled;
+	const exitGuard = useStoryExitGuard({
+		isDirty: fileEdits.hasChanges,
+		canSave: canSaveFiles && fileEdits.isSavable,
+		save: fileEdits.save,
+		discard: fileEdits.discard,
 	});
+	useCloseWhenUneditable(canEditBlocks, blockEdits.closeAll);
 
-	const handleEditBlock = useCallback(
-		(payload: StoryBlockEditPayload) => {
-			if (content) {
-				setEditTarget({ chatId, storySlug, versionNumber: content.version.number, payload });
-			}
-		},
-		[chatId, content, storySlug],
+	const versionNumber = content?.version.number;
+	const chartSettingsTarget = useMemo(
+		() => (versionNumber ? { chatId, storySlug, versionNumber } : null),
+		[chatId, storySlug, versionNumber],
 	);
-	const handleEditTableFormat = useCallback(
-		(request: StoryTableFormatEditRequest) => {
-			if (content) {
-				setTableFormatTarget({ chatId, storySlug, versionNumber: content.version.number, request });
-			}
-		},
-		[chatId, content, storySlug],
-	);
+	const handleSaveChartSettings = useSaveChartSettings(chartSettingsTarget);
 	const handleAsk = useCallback(
 		({ text, block, intent }: StoryElementCitation) => {
 			requestAsk({ chatId: null, selection: { text, block, intent, storySlug } });
@@ -113,15 +125,15 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 	);
 
 	useTrackViewDuration({ assetType: 'story', chatId, storyId, versionNumber: story.viewedVersion ?? undefined });
-	const showAskBar = Boolean(storyId) && !story.isArchived;
+	const showAskBar = !isReadonly && Boolean(storyId) && !story.isArchived;
 
 	return (
 		<div className='relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-background'>
 			<StoryPageHeader
 				title={content?.title ?? story.versionsQuery.data?.title ?? storySlug}
 				authorName={authorName}
-				storyChat={{ storyId, isOwner, canEdit: true, canChat: !story.isArchived }}
-				canDuplicate={!story.isArchived && customStoryCreationEnabled}
+				storyChat={isReadonly ? undefined : { storyId, isOwner, canEdit: true, canChat: !story.isArchived }}
+				canDuplicate={!isReadonly && !story.isArchived && customStoryCreationEnabled}
 				viewedVersionNumber={story.viewedVersion ?? undefined}
 				live={{
 					isLive: live.isLive,
@@ -129,16 +141,20 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 					lastRefreshFailure: content?.lastRefreshFailure,
 					isRefreshing: live.isRefreshing,
 					isUpdating: live.isUpdating,
-					onRefresh: isOwner ? live.handleRefreshData : undefined,
-					onOpenSettings: isOwner ? () => setIsLiveSettingsOpen(true) : undefined,
+					onRefresh: !isReadonly && isOwner ? live.handleRefreshData : undefined,
+					onOpenSettings: !isReadonly && isOwner ? () => setIsLiveSettingsOpen(true) : undefined,
 				}}
 				download={{ chatId, storySlug, isOwner: true, onDownload: story.download }}
 				storyId={storyId}
-				canRename={isOwner && presence.canEdit}
+				canRename={!isReadonly && isOwner && presence.canEditBlocks}
 				isShared={sharing.isShared}
-				onShare={isOwner ? () => sharing.setIsShareDialogOpen(true) : undefined}
-				onOpenAnalytics={isOwner ? () => setIsAnalyticsOpen(true) : undefined}
-				viewModeControls={{ viewMode, onViewModeChange: setViewMode }}
+				onShare={!isReadonly && isOwner ? () => sharing.setIsShareDialogOpen(true) : undefined}
+				onOpenAnalytics={!isReadonly && isOwner ? () => setIsAnalyticsOpen(true) : undefined}
+				viewModeControls={{
+					viewMode,
+					onViewModeChange: setViewMode,
+					unsavedFiles: customStoryUnsavedFiles(fileEdits, canSaveFiles),
+				}}
 				elementSelection={
 					showAskBar && viewMode === 'app'
 						? { isSelecting: isSelectingElements, onSelectingChange: setIsSelectingElements }
@@ -149,15 +165,24 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 					versions: story.versions,
 					versionDate: story.viewedVersionDate,
 					isViewingLatest: story.isViewingLatest,
-					onSelectVersion: story.goToVersion,
-					onRestore: story.restore,
-					isRestoreDisabled: story.isRestoring || !presence.canEdit,
+					onSelectVersion: (version) => exitGuard.requestExit(() => story.goToVersion(version)),
+					onRestore: isReadonly ? undefined : story.restore,
+					isRestoreDisabled: isReadonly || story.isRestoring || !presence.canEdit,
 				}}
 			/>
 
-			<StoryEditPresenceBanner presence={presence} />
-			{story.isArchived && isOwner && <ArchivedBanner chatId={chatId} storySlug={storySlug} />}
+			{!isReadonly && <StoryEditPresenceBanner presence={presence} />}
+			{!isReadonly && <RowSecurityReviewBanner target={{ kind: 'story', chatId, storySlug }} />}
+			{story.isArchived && isOwner && !isReadonly && <ArchivedBanner chatId={chatId} storySlug={storySlug} />}
 			{story.restoreError && <ActionErrorBanner message={story.restoreError.message} />}
+			{fileEdits.buildErrors.length > 0 && (
+				<div className='border-b px-4 py-2'>
+					<StoryBuildErrors
+						errors={fileEdits.buildErrors}
+						fixMessage={buildFixMessage(storySlug, fileEdits.buildErrors, fileEdits.drafts)}
+					/>
+				</div>
+			)}
 
 			<div className='relative flex min-h-0 flex-1 flex-col'>
 				<CustomStoryViewLayers
@@ -170,27 +195,28 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 							isLoading={story.isLoading}
 							error={story.error}
 							hasPublishedVersion={story.hasPublishedVersion}
-							editable={canEditBlocks && viewMode === 'app'}
-							onEditBlock={handleEditBlock}
-							onEditTableFormat={handleEditTableFormat}
+							editable={canEditBlocks && viewMode === 'app' && !fileEdits.hasChanges}
+							onEditBlock={blockEdits.editBlock}
+							onEditTableFormat={blockEdits.editTableFormat}
+							onSaveChartSettings={handleSaveChartSettings}
 							onAsk={showAskBar ? handleAsk : undefined}
 							isSelectingElements={isSelectingElements && viewMode === 'app'}
+							draftPreview={fileEdits.preview}
+							isDraftPreviewPending={fileEdits.isPreviewPending}
+							draftPreviewKey={fileEdits.preview ? customStoryDraftPreviewKey(fileEdits) : undefined}
 						/>
 					}
 					files={
 						content && (
-							<div
-								className='h-full'
-								style={showAskBar ? { paddingBottom: STORY_ASK_BAR_INSET } : undefined}
-							>
+							<div className='h-full pb-[var(--ask-bar-inset,0px)]'>
 								<CustomStoryFiles
 									key={content.version.id}
 									source={story.dataSource}
 									versionNumber={content.version.number}
 									files={content.files}
-									editable={canEditBlocks && customStoryCreationEnabled}
+									edits={fileEdits}
+									editable={canSaveFiles}
 									onAskAboutCode={showAskBar ? handleAskAboutCode : undefined}
-									onHasChangesChange={setHasFileChanges}
 								/>
 							</div>
 						)
@@ -199,16 +225,9 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 				{showAskBar && storyId && <StoryAskBar storyId={storyId} canEdit onChatChange={setQuestionChatId} />}
 			</div>
 
-			<CustomStoryBlockEditDialog
-				target={canEditBlocks ? editTarget : null}
-				theme={theme}
-				onClose={() => setEditTarget(null)}
-			/>
-			<CustomStoryTableFormatDialog
-				target={canEditBlocks ? tableFormatTarget : null}
-				onClose={() => setTableFormatTarget(null)}
-			/>
-			{isOwner && (
+			<CustomStoryBlockEditDialogs edits={blockEdits} canEditBlocks={canEditBlocks} theme={theme} />
+			<StoryUnsavedChangesDialog {...exitGuard.dialogProps} />
+			{isOwner && !isReadonly && (
 				<>
 					<ShareDialog
 						open={sharing.isShareDialogOpen}
@@ -237,8 +256,8 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 	);
 }
 
-/** A custom story of the user outside any chat: it renders from the rows saved with it and is edited in a new chat. */
-export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
+/** A custom story of the user outside any chat: it renders from the rows saved with it, its blocks are edited in place and the rest in a new chat. */
+export function StandaloneCustomStoryPage({ storyId, isReadonly = false }: { storyId: string; isReadonly?: boolean }) {
 	const versionNav = useStandaloneCustomStoryVersions(storyId);
 	const contentQuery = useQuery(
 		trpc.standaloneCustomStory.getVersion.queryOptions({
@@ -282,8 +301,23 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 
 	useTrackViewDuration({ assetType: 'story', storyId, versionNumber });
 	const isArchived = Boolean(story?.archivedAt);
+	const theme = useActiveStoryTheme(content?.theme);
+	const blockEdits = useCustomStoryBlockEdits({ storyId, chatId: null, storySlug, versionNumber });
+	const [questionChatId, setQuestionChatId] = useState<string | null>(null);
+	const presence = useStoryEditSession({
+		target: isReadonly ? null : { storyId },
+		isEditing: !isReadonly && blockEdits.isEditing,
+		conversationChatId: questionChatId,
+	});
+	const canEditBlocks = !isReadonly && versionNav.isViewingLatest && !isArchived && presence.canEditBlocks;
+	useCloseWhenUneditable(canEditBlocks, blockEdits.closeAll);
+	const chartSettingsTarget = useMemo(
+		() => (versionNumber ? { storyId, versionNumber } : null),
+		[storyId, versionNumber],
+	);
+	const handleSaveChartSettings = useSaveChartSettings(chartSettingsTarget);
 	const isAskInputHidden = viewMode !== 'app';
-	const canAsk = !isArchived && !isAskInputHidden;
+	const canAsk = !isReadonly && !isArchived && !isAskInputHidden;
 	useOnAskRequest(() => {
 		setViewMode('app');
 	});
@@ -292,12 +326,8 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 		<div className='relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-background'>
 			<StoryPageHeader
 				title={content?.title ?? story?.title ?? ''}
-				storyChat={{
-					storyId,
-					isOwner: true,
-					canChat: !isArchived,
-				}}
-				canDuplicate={!isArchived && customStoryCreationEnabled}
+				storyChat={isReadonly ? undefined : { storyId, isOwner: true, canChat: !isArchived }}
+				canDuplicate={!isReadonly && !isArchived && customStoryCreationEnabled}
 				viewedVersionNumber={versionNumber}
 				live={{
 					isLive: live.isLive,
@@ -305,15 +335,15 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 					lastRefreshFailure: content?.lastRefreshFailure,
 					isRefreshing: live.isRefreshing,
 					isUpdating: live.isUpdating,
-					onRefresh: live.handleRefreshData,
-					onOpenSettings: () => setIsLiveSettingsOpen(true),
+					onRefresh: isReadonly ? undefined : live.handleRefreshData,
+					onOpenSettings: isReadonly ? undefined : () => setIsLiveSettingsOpen(true),
 				}}
 				download={{ storyId, isOwner: true, onDownload: download }}
 				storyId={storyId}
-				canRename
+				canRename={!isReadonly}
 				isShared={sharing.isShared}
-				onShare={() => sharing.setIsShareDialogOpen(true)}
-				onOpenAnalytics={() => setIsAnalyticsOpen(true)}
+				onShare={isReadonly ? undefined : () => sharing.setIsShareDialogOpen(true)}
+				onOpenAnalytics={isReadonly ? undefined : () => setIsAnalyticsOpen(true)}
 				viewModeControls={{ viewMode, onViewModeChange: setViewMode }}
 				elementSelection={
 					canAsk ? { isSelecting: isSelectingElements, onSelectingChange: setIsSelectingElements } : undefined
@@ -327,17 +357,23 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 				}}
 			/>
 
+			{!isReadonly && <StoryEditPresenceBanner presence={presence} />}
+
 			<div className='relative flex min-h-0 flex-1 flex-col'>
 				<CustomStoryViewLayers
 					viewMode={viewMode}
 					app={
 						<CustomStoryBody
-							bottomInset={isArchived ? undefined : STORY_ASK_BAR_INSET}
+							bottomInset={canAsk ? STORY_ASK_BAR_INSET : undefined}
 							dataSource={dataSource}
 							content={content}
 							isLoading={contentQuery.isLoading}
 							error={contentQuery.error}
 							hasPublishedVersion
+							editable={canEditBlocks && viewMode === 'app'}
+							onEditBlock={blockEdits.editBlock}
+							onEditTableFormat={blockEdits.editTableFormat}
+							onSaveChartSettings={handleSaveChartSettings}
 							onAsk={canAsk ? handleAsk : undefined}
 							isSelectingElements={canAsk && isSelectingElements}
 						/>
@@ -353,14 +389,24 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 						)
 					}
 				/>
-				{!isArchived && <StoryAskBar storyId={storyId} canEdit isInputHidden={isAskInputHidden} />}
+				{!isReadonly && !isArchived && (
+					<StoryAskBar
+						storyId={storyId}
+						canEdit
+						isInputHidden={isAskInputHidden}
+						onChatChange={setQuestionChatId}
+					/>
+				)}
 			</div>
 
-			<ShareDialog
-				open={sharing.isShareDialogOpen}
-				onOpenChange={sharing.setIsShareDialogOpen}
-				target={{ kind: 'standalone-story', storyId }}
-			/>
+			<CustomStoryBlockEditDialogs edits={blockEdits} canEditBlocks={canEditBlocks} theme={theme} />
+			{!isReadonly && (
+				<ShareDialog
+					open={sharing.isShareDialogOpen}
+					onOpenChange={sharing.setIsShareDialogOpen}
+					target={{ kind: 'standalone-story', storyId }}
+				/>
+			)}
 			<StoryMonitoringDialog open={isAnalyticsOpen} onOpenChange={setIsAnalyticsOpen} storyId={storyId} />
 			<LiveStorySettingsDialog
 				open={isLiveSettingsOpen}
@@ -385,6 +431,7 @@ interface SharedCustomStoryPageProps {
 	isLive: boolean;
 	canRefresh: boolean;
 	storyChatHeader?: Pick<StoryPageHeaderProps, 'storyChat' | 'canDuplicate'>;
+	isReadonly?: boolean;
 }
 
 /** A custom story opened from a share link: data comes through the share, limited to the queries the story uses. */
@@ -396,6 +443,7 @@ export function SharedCustomStoryPage({
 	isLive,
 	canRefresh,
 	storyChatHeader,
+	isReadonly = false,
 }: SharedCustomStoryPageProps) {
 	const queryClient = useQueryClient();
 	const canEdit = useResolvedStory(storyId).data?.canEdit === true;
@@ -428,11 +476,11 @@ export function SharedCustomStoryPage({
 		[storyId],
 	);
 	const download = useCustomStoryDownload(content, dataSource, renderExport);
-	const canAsk = Boolean(storyChatHeader?.storyChat?.canChat);
+	const canAsk = !isReadonly && Boolean(storyChatHeader?.storyChat?.canChat);
 	const [isSelectingElements, setIsSelectingElements] = useElementSelectionMode();
 	const [questionChatId, setQuestionChatId] = useState<string | null>(null);
 	const presence = useStoryEditSession({
-		target: isSignedIn ? { storyId } : null,
+		target: isReadonly || !isSignedIn ? null : { storyId },
 		isEditing: false,
 		conversationChatId: questionChatId,
 	});
@@ -447,7 +495,7 @@ export function SharedCustomStoryPage({
 				cachedAt={content?.cachedAt}
 				lastRefreshFailure={content?.lastRefreshFailure}
 				isRefreshing={refreshMutation.isPending}
-				canRefresh={canRefresh}
+				canRefresh={!isReadonly && canRefresh}
 				onRefresh={() => refreshMutation.mutate({ storyId })}
 				storyId={isSignedIn ? storyId : null}
 				download={{ shareSource: { type: 'story', storyId }, isOwner: false, onDownload: download }}
@@ -455,7 +503,8 @@ export function SharedCustomStoryPage({
 					canAsk ? { isSelecting: isSelectingElements, onSelectingChange: setIsSelectingElements } : undefined
 				}
 			/>
-			<StoryEditPresenceBanner presence={presence} />
+			{!isReadonly && <StoryEditPresenceBanner presence={presence} />}
+			{!isReadonly && <RowSecurityReviewBanner target={{ kind: 'standalone-story', storyId }} />}
 			<div className='relative flex min-h-0 flex-1 flex-col'>
 				<CustomStoryBody
 					bottomInset={canAsk ? STORY_ASK_BAR_INSET : undefined}

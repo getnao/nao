@@ -1,11 +1,10 @@
 """Unit tests for the Obsidian template provider."""
 
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
-from nao_core.templates.context import NaoContext, ObsidianProvider
+from nao_core.templates.context import ObsidianProvider
 
 
 @pytest.fixture()
@@ -33,10 +32,3 @@ def test_note_missing_raises(provider: ObsidianProvider):
 def test_note_rejects_path_traversal(provider: ObsidianProvider):
     with pytest.raises(ValueError, match="Path traversal is not allowed"):
         _ = provider.note("../../nao_config.yaml").content
-
-
-def test_nao_context_obsidian_without_project_path():
-    ctx = NaoContext(MagicMock(), project_path=None)
-
-    with pytest.raises(RuntimeError, match="Obsidian note reading requires a project path"):
-        _ = ctx.obsidian

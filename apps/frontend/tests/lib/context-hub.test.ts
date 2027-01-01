@@ -6,6 +6,7 @@ import {
 	findContextHubItem,
 	findTableOfPath,
 	formatTableLocation,
+	getWarehouseConnectionLabels,
 	groupTablesByLocation,
 	isListedInContextHub,
 	matchesContextHubDoc,
@@ -71,6 +72,45 @@ describe('buildContextHubContent', () => {
 	])('leaves %s out of the hub', (path) => {
 		expect(buildContextHubContent(tree([path]))).toEqual({ tables: [], docs: [] });
 		expect(isListedInContextHub(path)).toBe(false);
+	});
+});
+
+describe('getWarehouseConnectionLabels', () => {
+	const { tables } = buildContextHubContent(
+		tree(['/databases/type=bigquery/database=nao-corp/schema=analytics/table=orders/columns.md']),
+	);
+
+	it('uses an unambiguous synced database when the config identifier is environment-backed', () => {
+		const labels = getWarehouseConnectionLabels(
+			[{ name: 'bigquery', provider: 'bigquery', database: null }],
+			tables,
+		);
+
+		expect(labels.get('bigquery')).toBe('nao-corp');
+	});
+
+	it('does not guess when multiple connections use the same provider', () => {
+		const labels = getWarehouseConnectionLabels(
+			[
+				{ name: 'primary', provider: 'bigquery', database: null },
+				{ name: 'secondary', provider: 'bigquery', database: null },
+			],
+			tables,
+		);
+
+		expect(Object.fromEntries(labels)).toEqual({ primary: 'primary', secondary: 'secondary' });
+	});
+
+	it('uses connection names when configured database labels collide', () => {
+		const labels = getWarehouseConnectionLabels(
+			[
+				{ name: 'primary', provider: 'postgres', database: 'analytics' },
+				{ name: 'replica', provider: 'postgres', database: 'analytics' },
+			],
+			[],
+		);
+
+		expect(Object.fromEntries(labels)).toEqual({ primary: 'primary', replica: 'replica' });
 	});
 });
 

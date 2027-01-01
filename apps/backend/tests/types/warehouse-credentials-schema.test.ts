@@ -2,10 +2,11 @@ import { requestWarehouseCredentials } from '@nao/shared/tools';
 import { describe, expect, it } from 'vitest';
 
 import {
+	confluenceContextSourceSchema,
 	warehouseContextSourcesInputSchema,
 	warehouseProvisioningInputSchema,
 } from '../../src/types/onboarding/warehouse-provisioning';
-import { warehouseCredentialsSchema } from '../../src/types/warehouse';
+import { warehouseConnectionCredentialsUpdateSchema, warehouseCredentialsSchema } from '../../src/types/warehouse';
 
 describe('warehouse credentials schema', () => {
 	it.each([...requestWarehouseCredentials.PROVIDERS])('accepts the %s credentials envelope', (provider) => {
@@ -76,7 +77,6 @@ describe('warehouse credentials schema', () => {
 			schemas: ['analytics'],
 			tables: [],
 		});
-
 		expect(
 			warehouseProvisioningInputSchema.safeParse({
 				provider: 'postgres',
@@ -137,42 +137,120 @@ describe('warehouse credentials schema', () => {
 			},
 		});
 
-		expect(
-			warehouseContextSourcesInputSchema.safeParse({
-				jobId: '11111111-1111-4111-8111-111111111111',
-				contextSources: {
-					notion: {
-						apiKey: 'secret',
-						pages: [],
-					},
+		for (const contextSources of [
+			{ notion: { apiKey: 'secret', pages: [] } },
+			{
+				github: {
+					repoFullName: 'https://github.com/acme/analytics',
+					branch: 'main',
+					accessToken: 'github_pat_project-token',
 				},
-			}).success,
-		).toBe(false);
+			},
+			{
+				github: {
+					repoFullName: 'acme/analytics',
+					branch: 'main',
+					accessToken: 'ghp_classic-token',
+				},
+			},
+		]) {
+			expect(
+				warehouseContextSourcesInputSchema.safeParse({
+					jobId: '11111111-1111-4111-8111-111111111111',
+					contextSources,
+				}).success,
+			).toBe(false);
+		}
+	});
 
-		expect(
-			warehouseContextSourcesInputSchema.safeParse({
-				jobId: '11111111-1111-4111-8111-111111111111',
-				contextSources: {
-					github: {
-						repoFullName: 'https://github.com/acme/analytics',
-						branch: 'main',
-						accessToken: 'github_pat_project-token',
-					},
-				},
-			}).success,
-		).toBe(false);
+	it('accepts optional authentication and SSH tunnel operations', () => {
+		const input = {
+			connectionName: 'analytics',
+			configHash: 'a'.repeat(64),
+			values: {},
+		};
 
+		expect(warehouseConnectionCredentialsUpdateSchema.parse(input)).toEqual(input);
 		expect(
-			warehouseContextSourcesInputSchema.safeParse({
-				jobId: '11111111-1111-4111-8111-111111111111',
-				contextSources: {
-					github: {
-						repoFullName: 'acme/analytics',
-						branch: 'main',
-						accessToken: 'ghp_classic-token',
+			warehouseConnectionCredentialsUpdateSchema.parse({
+				...input,
+				removeFields: ['schema_name'],
+				sshTunnel: {
+					action: 'update',
+					values: {},
+					removeFields: ['sshPrivateKeyPassphrase'],
+				},
+			}),
+		).toMatchObject({
+			removeFields: ['schema_name'],
+			sshTunnel: { action: 'update', removeFields: ['sshPrivateKeyPassphrase'] },
+		});
+		expect(
+			warehouseConnectionCredentialsUpdateSchema.parse({
+				...input,
+				sshTunnel: {
+					action: 'update',
+					values: {
+						sshHost: 'bastion.example.com',
+						sshPort: 22,
+						sshUsername: 'nao',
+						sshPrivateKey: 'private-key',
+						sshPrivateKeyPassphrase: 'passphrase',
+						sshHostKey: 'bastion.example.com ssh-ed25519 public-key',
 					},
 				},
+			}),
+		).toMatchObject({ sshTunnel: { action: 'update' } });
+	});
+
+	it.each([
+		{ authenticationMethod: 'unsupported' },
+		{ values: { schema_name: 'private' }, removeFields: ['schema_name'] },
+		{ sshTunnel: { action: 'update', values: {} } },
+		{ sshTunnel: { action: 'update', values: { sshPort: 0 } } },
+		{
+			sshTunnel: {
+				action: 'update',
+				values: { sshPrivateKeyPassphrase: 'new-passphrase' },
+				removeFields: ['sshPrivateKeyPassphrase'],
+			},
+		},
+	])('rejects an invalid credential update operation: %o', (operation) => {
+		expect(
+			warehouseConnectionCredentialsUpdateSchema.safeParse({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: {},
+				...operation,
 			}).success,
 		).toBe(false);
 	});
+
+	it('keeps the Confluence site URL as it was parsed, without a trailing slash', () => {
+		expect(parseConfluenceSite('https://acme.atlassian.net/wiki/')).toMatchObject({
+			success: true,
+			data: { baseUrl: 'https://acme.atlassian.net/wiki' },
+		});
+	});
+
+	it.each([
+		['a backslash that hides another host', 'https://acme.atlassian.net\\@10.0.0.5:8443/wiki'],
+		['credentials before the host', 'https://user:secret@acme.atlassian.net/wiki'],
+		['a port', 'https://acme.atlassian.net:8443/wiki'],
+		['a query string', 'https://acme.atlassian.net/wiki?next=1'],
+		['a fragment', 'https://acme.atlassian.net/wiki#page'],
+		['plain http', 'http://acme.atlassian.net/wiki'],
+		['another host', 'https://atlassian.net.example.com/wiki'],
+	])('refuses a Confluence site URL with %s', (_reason, baseUrl) => {
+		expect(parseConfluenceSite(baseUrl).success).toBe(false);
+	});
 });
+
+function parseConfluenceSite(baseUrl: string) {
+	return confluenceContextSourceSchema.safeParse({
+		baseUrl,
+		email: 'person@acme.com',
+		apiToken: 'secret',
+		pages: ['123'],
+	});
+}

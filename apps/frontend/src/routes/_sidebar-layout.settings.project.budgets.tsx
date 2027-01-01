@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 
 import { BudgetSettings } from '@/components/settings/budget-settings';
+import { ConversationCostSettings } from '@/components/settings/conversation-cost-settings';
 import { MemberBudgetSettings } from '@/components/settings/member-budget-settings';
 import { MyMemberBudget } from '@/components/settings/my-member-budget';
 import { UnpricedModelsWarning } from '@/components/settings/unpriced-models-warning';
@@ -68,7 +69,10 @@ function BudgetPage() {
 			<TabPanel idBase={TAB_ID_BASE} tabId={activeTab} className='flex flex-col gap-12'>
 				{isAdmin && <UnpricedModelsWarning />}
 				{activeTab === 'general' ? (
-					<BudgetSettings />
+					<>
+						<BudgetSettings />
+						<ConversationCostSettings />
+					</>
 				) : isAdmin ? (
 					<MemberBudgetSettings isLicensed={hasMemberBudget} />
 				) : (

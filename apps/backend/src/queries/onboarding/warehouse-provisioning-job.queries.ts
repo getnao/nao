@@ -326,3 +326,14 @@ function appendStep(status: WarehouseProvisioningStatus, attempt?: number): SQL 
 		? sql`coalesce(${steps}, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('status', ${status}::text, 'at', ${at}::text, 'attempt', ${stepAttempt}::int))`
 		: sql`json_insert(coalesce(${steps}, '[]'), '$[#]', json_object('status', ${status}, 'at', ${at}, 'attempt', ${stepAttempt}))`;
 }
+
+export async function isConnectMyDataProject(projectId: string): Promise<boolean> {
+	const [job] = await db
+		.select({ id: s.warehouseProvisioningJob.id })
+		.from(s.warehouseProvisioningJob)
+		.where(and(eq(s.warehouseProvisioningJob.projectId, projectId), eq(s.warehouseProvisioningJob.status, 'ready')))
+		.limit(1)
+		.execute();
+
+	return Boolean(job);
+}

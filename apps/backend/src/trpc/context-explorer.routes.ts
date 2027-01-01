@@ -2,6 +2,7 @@ import { REPO_PROVIDERS } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
+import { env } from '../env';
 import * as activityQueries from '../queries/activity.queries';
 import * as chatQueries from '../queries/chat.queries';
 import { generateContextCommitMessage } from '../services/context-commit-message.service';
@@ -51,6 +52,7 @@ import {
 	listTableFileOwners,
 } from '../services/context-file-header.service';
 import { getMostReadContextFiles } from '../services/context-file-reads.service';
+import { getContextGraph } from '../services/context-graph.service';
 import { listRecentContextChanges } from '../services/context-recent-changes.service';
 import { tryApplyProjectGroupsFile } from '../services/groups-config-apply.service';
 import { assertRepositoryEditable, readManagedGithubRepositoryFullName } from '../services/managed-github-repository';
@@ -304,6 +306,13 @@ export const contextExplorerRoutes = {
 	),
 
 	getMostReadFiles: contextAdminProtectedProcedure.query(async ({ ctx }) => getMostReadContextFiles(ctx.project.id)),
+
+	getGraph: contextAdminProtectedProcedure.query(({ ctx }) => {
+		if (!env.BETA_CONTEXT_GRAPH_ENABLED) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'The context graph is not enabled.' });
+		}
+		return getContextGraph(ctx.project.id, requireProjectPath(ctx.project.path));
+	}),
 
 	getFileSummaries: contextAdminProtectedProcedure.query(async ({ ctx }) => {
 		const access = await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user);

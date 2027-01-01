@@ -43,15 +43,15 @@ def _build_jwt_auth(token: str):
 class TrinoDatabaseContext(DatabaseContext):
     """Trino context with table/column comment discovery via information_schema."""
 
-    def _trino_catalog(self) -> str:
-        return str(cast(Any, self._conn).current_catalog)
+    def __init__(self, conn: BaseBackend, schema: str, table_name: str, catalog: str):
+        super().__init__(conn, schema, table_name)
+        self._catalog = catalog.lower()
 
-    def description(self) -> str | None:
-        catalog = self._trino_catalog()
+    def _fetch_description(self) -> str | None:
         query = f"""
             SELECT comment
             FROM system.metadata.table_comments
-            WHERE catalog_name = '{catalog}'
+            WHERE catalog_name = '{self._catalog}'
                 AND schema_name = '{self._schema}'
                 AND table_name = '{self._table_name}'
         """.strip()
@@ -65,8 +65,8 @@ class TrinoDatabaseContext(DatabaseContext):
             pass
         return None
 
-    def columns(self) -> list[dict[str, Any]]:
-        cols = super().columns()
+    def _load_columns(self) -> list[dict[str, Any]]:
+        cols = self._load_base_columns()
         try:
             table_qualified = f"{self._quote(self._schema)}.{self._quote(self._table_name)}"
             query = f"DESCRIBE {table_qualified}"
@@ -116,7 +116,7 @@ class TrinoDatabaseContext(DatabaseContext):
     def _build_top_values_query(self, col: dict) -> str:
         col_sql = self._quote(col["name"])
         table_sql = f"{self._quote(self._schema)}.{self._quote(self._table_name)}"
-        partition_filter = self._partition_filter()
+        partition_filter = self._cached_partition_filter()
         where_clause = f"WHERE {partition_filter}" if partition_filter else ""
         return f"""
             SELECT {col_sql} AS value, COUNT(*) AS cnt
@@ -175,7 +175,7 @@ class TrinoConfig(DatabaseConfig):
         """
         if self.jwt_token_file:
             try:
-                with open(self.jwt_token_file, encoding="utf-8") as fh:
+                with open(self._resolve_project_relative_path(self.jwt_token_file), encoding="utf-8") as fh:
                     token = fh.read().strip()
                 if token:
                     return token
@@ -246,7 +246,9 @@ class TrinoConfig(DatabaseConfig):
         }
 
         if http_scheme == "https":
-            kwargs["verify"] = self.verify
+            kwargs["verify"] = (
+                self._resolve_project_relative_path(self.verify) if isinstance(self.verify, str) else self.verify
+            )
 
         if self.schema_name:
             kwargs["schema"] = self.schema_name
@@ -289,7 +291,7 @@ class TrinoConfig(DatabaseConfig):
         return []
 
     def create_context(self, conn: BaseBackend, schema: str, table_name: str) -> TrinoDatabaseContext:
-        return TrinoDatabaseContext(conn, schema, table_name)
+        return TrinoDatabaseContext(conn, schema, table_name, catalog=self.catalog)
 
     def check_connection(self) -> tuple[bool, str]:
         """Test connectivity to Trino."""

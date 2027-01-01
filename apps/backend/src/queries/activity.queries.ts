@@ -1,4 +1,4 @@
-import { aliasedTable, and, desc, eq, inArray, lte, ne, notExists, or, sql } from 'drizzle-orm';
+import { aliasedTable, and, desc, eq, gt, inArray, lte, ne, notExists, or, sql } from 'drizzle-orm';
 
 import s, {
 	type ActivityTrigger,
@@ -9,6 +9,7 @@ import s, {
 	type StoryVisibility,
 } from '../db/abstractSchema';
 import { db } from '../db/db';
+import type { StoryRefreshActivityPayload } from '../types/story-monitoring';
 import { databaseNow } from './database-time';
 import { listLockedUserGroupIds } from './locked-user-groups';
 
@@ -251,11 +252,12 @@ export const failActivity = async (
 
 export const getLatestStoryRefreshFailure = async (
 	storyId: string,
-): Promise<{ errorMessage: string; failedAt: Date } | null> => {
+): Promise<{ errorMessage: string; failedAt: Date; payload: StoryRefreshActivityPayload | null } | null> => {
 	const [latestRefresh] = await db
 		.select({
 			status: s.activity.status,
 			errorMessage: s.activity.errorMessage,
+			payload: s.activity.payload,
 			startedAt: s.activity.startedAt,
 			completedAt: s.activity.completedAt,
 		})
@@ -268,11 +270,27 @@ export const getLatestStoryRefreshFailure = async (
 	if (!latestRefresh || latestRefresh.status !== 'failed') {
 		return null;
 	}
+	const failedAt = latestRefresh.completedAt ?? latestRefresh.startedAt;
+	if (await hasStoryVersionSavedAfter(storyId, failedAt)) {
+		return null;
+	}
 
 	return {
 		errorMessage: latestRefresh.errorMessage ?? 'Story refresh failed.',
-		failedAt: latestRefresh.completedAt ?? latestRefresh.startedAt,
+		failedAt,
+		payload: latestRefresh.payload as StoryRefreshActivityPayload | null,
 	};
+};
+
+/** A version saved after a failed refresh, like a fix, is not described by that failure. */
+const hasStoryVersionSavedAfter = async (storyId: string, date: Date): Promise<boolean> => {
+	const [version] = await db
+		.select({ id: s.storyVersion.id })
+		.from(s.storyVersion)
+		.where(and(eq(s.storyVersion.storyId, storyId), gt(s.storyVersion.createdAt, date)))
+		.limit(1)
+		.execute();
+	return version !== undefined;
 };
 
 export const failStaleActivities = async (): Promise<number> => {

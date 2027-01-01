@@ -6,14 +6,15 @@ import { automationEditorAgent } from '../agents/profiles/automation-editor';
 import { contextEditorAgent } from '../agents/profiles/context-editor';
 import type { AgentProfile } from '../agents/profiles/types';
 import type { DBProject } from '../db/abstractSchema';
-import { noProjectMessage } from '../env';
+import { env, noProjectMessage } from '../env';
 import * as chatQueries from '../queries/chat.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as userQueries from '../queries/user.queries';
 import type { AgentRequest } from '../types/chat';
+import { canRoleUseAdminMode } from '../utils/admin-mode';
 import { HandlerError } from '../utils/error';
 import { isOpenProject } from '../utils/open-projects';
-import { resolveEditedAutomationId } from './automation-editor.service';
+import { resolveEditedAutomation } from './automation-editor.service';
 import { canRoleReceiveChatFeedback } from './automation-feedback-trigger.service';
 import { assertProjectCloudBillingAccess } from './cloud-billing-access.service';
 import { assertCanEditContextFromChat } from './context-editor.service';
@@ -36,6 +37,8 @@ export interface AgentRun {
 	profile: AgentProfile;
 	model: LlmSelectedModel | undefined;
 	unbilledManagedAiUsage: boolean;
+	userRole?: UserRole;
+	seatVerified?: boolean;
 	/** Gives back what the run reserved when it fails before streaming. */
 	release?: () => Promise<void>;
 }
@@ -99,6 +102,8 @@ async function authorizeMemberAgentRun({ userId, body, projectId }: AuthorizedAg
 		profile: await resolveMemberAgentProfile({ userId, body, projectId }, userRole),
 		model: body.model,
 		unbilledManagedAiUsage: false,
+		userRole,
+		seatVerified: true,
 	};
 }
 
@@ -107,11 +112,12 @@ async function resolveMemberAgentProfile(
 	userRole: UserRole,
 ): Promise<AgentProfile> {
 	if (body.automationDraft) {
-		const automationId = await resolveEditedAutomationId({ userId, projectId, chatId: body.chatId });
+		const automation = await resolveEditedAutomation({ userId, projectId, chatId: body.chatId });
 		return automationEditorAgent({
 			draft: body.automationDraft,
-			automationId,
+			automation,
 			canUseChatFeedback: canRoleReceiveChatFeedback(userRole),
+			userRole,
 		});
 	}
 	if (body.contextHub) {
@@ -122,8 +128,13 @@ async function resolveMemberAgentProfile(
 		]);
 		return contextEditorAgent({ editor, shown });
 	}
-	const canUseAdminAgent = userRole === 'admin' || userRole === 'context_admin';
-	return body.adminMode && canUseAdminAgent ? adminAgent : analyticsAgent;
+	if (!body.adminMode || !canRoleUseAdminMode(userRole)) {
+		return analyticsAgent;
+	}
+	if (!env.ADMIN_MODE_ENABLED) {
+		throw new HandlerError('FORBIDDEN', 'Admin mode is turned off on this server. Start a new chat.');
+	}
+	return adminAgent;
 }
 
 async function getContextEditor(userId: string): Promise<{ id: string; name: string; email: string }> {

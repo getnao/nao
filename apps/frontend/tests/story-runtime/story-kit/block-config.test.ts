@@ -1,11 +1,7 @@
+import { kitBlockFromConfig } from '@nao/shared/story-kit-block';
 import { describe, expect, it } from 'vitest';
 
-import {
-	chartBlockConfig,
-	kitBlockFromConfig,
-	resolveChart,
-	resolveShowLegend,
-} from '@/story-runtime/story-kit/block-config';
+import { chartBlockConfig, resolveChart, resolveShowLegend } from '@/story-runtime/story-kit/block-config';
 import { diffKitBlock } from '@/lib/story-kit-block-edit';
 
 const RESOLVED = { xAxisKey: 'month', series: [{ key: 'inspections' }] };
@@ -56,6 +52,17 @@ describe('story-kit chart legend config', () => {
 			set: { showLegend: false },
 			unset: [],
 		});
+	});
+});
+
+describe('story-kit chart height config', () => {
+	it('preserves height through rendering and visual edits', () => {
+		const original = chartBlockConfig('bar', 'q1', 'Inspections', RESOLVED, {});
+		const resized = chartBlockConfig('bar', 'q1', 'Inspections', RESOLVED, { height: 500 });
+		const block = { component: 'BarChart' as const, props: {} };
+
+		expect(kitBlockFromConfig(resized).props.height).toBe(500);
+		expect(diffKitBlock(block, original, resized)).toEqual({ set: { height: 500 }, unset: [] });
 	});
 });
 

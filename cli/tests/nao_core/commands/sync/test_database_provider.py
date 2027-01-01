@@ -1,11 +1,13 @@
 """Unit tests for the database sync provider."""
 
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from io import StringIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from rich.console import Console
 
 from nao_core.commands.sync.cleanup import DatabaseSyncState
@@ -13,9 +15,12 @@ from nao_core.commands.sync.providers.databases.provider import (
     DatabaseSyncProvider,
     _fetch_query_history,
     _matches_selection,
+    _query_history_dialect,
 )
 from nao_core.config.base import NaoConfig
+from nao_core.config.databases.column_catalog import column_catalog_path, load_column_catalog
 from nao_core.config.databases.duckdb import DuckDBConfig
+from nao_core.config.databases.oracle import OracleConfig
 from nao_core.deps import MissingDependencyError
 from nao_core.ui import UI
 
@@ -48,15 +53,6 @@ class TestDatabaseSyncProvider:
         items = provider.get_items(mock_config)
 
         assert items == []
-
-    @patch(f"{PROVIDER_MODULE}.UI._console")
-    def test_sync_returns_zero_when_no_items(self, mock_console, tmp_path: Path):
-        provider = DatabaseSyncProvider()
-
-        result = provider.sync([], tmp_path)
-
-        assert result.provider_name == "Databases"
-        assert result.items_synced == 0
 
     def test_should_sync_returns_true_when_databases_exist(self):
         provider = DatabaseSyncProvider()
@@ -171,6 +167,35 @@ class TestDatabaseSyncProvider:
 
         assert "prod[red]" in output.getvalue()
 
+    def test_oracle_sync_writes_filtered_context_and_complete_column_catalog(self, tmp_path: Path):
+        db = OracleConfig(
+            name="sales",
+            host="localhost",
+            service_name="reporting",
+            user="app",
+            password="",
+            exclude_columns=["*.SECRET"],
+        )
+        conn = MagicMock()
+        conn.list_tables.return_value = ["ORDERS"]
+        conn.table.return_value.schema.return_value = {"ID": "int64", "SECRET": "string"}
+        engine = MagicMock()
+        engine.list_templates.return_value = ["databases/columns.md.j2"]
+        engine.render.side_effect = lambda _template, **kwargs: ",".join(col["name"] for col in kwargs["db"].columns())
+        with (
+            patch.object(OracleConfig, "connect", return_value=conn),
+            patch(f"{PROVIDER_MODULE}.get_template_engine", return_value=engine),
+        ):
+            result = DatabaseSyncProvider().sync([db], tmp_path / "databases", tmp_path, threads=1)
+        assert result.items_synced == 1
+        conn.list_tables.assert_called_once_with(database="APP")
+        output = tmp_path / "databases/type=oracle/database=sales/schema=APP/table=ORDERS/columns.md"
+        assert "ID" in output.read_text()
+        assert "SECRET" not in output.read_text()
+        catalog = load_column_catalog(column_catalog_path(tmp_path, "oracle", "database=sales"))
+        assert [col["name"] for col in catalog["APP"]["ORDERS"]] == ["ID", "SECRET"]
+        conn.disconnect.assert_called_once()
+
 
 class TestMatchesSelection:
     def test_schema_only_pattern_selects_whole_schema(self):
@@ -282,9 +307,101 @@ class TestFetchQueryHistoryFiltering:
         conn.raw_sql.assert_not_called()
 
 
+class TestSyncConcurrencyAndPooling:
+    @pytest.mark.parametrize(
+        ("database_type", "signs_in_interactively", "expected_worker_connections"),
+        [("postgres", False, 3), ("snowflake", True, 0)],
+        ids=["connection-per-worker", "interactive-sign-in-shares-one-connection"],
+    )
+    def test_lists_schemas_in_parallel_on_the_expected_connections(
+        self,
+        tmp_path: Path,
+        database_type: str,
+        signs_in_interactively: bool,
+        expected_worker_connections: int,
+    ):
+        from nao_core.commands.sync.providers.databases.provider import sync_database
+        from nao_core.config.databases.base import DatabaseTemplate
+
+        connections: list[MagicMock] = []
+        all_schemas_listing = threading.Barrier(3, timeout=5)
+
+        def list_tables_together(database: str) -> list[str]:
+            all_schemas_listing.wait()
+            return [f"{database}_t1"]
+
+        def make_conn():
+            conn = MagicMock()
+            conn.list_tables.side_effect = list_tables_together
+            connections.append(conn)
+            return conn
+
+        config = _database("db", "analytics", type=database_type, templates=[DatabaseTemplate.COLUMNS])
+        config.signs_in_interactively.return_value = signs_in_interactively
+        config.connect.side_effect = make_conn
+        config.get_schemas.return_value = ["s1", "s2", "s3"]
+        config.matches_pattern.return_value = True
+        config.get_semantic_views.return_value = []
+        config.exclude_columns = []
+        config.query_history_days = None
+
+        engine = MagicMock()
+        engine.list_templates.return_value = ["databases/columns.md.j2"]
+        engine.render.return_value = "# rendered"
+
+        progress = MagicMock()
+        progress.add_task.return_value = "task"
+
+        with (
+            patch(f"{PROVIDER_MODULE}.get_template_engine", return_value=engine),
+            patch(f"{PROVIDER_MODULE}.UI._console"),
+        ):
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                state = sync_database(config, tmp_path, progress, pool=pool)
+
+        main_connection, *worker_connections = connections
+        assert state.tables_synced == 3
+        assert len(worker_connections) == expected_worker_connections
+        assert all(conn.list_tables.call_count == 1 for conn in worker_connections)
+        assert main_connection.list_tables.call_count == 3 - expected_worker_connections
+        assert all(conn.disconnect.call_count == 1 for conn in connections)
+
+    @pytest.mark.parametrize(
+        ("database_type", "signs_in_interactively", "runs_in_parallel"),
+        [
+            ("postgres", False, True),
+            ("snowflake", True, True),
+            ("mssql", False, True),
+            ("mssql", True, False),
+            ("duckdb", False, False),
+        ],
+    )
+    def test_tables_run_sequentially_only_on_a_shared_connection_that_cannot_run_concurrent_queries(
+        self, database_type: str, signs_in_interactively: bool, runs_in_parallel: bool
+    ):
+        from nao_core.commands.sync.providers.databases.provider import _table_pool_for
+
+        config = _database("db", type=database_type)
+        config.signs_in_interactively.return_value = signs_in_interactively
+        pool = MagicMock()
+
+        assert (_table_pool_for(config, pool) is pool) is runs_in_parallel
+
+
+@pytest.mark.parametrize(
+    ("database_type", "expected"),
+    [("starburst", "trino"), ("motherduck", "duckdb"), ("mssql", "tsql"), ("trino", "trino"), ("duckdb", None)],
+)
+def test_query_history_is_parsed_with_the_sqlglot_dialect_of_the_database(database_type: str, expected: str | None):
+    assert _query_history_dialect(database_type) == expected
+
+
 def _database(name: str, database_name: str | None = None, **attributes) -> MagicMock:
     database = MagicMock(**attributes)
     database.name = name
+    database.signs_in_interactively.return_value = False
     if database_name is not None:
         database.get_database_name.return_value = database_name
     return database

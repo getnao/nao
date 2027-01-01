@@ -24,6 +24,8 @@ from nao_core.text_files import read_text
 from .repos.base import normalize_relative_path
 from .secrets import contains_secret_reference
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 MAX_CONFIG_NODES = 100_000
 FILE_REFERENCE_KEY = "from_file"
 REPOSITORIES_SECTION = "repos"
@@ -178,7 +180,7 @@ def _read_referenced_file(project_path: Path, file: str) -> Any:
         return _MISSING
 
     try:
-        value = yaml.safe_load(read_text(file_path))
+        value = yaml.load(read_text(file_path), Loader=_YAML_LOADER)
     except yaml.YAMLError as error:
         raise ValueError(f"{FILE_REFERENCE_KEY} '{file}' is not valid YAML: {error}") from error
 

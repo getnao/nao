@@ -5,12 +5,15 @@ export type AudienceEventType = (typeof AUDIENCE_EVENT_TYPES)[number];
 
 export type AudienceAsset = { assetType: 'story'; storyId: string } | { assetType: 'chat'; chatId: string };
 
-/** What one person did with the asset over the period, for one kind of event. */
+/** One row in the audience activity list. Views are individual visits; other types stay grouped per person. */
 export interface AudienceActivity {
+	actorUserId: string | null;
 	actorName: string | null;
 	type: AudienceEventType;
 	count: number;
 	lastAt: Date;
+	/** Time spent on this visit, when we recorded it. */
+	durationMs?: number | null;
 	/** The person's latest vote, for feedback. */
 	vote?: 'up' | 'down';
 	explanation?: string;

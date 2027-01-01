@@ -1,9 +1,9 @@
-import { memo, useCallback, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight } from 'lucide-react';
 import type { CitationPayload, ColumnLineageNode } from '@nao/shared';
 import { cn } from '@/lib/utils';
-import { formatSQL } from '@/lib/sql-formatter';
+import { formatSQLAsync } from '@/lib/sql-formatter-async';
 import { trpc } from '@/main';
 import { useSidePanelActions } from '@/contexts/side-panel';
 import { SidePanelHeader } from '@/components/side-panel/side-panel-header';
@@ -125,13 +125,28 @@ const PopoverContent = memo(
 );
 
 function CitationSidePanel({ data }: { data: CitationPayload }) {
+	const [formattedSql, setFormattedSql] = useState(data.sql_query);
+
+	useEffect(() => {
+		let active = true;
+		setFormattedSql(data.sql_query);
+		void formatSQLAsync(data.sql_query).then((formatted) => {
+			if (active) {
+				setFormattedSql(formatted);
+			}
+		});
+		return () => {
+			active = false;
+		};
+	}, [data.sql_query]);
+
 	return (
 		<div className='flex h-full min-h-0 flex-col bg-background'>
 			<SidePanelHeader title='Citation' label='Column lineage' />
 			<div className='flex-1 space-y-4 overflow-y-auto p-4'>
 				<CitationSection title='SQL Query'>
 					<pre className='overflow-x-auto rounded bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap'>
-						{formatSQL(data.sql_query)}
+						{formattedSql}
 					</pre>
 				</CitationSection>
 

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.hoisted(() => {
 	process.env.MODE = 'test';
@@ -15,10 +15,6 @@ const mocks = vi.hoisted(() => ({
 	logError: vi.fn(),
 }));
 
-vi.mock('../../src/services/managed-github-repository', async (importOriginal) => ({
-	...(await importOriginal<typeof import('../../src/services/managed-github-repository')>()),
-	publishManagedGithubRepositoryUpdate: mocks.publishManagedGithubRepositoryUpdate,
-}));
 vi.mock('../../src/utils/logger', async (importOriginal) => {
 	const original = await importOriginal<typeof import('../../src/utils/logger')>();
 	return { ...original, logger: { ...original.logger, error: mocks.logError } };
@@ -26,6 +22,7 @@ vi.mock('../../src/utils/logger', async (importOriginal) => {
 
 import type { ContextExplorerFileAccess } from '../../src/services/context-explorer.service';
 import {
+	__setManagedRepositoryPublisherForTesting,
 	createDraftFile,
 	getFileTree,
 	MAX_CONTEXT_FILE_SIZE,
@@ -67,6 +64,8 @@ describe('context explorer worktree writes', () => {
 	let liveSnapshot: Record<string, Buffer>;
 
 	beforeEach(async () => {
+		mocks.publishManagedGithubRepositoryUpdate.mockReset();
+		__setManagedRepositoryPublisherForTesting(mocks.publishManagedGithubRepositoryUpdate);
 		fixture = createContextGitFixture(createTemporaryFolder('nao-context-write-'), {
 			'nao_config.yaml': 'name: project\n',
 			'context.md': 'repository content\n',
@@ -100,6 +99,9 @@ describe('context explorer worktree writes', () => {
 		});
 		liveSnapshot = snapshot(fixture.live);
 		access = await fileAccess(fixture.context);
+	});
+	afterAll(() => {
+		__setManagedRepositoryPublisherForTesting(null);
 	});
 
 	it('reads and writes tracked content only in the worktree with optimistic locking', async () => {

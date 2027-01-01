@@ -7,7 +7,6 @@ import pytest
 from nao_core.commands.sync.markers import (
     ContextFileKind,
     ensure_annotations_file,
-    kind_of,
     marker_for,
     with_generated_marker,
 )
@@ -53,20 +52,3 @@ def test_ensure_annotations_file_never_overwrites_existing(tmp_path):
     ensure_annotations_file(tmp_path)
 
     assert annotations_file.read_text() == custom_content
-
-
-def test_kind_of_detects_generated_content():
-    content = with_generated_marker("# users\n\nSome content.")
-
-    assert kind_of(content) is ContextFileKind.GENERATED
-
-
-def test_kind_of_detects_manual_content(tmp_path):
-    ensure_annotations_file(tmp_path)
-    content = (tmp_path / "annotations.md").read_text()
-
-    assert kind_of(content) is ContextFileKind.MANUAL
-
-
-def test_kind_of_returns_none_without_marker():
-    assert kind_of("# users\n\nJust some content, no marker.") is None

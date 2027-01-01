@@ -29,6 +29,7 @@ export const automationDraftSchema = z.object({
 		.default({}),
 	modelProvider: z.string().max(100).optional(),
 	modelId: z.string().max(255).optional(),
+	llmConfigId: z.string().max(255).optional(),
 	mcpEnabled: z.boolean(),
 	mcpServers: z.array(z.string().max(255)).max(100).optional(),
 	integrations: z.object({
@@ -81,6 +82,8 @@ export interface AutomationDraftUpdateResult {
 }
 
 export const UPDATE_AUTOMATION_TOOL_NAME = 'update_automation';
+
+export const SAVE_AUTOMATION_TOOL_NAME = 'save_automation';
 
 export function applyAutomationDraftUpdate<TDraft extends AutomationDraft>(
 	draft: TDraft,

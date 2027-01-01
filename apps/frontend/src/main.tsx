@@ -1,7 +1,6 @@
 import './styles.css';
-import 'katex/dist/katex.min.css';
 import { StrictMode } from 'react';
-import { createTRPCClient, httpBatchLink, loggerLink } from '@trpc/client';
+import { createTRPCClient, httpBatchStreamLink, httpLink, loggerLink, splitLink } from '@trpc/client';
 import { createTRPCOptionsProxy } from '@trpc/tanstack-react-query';
 import { RouterProvider, createRouter } from '@tanstack/react-router';
 import ReactDOM from 'react-dom/client';
@@ -9,7 +8,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import superjson from 'superjson';
 import { PostHogProvider } from './contexts/posthog.provider';
 import { ThemeProvider } from './contexts/theme.provider';
-import { McpProvider } from './contexts/mcp';
 import { AppErrorBoundary } from './components/app-error-boundary';
 import { RouterErrorPage } from './components/route-error-page';
 import { TooltipProvider } from './components/ui/tooltip';
@@ -20,12 +18,17 @@ import {
 	getProjectRequestHeaders,
 	subscribeToExternalActiveProjectChanges,
 } from './lib/active-project';
+import { getMcpAppAuthorizationHeader } from './lib/mcp-app-session';
+import { trackPageUnload } from './lib/page-unload';
 import { reloadOnStaleChunkError } from './lib/stale-chunk-reload';
 import { routeTree } from './routeTree.gen';
 import reportWebVitals from './reportWebVitals';
+import type { InboxSearch } from './lib/inbox-actions';
+import type { Operation } from '@trpc/client';
 import type { TrpcRouter } from '@nao/backend/trpc';
 
 reloadOnStaleChunkError();
+trackPageUnload();
 
 // Register the router instance for type safety
 declare module '@tanstack/react-router' {
@@ -34,6 +37,7 @@ declare module '@tanstack/react-router' {
 	}
 	interface HistoryState {
 		fromMessageSend?: boolean;
+		fromInbox?: InboxSearch;
 		openStorySlug?: string;
 	}
 }
@@ -71,6 +75,9 @@ const activeOrganizationRecovery = createActiveOrganizationRecovery({
 	invalidateRouter: () => void router.invalidate(),
 });
 
+/** A streamed response sends its headers before the procedure runs, so a procedure setting a cookie needs a plain one. */
+const COOKIE_SETTING_PROCEDURES = new Set(['storyGuest.verifyCode']);
+
 /** TRPC client for typed requests to the backend */
 export const trpcClient = createTRPCClient<TrpcRouter>({
 	links: [
@@ -78,25 +85,36 @@ export const trpcClient = createTRPCClient<TrpcRouter>({
 			enabled: (opts) => import.meta.env.DEV || (opts.direction === 'down' && opts.result instanceof Error),
 		}),
 		activeOrganizationRecovery.link,
-		httpBatchLink({
-			url: '/api/trpc',
-			transformer: superjson,
-			maxURLLength: 4000,
-			headers({ opList }) {
-				const activeProjectId = getActiveProjectId();
-				const activeOrganizationId = getActiveOrganizationId();
-				activeOrganizationRecovery.trackRequests(
-					opList.map((operation) => operation.id),
-					{ organizationId: activeOrganizationId, projectId: activeProjectId },
-				);
-				return {
-					...getProjectRequestHeaders(),
-					...(activeOrganizationId ? { 'x-nao-organization-id': activeOrganizationId } : {}),
-				};
-			},
+		splitLink({
+			condition: (operation) => COOKIE_SETTING_PROCEDURES.has(operation.path),
+			true: httpLink({
+				url: '/api/trpc',
+				transformer: superjson,
+				headers: ({ op }) => getRequestHeaders([op]),
+			}),
+			false: httpBatchStreamLink({
+				url: '/api/trpc',
+				transformer: superjson,
+				maxURLLength: 4000,
+				headers: ({ opList }) => getRequestHeaders(opList),
+			}),
 		}),
 	],
 });
+
+function getRequestHeaders(operations: Operation[]) {
+	const activeProjectId = getActiveProjectId();
+	const activeOrganizationId = getActiveOrganizationId();
+	activeOrganizationRecovery.trackRequests(
+		operations.map((operation) => operation.id),
+		{ organizationId: activeOrganizationId, projectId: activeProjectId },
+	);
+	return {
+		...getMcpAppAuthorizationHeader(),
+		...getProjectRequestHeaders(),
+		...(activeOrganizationId ? { 'x-nao-organization-id': activeOrganizationId } : {}),
+	};
+}
 
 /** TRPC proxy that uses the trpc and query client */
 export const trpc = createTRPCOptionsProxy<TrpcRouter>({
@@ -113,13 +131,11 @@ if (!rootElement.innerHTML) {
 			<AppErrorBoundary>
 				<ThemeProvider>
 					<QueryClientProvider client={queryClient}>
-						<McpProvider>
-							<PostHogProvider>
-								<TooltipProvider>
-									<RouterProvider router={router} />
-								</TooltipProvider>
-							</PostHogProvider>
-						</McpProvider>
+						<PostHogProvider>
+							<TooltipProvider>
+								<RouterProvider router={router} />
+							</TooltipProvider>
+						</PostHogProvider>
 					</QueryClientProvider>
 				</ThemeProvider>
 			</AppErrorBoundary>

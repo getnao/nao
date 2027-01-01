@@ -101,3 +101,52 @@ export function countDisplayCharts(messages: UIMessage[]): number {
 	}
 	return count;
 }
+
+const HORIZONTAL_LABEL_GAP = 12;
+const ROTATED_LABEL_GAP = 2;
+const CHAR_WIDTH_RATIO = 0.6;
+const LABEL_ANGLE_SIN = Math.sin((35 * Math.PI) / 180);
+const MIN_TICK_FONT = 9;
+const MAX_TICK_FONT = 12;
+const MAX_TICK_LABEL_HEIGHT = 44;
+
+export interface CategoryAxisLayout {
+	compact: boolean;
+	fontSize?: number;
+	maxLabelChars?: number;
+	interval?: number;
+}
+
+/**
+ * Keeps category labels horizontal while they fit side by side, otherwise slants them at 35°.
+ * Slanted labels are parallel, so two neighbours only collide when the perpendicular distance
+ * between them (the category width times sin 35°) is smaller than the font, not when a label is
+ * wider than its category. Labels are skipped only past that point.
+ */
+export function resolveCategoryAxisLayout(
+	axisWidth: number,
+	categoryCount: number,
+	longestLabelLength: number,
+): CategoryAxisLayout {
+	const categoryWidth = axisWidth / Math.max(categoryCount, 1);
+	const horizontalLabelWidth = longestLabelLength * MAX_TICK_FONT * CHAR_WIDTH_RATIO + HORIZONTAL_LABEL_GAP;
+	if (axisWidth <= 0 || categoryWidth >= horizontalLabelWidth) {
+		return { compact: false };
+	}
+
+	const labelSpacing = categoryWidth * LABEL_ANGLE_SIN;
+	const fontFittingSpacing = labelSpacing - ROTATED_LABEL_GAP;
+	const fontFittingLength = MAX_TICK_LABEL_HEIGHT / (longestLabelLength * CHAR_WIDTH_RATIO * LABEL_ANGLE_SIN);
+	const fontSize = Math.floor(
+		Math.max(MIN_TICK_FONT, Math.min(MAX_TICK_FONT, fontFittingSpacing, fontFittingLength)),
+	);
+	const maxLabelChars = Math.floor(MAX_TICK_LABEL_HEIGHT / (fontSize * CHAR_WIDTH_RATIO * LABEL_ANGLE_SIN));
+	const stride = Math.ceil((fontSize + ROTATED_LABEL_GAP) / labelSpacing);
+
+	return {
+		compact: true,
+		fontSize,
+		maxLabelChars: longestLabelLength > maxLabelChars ? maxLabelChars : undefined,
+		interval: stride > 1 ? stride - 1 : undefined,
+	};
+}

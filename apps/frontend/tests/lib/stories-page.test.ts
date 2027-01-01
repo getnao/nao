@@ -21,8 +21,8 @@ const BOARD_FILE = {
 
 describe('stories library filters', () => {
 	const items = [
-		buildStory({ storyId: 'live-custom', isLive: true, format: 'custom' }),
-		buildStory({ storyId: 'favorite', isFavorited: true }),
+		buildStory({ storyId: 'live-custom', isLive: true, format: 'custom', creationSource: 'mcp' }),
+		buildStory({ storyId: 'favorite', isFavorited: true, creationSource: 'slack' }),
 		buildStory({
 			storyId: 'shared-by-me',
 			sharing: { visibility: 'project', sharedWithCount: 0, sharedWithGroupCount: 0, isPinned: false },
@@ -41,6 +41,9 @@ describe('stories library filters', () => {
 		[{ owner: 'me' }, ['live-custom', 'favorite', 'shared-by-me']],
 		[{ owner: 'others' }, ['shared-with-me']],
 		[{ sharedOnly: true, owner: 'me' }, ['shared-by-me']],
+		[{ source: 'mcp' }, ['live-custom']],
+		[{ source: 'slack' }, ['favorite']],
+		[{ source: 'chat' }, ['shared-by-me', 'shared-with-me']],
 	])('keeps only stories matching %o', (filters, expectedIds) => {
 		const result = filterStories(items, '', { ...DEFAULT_FILTERS, ...filters });
 
@@ -165,6 +168,7 @@ function buildStory(overrides: Partial<StoryItem> & { storyId: string }): StoryI
 		kpiPreviewData: null,
 		canShowThumbnail: true,
 		format: 'classic',
+		creationSource: 'chat',
 		version: 1,
 		isLive: false,
 		isCertified: false,

@@ -11,7 +11,7 @@ describe('ExploreSubagentPrompt user rules', () => {
 		'points the agent at RULES.md only when the injected rules are an excerpt ($isUserRulesExcerpt)',
 		({ isUserRulesExcerpt, structure, section }) => {
 			const markdown = renderToMarkdown(
-				ExploreSubagentPrompt({ userRules: 'Always answer in euros.', isUserRulesExcerpt }),
+				ExploreSubagentPrompt({ maxSteps: 15, userRules: 'Always answer in euros.', isUserRulesExcerpt }),
 			);
 			const rulesLine = markdown.split('\n').find((line) => line.startsWith('- `RULES.md` —')) ?? '';
 

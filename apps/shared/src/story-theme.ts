@@ -51,6 +51,7 @@ const MIN_HEADER_INK_CONTRAST = 4.5;
 
 export const MIN_CHART_SERIES_COLORS = 3;
 export const MAX_CHART_SERIES_COLORS = 11;
+export const CHART_SERIES_CSS_SLOTS = 12;
 export const MAX_FONT_STYLESHEETS = 4;
 
 const DEFAULT_SURFACES = { page: '#ffffff', sunken: '#f8f8f8' };
@@ -137,7 +138,7 @@ const storyTextObjectSchema = z.object({
 
 export const storyTextSchema = z.preprocess(seedTypographyFromLegacy, storyTextObjectSchema);
 
-/** KPI, chart and any other framed block; tables and text have their own slots. */
+/** KPI, chart, table card and any other framed block; the table grid and text have their own slots. */
 export const storyBlockSchema = z.object({
 	background: hexColor.default(DEFAULT_BLOCK.background),
 	/** Also used for rules and inputs. */
@@ -152,14 +153,14 @@ export const storyBlockSchema = z.object({
 	kpiStyle: z.enum(STORY_KPI_STYLES).default(DEFAULT_BLOCK.kpiStyle),
 });
 
-/** Tables draw their own frame, so they are styled apart from blocks. */
+/** The grid inside a table; the card around it is a block. */
 export const storyTableSchema = z.object({
 	background: hexColor.default(DEFAULT_TABLE.background),
 	headerBackground: hexColor.default(DEFAULT_TABLE.headerBackground),
 	headerText: hexColor.default(DEFAULT_TABLE.headerText),
-	/** Frame, header rule and cell dividers. */
+	/** Header rule and cell dividers. */
 	borderColor: hexColor.default(DEFAULT_TABLE.borderColor),
-	/** Frame width in px; 0 draws no frame. */
+	/** Header rule width in px; 0 draws no rule. */
 	borderWidth: z.number().min(0).max(4).default(DEFAULT_TABLE.borderWidth),
 	stripedRows: z.boolean().default(DEFAULT_TABLE.stripedRows),
 });
@@ -254,31 +255,7 @@ export function sameThemePair(a: StoryThemePair, b: StoryThemePair): boolean {
 	return sameTheme(a.light, b.light) && sameTheme(a.dark, b.dark);
 }
 
-/** No name and no logo shows nothing, a missing logo falls back to the name, and the name sits beside a logo only when both exist. */
-export function normalizeBrandHeader(brand: StoryTheme['brand']): StoryTheme['brand'] {
-	const hasName = brand.name.trim().length > 0;
-	const hasLogo = Boolean(brand.logo);
-	if (!hasName && !hasLogo) {
-		return { ...brand, header: 'none', showName: false };
-	}
-	if (!hasLogo && (brand.header === 'logo' || brand.header === 'band')) {
-		return { ...brand, header: 'name', showName: false };
-	}
-	if (!hasName && brand.header === 'name') {
-		return { ...brand, header: 'logo', showName: false };
-	}
-	return { ...brand, showName: brand.showName && hasName && hasLogo && brand.header !== 'name' };
-}
-
-export function showsBrandIdentity(brand: StoryTheme['brand']): boolean {
-	if (brand.header === 'none') {
-		return false;
-	}
-	if (brand.header === 'name') {
-		return Boolean(brand.name);
-	}
-	return Boolean(brand.logo || (brand.showName && brand.name));
-}
+export { normalizeBrandHeader, showsBrandIdentity } from './story-brand-mark';
 
 /**
  * The bridge to the running app: a custom story container gets these as inline
@@ -316,6 +293,10 @@ export function storyThemeToCssVars(theme: StoryTheme): Record<string, string> {
 		'--input': theme.block.borderColor,
 		'--story-block-border-width': `${theme.block.borderWidth}px`,
 		'--story-frame-border-width': `${frameBorderWidth(theme)}px`,
+		'--story-virtual-tab-bg':
+			frameBorderWidth(theme) > 0
+				? theme.surfaces.page
+				: `color-mix(in srgb,${theme.surfaces.page} 50%,${theme.block.background})`,
 		...radiusScale(theme.block.radius),
 
 		'--story-table-bg': theme.table.background,
@@ -343,10 +324,19 @@ export function storyThemeToCssVars(theme: StoryTheme): Record<string, string> {
 		'--story-header-radius': theme.brand.header === 'band' ? `${theme.block.radius}px` : '0',
 
 		'color-scheme': mode,
+		...chartSeriesCssVars(theme.charts.series),
 	};
 
-	for (let index = 0; index < MAX_CHART_SERIES_COLORS; index++) {
-		vars[`--chart-${index + 1}`] = theme.charts.series[index % theme.charts.series.length];
+	return vars;
+}
+
+export function chartSeriesCssVars(series: string[]): Record<string, string> {
+	if (series.length === 0) {
+		return {};
+	}
+	const vars: Record<string, string> = {};
+	for (let index = 0; index < CHART_SERIES_CSS_SLOTS; index++) {
+		vars[`--chart-${index + 1}`] = series[index % series.length];
 	}
 	return vars;
 }
@@ -356,8 +346,8 @@ export function hasFlatBlocks(theme: StoryTheme): boolean {
 	return contrastRatio(theme.block.background, theme.surfaces.page) < FLAT_BLOCK_STEP;
 }
 
-/** Filter panels and tabs follow the block border, but keep a hairline when flat blocks would leave them invisible. */
-function frameBorderWidth(theme: StoryTheme): number {
+/** Filter panels, tabs and table cards follow the block border, but keep a hairline when flat blocks would leave them invisible. */
+export function frameBorderWidth(theme: StoryTheme): number {
 	return hasFlatBlocks(theme)
 		? Math.max(theme.block.borderWidth, MIN_FLAT_FRAME_BORDER_WIDTH)
 		: theme.block.borderWidth;

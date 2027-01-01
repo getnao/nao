@@ -60,7 +60,7 @@ it('does not ask for the status of a visitor who is not signed in', () => {
 	expect(screen.getByText('The app')).toBeTruthy();
 });
 
-it('replaces the app until the setup is closed, so the backup codes stay visible once it is on', () => {
+it('replaces the app until the setup is closed, so the backup codes stay visible once it is on', async () => {
 	const gate = renderGate();
 	expect(screen.queryByText('The app')).toBeNull();
 
@@ -73,6 +73,6 @@ it('replaces the app until the setup is closed, so the backup codes stay visible
 	);
 	expect(screen.queryByText('The app')).toBeNull();
 
-	fireEvent.click(screen.getByRole('button', { name: 'Close setup' }));
+	fireEvent.click(await screen.findByRole('button', { name: 'Close setup' }));
 	expect(screen.getByText('The app')).toBeTruthy();
 });

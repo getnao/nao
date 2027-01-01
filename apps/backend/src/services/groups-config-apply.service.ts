@@ -1,9 +1,13 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
 import {
 	columnSecurityTableKey,
 	compileRowSecurityConditions,
-	isDatabaseContextTableGranted,
+	EMPTY_PROJECT_COLUMN_SECURITY,
+	EMPTY_PROJECT_ROW_SECURITY,
+	type ProjectColumnSecurity,
+	type ProjectRowSecurity,
 	rowSecurityTableKey,
 	serializeUserGroupColumnPolicies,
 	serializeUserGroupConfig,
@@ -18,6 +22,7 @@ import { env, isCloud } from '../env';
 import * as groupsConfigQueries from '../queries/groups-config.queries';
 import * as orgQueries from '../queries/organization.queries';
 import * as projectQueries from '../queries/project.queries';
+import * as storyViewerDataCacheQueries from '../queries/story-viewer-data-cache.queries';
 import * as userQueries from '../queries/user.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
 import { withKeyedLock } from '../utils/keyed-lock';
@@ -25,10 +30,12 @@ import { logger, serializeError } from '../utils/logger';
 import { registerEnvLlmConfigs } from './env-llm-config.service';
 import {
 	assignConfigIds,
+	GROUPS_CONFIG_FILENAME,
 	GroupsConfigError,
 	lintGroupsConfig,
 	type NormalizedUserGroupsConfig,
 	type NormalizedUserGroupSettings,
+	type ProtectedTables,
 	readGroupsConfig,
 	requireGroupsConfig,
 } from './groups-config.service';
@@ -38,7 +45,13 @@ import { revokeUnauthorizedProjectWideShares } from './project-sharing.service';
 import { validateWarehouseRowPredicate } from './warehouse-sql.service';
 
 export const CODE_MANAGED_GROUPS_MESSAGE =
-	'This project manages user groups in groups.yaml. Edit and deploy that file instead.';
+	'This project manages user groups and protected tables in groups.yaml. Edit and deploy that file instead.';
+const ROW_SECURITY_LICENSE_MESSAGE =
+	'Protected tables, row and column policies and restricted MCP or skill access require an Enterprise license.';
+const EMPTY_PROTECTED_TABLES: ProtectedTables = {
+	columnSecurity: EMPTY_PROJECT_COLUMN_SECURITY,
+	rowSecurity: EMPTY_PROJECT_ROW_SECURITY,
+};
 
 export async function validateProjectGroupsFile(
 	projectId: string,
@@ -70,18 +83,13 @@ export async function validateNewProjectGroupsFile(
 	if (!(await hasFeature(LICENSE_FEATURES.userGroups, { orgId }))) {
 		throw new GroupsConfigError('Code-managed user groups require a user groups license.');
 	}
-	if ([config.allUsers, ...config.groups].some((settings) => settings.rowPolicies.policies.length > 0)) {
-		throw new GroupsConfigError('Register protected tables before defining row policies in groups.yaml.');
-	}
-	if ([config.allUsers, ...config.groups].some((settings) => settings.columnPolicies.policies.length > 0)) {
-		throw new GroupsConfigError('Register hidden columns before defining column policies in groups.yaml.');
-	}
 	if (requiresRowSecurityLicense(config) && !(await hasFeature(LICENSE_FEATURES.rowLevelSecurity, { orgId }))) {
-		throw new GroupsConfigError('Restricted MCP or skill access requires an Enterprise license.');
+		throw new GroupsConfigError(ROW_SECURITY_LICENSE_MESSAGE);
 	}
 	if (requiresSsoLicense(config) && !(await hasFeature(LICENSE_FEATURES.sso, { orgId }))) {
 		throw new GroupsConfigError('SSO group mappings require an Enterprise license.');
 	}
+	await assertSecurityPolicies(config, config.protectedTables ?? EMPTY_PROTECTED_TABLES);
 	return config;
 }
 
@@ -110,6 +118,9 @@ export async function applyProjectGroupsFile(
 				await validateGroupsConfig(projectId, requiredConfig);
 			}
 			await groupsConfigQueries.applyGroupsConfigWritePlan(plan);
+			if (plan.protectedTablesChanged) {
+				await storyViewerDataCacheQueries.invalidateProjectViewerCaches(projectId);
+			}
 			return true;
 		});
 		if (config || (await groupsConfigQueries.isGroupsConfigManaged(projectId))) {
@@ -204,7 +215,10 @@ export async function assertGroupsUiManaged(projectId: string): Promise<void> {
 	}
 }
 
-export async function getGroupsConfigStatus(projectId: string): Promise<{
+export async function getGroupsConfigStatus(
+	projectId: string,
+	projectPath: string | null,
+): Promise<{
 	mode: 'ui' | 'code';
 	appliedAt: Date | null;
 	lastAttemptFailed: boolean;
@@ -213,7 +227,9 @@ export async function getGroupsConfigStatus(projectId: string): Promise<{
 }> {
 	const status = await groupsConfigQueries.getGroupsConfigStatus(projectId);
 	if (!status.appliedAt) {
-		return { mode: 'ui', ...status, pendingEmails: [] };
+		return projectPath !== null && fs.existsSync(path.join(projectPath, GROUPS_CONFIG_FILENAME))
+			? { mode: 'ui', ...status, pendingEmails: [] }
+			: { mode: 'ui', appliedAt: null, lastAttemptFailed: false, errorMessage: null, pendingEmails: [] };
 	}
 	const [groups, users] = await Promise.all([
 		groupsConfigQueries.listStoredUserGroups(projectId),
@@ -240,14 +256,20 @@ async function validateGroupsConfig(projectId: string, config: NormalizedUserGro
 		throw new GroupsConfigError('Code-managed user groups require a user groups license.');
 	}
 	if (requiresRowSecurityLicense(config) && !(await hasFeature(LICENSE_FEATURES.rowLevelSecurity, { projectId }))) {
-		throw new GroupsConfigError(
-			'Row and column policies and restricted MCP or skill access require an Enterprise license.',
-		);
+		throw new GroupsConfigError(ROW_SECURITY_LICENSE_MESSAGE);
 	}
 	if (requiresSsoLicense(config) && !(await hasFeature(LICENSE_FEATURES.sso, { projectId }))) {
 		throw new GroupsConfigError('SSO group mappings require an Enterprise license.');
 	}
-	await Promise.all([assertRowPolicies(projectId, config), assertColumnPolicies(projectId, config)]);
+	await assertSecurityPolicies(config, config.protectedTables ?? (await readStoredProtectedTables(projectId)));
+}
+
+async function readStoredProtectedTables(projectId: string): Promise<ProtectedTables> {
+	const [columnSecurity, rowSecurity] = await Promise.all([
+		userGroupQueries.getProjectColumnSecurity(projectId),
+		userGroupQueries.getProjectRowSecurity(projectId),
+	]);
+	return { columnSecurity, rowSecurity };
 }
 
 function assertNoSsoEnvMappings(): void {
@@ -270,12 +292,18 @@ async function logGroupsConfigFailure(task: () => Promise<unknown>, context: Rec
 }
 
 function requiresRowSecurityLicense(config: NormalizedUserGroupsConfig): boolean {
-	return [config.allUsers, ...config.groups].some(
-		(settings) =>
-			settings.rowPolicies.policies.length > 0 ||
-			settings.columnPolicies.policies.length > 0 ||
-			(settings.mcpAccess.mode === 'restricted' && settings.mcpAccess.grants.length > 0) ||
-			(settings.skillsAccess.mode === 'restricted' && settings.skillsAccess.skills.length > 0),
+	const declaresProtectedTables =
+		(config.protectedTables?.columnSecurity.tables.length ?? 0) > 0 ||
+		(config.protectedTables?.rowSecurity.tables.length ?? 0) > 0;
+	return (
+		declaresProtectedTables ||
+		[config.allUsers, ...config.groups].some(
+			(settings) =>
+				settings.rowPolicies.policies.length > 0 ||
+				settings.columnPolicies.policies.length > 0 ||
+				(settings.mcpAccess.mode === 'restricted' && settings.mcpAccess.grants.length > 0) ||
+				(settings.skillsAccess.mode === 'restricted' && settings.skillsAccess.skills.length > 0),
+		)
 	);
 }
 
@@ -293,9 +321,10 @@ async function buildWritePlan(
 	config: NormalizedUserGroupsConfig,
 	actorUserId: string | null,
 ): Promise<groupsConfigQueries.GroupsConfigWritePlan> {
-	const [storedGroups, users] = await Promise.all([
+	const [storedGroups, users, storedProtectedTables] = await Promise.all([
 		groupsConfigQueries.listStoredUserGroups(projectId),
 		projectQueries.listUsersWithProjectAccess(projectId),
+		readStoredProtectedTables(projectId),
 	]);
 	const allUsers = storedGroups.find((group) => group.isDefault);
 	if (!allUsers) {
@@ -347,6 +376,10 @@ async function buildWritePlan(
 		allUsersValues: storedSettings(config.allUsers, idsByConfigId),
 		groups,
 		archivedGroups,
+		protectedTables: config.protectedTables,
+		protectedTablesChanged:
+			config.protectedTables !== null &&
+			JSON.stringify(config.protectedTables) !== JSON.stringify(storedProtectedTables),
 	};
 }
 
@@ -415,11 +448,18 @@ function buildNewProjectWritePlan(
 			};
 		}),
 		archivedGroups: [],
+		protectedTables: config.protectedTables,
+		protectedTablesChanged: config.protectedTables !== null,
 	};
 }
 
 function changesOnlyMemberEmails(plan: groupsConfigQueries.GroupsConfigWritePlan): boolean {
-	if (!plan.allUsersExisting || plan.archivedGroups.length > 0 || plan.groups.some((group) => !group.existing)) {
+	if (
+		!plan.allUsersExisting ||
+		plan.protectedTablesChanged ||
+		plan.archivedGroups.length > 0 ||
+		plan.groups.some((group) => !group.existing)
+	) {
 		return false;
 	}
 	const allUsersExisting = plan.allUsersExisting;
@@ -441,15 +481,19 @@ function changesOnlyMemberEmails(plan: groupsConfigQueries.GroupsConfigWritePlan
 	);
 }
 
-async function assertRowPolicies(projectId: string, config: NormalizedUserGroupsConfig): Promise<void> {
-	const registry = await userGroupQueries.getProjectRowSecurity(projectId);
+async function assertSecurityPolicies(config: NormalizedUserGroupsConfig, registries: ProtectedTables): Promise<void> {
+	assertColumnPolicies(config, registries.columnSecurity);
+	await assertRowPolicies(config, registries.rowSecurity);
+}
+
+async function assertRowPolicies(config: NormalizedUserGroupsConfig, registry: ProjectRowSecurity): Promise<void> {
 	const registered = new Map(registry.tables.map((table) => [rowSecurityTableKey(table), table]));
 	for (const settings of [config.allUsers, ...config.groups]) {
 		for (const policy of settings.rowPolicies.policies) {
 			const table = registered.get(rowSecurityTableKey(policy));
 			if (!table) {
 				throw new GroupsConfigError(
-					`Row policy on ${policy.schema}.${policy.table} references a table that is not protected. Register it in the Row security settings first.`,
+					`Row policy on ${policy.schema}.${policy.table} references a table that is not protected. Add it to protected_tables.rows.`,
 				);
 			}
 			if (policy.access === 'full') {
@@ -470,20 +514,14 @@ async function assertRowPolicies(projectId: string, config: NormalizedUserGroups
 	}
 }
 
-async function assertColumnPolicies(projectId: string, config: NormalizedUserGroupsConfig): Promise<void> {
-	const registry = await userGroupQueries.getProjectColumnSecurity(projectId);
+function assertColumnPolicies(config: NormalizedUserGroupsConfig, registry: ProjectColumnSecurity): void {
 	const registered = new Map(registry.tables.map((table) => [columnSecurityTableKey(table), table]));
 	for (const settings of [config.allUsers, ...config.groups]) {
 		for (const policy of settings.columnPolicies.policies) {
 			const table = registered.get(columnSecurityTableKey(policy));
 			if (!table) {
 				throw new GroupsConfigError(
-					`Column policy on ${policy.schema}.${policy.table} references a table without hidden columns. Register it in the Column security settings first.`,
-				);
-			}
-			if (!isDatabaseContextTableGranted(settings.databaseAccess, policy)) {
-				throw new GroupsConfigError(
-					`Column access cannot be granted without access to ${table.schema}.${table.table}.`,
+					`Column policy on ${policy.schema}.${policy.table} references a table without hidden columns. Add it to protected_tables.columns.`,
 				);
 			}
 			if (policy.grantedColumns.some((column) => !table.restrictedColumns.includes(column))) {

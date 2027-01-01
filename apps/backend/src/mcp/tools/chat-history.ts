@@ -10,19 +10,19 @@ import * as userQueries from '../../queries/user.queries';
 import { MESSAGE_SOURCES, type UIMessage, type UIMessagePart } from '../../types/chat';
 import type { ProjectChatsFacetKey } from '../../types/project';
 import { isValidIsoDateString } from '../../utils/date';
-import { withQueryResultPreviewsInChat } from '../../utils/query-result-preview';
+import { toChatPreview } from '../../utils/query-result-preview';
 import { truncateMiddle } from '../../utils/utils';
 import type { McpContext } from '../logging';
 import { chatReplayUrl } from '../urls';
-import { jsonToolResult, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, mcpErrorMessage, NAO_DATA_READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
 
 const SEARCH_CHATS_DESCRIPTION =
 	'Search the chat history of every member of this nao project (admins and context admins only).\n\n' +
 	'USE WHEN: you need to audit how people use nao — find chats by author, source (web, slack, mcp…), ' +
 	'tool errors, feedback, number of messages, last activity date, or a search term matched against ' +
 	'titles, message text and author names.\n' +
-	'Returns one page of chat summaries, newest activity first by default. Pass a returned `id` to `get_chat` ' +
-	'to read the full conversation.';
+	'Returns one page of chat summaries, newest activity first by default. Each returned `id` is accepted by ' +
+	'`get_chat` for the full conversation.';
 
 const GET_CHAT_DESCRIPTION =
 	"Read a chat of this nao project as a transcript: every message's text, the agent's thoughts, the tools it called " +
@@ -102,6 +102,7 @@ export function registerChatHistoryTools(server: McpServer, ctx: McpContext): vo
 function registerSearchChats(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'search_chats',
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'Search Chats',
 		description: SEARCH_CHATS_DESCRIPTION,
 		inputSchema: {
@@ -165,6 +166,7 @@ function registerSearchChats(server: McpServer, ctx: McpContext): void {
 function registerGetChat(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'get_chat',
+		annotations: NAO_DATA_READ_ONLY_TOOL,
 		title: 'Get Chat',
 		description: GET_CHAT_DESCRIPTION,
 		inputSchema: {
@@ -191,7 +193,12 @@ function registerGetChat(server: McpServer, ctx: McpContext): void {
 			replayUrl: z.url(),
 			messages: z.array(CHAT_MESSAGE_SCHEMA),
 		},
-		errorMessage: (error) => (error instanceof Error ? error.message : 'get_chat failed. Please try again.'),
+		errorMessage: (error) =>
+			mcpErrorMessage(
+				'get_chat',
+				error instanceof Error ? error.message : undefined,
+				'Check the chat ID and your permission to view project chats, then try again.',
+			),
 		handler: async ({ chat_id, include_tool_outputs, full_tool_inputs }) => {
 			const chatProjectId = await chatQueries.getChatProjectId(chat_id);
 			const [chat, ownerId] =
@@ -210,7 +217,7 @@ function registerGetChat(server: McpServer, ctx: McpContext): void {
 				createdAt: new Date(chat.createdAt).toISOString(),
 				updatedAt: new Date(chat.updatedAt).toISOString(),
 				replayUrl: chatReplayUrl(chat.id),
-				messages: withQueryResultPreviewsInChat(chat).messages.map((message) =>
+				messages: toChatPreview(chat).messages.map((message) =>
 					toChatMessage(message, {
 						includeToolOutputs: include_tool_outputs,
 						fullToolInputs: full_tool_inputs,

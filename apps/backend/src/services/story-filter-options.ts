@@ -35,6 +35,7 @@ import {
 	runBy,
 	type StoryExecutionContext,
 	type StoryQueryScope,
+	type StoryViewerOptions,
 } from './live-story';
 import { compileSemanticQuery, describeSemanticLayerCached, type SemanticQuery } from './semantic-layer.service';
 import { canFilterMetrics, dimensionExpression, semanticBindingsFromCode } from './semantic-story-bindings';
@@ -52,6 +53,7 @@ const STRING_CAST_TYPE_BY_DATABASE_TYPE: Record<string, string> = {
 	databricks: 'STRING',
 	mysql: 'CHAR',
 	mssql: 'NVARCHAR(MAX)',
+	oracle: 'VARCHAR2(4000)',
 	fabric: 'VARCHAR(8000)',
 };
 
@@ -70,9 +72,8 @@ export interface FilterOptionsResult {
 	isComplete: boolean;
 }
 
-interface FilterOptionsExecutionOptions {
+interface FilterOptionsExecutionOptions extends StoryViewerOptions {
 	billingAccessVerifiedProjectId?: string;
-	viewerUserId?: string;
 }
 
 interface StoryFilterContext {
@@ -82,7 +83,7 @@ interface StoryFilterContext {
 	filters: ParsedFilterBlock[];
 	sqlQueries: Record<string, StoredSqlQuery>;
 	/** Option queries run with the access of the story owner. */
-	createExecutionContext: (viewerUserId?: string) => Promise<StoryExecutionContext>;
+	createExecutionContext: (viewerUserId?: string, rowSecurityUserId?: string) => Promise<StoryExecutionContext>;
 	resolveScope: () => Promise<StoryQueryScope>;
 }
 
@@ -150,9 +151,7 @@ async function getFilterOptions(
 		throw new TRPCError({ code: 'NOT_FOUND', message: `Filter "${filterId}" not found in story.` });
 	}
 
-	const viewerUserId = context.chatId
-		? await resolveRestrictedViewerId(context.chatId, requestOptions.viewerUserId)
-		: undefined;
+	const viewerUserId = context.chatId ? await resolveRestrictedViewerId(context.chatId, requestOptions) : undefined;
 	const executionOptions = { ...requestOptions, viewerUserId };
 	if (filter.options?.length && !viewerUserId && !filter.optionsQueryId) {
 		return { options: [...new Set(filter.options)], isComplete: true };
@@ -165,7 +164,7 @@ async function getFilterOptions(
 	const searchText = request.search?.trim().toLocaleLowerCase();
 	const searchPattern = normalizeSearchTerm(request.search);
 	if (viewerUserId) {
-		const executionContext = await context.createExecutionContext(viewerUserId);
+		const executionContext = await context.createExecutionContext(viewerUserId, requestOptions.rowSecurityUserId);
 		const result = await queryFilterOptions(
 			context,
 			filter.id,
@@ -397,7 +396,7 @@ async function fetchWarehouseOptionValues(
 	executionOptions: FilterOptionsExecutionOptions,
 	search?: string,
 ): Promise<Array<string | null>> {
-	const databaseType = search ? await resolveRawSqlDatabaseType(executionContext, source.databaseId) : undefined;
+	const databaseType = await resolveRawSqlDatabaseType(executionContext, source.databaseId);
 	const result = await executeRawSql(buildOptionsSql(source, databaseType, search), {
 		executionContext,
 		databaseId: source.databaseId,
@@ -491,12 +490,18 @@ function buildQueryOptionsSql(sqlQuery: string, databaseType: string, search?: s
 	if (search) {
 		conditions.push(`LOWER(CAST(value AS ${castType})) LIKE ${quoteSqlString(`%${search}%`)}`);
 	}
-	const from = `FROM (${sourceSql}) AS nao_filter_options WHERE ${conditions.join(' AND ')} ORDER BY value`;
+	const isOracle = normalizedDatabaseType.includes('oracle');
+	const subqueryAlias = isOracle ? 'nao_filter_options' : 'AS nao_filter_options';
+	const from = `FROM (${sourceSql}) ${subqueryAlias} WHERE ${conditions.join(' AND ')} ORDER BY value`;
 	const isTSql = ['mssql', 'fabric', 'tsql'].some((type) => normalizedDatabaseType.includes(type));
 	if (isTSql) {
 		return offset === 0
 			? `SELECT DISTINCT TOP (${FILTER_OPTIONS_LIMIT + 1}) value ${from}`
 			: `SELECT DISTINCT value ${from} OFFSET ${offset} ROWS FETCH NEXT ${FILTER_OPTIONS_LIMIT + 1} ROWS ONLY`;
+	}
+	if (isOracle) {
+		const skippedRows = offset > 0 ? ` OFFSET ${offset} ROWS` : '';
+		return `SELECT DISTINCT value ${from}${skippedRows} FETCH NEXT ${FILTER_OPTIONS_LIMIT + 1} ROWS ONLY`;
 	}
 	return `SELECT DISTINCT value ${from} LIMIT ${FILTER_OPTIONS_LIMIT + 1}${offset > 0 ? ` OFFSET ${offset}` : ''}`;
 }
@@ -511,7 +516,11 @@ function buildOptionsSql(source: WarehouseOptionsSource, databaseType: string | 
 		conditions.push(`LOWER(CAST(${source.column} AS ${castType})) LIKE ${quoteSqlString(`%${search}%`)}`);
 	}
 
-	return `SELECT DISTINCT ${source.column} AS value FROM ${source.table} WHERE ${conditions.join(' AND ')} ORDER BY ${source.column} LIMIT ${FILTER_OPTIONS_LIMIT + 1}`;
+	const limit =
+		databaseType === 'oracle'
+			? `FETCH FIRST ${FILTER_OPTIONS_LIMIT + 1} ROWS ONLY`
+			: `LIMIT ${FILTER_OPTIONS_LIMIT + 1}`;
+	return `SELECT DISTINCT ${source.column} AS value FROM ${source.table} WHERE ${conditions.join(' AND ')} ORDER BY ${source.column} ${limit}`;
 }
 
 function buildOptionsSource(
@@ -630,7 +639,8 @@ async function loadStoryFilterContext(chatId: string, storySlug: string): Promis
 		code: version.code,
 		filters: getStoryFiltersFromCode(version.code),
 		sqlQueries: await storyQueries.getSqlQueriesFromCode(chatId, version.code),
-		createExecutionContext: (viewerUserId) => createStoryExecutionContext(chatId, viewerUserId),
+		createExecutionContext: (viewerUserId, rowSecurityUserId) =>
+			createStoryExecutionContext(chatId, viewerUserId, rowSecurityUserId),
 		resolveScope: () => resolveChatQueryScope(chatId),
 	};
 }

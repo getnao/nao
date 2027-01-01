@@ -69,6 +69,7 @@ function SharedChatPage() {
 			<SidePanelProvider
 				isVisible={sidePanel.isVisible}
 				currentStorySlug={sidePanel.currentStorySlug}
+				currentStoryChatId={sidePanel.currentStoryChatId}
 				setCurrentStorySlug={sidePanel.setCurrentStorySlug}
 				currentStoryTabIndex={sidePanel.currentStoryTabIndex}
 				setCurrentStoryTabIndex={sidePanel.setCurrentStoryTabIndex}
@@ -105,7 +106,9 @@ function SharedChatPage() {
 							<div className='relative flex-1 min-w-0'>
 								<ChatMessagesReadonly
 									className='h-full'
-									contentClassName={isViewer ? undefined : 'pb-28'}
+									contentClassName={
+										isViewer ? undefined : 'pb-[var(--ask-bar-inset)] md:pb-[var(--ask-bar-inset)]'
+									}
 									messages={chat.messages}
 									forkMetadata={chat.forkMetadata}
 								/>

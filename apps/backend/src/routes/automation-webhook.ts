@@ -15,7 +15,7 @@ import { logger } from '../utils/logger';
  */
 export const automationWebhookRoutes = async (app: App) => {
 	app.post('/automations/:automationId/run', async (request, reply) => {
-		if (!env.BETA_AUTOMATIONS_ENABLED) {
+		if (!env.AUTOMATIONS_ENABLED) {
 			return reply.status(404).send({ error: 'Automations are disabled on this instance.' });
 		}
 
@@ -42,10 +42,8 @@ export const automationWebhookRoutes = async (app: App) => {
 			return reply.status(403).send({ error: 'Webhook trigger is not enabled for this automation' });
 		}
 
-		// A paused automation stops answering all of its triggers, including the
-		// webhook. Pausing only applies to automations with a schedule — the
-		// derived `enabled` flag is always false when there is no scheduled job.
-		if (automation.scheduledJob && !automation.enabled) {
+		// A paused automation stops answering all of its triggers, including the webhook.
+		if (!automation.enabled) {
 			return reply.status(409).send({ error: 'Automation is paused' });
 		}
 

@@ -8,9 +8,16 @@ import storyTool from '../../src/agents/tools/story';
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { __reloadEnvForTesting } from '../../src/env';
+import type * as ChatQueries from '../../src/queries/chat.queries';
 import { getLatestSqlQueriesByIds } from '../../src/queries/execute-sql.queries';
-import { getLatestVersionByChatAndSlug, getStoryById } from '../../src/queries/story.queries';
+import {
+	getLatestVersionByChatAndSlug,
+	getSqlQueriesByIds,
+	getStoryById,
+	upsertStoryDataCacheByStoryId,
+} from '../../src/queries/story.queries';
 import { getDraftFile } from '../../src/queries/story-file.queries';
+import { upsertStoryQueries } from '../../src/queries/story-query.queries';
 import { findEditableStory } from '../../src/services/editable-story';
 import { attachChatToStandaloneStory } from '../../src/services/standalone-story';
 import {
@@ -27,6 +34,24 @@ import { createToolContext, executeTool } from '../helpers/tool-context';
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
 	return { db: createInMemoryDbWithInlineTransactions() };
+});
+
+const messageSaving = vi.hoisted(() => ({ fails: false }));
+vi.mock('../../src/queries/chat.queries', async (importOriginal) => {
+	const chatQueries = await importOriginal<typeof ChatQueries>();
+	const failWhenAsked = <Args extends unknown[], Result>(save: (...args: Args) => Result) => {
+		return (...args: Args): Result => {
+			if (messageSaving.fails) {
+				throw new Error('The message could not be saved.');
+			}
+			return save(...args);
+		};
+	};
+	return {
+		...chatQueries,
+		upsertMessage: failWhenAsked(chatQueries.upsertMessage),
+		upsertMessageSteps: failWhenAsked(chatQueries.upsertMessageSteps),
+	};
 });
 
 const PROJECT_ID = 'edit-project';
@@ -84,6 +109,24 @@ describe('editing a story from another chat', () => {
 		expect(await getLatestSqlQueriesByIds(ORIGIN_CHAT_ID, new Set(['query_new_chat']))).toMatchObject({
 			query_new_chat: { sqlQuery: 'select region, sum(amount) from orders group by 1' },
 		});
+	});
+
+	it('keeps the story as it was when the queries its new version uses cannot join its chat', async () => {
+		await insertQuery(EDITING_CHAT_ID, 'query_not_copied', 'select 1');
+		const before = await getLatestVersionByChatAndSlug(ORIGIN_CHAT_ID, SLUG);
+		messageSaving.fails = true;
+
+		try {
+			await runStoryTool(
+				{ action: 'replace', id: STORY_ID, code: '# Revenue\n\n<table query_id="query_not_copied" />\n' },
+				{ chatId: EDITING_CHAT_ID, userId: OWNER_ID },
+			).catch(() => null);
+		} finally {
+			messageSaving.fails = false;
+		}
+
+		expect(await getLatestVersionByChatAndSlug(ORIGIN_CHAT_ID, SLUG)).toEqual(before);
+		expect(await getLatestSqlQueriesByIds(ORIGIN_CHAT_ID, new Set(['query_not_copied']))).toEqual({});
 	});
 
 	it('tells apart a story of this chat and one of another chat under the same slug', async () => {
@@ -187,6 +230,31 @@ describe('editing a story from another chat', () => {
 		expect(await db.select().from(s.chat).where(eq(s.chat.title, 'Raced'))).toHaveLength(1);
 	});
 
+	it('keeps a semantic query saved without its compiled SQL readable in the chat a standalone story gets', async () => {
+		const story = {
+			id: 'edit-semantic-story',
+			slug: 'semantic',
+			title: 'Semantic',
+			code: '',
+			format: 'custom' as const,
+		};
+		const semanticQuery = { metrics: ['revenue'], group_by: ['metric_time__month'] };
+		await db.insert(s.story).values({ ...story, userId: OWNER_ID, projectId: PROJECT_ID });
+		await upsertStoryQueries(story.id, { query_semantic: { sqlQuery: '', adminMode: false, semanticQuery } });
+		await upsertStoryDataCacheByStoryId(story.id, {
+			query_semantic: {
+				columns: ['metric_time__month', 'revenue'],
+				data: [{ metric_time__month: '2026-01', revenue: 1 }],
+			},
+		});
+
+		const { chatId } = await attachChatToStandaloneStory(story, { userId: OWNER_ID, projectId: PROJECT_ID });
+
+		expect(await getSqlQueriesByIds(chatId, new Set(['query_semantic']))).toEqual({
+			query_semantic: { sqlQuery: '', adminMode: false, semanticQuery },
+		});
+	});
+
 	it('keeps a standalone story of someone else out of reach of a caller without a chat', async () => {
 		await db.insert(s.story).values({
 			id: 'edit-private-standalone',
@@ -212,7 +280,7 @@ describe('editing a story from another chat', () => {
 	});
 
 	it('mounts the draft of a custom story of another chat under its id', async () => {
-		process.env.BETA_CUSTOM_STORIES_ENABLED = 'true';
+		process.env.CUSTOM_STORIES_ENABLED = 'true';
 		__reloadEnvForTesting();
 		const scope = { chatId: EDITING_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID };
 
@@ -240,7 +308,7 @@ describe('editing a story from another chat', () => {
 	});
 
 	it('finds the files of a custom story of another chat when a search names its id', async () => {
-		process.env.BETA_CUSTOM_STORIES_ENABLED = 'true';
+		process.env.CUSTOM_STORIES_ENABLED = 'true';
 		__reloadEnvForTesting();
 		const scope = { chatId: EDITING_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID };
 		await writeStoryMountFile(scope, `/stories/${CUSTOM_STORY_ID}/app.jsx`, 'export default function App() {}\n');

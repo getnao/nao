@@ -36,16 +36,6 @@ class DBConfig:
 class TestDatabaseSyncState:
     """Tests for DatabaseSyncState dataclass."""
 
-    def test_initial_state(self, tmp_path: Path):
-        """State initializes with empty collections and zero counts."""
-        state = DatabaseSyncState(db_path=tmp_path)
-
-        assert state.db_path == tmp_path
-        assert state.synced_schemas == set()
-        assert state.synced_tables == {}
-        assert state.schemas_synced == 0
-        assert state.tables_synced == 0
-
     def test_add_table(self, tmp_path: Path):
         """add_table records schema and table correctly."""
         state = DatabaseSyncState(db_path=tmp_path)

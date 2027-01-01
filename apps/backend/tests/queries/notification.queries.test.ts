@@ -1,0 +1,99 @@
+import '../../src/env';
+
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+
+import s, { NewNotification } from '../../src/db/abstractSchema';
+import { db } from '../../src/db/db';
+import { findStoryProblem, listNotifications, listOpenStoryProblems } from '../../src/queries/notification.queries';
+
+vi.mock('../../src/db/db', async () => {
+	const { createInMemoryDb } = await import('../helpers/in-memory-db');
+	return { db: createInMemoryDb() };
+});
+
+const USER_ID = 'inbox-user';
+const PROJECT_ID = 'inbox-project';
+const OLDER_NOTIFICATIONS: Array<Pick<NewNotification, 'id' | 'category' | 'payload' | 'readAt'>> = [
+	{ id: 'pending-review', category: 'request', payload: review('approver', 'pending') },
+	{ id: 'read-pending-review', category: 'request', payload: review('approver', 'pending'), readAt: new Date() },
+	{ id: 'decided-review', category: 'request', payload: review('approver', 'approved') },
+	{ id: 'own-pending-request', category: 'request', payload: review('requester', 'pending') },
+	{
+		id: 'deleted-story-review',
+		category: 'request',
+		payload: { ...review('approver', 'pending'), storyId: 'deleted-story' },
+	},
+	{ id: 'unread-problem', category: 'story_health' },
+	{ id: 'read-problem', category: 'story_health', readAt: new Date() },
+	{ id: 'failed-refresh', category: 'story_refresh', payload: { status: 'failed', storyId: 'story-1' } },
+	{
+		id: 'deleted-story-failed-refresh',
+		category: 'story_refresh',
+		payload: { status: 'failed', storyId: 'deleted-story' },
+	},
+	{
+		id: 'resolved-failed-refresh',
+		category: 'story_refresh',
+		payload: { status: 'failed', storyId: 'story-1', resolvedAt: '2026-01-01T00:00:00.000Z' },
+	},
+	{ id: 'refreshed', category: 'story_refresh', payload: { status: 'refreshed' } },
+	{ id: 'shared', category: 'shared' },
+];
+
+describe('listNotifications', () => {
+	beforeAll(async () => {
+		await db.insert(s.organization).values({ id: 'inbox-org', name: 'Inbox Org', slug: 'inbox-org' });
+		await db
+			.insert(s.project)
+			.values({ id: PROJECT_ID, orgId: 'inbox-org', name: 'Inbox Project', type: 'local', path: '/tmp' });
+		await db.insert(s.user).values({ id: USER_ID, name: 'Admin', email: 'inbox@example.com' });
+		await db
+			.insert(s.story)
+			.values({ id: 'story-1', projectId: PROJECT_ID, userId: USER_ID, slug: 'sales', title: 'Sales' });
+		await db
+			.insert(s.notification)
+			.values([
+				...OLDER_NOTIFICATIONS.map((notification, index) => notificationAt(index, notification)),
+				notificationAt(100, { id: 'newest', category: 'shared' }),
+				notificationAt(101, { id: 'newer', category: 'shared' }),
+			]);
+	});
+
+	it('returns the newest notifications, then older ones still waiting for the user, except items about deleted stories', async () => {
+		const notifications = await listNotifications(USER_ID, PROJECT_ID, 2);
+
+		expect(notifications.map((notification) => notification.id)).toEqual([
+			'newer',
+			'newest',
+			'failed-refresh',
+			'unread-problem',
+			'read-pending-review',
+			'pending-review',
+		]);
+	});
+
+	it("finds the user's latest problem with a story, and every open one to resolve", async () => {
+		expect((await findStoryProblem(USER_ID, 'story-1', 'refresh'))?.id).toBe('resolved-failed-refresh');
+		expect(await findStoryProblem(USER_ID, 'story-1', 'delivery')).toBeNull();
+		expect((await listOpenStoryProblems('story-1', 'refresh')).map((notification) => notification.id)).toEqual([
+			'failed-refresh',
+		]);
+	});
+});
+
+function notificationAt(
+	minute: number,
+	notification: Pick<NewNotification, 'id' | 'category'> & Partial<NewNotification>,
+) {
+	return {
+		userId: USER_ID,
+		projectId: PROJECT_ID,
+		title: notification.id ?? '',
+		createdAt: new Date(Date.UTC(2026, 0, 1, 0, minute)),
+		...notification,
+	};
+}
+
+function review(role: 'approver' | 'requester', status: 'pending' | 'approved') {
+	return { kind: 'row_security_review', storyId: 'story-1', role, status };
+}

@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 	roles: {} as Record<string, 'admin' | 'context_admin' | 'user' | 'viewer' | null>,
 }));
 
-vi.mock('../../src/env', () => ({ env: { BETA_AUTOMATIONS_ENABLED: true, BETTER_AUTH_URL: 'https://nao.test/' } }));
+vi.mock('../../src/env', () => ({ env: { AUTOMATIONS_ENABLED: true, BETTER_AUTH_URL: 'https://nao.test/' } }));
 vi.mock('../../src/handlers/automation.handler', () => ({ startAutomationRun: mocks.startAutomationRun }));
 vi.mock('../../src/queries/automation.queries', () => ({
 	listEventTriggeredAutomations: mocks.listEventTriggeredAutomations,
@@ -37,7 +37,7 @@ function buildAutomation(id: string, overrides: Record<string, unknown> = {}) {
 		id,
 		userId: 'admin-id',
 		scheduledJob: null,
-		enabled: false,
+		enabled: true,
 		eventTriggers: { feedback: { enabled: true, votes: ['down'], sources: ['chat', 'story'] } },
 		...overrides,
 	};
@@ -88,7 +88,7 @@ describe('feedback automation trigger', () => {
 		});
 	});
 
-	it('skips automations whose trigger does not match, is disabled, or whose schedule is paused', async () => {
+	it('skips automations whose trigger does not match, is disabled, or that are paused', async () => {
 		mocks.listEventTriggeredAutomations.mockResolvedValue([
 			buildAutomation('wrong-vote', {
 				eventTriggers: { feedback: { enabled: true, votes: ['up'], sources: ['chat'] } },
@@ -100,6 +100,7 @@ describe('feedback automation trigger', () => {
 				eventTriggers: { feedback: { enabled: false, votes: ['down'], sources: ['chat'] } },
 			}),
 			buildAutomation('paused', { scheduledJob: { id: 'job-id' }, enabled: false }),
+			buildAutomation('paused-unscheduled', { enabled: false }),
 			buildAutomation('scheduled', { scheduledJob: { id: 'job-id' }, enabled: true }),
 		]);
 

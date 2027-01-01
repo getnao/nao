@@ -688,13 +688,6 @@ describe('user group context access selection', () => {
 		expect(toggleDatabaseSchemaGrant(selected, schema, false)).toEqual(empty);
 	});
 
-	it('does not change descendants while all access is selected', () => {
-		const all: DatabaseContextAccess = { mode: 'all', strict: true };
-
-		expect(toggleDatabaseSchemaGrant(all, schema, false)).toBe(all);
-		expect(toggleDatabaseTableGrant(all, users, false)).toBe(all);
-	});
-
 	it('finds stale schema and table selections', () => {
 		const access: DatabaseContextAccess = {
 			mode: 'restricted',

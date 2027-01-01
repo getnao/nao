@@ -37,4 +37,18 @@ describe('Slides', () => {
 		expect(screen.getByText('2 / 2')).toBeTruthy();
 		expect(scrollIntoView).not.toHaveBeenCalled();
 	});
+
+	it('counts each slide grouped in a fragment as a slide of its own', () => {
+		render(
+			<Slides>
+				<Slide title='Overview'>Revenue is up.</Slide>
+				<>
+					<Slide title='Churn'>Customers left in May.</Slide>
+					<Slide title='Appendix'>Definitions.</Slide>
+				</>
+			</Slides>,
+		);
+
+		expect(screen.getByText('1 / 3')).toBeTruthy();
+	});
 });

@@ -7,9 +7,10 @@ import type { GroupablePart } from '@/types/ai';
 import { Expandable } from '@/components/ui/expandable';
 import NaoLogoAnimated from '@/components/icons/nao-logo-animated';
 import { AssistantReasoning } from '@/components/chat-messages/assistant-reasoning';
+import { StoryStatus } from '@/components/tool-calls/story-status';
 import { useChatView } from '@/contexts/chat-view';
 import { ToolGroupProvider } from '@/contexts/tool-group';
-import { isReasoningPart } from '@/lib/ai';
+import { isFailedToolPart, isReasoningPart, isStoryToolPart } from '@/lib/ai';
 import { groupMcpToolCalls } from '@/lib/mcp';
 import { cn } from '@/lib/utils';
 import { useToolGroupSummaryTitle } from '@/hooks/use-tool-group-summary-title';
@@ -28,7 +29,7 @@ interface Props {
 
 export const ToolCallsGroup = memo(({ parts, isSettled, settledTitle, workingLabel, isExpandable = true }: Props) => {
 	const isLoading = !isSettled;
-	const hasError = parts.some((p) => !isReasoningPart(p) && p.state === 'output-error');
+	const hasError = parts.some(isFailedToolPart);
 	const { expandOnError } = useChatView();
 	const [isExpanded, setIsExpanded] = useState(expandOnError && hasError);
 
@@ -79,6 +80,9 @@ export const ToolCallsGroup = memo(({ parts, isSettled, settledTitle, workingLab
 									isStreaming={part.state === 'streaming'}
 								/>
 							);
+						}
+						if (isStoryToolPart(part)) {
+							return <StoryStatus key={part.toolCallId} toolPart={part} />;
 						}
 						return <ToolCall key={part.toolCallId} toolPart={part} />;
 					})}

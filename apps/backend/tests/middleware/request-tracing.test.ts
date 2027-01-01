@@ -4,6 +4,7 @@ import { TRPCError } from '@trpc/server';
 import fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { recordTrpcRequestError } from '../../src/middleware/request-logging';
 import { registerRequestTracing, traceProcedure } from '../../src/middleware/request-tracing';
 
 const HEALTH_PATH = '/api/health';
@@ -34,6 +35,10 @@ describe('registerRequestTracing', () => {
 			return { ok: true };
 		});
 		app.get('/api/trpc/:path', async () => {
+			return { ok: true };
+		});
+		app.get<{ Params: { code: TRPCError['code'] } }>('/api/trpc-stream/:code', async (request) => {
+			recordTrpcRequestError(request, new TRPCError({ code: request.params.code, message: 'streamed failure' }));
 			return { ok: true };
 		});
 		app.get('/api/broken', async () => {
@@ -79,6 +84,24 @@ describe('registerRequestTracing', () => {
 
 		expect(exporter.getFinishedSpans()).toHaveLength(0);
 	});
+
+	it.each<[string, TRPCError['code'], number, SpanStatusCode, boolean]>([
+		['a client error in a streamed tRPC batch', 'UNAUTHORIZED', 401, SpanStatusCode.UNSET, false],
+		['a server error in a streamed tRPC batch', 'INTERNAL_SERVER_ERROR', 500, SpanStatusCode.ERROR, true],
+	])(
+		'annotates the request span for %s',
+		async (_case, code, expectedHttpStatus, expectedSpanStatus, expectsException) => {
+			await app.inject({ method: 'GET', url: `/api/trpc-stream/${code}` });
+
+			const [span] = exporter.getFinishedSpans();
+			expect(span.attributes['http.response.status_code']).toBe(expectedHttpStatus);
+			expect(span.attributes['trpc.error_codes']).toEqual([code]);
+			expect(span.status.code).toBe(expectedSpanStatus);
+			expect(span.events.some((event) => event.attributes?.['exception.message'] === 'streamed failure')).toBe(
+				expectsException,
+			);
+		},
+	);
 });
 
 describe('traceProcedure', () => {

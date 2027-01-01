@@ -15,6 +15,7 @@ import {
 	buildMapPoints,
 	buildStoryMapBlock,
 	describeBoundarySource,
+	isPointMapType,
 	MAX_MAP_POINTS,
 	resolveMapConfig,
 } from '@nao/shared';
@@ -29,7 +30,6 @@ import {
 	DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
 import { TableDisplay } from './display-table';
-import { MapConfigEditDialog } from './display-map-edit-dialog';
 import { SqlQueryDisplay } from './sql-query-display';
 import { ToolCallWrapper } from './tool-call-wrapper';
 import { VisualizationSkeleton } from './visualization-skeleton';
@@ -49,18 +49,22 @@ import { useChatId } from '@/hooks/use-chat-id';
 import { MAP_STYLE_OPTIONS, useMapStyle } from '@/hooks/use-map-style';
 import { useSourceQuery } from '@/hooks/use-source-query';
 import { useStoryIds } from '@/hooks/use-story-ids';
-import { useAgentMessagesGetter, useOptionalAgentContext } from '@/contexts/agent.provider';
-import { useSidePanelActions } from '@/contexts/side-panel';
-import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { useAgentMessagesGetter, useAgentRunning, useOptionalAgentActions } from '@/contexts/agent.provider';
+import { isStoryOpen, useSidePanelActions } from '@/contexts/side-panel';
+import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 
 const MapView = lazy(() => import('./display-map-view'));
+const MapConfigEditDialog = lazy(() =>
+	import('./display-map-edit-dialog').then((module) => ({ default: module.MapConfigEditDialog })),
+);
 
 type MapViewMode = 'map' | 'table' | 'query';
 
 export const DisplayMapToolCall = ({
 	toolPart: { state, input, output, toolCallId },
 }: ToolCallComponentProps<'display_map'>) => {
-	const agent = useOptionalAgentContext();
+	const agent = useOptionalAgentActions();
+	const isAgentRunning = useAgentRunning();
 	const getMessages = useAgentMessagesGetter();
 	const chatId = useChatId();
 	const queryClient = useQueryClient();
@@ -82,7 +86,7 @@ export const DisplayMapToolCall = ({
 			mapViewRef.current?.resize();
 		}
 	}, [viewMode]);
-	const isEditable = Boolean(agent && !agent.isReadonly && !agent.isRunning);
+	const isEditable = Boolean(agent && !agent.isReadonly && !isAgentRunning);
 	const storyIds = useStoryIds();
 	const { mutate: logDownload } = useMutation(trpc.analyticsEvent.logChatDownload.mutationOptions());
 	const { data: customBoundaries = [] } = useQuery(trpc.project.getMapBoundaries.queryOptions());
@@ -127,11 +131,14 @@ export const DisplayMapToolCall = ({
 	};
 
 	const handleAddToStory = async () => {
-		const { isVisible, currentStorySlug, currentStoryTabIndex } = getSidePanelState();
-		const latestStoryId = storyIds[storyIds.length - 1];
-		const usingVisibleStory = Boolean(isVisible && currentStorySlug && storyIds.includes(currentStorySlug));
-		const targetId = usingVisibleStory ? currentStorySlug! : latestStoryId;
-		if (!targetId || !config || !chatId) {
+		if (!config || !chatId) {
+			return;
+		}
+		const sidePanel = getSidePanelState();
+		const visibleStoryId = storyIds.find((slug) => isStoryOpen(sidePanel, { slug, chatId }));
+		const usingVisibleStory = visibleStoryId !== undefined;
+		const targetId = visibleStoryId ?? storyIds[storyIds.length - 1];
+		if (!targetId) {
 			return;
 		}
 		setAddToStoryError(null);
@@ -153,7 +160,7 @@ export const DisplayMapToolCall = ({
 		const mapBlock = buildStoryMapBlock(config);
 		const { code: newCode, tabIndex: openTabIndex } = appendBlockToStoryCode(latest.code, mapBlock, {
 			usingVisibleStory,
-			activeTabIndex: currentStoryTabIndex,
+			activeTabIndex: sidePanel.currentStoryTabIndex,
 		});
 
 		addToStory({
@@ -165,10 +172,10 @@ export const DisplayMapToolCall = ({
 		});
 
 		if (!usingVisibleStory) {
-			openSidePanel(
-				<StoryViewer chatId={chatId} storySlug={targetId} initialTabIndex={openTabIndex} />,
-				targetId,
-			);
+			openSidePanel(<LazyStoryViewer chatId={chatId} storySlug={targetId} initialTabIndex={openTabIndex} />, {
+				slug: targetId,
+				chatId,
+			});
 		}
 	};
 
@@ -224,39 +231,39 @@ export const DisplayMapToolCall = ({
 	}
 
 	if (isLoadingRows) {
-		return <VisualizationSkeleton label='Loading map data' />;
+		return <VisualizationSkeleton label='Loading map data' revealTargetId={toolCallId} />;
 	}
 
 	if (!sourceData) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the map because the data is missing.
 			</div>
 		);
 	}
 
 	const mapConfig = resolvedConfig ?? config;
-	const isChoropleth = mapConfig.map_type === 'choropleth';
+	const isPointMap = isPointMapType(mapConfig.map_type);
 	const boundarySource = describeBoundarySource(mapConfig, customBoundaries);
 
-	if (!isChoropleth && mapConfig.latitude_key === mapConfig.longitude_key) {
+	if (isPointMap && mapConfig.latitude_key === mapConfig.longitude_key) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the map because the latitude and longitude keys resolve to the same column.
 			</div>
 		);
 	}
 
-	if (!isChoropleth && points.length === 0) {
+	if (isPointMap && points.length === 0) {
 		return (
-			<div className='my-2 text-foreground/50 text-sm'>
+			<div className='my-2 text-foreground/50 text-sm' data-replay-target-id={toolCallId}>
 				Could not display the map because no rows contain valid coordinates.
 			</div>
 		);
 	}
 
 	return (
-		<div ref={slotRef} className='-mx-3 my-4'>
+		<div ref={slotRef} className='-mx-3 my-4' data-replay-target-id={toolCallId}>
 			<div
 				className='group flex flex-col gap-2 transition-[margin,width] duration-200 ease-out'
 				style={breakoutStyle}
@@ -363,16 +370,18 @@ export const DisplayMapToolCall = ({
 						</div>
 					)}
 
-					{isEditable && (
-						<MapConfigEditDialog
-							open={isEditOpen}
-							onOpenChange={setIsEditOpen}
-							config={config}
-							isSaving={isUpdatingMap}
-							onSave={handleSaveConfig}
-							description='Tweak the map parameters. Changes are saved to the chat.'
-							boundarySource={boundarySource}
-						/>
+					{isEditable && isEditOpen && (
+						<Suspense fallback={null}>
+							<MapConfigEditDialog
+								open={isEditOpen}
+								onOpenChange={setIsEditOpen}
+								config={config}
+								isSaving={isUpdatingMap}
+								onSave={handleSaveConfig}
+								description='Tweak the map parameters. Changes are saved to the chat.'
+								boundarySource={boundarySource}
+							/>
+						</Suspense>
 					)}
 
 					<div className={cn('px-3 pb-3', viewMode !== 'map' && 'hidden')}>
@@ -406,7 +415,7 @@ export const DisplayMapToolCall = ({
 					)}
 				</div>
 
-				{viewMode === 'map' && !isChoropleth && points.length > MAX_MAP_POINTS && (
+				{viewMode === 'map' && isPointMap && points.length > MAX_MAP_POINTS && (
 					<span className='px-3 text-xs text-foreground/50'>
 						Showing the first {MAX_MAP_POINTS.toLocaleString()} of {points.length.toLocaleString()} points.
 					</span>

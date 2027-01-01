@@ -1,5 +1,3 @@
-import posthogClient from 'posthog-js';
-import { PostHogProvider as PostHogProviderOriginal, usePostHog as usePostHogOriginal } from 'posthog-js/react';
 import { useQuery } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { PostHog, PostHogConfig } from 'posthog-js';
@@ -19,19 +17,15 @@ const POSTHOG_OPTIONS: Partial<PostHogConfig> = {
 	disable_session_recording: true,
 };
 
-/**
- * Context to track whether PostHog is configured.
- * This allows usePostHog to safely return `undefined` when outside PostHogProvider.
- */
-const PostHogEnabledContext = createContext<boolean>(false);
+const PostHogClientContext = createContext<PostHog | undefined>(undefined);
 
 /**
- * Provides a PostHog client if configured via environment variables.
+ * Loads and provides a PostHog client only when configured via environment variables.
  * The provider tree keeps the same shape once the config loads so the app below it is not remounted.
  */
 export function PostHogProvider({ children }: { children: ReactNode }) {
 	const { data: posthogConfig, isLoading } = useQuery(trpc.posthog.getConfig.queryOptions());
-	const [isEnabled, setIsEnabled] = useState(false);
+	const [client, setClient] = useState<PostHog | undefined>(undefined);
 
 	useEffect(() => {
 		if (isLoading) {
@@ -41,17 +35,22 @@ export function PostHogProvider({ children }: { children: ReactNode }) {
 			console.log('[Tracking] - Disabled');
 			return;
 		}
-		if (!posthogClient.__loaded) {
-			posthogClient.init(posthogConfig.key, { ...POSTHOG_OPTIONS, api_host: posthogConfig.host });
-		}
-		setIsEnabled(true);
+		let active = true;
+		void import('posthog-js').then(({ default: posthogClient }) => {
+			if (!active) {
+				return;
+			}
+			if (!posthogClient.__loaded) {
+				posthogClient.init(posthogConfig.key, { ...POSTHOG_OPTIONS, api_host: posthogConfig.host });
+			}
+			setClient(posthogClient);
+		});
+		return () => {
+			active = false;
+		};
 	}, [posthogConfig, isLoading]);
 
-	return (
-		<PostHogEnabledContext.Provider value={isEnabled}>
-			<PostHogProviderOriginal client={posthogClient}>{children}</PostHogProviderOriginal>
-		</PostHogEnabledContext.Provider>
-	);
+	return <PostHogClientContext.Provider value={client}>{children}</PostHogClientContext.Provider>;
 }
 
 /**
@@ -59,12 +58,5 @@ export function PostHogProvider({ children }: { children: ReactNode }) {
  * Use this instead of importing usePostHog from 'posthog-js/react' directly.
  */
 export function usePostHog(): PostHog | undefined {
-	const isEnabled = useContext(PostHogEnabledContext);
-	const posthog = usePostHogOriginal();
-
-	if (!isEnabled) {
-		return undefined;
-	}
-
-	return posthog;
+	return useContext(PostHogClientContext);
 }

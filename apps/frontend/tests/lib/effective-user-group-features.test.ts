@@ -8,6 +8,8 @@ const effectiveAccess = {
 		customStoryCreation: false,
 		automationCreation: false,
 		personalSkills: false,
+		sqlEditor: false,
+		storyGuestSharing: false,
 	},
 	toolCallDensityPolicy: {
 		defaultDensity: 'compact' as const,
@@ -21,6 +23,8 @@ const loadingSafeAccess = {
 		customStoryCreation: false,
 		automationCreation: false,
 		personalSkills: false,
+		sqlEditor: false,
+		storyGuestSharing: false,
 	},
 	toolCallDensityPolicy: {
 		defaultDensity: 'detailed',
@@ -48,6 +52,8 @@ describe('getRenderableUserGroupAccess', () => {
 				customStoryCreation: true,
 				automationCreation: false,
 				personalSkills: false,
+				sqlEditor: false,
+				storyGuestSharing: false,
 			},
 			toolCallDensityPolicy: {
 				defaultDensity: 'detailed',

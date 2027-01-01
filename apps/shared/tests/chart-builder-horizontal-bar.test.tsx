@@ -2,6 +2,7 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { buildChart, type BuildChartProps } from '../src/chart-builder';
+import { MAX_CHART_HEIGHT, resolveHorizontalBarHeightLayout } from '../src/chart-types';
 import { findChartElement, findChartElements, renderChart } from './helpers/chart-elements';
 
 const DENSE_CUSTOMERS = Array.from({ length: 60 }, (_, index) => ({
@@ -10,7 +11,7 @@ const DENSE_CUSTOMERS = Array.from({ length: 60 }, (_, index) => ({
 }));
 
 describe('buildChart horizontal bars', () => {
-	it('builds one horizontal bar series with category and hidden value axes', () => {
+	it('builds one horizontal bar series with category and value axes', () => {
 		const chart = buildHorizontalBarChart({
 			data: [
 				{ category: 'First', value: 20 },
@@ -33,8 +34,10 @@ describe('buildChart horizontal bars', () => {
 		expect('stackId' in bars[0].props).toBe(false);
 		expect('shape' in bars[0].props).toBe(false);
 		expect('maxBarSize' in bars[0].props).toBe(false);
-		expect(bars[0].props.background).toBeTypeOf('function');
-		expect(xAxis?.props).toMatchObject({ type: 'number', hide: true, domain: [0, 50] });
+		expect(bars[0].props.background).toBeUndefined();
+		expect(xAxis?.props).toMatchObject({ type: 'number' });
+		expect(xAxis?.props.hide).not.toBe(true);
+		expect(xAxis?.props.domain).toBeUndefined();
 		expect(yAxis?.props).toMatchObject({ type: 'category', dataKey: 'category' });
 	});
 
@@ -99,7 +102,7 @@ describe('buildChart horizontal bars', () => {
 		const html = renderChart(chart, 600, 300);
 
 		expect(readHorizontalBarValueLabels(html).map((label) => label.text)).toEqual(['$1,200 USD']);
-		expect(html).toContain('fill="var(--muted, #e5e7eb)"');
+		expect(html).not.toContain('fill="var(--muted, #e5e7eb)"');
 	});
 
 	it('renders formatted values in a fixed right-aligned column', () => {
@@ -118,7 +121,7 @@ describe('buildChart horizontal bars', () => {
 		expect(labels.every((label) => label.textAnchor === 'end')).toBe(true);
 	});
 
-	it('stacks multiple series over one track and labels row totals', () => {
+	it('stacks multiple series and labels row totals', () => {
 		const chart = buildHorizontalBarChart({
 			data: [
 				{ category: 'First', direct: 20, partner: 30, total: 50 },
@@ -135,7 +138,7 @@ describe('buildChart horizontal bars', () => {
 		expect(bars.every((bar) => !('barSize' in bar.props))).toBe(true);
 		expect(bars.map((bar) => bar.props.maxBarSize)).toEqual([28, 28]);
 		expect(chart.props.barCategoryGap).toBe('20%');
-		expect(bars.filter((bar) => Boolean(bar.props.background))).toHaveLength(1);
+		expect(bars.every((bar) => bar.props.background === undefined)).toBe(true);
 		expect(xAxis?.props).toMatchObject({ type: 'number' });
 		expect(xAxis?.props.domain).toBeUndefined();
 		expect(xAxis?.props.hide).not.toBe(true);
@@ -227,14 +230,12 @@ describe('buildChart horizontal bars', () => {
 		expect(html).not.toContain('fill="var(--muted, #e5e7eb)"');
 	});
 
-	it('keeps the progress track and hidden axis when no value is negative', () => {
+	it('omits the zero baseline when no value is negative', () => {
 		const chart = buildHorizontalBarChart({
 			data: [{ category: 'First', value: 30 }],
 		});
-		const xAxis = findChartElement(chart, 'XAxis');
 
-		expect(findChartElements(chart, 'ReferenceLine').length > 0).toBe(false);
-		expect(xAxis?.props).toMatchObject({ hide: true, domain: [0, 30] });
+		expect(findChartElements(chart, 'ReferenceLine')).toHaveLength(0);
 	});
 
 	it('normalizes stacked horizontal bars to a percentage axis', () => {
@@ -331,6 +332,53 @@ describe('buildChart horizontal bars', () => {
 			Array.from({ length: rowCount }, (_, index) => `User ${index + 1}`),
 		);
 		expect(readHorizontalBarValueLabels(html)).toHaveLength(rowCount);
+	});
+
+	it('allocates enough automatic height to label every row and supports top x-axis orientation', () => {
+		const layout = resolveHorizontalBarHeightLayout({
+			chartType: 'horizontal_bar',
+			rowCount: DENSE_CUSTOMERS.length,
+			defaultHeight: 400,
+		});
+		const chart = buildHorizontalBarChart({ data: DENSE_CUSTOMERS, xAxisOrientation: 'top' });
+		const html = renderChart(chart, 760, layout?.contentHeight ?? 0);
+
+		expect(layout).toEqual({ contentHeight: 1160, viewportHeight: 800, scrolls: true });
+		expect(findChartElement(chart, 'XAxis')?.props.orientation).toBe('top');
+		expect(readHorizontalBarCategoryTicks(html)).toHaveLength(DENSE_CUSTOMERS.length);
+		expect(readHorizontalBarValueLabels(html)).toHaveLength(DENSE_CUSTOMERS.length);
+	});
+
+	it.each([
+		['few rows inside default height', { chartType: 'horizontal_bar', rowCount: 6, defaultHeight: 288 }, undefined],
+		[
+			'explicit short height becomes a scroll viewport',
+			{ chartType: 'horizontal_bar', rowCount: 60, requestedHeight: 250, defaultHeight: 400 },
+			{ contentHeight: 1160, viewportHeight: 250, scrolls: true },
+		],
+		[
+			'huge row count caps content height at MAX_CHART_HEIGHT',
+			{ chartType: 'horizontal_bar', rowCount: 1000, defaultHeight: 400 },
+			{ contentHeight: MAX_CHART_HEIGHT, viewportHeight: 800, scrolls: true },
+		],
+		[
+			'disabled viewport cap avoids auto-scroll when height is unset',
+			{ chartType: 'horizontal_bar', rowCount: 60, defaultHeight: 400, maxViewportHeight: null },
+			{ contentHeight: 1160, viewportHeight: 1160, scrolls: false },
+		],
+		[
+			'disabled auto viewport cap still respects explicit height',
+			{
+				chartType: 'horizontal_bar',
+				rowCount: 60,
+				requestedHeight: 300,
+				defaultHeight: 400,
+				maxViewportHeight: null,
+			},
+			{ contentHeight: 1160, viewportHeight: 300, scrolls: true },
+		],
+	])('computes horizontal bar layout for %s', (_label, options, expected) => {
+		expect(resolveHorizontalBarHeightLayout(options)).toEqual(expected);
 	});
 
 	it('keeps value labels inside a dense horizontal bar chart', () => {

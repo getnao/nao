@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server';
 
+import { MCP_SERVER_URL } from '../env';
 import { getCustomBoundaries, getProjectById } from '../queries/project.queries';
 import { resolveSemanticLayerMode } from '../services/semantic-layer.service';
 import { isCustomStoriesEnabled } from '../services/story-mount';
@@ -9,19 +10,29 @@ import { extractConfiguredDatabases } from '../utils/nao-config';
 import { CHART_DATA_MODE_SERVER_INSTRUCTIONS } from './chart-data-mode';
 import { registerNaoMcpApps } from './embed/ui-resources';
 import { registerAssetTools } from './tools/asset-tools';
+import { registerAutomationTools } from './tools/automations';
 import { registerContextAdminTools } from './tools/context-admin-tools';
 import { registerContextLayerTools } from './tools/context-layer';
 import { registerMemberBudgetTools } from './tools/member-budget';
 import { registerPersonalSkillTools } from './tools/personal-skills';
+import { attachProjectSkills, registerProjectSkillTools } from './tools/project-skills';
 import { registerStoryMonitoringTools } from './tools/story-monitoring';
 import { registerSubAgentTools } from './tools/sub-agent';
+
+/** What the MCP request asks for, on top of the project's endpoint settings. */
+export interface McpRequestOptions {
+	chartDataMode?: boolean;
+	clientSupportsSkills?: boolean;
+	/** The URL the client added as its connector, which Claude derives the app sandbox host from. */
+	connectorUrl?: string;
+}
 
 export async function createMcpServer(
 	userId: string,
 	projectId: string,
 	role: McpUserRole,
 	settings: McpEndpointSettings,
-	chartDataMode = false,
+	{ chartDataMode = false, clientSupportsSkills = false, connectorUrl = MCP_SERVER_URL }: McpRequestOptions = {},
 ): Promise<McpServer> {
 	const server = new McpServer(
 		{ name: 'nao', version: '0.1.0' },
@@ -46,6 +57,10 @@ export async function createMcpServer(
 			? resolveSemanticLayerMode(project.path, project.agentSettings, userGroupAccess.semanticLayerModeOverride)
 			: null;
 		registerContextLayerTools(server, ctx, configuredDatabases, semanticLayerMode);
+		attachProjectSkills(server, ctx);
+		if (!clientSupportsSkills) {
+			registerProjectSkillTools(server, ctx);
+		}
 	}
 
 	if (settings.subAgentModeEnabled || settings.contextLayerModeEnabled) {
@@ -55,9 +70,10 @@ export async function createMcpServer(
 
 	registerContextAdminTools(server, ctx);
 	registerStoryMonitoringTools(server, ctx);
+	registerAutomationTools(server, ctx);
 	await registerMemberBudgetTools(server, ctx);
 	await registerPersonalSkillTools(server, ctx);
-	registerNaoMcpApps(server);
+	registerNaoMcpApps(server, connectorUrl);
 
 	return server;
 }

@@ -1,25 +1,31 @@
 import '../../src/env';
 
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { queryAllProvidersCostsSince } from '../../src/queries/budget.queries';
 import {
+	createChat,
+	createForkedChat,
 	getChat,
 	getChatMessages,
 	getLatestContextEditChatId,
 	getPastChatSummary,
 	getQueryResultByQueryId,
+	getShownPage,
 	listGroupedChats,
 	type PastChatFilters,
+	saveEditedMessage,
 	searchPastChats,
 	softDeleteChat,
+	updateShownPage,
 	upsertMessage,
 } from '../../src/queries/chat.queries';
 import type { UIMessagePart } from '../../src/types/chat';
 import { QUERY_RESULT_PREVIEW_ROWS } from '../../src/utils/query-result-preview';
+import { failInsertsInto } from '../helpers/in-memory-db';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
@@ -105,6 +111,244 @@ describe('large query results', () => {
 	});
 });
 
+describe('a chat of several turns', () => {
+	const chatId = 'several-turns-chat';
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'several-turns-user', name: 'User', email: 'several-turns@example.com' });
+		await db.insert(s.project).values({ id: 'several-turns-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'several-turns-user', projectId: 'several-turns-project', title: 'Sales' });
+		const turns = [
+			{ id: 'question', role: 'user', texts: ['How did sales do?'] },
+			{ id: 'replaced-answer', role: 'assistant', texts: ['Replaced'] },
+			{ id: 'answer', role: 'assistant', texts: ['Sales grew', 'by 4%'] },
+		] as const;
+		for (const [index, turn] of turns.entries()) {
+			await upsertMessage({
+				id: turn.id,
+				chatId,
+				role: turn.role,
+				parts: turn.texts.map((text) => ({ type: 'text', text })),
+			});
+			await db
+				.update(s.chatMessage)
+				.set({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)) })
+				.where(eq(s.chatMessage.id, turn.id));
+		}
+		await db.update(s.chatMessage).set({ supersededAt: new Date() }).where(eq(s.chatMessage.id, 'replaced-answer'));
+		await db.insert(s.messageFeedback).values({ messageId: 'answer', vote: 'up' });
+	});
+
+	it('loads the active messages in order with their parts in order', async () => {
+		const [chat] = await getChat(chatId, { includeFeedback: true });
+		const messages = await getChatMessages(chatId);
+
+		for (const loaded of [chat?.messages, messages]) {
+			expect(loaded?.map((message) => [message.id, message.parts.map(textOf)])).toEqual([
+				['question', ['How did sales do?']],
+				['answer', ['Sales grew', 'by 4%']],
+			]);
+		}
+		expect(chat?.messages[1].feedback).toMatchObject({ vote: 'up' });
+	});
+
+	it('leaves the feedback out unless asked for', async () => {
+		const [chat] = await getChat(chatId);
+
+		expect(chat?.messages[1].feedback).toBeUndefined();
+	});
+});
+
+describe('a request that failed before any answer', () => {
+	const chatId = 'failed-request-chat';
+
+	beforeAll(async () => {
+		await db
+			.insert(s.user)
+			.values({ id: 'failed-request-user', name: 'User', email: 'failed-request@example.com' });
+		await db.insert(s.project).values({ id: 'failed-request-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'failed-request-user', projectId: 'failed-request-project', title: 'Sales' });
+		const turns = [
+			{ id: 'image-question', role: 'user', parts: [{ type: 'text', text: 'whats this' }] },
+			{ id: 'rejected', role: 'assistant', parts: [{ type: 'step-start' }], error: 'No image input' },
+			{ id: 'tool-question', role: 'user', parts: [{ type: 'text', text: 'Sales?' }] },
+			{ id: 'partial', role: 'assistant', parts: [{ type: 'text', text: 'Looking' }], error: 'Timed out' },
+		] as const;
+		for (const [index, turn] of turns.entries()) {
+			await upsertMessage({
+				id: turn.id,
+				chatId,
+				role: turn.role,
+				parts: [...turn.parts],
+				error: 'error' in turn ? turn.error : undefined,
+			});
+			await db
+				.update(s.chatMessage)
+				.set({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)) })
+				.where(eq(s.chatMessage.id, turn.id));
+		}
+	});
+
+	it('flags the user message that started it, not one whose answer had begun', async () => {
+		const [chat] = await getChat(chatId);
+		const messages = await getChatMessages(chatId);
+
+		for (const loaded of [chat?.messages, messages]) {
+			expect(loaded?.filter((message) => message.failedRequestError).map((message) => message.id)).toEqual([
+				'image-question',
+			]);
+			expect(loaded?.[0].failedRequestError).toBe('No image input');
+		}
+	});
+
+	it('stays flagged in a fork of the chat', async () => {
+		const fork = await createForkedChat(
+			{ userId: 'failed-request-user', projectId: 'failed-request-project', title: 'Fork' },
+			await getChatMessages(chatId),
+		);
+
+		const forkedMessages = await getChatMessages(fork.id);
+
+		expect(forkedMessages.map((message) => message.failedRequestError)).toEqual([
+			'No image input',
+			undefined,
+			undefined,
+			undefined,
+		]);
+	});
+});
+
+describe('a fork of a chat', () => {
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'fork-user', name: 'User', email: 'fork@example.com' });
+		await db.insert(s.project).values({ id: 'fork-project', name: 'Sales', type: 'local', path: '/tmp' });
+	});
+
+	it('points a chart mention at the copy of the chart', async () => {
+		const chart = {
+			type: 'tool-display_chart',
+			toolCallId: 'call_source_chart',
+			state: 'output-available',
+			input: { query_id: 'query_1', chart_type: 'bar' },
+			output: { success: true },
+		} as unknown as UIMessagePart;
+		const fork = await createForkedChat({ userId: 'fork-user', projectId: 'fork-project', title: 'Fork' }, [
+			{ role: 'assistant', parts: [chart] },
+			{ role: 'user', parts: [{ type: 'text', text: 'Why does @[chart:call_source_chart] dip?' }] },
+		]);
+
+		const [answer, question] = await getChatMessages(fork.id);
+		const copiedChartId = (answer.parts[0] as { toolCallId: string }).toolCallId;
+
+		expect(copiedChartId).not.toBe('call_source_chart');
+		expect(question.parts[0]).toMatchObject({ text: `Why does @[chart:${copiedChartId}] dip?` });
+	});
+});
+
+describe('snapshots of an answer still streaming', () => {
+	const chatId = 'snapshot-chat';
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'snapshot-user', name: 'User', email: 'snapshot@example.com' });
+		await db.insert(s.project).values({ id: 'snapshot-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'snapshot-user', projectId: 'snapshot-project', title: 'Sales' });
+	});
+
+	it.each([
+		{ settled: false, expected: ['Snapshot'] },
+		{ settled: true, expected: ['Final answer'] },
+	])('saves a snapshot only while the answer is not settled ($settled)', async ({ settled, expected }) => {
+		const id = `snapshot-answer-${settled}`;
+		await upsertMessage({
+			id,
+			chatId,
+			role: 'assistant',
+			parts: [{ type: 'text', text: 'Final answer' }],
+			stopReason: settled ? 'stop' : undefined,
+		});
+
+		await upsertMessage(
+			{ id, chatId, role: 'assistant', parts: [{ type: 'text', text: 'Snapshot', state: 'streaming' }] },
+			{ isSnapshot: true },
+		);
+
+		const messages = await getChatMessages(chatId);
+		expect(messages.find((message) => message.id === id)?.parts.map(textOf)).toEqual(expected);
+	});
+});
+
+describe('a page shown in a chat', () => {
+	const chatId = 'shown-page-chat';
+	const output = { _version: '1' as const, errors: [], code: 'first' };
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'shown-page-user', name: 'User', email: 'shown-page@example.com' });
+		await db.insert(s.project).values({ id: 'shown-page-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'shown-page-user', projectId: 'shown-page-project', title: 'Sales' });
+		for (const id of ['first-page', 'second-page']) {
+			const part = {
+				type: 'tool-page_render',
+				toolCallId: 'functions.page_render:0',
+				state: 'output-available',
+				input: { title: 'Sales', preview_id: id },
+				output: { ...output, code: id },
+			} as UIMessagePart;
+			await upsertMessage({ id, chatId, role: 'assistant', parts: [part], stopReason: 'stop' });
+		}
+	});
+
+	it.each(['first-page', 'second-page'])(
+		'is found in its message %s when tool call ids repeat',
+		async (messageId) => {
+			const shown = await getShownPage({ chatId, messageId, toolCallId: 'functions.page_render:0' });
+
+			expect(shown?.toolOutput).toMatchObject({ code: messageId });
+		},
+	);
+
+	it('is replaced only by an edit made on its latest state', async () => {
+		const page = { chatId, messageId: 'first-page', toolCallId: 'functions.page_render:0' };
+		const shown = (await getShownPage(page))!;
+
+		expect(await updateShownPage(shown, { ...output, code: 'edited' })).toBe(true);
+		expect(await updateShownPage(shown, { ...output, code: 'overlapping edit' })).toBe(false);
+		expect((await getShownPage(page))?.toolOutput).toMatchObject({ code: 'edited' });
+	});
+
+	it('lists the charts of a page saved before pages carried them when it is loaded', async () => {
+		const code = `import { KpiCard } from '@nao/story-kit';
+export default () => <KpiCard queryId="query_1" title="Revenue" />;`;
+		const part = {
+			type: 'tool-page_render',
+			toolCallId: 'functions.page_render:1',
+			state: 'output-available',
+			input: { title: 'Sales', preview_id: 'page-without-charts' },
+			output: { ...output, code },
+		} as UIMessagePart;
+		await upsertMessage({
+			id: 'page-without-charts',
+			chatId,
+			role: 'assistant',
+			parts: [part],
+			stopReason: 'stop',
+		});
+
+		const [chat] = await getChat(chatId);
+		for (const messages of [chat?.messages, await getChatMessages(chatId)]) {
+			const page = messages?.find((message) => message.id === 'page-without-charts')?.parts[0];
+			expect(page).toMatchObject({ output: { charts: [{ title: 'Revenue', kind: 'kpi_card' }] } });
+		}
+	});
+});
+
 describe('story calls saved without a story id', () => {
 	const chatId = 'pinned-story-chat';
 
@@ -151,7 +395,7 @@ describe('a chat its owner deletes', () => {
 			chatId,
 			role: 'assistant',
 			llmProvider: 'anthropic',
-			llmModelId: 'claude-sonnet-4-5',
+			llmModelId: 'claude-sonnet-5',
 			outputTotalTokens: 200_000,
 		});
 		await db
@@ -195,6 +439,60 @@ describe('a chat its owner deletes', () => {
 			chatId: null,
 			slug: 'churn-story-renamed-on-release',
 		});
+	});
+});
+
+describe('a chat change that fails partway', () => {
+	const chatId = 'failing-change-chat';
+	const owner = { userId: 'failing-change-user', projectId: 'failing-change-project' };
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: owner.userId, name: 'User', email: 'failing-change@example.com' });
+		await db.insert(s.project).values({ id: owner.projectId, name: 'Sales', type: 'local', path: '/tmp/failing' });
+		await db.insert(s.chat).values({ id: chatId, ...owner, title: 'Sales' });
+		await upsertMessage({
+			id: 'failing-change-question',
+			chatId,
+			role: 'user',
+			parts: [{ type: 'text', text: 'Q' }],
+		});
+	});
+
+	it.each([
+		{
+			action: 'saving a message',
+			run: () =>
+				upsertMessage({
+					id: 'failing-change-question',
+					chatId,
+					role: 'user',
+					parts: [{ type: 'text', text: 'Q2' }],
+				}),
+		},
+		{
+			action: 'editing a message',
+			run: () =>
+				saveEditedMessage('failing-change-question', {
+					chatId,
+					role: 'user',
+					parts: [{ type: 'text', text: 'Q edited' }],
+				}),
+		},
+		{
+			action: 'starting a chat',
+			run: () => createChat({ ...owner, title: 'New' }, { text: 'Hello' }),
+		},
+		{
+			action: 'duplicating a chat',
+			run: async () => createForkedChat({ ...owner, title: 'Copy' }, await getChatMessages(chatId)),
+		},
+	])('leaves every chat as it was when $action fails', async ({ run }) => {
+		const before = await chatsOf(owner.userId);
+		onTestFinished(failInsertsInto(db, 'message_part'));
+
+		await expect(run()).rejects.toThrow('disk full');
+
+		expect(await chatsOf(owner.userId)).toEqual(before);
 	});
 });
 
@@ -327,6 +625,11 @@ describe('past chats a user can reuse', () => {
 	}
 });
 
+async function chatsOf(userId: string) {
+	const chats = await db.select({ id: s.chat.id }).from(s.chat).where(eq(s.chat.userId, userId));
+	return Promise.all(chats.map(async (chat) => ({ id: chat.id, messages: await getChatMessages(chat.id) })));
+}
+
 function pastChat(id: string, userId: string, title: string, updatedAt: string) {
 	return { id, userId, projectId: 'past-project', title, updatedAt: new Date(updatedAt) };
 }
@@ -400,4 +703,8 @@ async function seed() {
 		{ id: 'regular-chat-message', chatId: 'regular-chat', role: 'user', source: 'web' },
 		{ id: 'latest-context-chat-message', chatId: 'latest-context-chat', role: 'user', source: 'web' },
 	]);
+}
+
+function textOf(part: UIMessagePart): string | undefined {
+	return part.type === 'text' ? part.text : undefined;
 }

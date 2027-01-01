@@ -4,14 +4,14 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { getProjectWarehouseCredentialsByIdentity } from '../../src/queries/project-warehouse-credentials.queries';
+import { listProjectWarehouseCredentialsByIdentity } from '../../src/queries/project-warehouse-credentials.queries';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDb } = await import('../helpers/in-memory-db');
 	return { db: createInMemoryDb() };
 });
 
-describe('getProjectWarehouseCredentialsByIdentity', () => {
+describe('listProjectWarehouseCredentialsByIdentity', () => {
 	beforeAll(async () => {
 		await db.insert(s.organization).values([
 			{ id: 'org-a', name: 'Organization A', slug: 'org-a' },
@@ -34,8 +34,24 @@ describe('getProjectWarehouseCredentialsByIdentity', () => {
 			},
 		]);
 		await db.insert(s.projectWarehouseCredentials).values([
-			{ projectId: 'project-a', provider: 'postgres', encryptedCredentials: 'warehouse-a' },
-			{ projectId: 'project-b', provider: 'postgres', encryptedCredentials: 'warehouse-b' },
+			{
+				projectId: 'project-a',
+				connectionName: 'primary',
+				provider: 'postgres',
+				encryptedCredentials: 'warehouse-a',
+			},
+			{
+				projectId: 'project-a',
+				connectionName: 'analytics',
+				provider: 'snowflake',
+				encryptedCredentials: 'warehouse-a-analytics',
+			},
+			{
+				projectId: 'project-b',
+				connectionName: 'primary',
+				provider: 'postgres',
+				encryptedCredentials: 'warehouse-b',
+			},
 		]);
 	});
 
@@ -44,12 +60,12 @@ describe('getProjectWarehouseCredentialsByIdentity', () => {
 	});
 
 	it('returns credentials only when both project and organization identity match', async () => {
-		await expect(getProjectWarehouseCredentialsByIdentity('project-a', 'org-a')).resolves.toMatchObject({
-			projectId: 'project-a',
-			encryptedCredentials: 'warehouse-a',
-		});
+		await expect(listProjectWarehouseCredentialsByIdentity('project-a', 'org-a')).resolves.toMatchObject([
+			{ connectionName: 'analytics', encryptedCredentials: 'warehouse-a-analytics' },
+			{ connectionName: 'primary', encryptedCredentials: 'warehouse-a' },
+		]);
 
-		await expect(getProjectWarehouseCredentialsByIdentity('project-a', 'org-b')).resolves.toBeNull();
-		await expect(getProjectWarehouseCredentialsByIdentity('project-b', 'org-a')).resolves.toBeNull();
+		await expect(listProjectWarehouseCredentialsByIdentity('project-a', 'org-b')).resolves.toEqual([]);
+		await expect(listProjectWarehouseCredentialsByIdentity('project-b', 'org-a')).resolves.toEqual([]);
 	});
 });

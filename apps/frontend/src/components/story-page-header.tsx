@@ -1,3 +1,5 @@
+import { redactSecrets } from '@nao/shared/secret-redaction';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
 	Activity,
 	CircleAlert,
@@ -11,7 +13,8 @@ import {
 	RotateCcw,
 	Save,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { LucideIcon } from 'lucide-react';
 
 import type { StoryViewMode } from '@/components/side-panel/story-viewer.types';
 import type { StoryDownloadOptions } from '@/components/story-download';
@@ -20,41 +23,68 @@ import type {
 	CustomStoryViewModeControls,
 } from '@/components/custom-story/custom-story-view-mode';
 import type { StoryChatControls } from '@/components/story-chat-button';
+import type { StoryFeedback } from '@/components/story-header-actions';
 import type { StoryVersionEntry } from '@/components/story-version-nav';
+import { FixInChatButton } from '@/components/fix-in-chat-button';
 import {
-	ElementSelectionToggle,
+	CUSTOM_STORY_VIEW_MODES,
+	CustomStoryUnsavedFilesBar,
 	CustomStoryViewModeToggle,
+	ElementSelectionMenuItem,
+	ElementSelectionToggle,
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
+import { InboxBreadcrumb } from '@/components/inbox-breadcrumb';
 import { StoryChatButton } from '@/components/story-chat-button';
 import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
 import {
 	ShareButton,
+	ShareMenuItem,
 	StoryArchiveMenuItem,
 	StoryCertifyMenuItem,
 	StoryDuplicateMenuItem,
+	StoryExpandMenuItem,
 	StoryFavoriteMenuItem,
 	StoryFavoritedButton,
-	StoryFeedbackButtons,
+	StoryFeedbackDialog,
+	StoryFeedbackMenuItems,
+	StoryFeedbackVoteButtons,
+	useStoryFeedback,
 } from '@/components/story-header-actions';
+import { SidePanelCloseButton } from '@/components/side-panel/side-panel-header';
 import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
+import { StoryRenameDialog, StoryRenameMenuItem } from '@/components/story-rename';
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
 import { Button } from '@/components/ui/button';
 import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuRadioGroup,
+	DropdownMenuRadioItem,
+	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { SwitchIndicator } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useStoryPanelHost } from '@/contexts/story-panel-host';
+import { useInboxOrigin } from '@/hooks/use-inbox-origin';
+import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useMovableStory } from '@/hooks/use-movable-story';
 import { useTimeAgo } from '@/hooks/use-time-ago';
+import { useMcpAppHost } from '@/lib/mcp-app-session';
 import { cn } from '@/lib/utils';
+import { trpc } from '@/main';
 import { requestAsk } from '@/stores/ask-bar';
+
+const AUTO_FIX_POLL_INTERVAL_MS = 5_000;
+const FAILED_STORY_POLL_INTERVAL_MS = 30_000;
+const REFRESH_BANNER_CLASS_NAME =
+	'flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/5 px-4 py-2 text-xs md:px-6';
+const REFRESH_BANNER_ICON_CLASS_NAME = 'size-3.5 shrink-0 text-amber-600 dark:text-amber-500';
 
 interface LiveControls {
 	isLive: boolean;
@@ -122,7 +152,15 @@ export interface StoryPageHeaderProps {
 	elementSelection?: CustomStoryElementSelection;
 }
 
-export function StoryPageHeader({
+export function StoryPageHeader(props: StoryPageHeaderProps) {
+	const host = useMcpAppHost();
+	if (!host) {
+		return <StoryPageHeaderContent {...props} />;
+	}
+	return <StoryPageHeaderContent {...withoutConversationRefusals(props, host.canAsk)} isInConversation />;
+}
+
+function StoryPageHeaderContent({
 	title,
 	authorName,
 	storyChat,
@@ -138,16 +176,32 @@ export function StoryPageHeader({
 	viewModeControls,
 	versionControls,
 	elementSelection,
-}: StoryPageHeaderProps) {
+	isInConversation = false,
+}: StoryPageHeaderProps & { isInConversation?: boolean }) {
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
+	const [isRenaming, setIsRenaming] = useState(false);
+	const isMobile = useIsMobile();
+	const panelHost = useStoryPanelHost();
 	const movableStory = useMovableStory(storyId);
-	const liveMenu = live?.isLive && live.isInActionsMenu ? live : undefined;
+	const feedback = useStoryFeedback(storyId);
+	const isLiveInMenu = isMobile || !!live?.isInActionsMenu;
+	const liveMenu = live && isLiveInMenu && (live.isLive || live.onOpenSettings) ? live : undefined;
 	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
-	const showActionsMenu = (download && canDownloadStory(download)) || !!storyId || !!onOpenAnalytics || !!liveMenu;
+	const hasMobileMenuItems = isMobile && (!!viewModeControls || !!onShare || !!elementSelection);
+	const showActionsMenu =
+		(download && canDownloadStory(download)) ||
+		!!storyId ||
+		!!onOpenAnalytics ||
+		!!liveMenu ||
+		hasMobileMenuItems ||
+		!!panelHost;
 
 	return (
 		<div className='shrink-0'>
-			<header className='flex items-center gap-2 border-b bg-background px-4 py-2.5 md:px-6'>
+			<header
+				className={cn('flex items-center gap-2 border-b bg-background px-4 py-2.5', !panelHost && 'md:px-6')}
+			>
+				{panelHost && <SidePanelCloseButton onClick={panelHost.onClose} />}
 				<StoryTitleRow
 					title={title}
 					storyId={storyId}
@@ -166,20 +220,26 @@ export function StoryPageHeader({
 							onOpenQuickQuestion={storyChat?.canChat ? (chatId) => requestAsk({ chatId }) : undefined}
 						/>
 					)}
-					{viewModeControls && <ViewModeToggle controls={viewModeControls} />}
+					{viewModeControls && !isMobile && <ViewModeToggle controls={viewModeControls} />}
 
 					{storyChat && <StoryChatButton {...storyChat} />}
 
-					{live && !live.isInActionsMenu && <LiveStoryControls live={live} />}
-					{liveMenu?.cachedAt && <LiveStoryTimestamp cachedAt={liveMenu.cachedAt} />}
+					{!isMobile && (
+						<>
+							{live && !isLiveInMenu && <LiveStoryControls live={live} />}
+							{liveMenu?.isLive && liveMenu.cachedAt && (
+								<LiveStoryTimestamp cachedAt={liveMenu.cachedAt} />
+							)}
 
-					{storyId && <StoryFeedbackButtons storyId={storyId} />}
+							{storyId && <StoryFeedbackVoteButtons feedback={feedback} />}
 
-					{storyId && <StoryFavoritedButton storyId={storyId} />}
+							{storyId && <StoryFavoritedButton storyId={storyId} />}
 
-					{onShare && <ShareButton isShared={isShared} onShare={onShare} />}
+							{onShare && <ShareButton isShared={isShared} onShare={onShare} />}
 
-					{elementSelection && <ElementSelectionToggle {...elementSelection} />}
+							{elementSelection && <ElementSelectionToggle {...elementSelection} />}
+						</>
+					)}
 
 					{showActionsMenu && (
 						<DropdownMenu>
@@ -194,15 +254,26 @@ export function StoryPageHeader({
 								</Button>
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align='end' className='w-auto min-w-20'>
+								{isMobile && (
+									<MobileHeaderMenuItems
+										viewModeControls={viewModeControls}
+										elementSelection={elementSelection}
+										share={onShare && { isShared, onShare }}
+										feedback={storyId ? feedback : undefined}
+									/>
+								)}
 								{download && <StoryDownloadMenu {...download} />}
-								{storyId && <StoryCertifyMenuItem storyId={storyId} />}
+								{storyId && !isInConversation && <StoryCertifyMenuItem storyId={storyId} />}
 								{storyId && <StoryFavoriteMenuItem storyId={storyId} />}
+								{canRename && storyId && <StoryRenameMenuItem onSelect={() => setIsRenaming(true)} />}
 								{movableStory && (
 									<StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />
 								)}
 								{onOpenAnalytics && (
 									<StoryMonitoringMenuItem storyId={storyId} onSelect={onOpenAnalytics} />
 								)}
+								{panelHost && <StoryExpandMenuItem onSelect={panelHost.onExpand} />}
+								{liveMenu && isMobile && <LiveStoryStatusMenuItem live={liveMenu} />}
 								{liveMenu && <LiveStoryMenuItems live={liveMenu} />}
 								{canDuplicate && storyId && (
 									<StoryDuplicateMenuItem storyId={storyId} versionNumber={viewedVersionNumber} />
@@ -214,15 +285,136 @@ export function StoryPageHeader({
 				</div>
 			</header>
 
-			{live?.lastRefreshFailure && (
-				<StoryRefreshFailureBanner failure={live.lastRefreshFailure} isRetrying={live.isRefreshing} />
+			{live && (
+				<StoryRefreshStatusBanner
+					storyId={storyId}
+					failure={live.lastRefreshFailure}
+					isRetrying={live.isRefreshing}
+					hasUnsavedEdits={hasUnsavedViewEdits(viewModeControls)}
+				/>
 			)}
 			<StorySubHeader viewModeControls={viewModeControls} versionControls={versionControls} />
 			{movableStory && isFolderPickerOpen && (
 				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
 			)}
+			{storyId && isRenaming && (
+				<StoryRenameDialog storyId={storyId} title={title} onClose={() => setIsRenaming(false)} />
+			)}
+			{storyId && <StoryFeedbackDialog feedback={feedback} />}
 		</div>
 	);
+}
+
+/** Phones have no room for the header controls, so the actions menu offers them instead. */
+function MobileHeaderMenuItems({
+	viewModeControls,
+	elementSelection,
+	share,
+	feedback,
+}: {
+	viewModeControls?: ViewModeControls;
+	elementSelection?: CustomStoryElementSelection;
+	share?: { isShared: boolean; onShare: () => void };
+	feedback?: StoryFeedback;
+}) {
+	return (
+		<>
+			{viewModeControls && (
+				<>
+					<ViewModeMenuItems controls={viewModeControls} />
+					<DropdownMenuSeparator />
+				</>
+			)}
+			{elementSelection && <ElementSelectionMenuItem {...elementSelection} />}
+			{share && <ShareMenuItem {...share} />}
+			{feedback && <StoryFeedbackMenuItems feedback={feedback} />}
+		</>
+	);
+}
+
+function ViewModeMenuItems({ controls }: { controls: ViewModeControls }) {
+	const options = listViewModeOptions(controls);
+
+	return (
+		<DropdownMenuRadioGroup
+			value={controls.viewMode}
+			onValueChange={(mode) => options.find((option) => option.value === mode)?.select()}
+		>
+			{options.map(({ value, label, icon: Icon, disabled }) => (
+				<DropdownMenuRadioItem key={value} value={value} indicator='check' disabled={disabled}>
+					{Icon && <Icon strokeWidth={2.25} />}
+					<span>{label}</span>
+				</DropdownMenuRadioItem>
+			))}
+		</DropdownMenuRadioGroup>
+	);
+}
+
+interface ViewModeOption {
+	value: string;
+	label: string;
+	icon?: LucideIcon;
+	disabled?: boolean;
+	select: () => void;
+}
+
+function listViewModeOptions(controls: ViewModeControls): ViewModeOption[] {
+	if (isCustomStoryViewModeControls(controls)) {
+		return CUSTOM_STORY_VIEW_MODES.map((mode) => ({
+			...mode,
+			select: () => controls.onViewModeChange(mode.value),
+		}));
+	}
+
+	const {
+		onViewModeChange,
+		canEdit = false,
+		isAgentRunning = false,
+		isSaving = false,
+		isEditLocked = false,
+	} = controls;
+	const options: ViewModeOption[] = [
+		{
+			value: 'preview',
+			label: 'Preview',
+			icon: Eye,
+			disabled: isSaving,
+			select: () => onViewModeChange('preview'),
+		},
+		{
+			value: 'edit',
+			label: 'Edit',
+			icon: Pencil,
+			disabled: isAgentRunning || isSaving || isEditLocked,
+			select: () => onViewModeChange('edit'),
+		},
+		{ value: 'code', label: 'Code', icon: Code, disabled: isSaving, select: () => onViewModeChange('code') },
+	];
+	return canEdit ? options : options.filter((option) => option.value !== 'edit');
+}
+
+/**
+ * Drops what a conversation refuses: sharing, the story chat and the full editor. Picking blocks stays when the
+ * conversation takes questions, since they are asked there.
+ */
+function withoutConversationRefusals(props: StoryPageHeaderProps, canAskHost: boolean): StoryPageHeaderProps {
+	const { viewModeControls } = props;
+	const elementSelection = canAskHost ? props.elementSelection : undefined;
+	return {
+		...props,
+		storyChat: undefined,
+		live: props.live && { ...props.live, onRefresh: undefined },
+		onShare: undefined,
+		elementSelection,
+		viewModeControls:
+			viewModeControls && isCustomStoryViewModeControls(viewModeControls)
+				? {
+						...viewModeControls,
+						elementSelection: canAskHost ? viewModeControls.elementSelection : undefined,
+						unsavedFiles: undefined,
+					}
+				: viewModeControls && { ...viewModeControls, canEdit: false, onSave: undefined },
+	};
 }
 
 /**
@@ -244,11 +436,15 @@ function StoryTitleRow({
 }) {
 	const [hiddenOrigin, setHiddenOrigin] = useState<string | null>(null);
 	const [isTooltipOpen, setIsTooltipOpen] = useState(false);
+	const inboxOrigin = useInboxOrigin();
 
 	return (
 		<Tooltip open={isTooltipOpen && !!hiddenOrigin} onOpenChange={setIsTooltipOpen}>
 			<TooltipTrigger asChild>
 				<div className='-ml-1 flex h-6 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden pl-1'>
+					{inboxOrigin && (
+						<InboxBreadcrumb onBack={inboxOrigin.goToInbox} onReview={inboxOrigin.goToReview} />
+					)}
 					<EditableStoryTitle
 						storyId={storyId}
 						title={title}
@@ -325,6 +521,16 @@ function ViewModeToggle({ controls }: { controls: ViewModeControls }) {
 	);
 }
 
+function hasUnsavedViewEdits(viewModeControls: ViewModeControls | undefined): boolean {
+	if (!viewModeControls) {
+		return false;
+	}
+	if (isCustomStoryViewModeControls(viewModeControls)) {
+		return (viewModeControls.unsavedFiles?.count ?? 0) > 0;
+	}
+	return viewModeControls.isCodeDirty ?? false;
+}
+
 function StorySubHeader({
 	viewModeControls,
 	versionControls,
@@ -334,24 +540,25 @@ function StorySubHeader({
 }) {
 	const classicControls =
 		viewModeControls && !isCustomStoryViewModeControls(viewModeControls) ? viewModeControls : undefined;
+	const customUnsaved =
+		viewModeControls && isCustomStoryViewModeControls(viewModeControls) ? viewModeControls.unsavedFiles : undefined;
 	const viewMode = classicControls?.viewMode ?? 'preview';
 	const isCodeDirty = classicControls?.isCodeDirty ?? false;
-	const isEditing = viewMode === 'edit' || (viewMode === 'code' && isCodeDirty);
+	const isEditing = viewMode === 'edit' || isCodeDirty;
+
+	if (customUnsaved) {
+		return <CustomStoryUnsavedFilesBar unsavedFiles={customUnsaved} />;
+	}
 
 	if (classicControls && isEditing) {
 		const { onViewModeChange, onCancel, isCodeValid = true, onSave, isSaving = false, saveError } = classicControls;
-		const isEditingCode = viewMode === 'code' && isCodeDirty;
 		return (
 			<div className='flex items-center justify-between gap-3 border-b bg-muted/40 px-4 py-2 md:px-6'>
 				{saveError ? (
 					<SaveErrorAlert message={saveError} />
 				) : (
 					<span className='text-xs text-muted-foreground'>
-						{viewMode === 'edit'
-							? 'Editing'
-							: isCodeValid
-								? 'Editing code'
-								: 'Fix validation errors to save'}
+						{unsavedStoryBannerLabel(viewMode, isCodeValid)}
 					</span>
 				)}
 				<div className='flex items-center gap-2'>
@@ -367,7 +574,7 @@ function StorySubHeader({
 						variant='primary-gradient'
 						size='sm'
 						onClick={onSave}
-						disabled={isSaving || (isEditingCode && !isCodeValid)}
+						disabled={isSaving || (viewMode === 'code' && !isCodeValid)}
 						isLoading={isSaving}
 						className='gap-1.5'
 					>
@@ -408,6 +615,16 @@ function StorySubHeader({
 	}
 
 	return null;
+}
+
+function unsavedStoryBannerLabel(viewMode: string, isCodeValid: boolean) {
+	if (viewMode === 'edit') {
+		return 'Editing';
+	}
+	if (viewMode === 'code') {
+		return isCodeValid ? 'Editing code' : 'Fix validation errors to save';
+	}
+	return 'Unsaved changes';
 }
 
 function SaveErrorAlert({ message }: { message: string }) {
@@ -495,7 +712,13 @@ function LiveStoryControls({ live }: { live: LiveControls }) {
 }
 
 function LiveStoryMenuItems({ live }: { live: LiveControls }) {
-	const { isRefreshing = false, canRefresh = Boolean(live.onRefresh), onRefresh, onManageNotifications } = live;
+	const {
+		isLive,
+		isRefreshing = false,
+		canRefresh = Boolean(live.onRefresh),
+		onRefresh,
+		onManageNotifications,
+	} = live;
 
 	return (
 		<>
@@ -505,7 +728,7 @@ function LiveStoryMenuItems({ live }: { live: LiveControls }) {
 					<span>Notifications</span>
 				</DropdownMenuItem>
 			)}
-			{canRefresh && onRefresh && (
+			{isLive && canRefresh && onRefresh && (
 				<DropdownMenuItem onSelect={onRefresh} disabled={isRefreshing}>
 					{isRefreshing ? (
 						<Loader2 className='animate-spin' strokeWidth={2.25} />
@@ -517,6 +740,31 @@ function LiveStoryMenuItems({ live }: { live: LiveControls }) {
 			)}
 		</>
 	);
+}
+
+/** Stands in for the header's live badge and update time on phones; only owners can open the live settings from it. */
+function LiveStoryStatusMenuItem({ live }: { live: LiveControls }) {
+	const { isLive, cachedAt, isUpdating = false, onOpenSettings } = live;
+
+	return (
+		<DropdownMenuItem onSelect={onOpenSettings} disabled={isUpdating}>
+			<Activity strokeWidth={2.25} />
+			<span className='flex min-w-0 flex-col items-start! gap-0.5!'>
+				<span>Live story</span>
+				{isLive && cachedAt && <LiveStoryUpdatedAt cachedAt={cachedAt} />}
+			</span>
+			{isUpdating ? (
+				<Loader2 className='ml-auto animate-spin' strokeWidth={2.25} />
+			) : (
+				<SwitchIndicator checked={isLive} className='ml-auto' />
+			)}
+		</DropdownMenuItem>
+	);
+}
+
+function LiveStoryUpdatedAt({ cachedAt }: { cachedAt: string | Date }) {
+	const timeAgo = useTimeAgo(new Date(cachedAt).getTime());
+	return <span className='font-normal text-muted-foreground'>Updated {timeAgo.humanReadable.toLowerCase()}</span>;
 }
 
 /** Stays hoverable while refreshing (no `disabled`) so its tooltip can say the refresh is in progress. */
@@ -560,35 +808,106 @@ export function LiveStoryTimestamp({ cachedAt }: { cachedAt: string | Date }) {
 	);
 }
 
-export function StoryRefreshFailureBanner({
+export function StoryRefreshStatusBanner({
+	storyId,
 	failure,
 	isRetrying = false,
+	hasUnsavedEdits = false,
 }: {
-	failure: StoryRefreshFailure;
+	storyId?: string | null;
+	failure?: StoryRefreshFailure | null;
 	isRetrying?: boolean;
+	hasUnsavedEdits?: boolean;
 }) {
+	const autoFix = useStoryAutoFixStatus(storyId, failure ? new Date(failure.failedAt).getTime() : null);
+	useRefetchWhenAutoFixEnds(autoFix, hasUnsavedEdits);
+
+	if (autoFix && !isRetrying) {
+		return (
+			<div role='status' className={REFRESH_BANNER_CLASS_NAME}>
+				<Loader2 className={cn(REFRESH_BANNER_ICON_CLASS_NAME, 'animate-spin')} />
+				<span className='min-w-0 flex-1 font-medium'>
+					{autoFix === 'fixing'
+						? 'Story refresh failed. nao is fixing it…'
+						: 'Story refresh failed. nao will start fixing it shortly…'}
+				</span>
+			</div>
+		);
+	}
+	return failure ? <StoryRefreshFailureBanner failure={failure} isRetrying={isRetrying} /> : null;
+}
+
+function StoryRefreshFailureBanner({ failure, isRetrying }: { failure: StoryRefreshFailure; isRetrying: boolean }) {
 	const failedAt = new Date(failure.failedAt);
 	const timeAgo = useTimeAgo(failedAt.getTime());
 
 	return (
-		<div
-			role={isRetrying ? 'status' : 'alert'}
-			className='flex items-start gap-2 border-b bg-destructive/10 px-4 py-2 text-xs text-destructive md:px-6'
-		>
+		<div role={isRetrying ? 'status' : 'alert'} className={REFRESH_BANNER_CLASS_NAME}>
 			{isRetrying ? (
-				<Loader2 className='mt-0.5 size-3.5 shrink-0 animate-spin' />
+				<Loader2 className={cn(REFRESH_BANNER_ICON_CLASS_NAME, 'animate-spin')} />
 			) : (
-				<CircleAlert className='mt-0.5 size-3.5 shrink-0' />
+				<CircleAlert className={REFRESH_BANNER_ICON_CLASS_NAME} />
 			)}
-			<div className='min-w-0'>
-				<span className='font-medium'>
-					{isRetrying ? 'Retrying story refresh… Last attempt failed:' : 'Story refresh failed.'}
-				</span>{' '}
-				<span className='break-words'>{failure.errorMessage}</span>
+			<div className='min-w-0 flex-1'>
+				<span className='font-medium' title={failure.errorMessage}>
+					{isRetrying ? 'Retrying story refresh…' : 'Story refresh failed.'}
+				</span>
 				<span className='ml-1 opacity-70' title={failedAt.toLocaleString()}>
 					{timeAgo.humanReadable}
 				</span>
 			</div>
+			{!isRetrying && (
+				<FixInChatButton
+					message={redactSecrets(
+						`The story's latest data refresh failed:\n\n${failure.errorMessage}\n\nPlease check the story, fix the failing query, and refresh it again.`,
+					)}
+					className='h-7 shrink-0 gap-1.5 rounded-full'
+				/>
+			)}
 		</div>
 	);
+}
+
+/**
+ * A fix keeps running after its new version hides the failure, so the status is read whatever the page shows.
+ * A shown failure can still queue a fix, after a later scheduled retry fails too, so it is checked again meanwhile.
+ */
+function useStoryAutoFixStatus(storyId: string | null | undefined, failedAt: number | null) {
+	const { data, refetch } = useQuery({
+		...trpc.story.getAutoFixStatus.queryOptions(storyId ? { storyId } : skipToken),
+		refetchInterval: (query) =>
+			query.state.data ? AUTO_FIX_POLL_INTERVAL_MS : failedAt !== null ? FAILED_STORY_POLL_INTERVAL_MS : false,
+	});
+	const seenFailedAtRef = useRef(failedAt);
+	useEffect(() => {
+		if (failedAt === seenFailedAtRef.current) {
+			return;
+		}
+		seenFailedAtRef.current = failedAt;
+		if (failedAt !== null && storyId) {
+			void refetch();
+		}
+	}, [failedAt, storyId, refetch]);
+	return data ?? null;
+}
+
+/**
+ * The fix saved a new version and refreshed the story outside this page, so every query it shows may be stale.
+ * The reload waits for unsaved edits to be saved or discarded: it would move the page to the new version and drop them.
+ */
+function useRefetchWhenAutoFixEnds(autoFix: string | null, hasUnsavedEdits: boolean) {
+	const queryClient = useQueryClient();
+	const isRunning = Boolean(autoFix);
+	const wasRunningRef = useRef(isRunning);
+	const isRefetchPendingRef = useRef(false);
+	useEffect(() => {
+		if (wasRunningRef.current && !isRunning) {
+			isRefetchPendingRef.current = true;
+		}
+		wasRunningRef.current = isRunning;
+		if (isRefetchPendingRef.current && !hasUnsavedEdits) {
+			isRefetchPendingRef.current = false;
+			void queryClient.invalidateQueries();
+		}
+	}, [hasUnsavedEdits, isRunning, queryClient]);
 }

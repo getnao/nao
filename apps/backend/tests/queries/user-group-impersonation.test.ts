@@ -109,11 +109,11 @@ describe('user group impersonation', () => {
 	});
 
 	it("reads the admin's own stories with the impersonated groups' warehouse access", async () => {
-		expect(await resolveRestrictedViewerId(CHAT_ID, ADMIN_ID)).toBeUndefined();
+		expect(await resolveRestrictedViewerId(CHAT_ID, { viewerUserId: ADMIN_ID })).toBeUndefined();
 
 		await startGroupImpersonation(PROJECT_ID, ADMIN_ID, [FINANCE_GROUP_ID]);
 
-		expect(await resolveRestrictedViewerId(CHAT_ID, ADMIN_ID)).toBe(ADMIN_ID);
+		expect(await resolveRestrictedViewerId(CHAT_ID, { viewerUserId: ADMIN_ID })).toBe(ADMIN_ID);
 
 		await stopGroupImpersonation(PROJECT_ID, ADMIN_ID);
 	});

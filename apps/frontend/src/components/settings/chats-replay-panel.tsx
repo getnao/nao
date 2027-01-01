@@ -8,6 +8,7 @@ import type { UIMessage } from '@nao/backend/chat';
 
 import type { ReplayCrumb } from '@/components/settings/replay-breadcrumb';
 import type { ReplayHighlight } from '@/components/settings/usage-route-search';
+import type { OpenedStory } from '@/contexts/side-panel';
 import { ChatMonitoringDialog } from '@/components/chat-monitoring-dialog';
 import { SidePanelProvider } from '@/contexts/side-panel';
 import { SidePanel } from '@/components/side-panel/side-panel';
@@ -16,7 +17,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { ChatMessagesReadonly } from '@/components/chat-messages/chat-messages-readonly';
 import { ChatStoryShortcut } from '@/components/chat-story-shortcut';
 import { StoryOpenButton } from '@/components/story-open-button';
-import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 import { InlineStatusBar } from '@/components/settings/chats-replay-inline-status-bar';
 import { ReplayConversationModels } from '@/components/settings/replay-conversation-models';
 import { CopyReplayLinkButton, ReplayHeader, ReplayIconButton } from '@/components/settings/replay-header';
@@ -33,14 +34,20 @@ import { revealToolCall } from '@/lib/tool-call-reveal';
 
 type ChatsReplayPanelProps = {
 	chatId: string;
-	origin: ReplayCrumb;
+	originCrumbs: ReplayCrumb[];
 	highlightOnLoad?: ReplayHighlight;
 	targetId?: string;
 	/** Opened in the side panel once the chat loads. */
 	storySlug?: string;
 };
 
-export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, storySlug }: ChatsReplayPanelProps) {
+export function ChatsReplayPanel({
+	chatId,
+	originCrumbs,
+	highlightOnLoad,
+	targetId,
+	storySlug,
+}: ChatsReplayPanelProps) {
 	const scrollContainerRef = useRef<HTMLDivElement>(null);
 	const chatReplayQuery = useQuery(
 		trpc.project.getChatReplay.queryOptions(
@@ -142,6 +149,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, st
 					<SidePanelProvider
 						isVisible={sidePanel.isVisible}
 						currentStorySlug={sidePanel.currentStorySlug}
+						currentStoryChatId={sidePanel.currentStoryChatId}
 						setCurrentStorySlug={sidePanel.setCurrentStorySlug}
 						currentStoryTabIndex={sidePanel.currentStoryTabIndex}
 						setCurrentStoryTabIndex={sidePanel.setCurrentStoryTabIndex}
@@ -153,7 +161,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, st
 					>
 						<ChatStoryShortcut chatId={chatId} latestStorySlug={latestStorySlug} />
 						<div className='flex flex-col h-full flex-1 min-w-0 overflow-hidden bg-background'>
-							<ReplayHeader crumbs={[origin, { label: title }]}>
+							<ReplayHeader crumbs={[...originCrumbs, { label: title }]}>
 								{replay && (
 									<>
 										<InlineStatusBar
@@ -213,6 +221,8 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, st
 												feedbackRecommendations={replay.feedbackRecommendations}
 												messageModels={replay.messageModels}
 												showTimestamps
+												renderAllMessages
+												showQueryDataCopies
 											/>
 										</div>
 										{sidePanel.content && (
@@ -258,14 +268,14 @@ function useOpenStoryOnLoad({
 	chatId: string;
 	storySlug: string | undefined;
 	contentReady: boolean;
-	open: (content: ReactNode, storySlug?: string) => void;
+	open: (content: ReactNode, story?: OpenedStory) => void;
 }) {
 	const openedStory = useRef<string | undefined>(undefined);
 	useEffect(() => {
 		const story = `${chatId}/${storySlug}`;
 		if (contentReady && storySlug && openedStory.current !== story) {
 			openedStory.current = story;
-			open(<StoryViewer chatId={chatId} storySlug={storySlug} />, storySlug);
+			open(<LazyStoryViewer chatId={chatId} storySlug={storySlug} />, { slug: storySlug, chatId });
 		}
 	}, [chatId, storySlug, contentReady, open]);
 }

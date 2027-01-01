@@ -67,6 +67,22 @@ describe('runScopedAppDbQuery', () => {
 		expect(projectB.rows.map((r) => r.chat_id)).toEqual(['ro-chat-b']);
 	});
 
+	it.each([
+		['named columns', 'SELECT title AS value FROM v_messages', 'A chat'],
+		['a quoted column in another case', 'SELECT "TITLE" AS value FROM V_MESSAGES', 'A chat'],
+		['no column', 'SELECT count(*) AS value FROM v_messages', 1],
+		[
+			'every column',
+			'SELECT m.value FROM (SELECT *, text AS value FROM v_messages) m WHERE title IS NOT NULL',
+			'hello a',
+		],
+		['a natural join', 'SELECT a.text AS value FROM v_messages a NATURAL JOIN v_messages b', undefined],
+	])('answers a query that reads %s', async (_name, sql, value) => {
+		const { rows } = await runScopedAppDbQuery(PROJECT_A, sql);
+
+		expect(rows[0]?.value).toBe(value);
+	});
+
 	it('exposes timestamps as datetimes the date functions accept', async () => {
 		const { rows } = await runScopedAppDbQuery(
 			PROJECT_A,

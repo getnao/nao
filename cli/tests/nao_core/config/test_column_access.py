@@ -95,6 +95,16 @@ def test_explicit_excluded_select_column_is_blocked(project_path: Path):
         validate_column_access("SELECT email FROM users", config, project_path)
 
 
+def test_oracle_column_catalog_blocks_explicit_and_star_access(tmp_path: Path):
+    config = FakeDatabaseConfig(["APP.ORDERS.SECRET"], database_name="sales", database_type="oracle")
+    write_catalog(tmp_path, config, {"APP": {"ORDERS": ["ID", "SECRET"]}})
+    sql = "SELECT id FROM app.orders FETCH FIRST 5 ROWS ONLY"
+    assert validate_column_access(sql, config, tmp_path) == sql
+    for unsafe in ("SELECT secret FROM app.orders", "SELECT * FROM app.orders"):
+        with pytest.raises(ColumnAccessError, match="SECRET"):
+            validate_column_access(unsafe, config, tmp_path)
+
+
 @pytest.mark.parametrize(
     "sql",
     [

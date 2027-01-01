@@ -5,8 +5,6 @@ from __future__ import annotations
 from enum import Enum
 from pathlib import Path
 
-import yaml
-
 
 class ContextFileKind(str, Enum):
     """Origin of a context file written during sync."""
@@ -24,23 +22,6 @@ _MESSAGES: dict[ContextFileKind, str] = {
 def marker_for(kind: ContextFileKind) -> str:
     """Build the YAML frontmatter header carrying the file kind and human message."""
     return f"---\ntype: {kind.value}\ncomment: {_MESSAGES[kind]}\n---"
-
-
-def kind_of(content: str) -> ContextFileKind | None:
-    """Classify a file from its frontmatter `type`, or None when absent/unknown."""
-    if not content.startswith("---"):
-        return None
-    parts = content.split("---", 2)
-    if len(parts) < 3:
-        return None
-    try:
-        meta = yaml.safe_load(parts[1]) or {}
-    except yaml.YAMLError:
-        return None
-    try:
-        return ContextFileKind(meta.get("type"))
-    except ValueError:
-        return None
 
 
 def with_generated_marker(content: str) -> str:

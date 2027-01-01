@@ -4,6 +4,7 @@ import {
 	buildChoroplethEntries,
 	buildChoroplethLegend,
 	buildChoroplethScale,
+	buildMapLines,
 	buildMapPoints,
 	CHART_FONT_STACK,
 	CHOROPLETH_MIN_OPACITY,
@@ -16,6 +17,15 @@ import {
 	DEFAULT_MARKER_RADIUS,
 	formatCompactNumber,
 	indexBoundaries,
+	labelize,
+	LINE_ARROW_HALO_WIDTH,
+	LINE_CASING_EXTRA_WIDTH,
+	LINE_CASING_OPACITY,
+	LINE_ENDPOINT_STROKE_WIDTH,
+	LINE_MAX_WIDTH,
+	LINE_OPACITY,
+	lineWidthLegend,
+	type LineWidthLegendItem,
 	type MapGeometry,
 	MAX_MAP_POINTS,
 	type NumericDomain,
@@ -23,6 +33,7 @@ import {
 	parseNumericValue,
 	resolveMapConfig,
 	scaleBubbleRadius,
+	visibleMapLines,
 	withOpacity,
 } from '@nao/shared';
 import type { displayMap } from '@nao/shared/tools';
@@ -35,9 +46,11 @@ import { renderMapWithBrowser } from '../utils/render-map-browser';
 import { type Basemap, buildBasemapTiles } from '../utils/static-map-basemap';
 import {
 	buildChoroplethSvg,
+	buildLinesSvg,
 	buildPointsSvg,
 	collectPoints,
 	computeFit,
+	computeLinesFit,
 	project,
 	VIEW_HEIGHT,
 	VIEW_WIDTH,
@@ -69,6 +82,9 @@ async function renderMapToSvg({ config, rows, customBoundaries = [] }: RenderMap
 	const resolved = resolveMapConfig(rows, config);
 	if (resolved.map_type === 'choropleth') {
 		return renderChoroplethSvg(resolved, rows, customBoundaries);
+	}
+	if (resolved.map_type === 'lines') {
+		return renderLinesSvg(resolved, rows);
 	}
 	return renderPointsSvg(resolved, rows);
 }
@@ -180,6 +196,92 @@ async function renderPointsSvg(config: displayMap.Input, rows: Record<string, un
 				strokeWidth={0.75}
 			/>
 		)),
+	});
+}
+
+async function renderLinesSvg(config: displayMap.Input, rows: Record<string, unknown>[]): Promise<string | null> {
+	const lines = visibleMapLines(buildMapLines(rows, config));
+	if (lines.length === 0) {
+		return null;
+	}
+	const color = config.color?.trim() || DEFAULT_MARKER_COLOR;
+	const fit = computeLinesFit(lines.flatMap((line) => line.paths));
+	if (!fit) {
+		return null;
+	}
+	const basemap = await buildBasemapTiles(fit);
+	const worldBackdrop = basemap
+		? undefined
+		: (await fetchBoundary(builtinBoundaryUrl(WORLD_BACKDROP_KEY)))?.features.map((feature) => feature.geometry);
+
+	const svg = buildLinesSvg({ lines, backdrop: worldBackdrop });
+	if (!svg) {
+		return null;
+	}
+
+	const legendItems = lineWidthLegend(lines);
+	const legendTitle = config.width_key ? labelize(config.width_key) : undefined;
+	return renderSvgMarkup({
+		basemap,
+		backdrop: svg.backdrop,
+		title: config.title,
+		legend:
+			legendItems.length > 0 ? <LineWidthLegend color={color} items={legendItems} title={legendTitle} /> : null,
+		children: (
+			<>
+				{svg.lines.map((line, index) => (
+					<path
+						key={`casing-${index}`}
+						d={line.d}
+						fill='none'
+						stroke='#ffffff'
+						strokeWidth={line.width + LINE_CASING_EXTRA_WIDTH}
+						strokeOpacity={LINE_CASING_OPACITY}
+						strokeLinecap='round'
+						strokeLinejoin='round'
+					/>
+				))}
+				{svg.lines.map((line, index) => (
+					<path
+						key={`line-${index}`}
+						d={line.d}
+						fill='none'
+						stroke={color}
+						strokeWidth={line.width}
+						strokeOpacity={LINE_OPACITY}
+						strokeLinecap='round'
+						strokeLinejoin='round'
+					/>
+				))}
+				{svg.endpoints.map((endpoint, index) => (
+					<circle
+						key={`endpoint-${index}`}
+						cx={endpoint.cx}
+						cy={endpoint.cy}
+						r={endpoint.r}
+						fill='#ffffff'
+						stroke={color}
+						strokeWidth={LINE_ENDPOINT_STROKE_WIDTH}
+					/>
+				))}
+				{svg.lines.map(
+					(line, index) =>
+						line.arrows && (
+							<g key={`arrow-${index}`}>
+								<path
+									d={line.arrows}
+									fill='none'
+									stroke='#ffffff'
+									strokeWidth={LINE_ARROW_HALO_WIDTH * 2}
+									strokeOpacity={LINE_CASING_OPACITY}
+									strokeLinejoin='round'
+								/>
+								<path d={line.arrows} fill={color} fillOpacity={LINE_OPACITY} />
+							</g>
+						),
+				)}
+			</>
+		),
 	});
 }
 
@@ -393,6 +495,73 @@ function BubbleLegend({ color, domain, maxRadius }: { color: string; domain: Num
 						<circle cx={centerX} cy={baseline - radius} r={radius} fill={withOpacity(color, 0.9)} />
 						<text x={centerX} y={baseline + 14} fontSize={10} fill='#6b7280' textAnchor='middle'>
 							{formatCompactNumber(value)}
+						</text>
+					</g>
+				);
+			})}
+		</g>
+	);
+}
+
+function LineWidthLegend({ color, items, title }: { color: string; items: LineWidthLegendItem[]; title?: string }) {
+	const padding = 8;
+	const sampleLength = 24;
+	const labelGap = 6;
+	const rowHeight = 14;
+	const titleBlockHeight = title ? 16 : 0;
+	const longestLabel = Math.max(...items.map((item) => item.label.length));
+	const rowsWidth = sampleLength + labelGap + longestLabel * LEGEND_CHAR_WIDTH;
+	const titleWidth = title ? title.length * LEGEND_CHAR_WIDTH : 0;
+	const boxWidth = padding * 2 + Math.max(rowsWidth, titleWidth);
+	const boxHeight = padding * 2 + titleBlockHeight + items.length * rowHeight - (rowHeight - LINE_MAX_WIDTH);
+	const boxX = 12;
+	const boxY = VIEW_HEIGHT - 12 - boxHeight;
+	return (
+		<g fontFamily={LEGEND_FONT_FAMILY}>
+			<rect
+				x={boxX}
+				y={boxY}
+				width={boxWidth}
+				height={boxHeight}
+				rx={6}
+				fill='rgba(255,255,255,0.9)'
+				stroke='rgba(0,0,0,0.08)'
+			/>
+			{title && (
+				<text
+					x={boxX + padding}
+					y={boxY + padding + 6}
+					fontSize={10}
+					fontWeight={500}
+					fontFamily={CHART_FONT_STACK}
+					fill='#111827'
+					dominantBaseline='central'
+				>
+					{title}
+				</text>
+			)}
+			{items.map((item, index) => {
+				const centerY = boxY + padding + titleBlockHeight + LINE_MAX_WIDTH / 2 + index * rowHeight;
+				return (
+					<g key={item.label}>
+						<line
+							x1={boxX + padding}
+							y1={centerY}
+							x2={boxX + padding + sampleLength}
+							y2={centerY}
+							stroke={color}
+							strokeWidth={item.width}
+							strokeOpacity={LINE_OPACITY}
+							strokeLinecap='round'
+						/>
+						<text
+							x={boxX + padding + sampleLength + labelGap}
+							y={centerY}
+							fontSize={10}
+							fill='#6b7280'
+							dominantBaseline='central'
+						>
+							{item.label}
 						</text>
 					</g>
 				);

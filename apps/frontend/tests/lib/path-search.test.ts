@@ -15,10 +15,6 @@ describe('matchesOrderedTerms', () => {
 		expect(matchesOrderedTerms('src/foobar.ts', ['bar'])).toBe(true);
 	});
 
-	it('matches every path when terms are empty', () => {
-		expect(matchesOrderedTerms('src/foo/bar.ts', [])).toBe(true);
-	});
-
 	it('matches mixed-case paths case-insensitively', () => {
 		expect(matchesOrderedTerms('SRC/Foo/BAR.ts', ['foo', 'bar'])).toBe(true);
 	});

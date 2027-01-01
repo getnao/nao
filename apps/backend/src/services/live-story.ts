@@ -18,7 +18,8 @@ import { z } from 'zod';
 import { llmTelemetry } from '../agents/telemetry';
 import { queryAppDb } from '../agents/tools/query-app-db';
 import { LiveCustomStoryNarrativesPrompt, LiveStoryRefreshPrompt } from '../components/ai/live-story-refresh-prompt';
-import type { DBStoryDataCache, DBStoryViewerDataCache } from '../db/abstractSchema';
+import type { DBStory, DBStoryDataCache, DBStoryViewerDataCache } from '../db/abstractSchema';
+import { env } from '../env';
 import { renderToMarkdown } from '../lib/markdown';
 import * as activityQueries from '../queries/activity.queries';
 import * as chatQueries from '../queries/chat.queries';
@@ -67,13 +68,18 @@ import {
 	type SemanticStoryBindings,
 } from './semantic-story-bindings';
 import {
+	chatReadsAppDatabase,
 	loadStorySqlQueries,
 	loadUpstreamSqlQueries,
 	type SqlQueryLoader,
 	type StoryQueryOrigin,
 } from './story-sql-queries';
 import { getActiveGroupImpersonation } from './user-group-availability.service';
-import { hasEffectiveWarehouseRestrictions } from './user-group-context-access.service';
+import {
+	getWarehouseRestrictions,
+	readsOwnerCopy,
+	resolveMemberRowSecurity,
+} from './user-group-context-access.service';
 import {
 	buildWarehouseSqlOptions,
 	executeWarehouseSql,
@@ -132,7 +138,7 @@ export async function executeLiveQuery(
 	queryId: string,
 	options: LiveQueryOptions = {},
 ): Promise<StoryQueryResult> {
-	const query = await storyQueries.getSqlQueryById(chatId, queryId);
+	const { [queryId]: query } = await storyQueries.getSqlQueriesByIds(chatId, new Set([queryId]));
 	if (!query) {
 		throw new Error(`Query ${queryId} not found in chat ${chatId}`);
 	}
@@ -150,9 +156,17 @@ export async function executeStoryLiveQuery(
 		resolveStoryQueryScope(story),
 	]);
 	if (!query) {
+		await assertViewerMayReadSavedRows(scope, options);
 		return resultOrStoredRows(scope, {}, queryId);
 	}
 	return executeSingleStoryQuery(scope, queryId, query, options);
+}
+
+/** Saved rows were read with the owner's access, so a viewer whose warehouse access is restricted never gets them. */
+async function assertViewerMayReadSavedRows(scope: StoryQueryScope, viewer: StoryViewerOptions): Promise<void> {
+	if (scope.chatId && (await resolveRestrictedViewerId(scope.chatId, viewer))) {
+		throw new Error(STORY_QUERY_ACCESS_DENIED_MESSAGE);
+	}
 }
 
 /** A query the scope could not run, e.g. one reading the app database without admin access, shows its saved rows. */
@@ -184,13 +198,19 @@ interface StoryRefreshOptions {
 
 interface ViewerStoryRefreshOptions extends StoryRefreshOptions {
 	storyVersionId?: string;
+	rowSecurityUserId?: string;
 	executionContext?: ViewerExecutionContext;
 }
 
-interface LiveQueryOptions extends StoryRefreshOptions {
+/** `rowSecurityUserId` is the owner once an admin approved sharing the story with their row-level data rights. */
+export interface StoryViewerOptions {
+	viewerUserId?: string;
+	rowSecurityUserId?: string;
+}
+
+interface LiveQueryOptions extends StoryRefreshOptions, StoryViewerOptions {
 	/** The story displaying the query, so its parameter defaults apply to semantic-layer queries. */
 	storyCode?: string;
-	viewerUserId?: string;
 }
 
 export async function refreshStoryData(
@@ -282,6 +302,7 @@ async function refreshStory(
 		generatedNarratives,
 		buildQuerySources(refreshedQueries),
 	);
+	await storyQueries.clearStoryAutoFixAttempt(story.id);
 
 	return {
 		queryData,
@@ -369,13 +390,41 @@ export interface StoryQueryDataResult {
 	needsRefresh?: boolean;
 }
 
-interface StoryQueryDataOptions {
+interface StoryQueryDataOptions extends StoryViewerOptions {
 	storyVersionId?: string;
-	viewerUserId?: string;
 	/** Return the stored data right away and leave the refresh to the caller, instead of refreshing inline. */
 	deferRefresh?: boolean;
 	/** Same, but only for a story that was never cached, so going live does not block on its first refresh. */
 	deferFirstRefresh?: boolean;
+}
+
+export type StoryDataSource = Pick<DBStory, 'id' | 'chatId' | 'slug' | 'isLive' | 'cacheSchedule'>;
+
+/** The rows a story's readers get: a chat story without live rows shows its saved rows, filled in from its chat. */
+export async function getStoryReaderQueryData(
+	story: StoryDataSource,
+	code: string,
+	options: StoryQueryDataOptions = {},
+): Promise<StoryQueryDataResult> {
+	if (!story.chatId) {
+		return getStandaloneStoryLiveQueryData(story.id, code, story.isLive, story.cacheSchedule, options);
+	}
+	const storyData = await getStoryQueryData(
+		story.chatId,
+		story.slug,
+		code,
+		story.isLive,
+		story.cacheSchedule,
+		options,
+	);
+	if (!storyData.allowsPersistedFallback) {
+		return storyData;
+	}
+	const cache = await storyQueries.getStoryDataCacheByStoryId(story.id);
+	return {
+		...storyData,
+		queryData: await backfillMissingQueryData(code, cache?.queryData ?? null, { chatId: story.chatId }),
+	};
 }
 
 export async function getStoryQueryData(
@@ -386,10 +435,16 @@ export async function getStoryQueryData(
 	cacheSchedule: string | null,
 	options: StoryQueryDataOptions = {},
 ): Promise<StoryQueryDataResult> {
-	const viewerUserId = await resolveRestrictedViewerId(chatId, options.viewerUserId);
+	const viewerUserId = await resolveRestrictedViewerId(chatId, options);
 	if (viewerUserId) {
 		const snapshot = await loadViewerStorySnapshot(
-			{ chatId, slug, storyVersionId: options.storyVersionId, viewerUserId },
+			{
+				chatId,
+				slug,
+				storyVersionId: options.storyVersionId,
+				viewerUserId,
+				rowSecurityUserId: options.rowSecurityUserId,
+			},
 			(cache) => !isCacheExpired(cache.cachedAt, cacheSchedule),
 		);
 		const queryData = omitAccessDeniedQueries(snapshot.queryData);
@@ -500,11 +555,12 @@ async function getLiveStoryQueryData(
 
 /**
  * The viewer a story has to be rebuilt for: someone other than its owner whose warehouse access is restricted.
- * Everyone else reads the copy built with the owner's access.
+ * Everyone else reads the copy built with the owner's access, as does a viewer restricted only in rows once they
+ * read the owner's rows, unless the chat reads the app database.
  */
 export async function resolveRestrictedViewerId(
 	chatId: string,
-	viewerUserId: string | undefined,
+	{ viewerUserId, rowSecurityUserId }: StoryViewerOptions,
 ): Promise<string | undefined> {
 	if (!viewerUserId) {
 		return undefined;
@@ -513,7 +569,10 @@ export async function resolveRestrictedViewerId(
 	if (viewerUserId === ownerId && !(await getActiveGroupImpersonation(projectId, viewerUserId))) {
 		return undefined;
 	}
-	return (await hasEffectiveWarehouseRestrictions(projectId, viewerUserId)) ? viewerUserId : undefined;
+	const restrictions = await getWarehouseRestrictions(projectId, viewerUserId);
+	const borrowsOwnerCopy =
+		rowSecurityUserId !== undefined && rowSecurityUserId === ownerId && !(await chatReadsAppDatabase(chatId));
+	return readsOwnerCopy(restrictions, borrowsOwnerCopy) ? undefined : viewerUserId;
 }
 
 export interface ViewerStoryRequest {
@@ -521,6 +580,7 @@ export interface ViewerStoryRequest {
 	slug: string;
 	storyVersionId?: string;
 	viewerUserId: string;
+	rowSecurityUserId?: string;
 	/** The viewer's context when the caller already built it, so their access is resolved once per request. */
 	executionContext?: ViewerExecutionContext;
 }
@@ -550,7 +610,9 @@ export async function loadViewerStorySnapshot(
 	if (!storyVersionId) {
 		throw new Error('Story not found');
 	}
-	const executionContext = request.executionContext ?? (await createStoryExecutionContext(chatId, viewerUserId));
+	const executionContext =
+		request.executionContext ??
+		(await createStoryExecutionContext(chatId, viewerUserId, request.rowSecurityUserId));
 	const cacheKey = {
 		storyId: story.id,
 		storyVersionId,
@@ -607,7 +669,9 @@ export async function refreshStoryForViewer(
 	const queryIds = await getVersionQueryIds(version);
 	const sqlQueries = await loadStorySqlQueries(story, queryIds);
 	const scope = runBy(await resolveStoryQueryScope(story), viewerUserId);
-	const executionContext = options.executionContext ?? (await createViewerExecutionContext(scope, viewerUserId));
+	const executionContext =
+		options.executionContext ??
+		(await createViewerExecutionContext(scope, viewerUserId, options.rowSecurityUserId));
 	const freshData =
 		Object.keys(sqlQueries).length > 0
 			? await executeStoryQueries(scope, sqlQueries, {
@@ -929,7 +993,7 @@ function findRunnableQueryIds(queries: StorySqlQueries, rules: RunnableQueryRule
 
 /** The owner's current role decides, so a story never reads the app database with access its owner lost. */
 async function canRunAdminQueriesAs(principal: StoryExecutionPrincipal, queries: StorySqlQueries): Promise<boolean> {
-	if (!Object.values(queries).some((query) => query.adminMode)) {
+	if (!env.ADMIN_MODE_ENABLED || !Object.values(queries).some((query) => query.adminMode)) {
 		return false;
 	}
 	return (await projectQueries.getUserRoleInProject(principal.projectId, principal.ownerId)) === 'admin';
@@ -941,7 +1005,7 @@ async function executeSingleStoryQuery(
 	query: StorySqlQuery,
 	options: LiveQueryOptions,
 ): Promise<StoryQueryResult> {
-	const viewerUserId = scope.chatId ? await resolveRestrictedViewerId(scope.chatId, options.viewerUserId) : undefined;
+	const viewerUserId = scope.chatId ? await resolveRestrictedViewerId(scope.chatId, options) : undefined;
 	const runScope = viewerUserId ? runBy(scope, viewerUserId) : scope;
 	const queryData = await executeStoryQueries(
 		runScope,
@@ -950,7 +1014,9 @@ async function executeSingleStoryQuery(
 			renderSql: stripSqlFilterBlocks,
 			semanticBindings: options.storyCode ? semanticBindingsFromCode(options.storyCode) : undefined,
 			billingAccessVerifiedProjectId: options.billingAccessVerifiedProjectId,
-			executionContext: viewerUserId ? await createViewerExecutionContext(runScope, viewerUserId) : undefined,
+			executionContext: viewerUserId
+				? await createViewerExecutionContext(runScope, viewerUserId, options.rowSecurityUserId)
+				: undefined,
 		},
 	);
 	if (!viewerUserId) {
@@ -1087,18 +1153,21 @@ async function executeLocalSql(sqlQuery: string, context: ToolContext | Chatless
 export async function createStoryExecutionContext(
 	chatId: string,
 	viewerUserId: string,
+	rowSecurityUserId?: string,
 ): Promise<ViewerExecutionContext>;
 export async function createStoryExecutionContext(
 	chatId: string,
 	viewerUserId?: string,
+	rowSecurityUserId?: string,
 ): Promise<StoryExecutionContext>;
 export async function createStoryExecutionContext(
 	chatId: string,
 	viewerUserId?: string,
+	rowSecurityUserId?: string,
 ): Promise<StoryExecutionContext> {
 	const projectId = await requireChatProjectId(chatId);
 	if (viewerUserId) {
-		return createViewerExecutionContext({ projectId, chatId }, viewerUserId);
+		return createViewerExecutionContext({ projectId, chatId }, viewerUserId, rowSecurityUserId);
 	}
 	const ownerId = await chatQueries.getChatOwnerId(chatId);
 	if (!ownerId) {
@@ -1113,15 +1182,26 @@ export async function createOwnerExecutionContext(principal: StoryExecutionPrinc
 
 /**
  * The project revision is read before the viewer's access, so access that changes in between yields a revision no
- * later read computes again, rather than rows of the old access filed under the new one.
+ * later read computes again, rather than rows of the old access filed under the new one. With `rowSecurityUserId`,
+ * only the rows follow that user: tables and columns stay the viewer's.
  */
 export async function createViewerExecutionContext(
 	story: Pick<StoryExecutionPrincipal, 'projectId' | 'chatId'>,
 	viewerUserId: string,
+	rowSecurityUserId?: string,
 ): Promise<ViewerExecutionContext> {
 	const { projectId, chatId } = story;
 	const viewerCacheRevision = await storyViewerDataCacheQueries.getProjectViewerCacheRevision(projectId);
-	const context = await buildExecutionContext({ projectId, chatId, ownerId: viewerUserId }, true);
+	const viewerContext = await buildExecutionContext({ projectId, chatId, ownerId: viewerUserId }, true);
+	const context = rowSecurityUserId
+		? {
+				...viewerContext,
+				toolContext: {
+					...viewerContext.toolContext,
+					warehouseRowSecurity: await resolveMemberRowSecurity(projectId, rowSecurityUserId),
+				},
+			}
+		: viewerContext;
 	const permissions = [
 		context.toolContext.warehouseTableAccess,
 		context.toolContext.warehouseColumnSecurity,

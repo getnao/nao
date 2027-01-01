@@ -1,14 +1,13 @@
 import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router';
 import type { TabBarItem } from '@/components/ui/tab-bar';
 
-import type { IntegrationId } from '@/components/settings/integrations';
-import type { McpEndpointSection } from '@/components/settings/mcp-endpoint';
+import type { IntegrationId, McpEndpointSection } from '@/lib/settings-search-params';
 import { McpSettings } from '@/components/settings/display-mcp';
-import { isIntegrationId } from '@/components/settings/integrations';
 import { IntegrationsPage } from '@/components/settings/integrations-page';
-import { isMcpEndpointSection, McpEndpointSettings } from '@/components/settings/mcp-endpoint';
+import { McpEndpointSettings } from '@/components/settings/mcp-endpoint';
 import { TabBar, TabPanel } from '@/components/ui/tab-bar';
 import { usePermissions } from '@/hooks/use-permissions';
+import { isIntegrationId, isMcpEndpointSection } from '@/lib/settings-search-params';
 
 type IntegrationsTab = 'integrations' | 'nao-mcp' | 'mcp-servers';
 

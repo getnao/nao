@@ -37,6 +37,7 @@ describe('resolveSidebarMenu', () => {
 			'automations',
 			'skills',
 			'context-hub',
+			'sql-editor',
 		]);
 	});
 

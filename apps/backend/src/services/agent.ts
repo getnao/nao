@@ -2,21 +2,23 @@ import {
 	canRoleManagePersonalSkills,
 	CITATION_MENTION_TRIGGER,
 	type CustomBoundarySet,
+	getConnectorFromMentionId,
 	getSchemaKeyFromMentionId,
-	isSchemaMentionId,
+	isMcpServerGranted,
 	isSkillGranted,
-	isStoryFolderMentionId,
-	isStoryReferenceMentionId,
+	isTableMentionId,
+	type McpAccess,
 	NAO_INTERNAL_MCP_SERVER,
 	normalizeCitationMarkers,
 	quoteCitationTokens,
 } from '@nao/shared';
-import { fileExtension } from '@nao/shared/attachments';
+import { fileExtension, getImageIdFromUrl } from '@nao/shared/attachments';
 import { markSupersededExecuteSqlParts } from '@nao/shared/execute-sql-parts';
+import { storyAttachmentSource } from '@nao/shared/story-image';
 import type { StoryBlockPart, StoryBlockPartKind } from '@nao/shared/story-parts';
 import { STORY_ELEMENT_BLOCK_KIND } from '@nao/shared/story-parts';
 import { story } from '@nao/shared/tools';
-import type { CitationData, LlmProvider, LlmSelectedModel, StoryBlockReference } from '@nao/shared/types';
+import type { CitationData, LlmProvider, LlmSelectedModel, StoryBlockReference, UserRole } from '@nao/shared/types';
 import { CODE_CITATION_KIND } from '@nao/shared/types';
 import {
 	type ContentPart,
@@ -47,16 +49,17 @@ import {
 	getProviderMeta,
 	ProviderModelResult,
 	ProviderOptionsMap,
+	withPromptCacheKey,
 } from '../agents/providers';
 import { interactiveStopConditions } from '../agents/stop-conditions';
 import { getSystemPromptOverride, hasNaoPromptPlaceholder, injectNaoPrompt } from '../agents/system-prompts';
 import { llmTelemetry } from '../agents/telemetry';
 import { protectInternalToolResults } from '../agents/tool-result-clearing';
-import { getTools } from '../agents/tools';
+import { getTools, uiToolset } from '../agents/tools';
 import { createWebSearchTools } from '../agents/tools/web-search';
 import { getConnections, getTableColumnsContent, getUserRules, listSchemaTableFqdns } from '../agents/user-rules';
 import { ChatForkContextPrompt, MessagingProviderSystemPrompt, SystemPrompt } from '../components/ai';
-import { DBChat } from '../db/abstractSchema';
+import { DBChat, type DBProject } from '../db/abstractSchema';
 import { env } from '../env';
 import { renderToMarkdown } from '../lib/markdown';
 import * as chatQueries from '../queries/chat.queries';
@@ -81,6 +84,7 @@ import { ChatlessToolContext, McpToolContext, QueryResult, ToolContext } from '.
 import {
 	convertToCost,
 	convertToTokenUsage,
+	excludeFailedRequests,
 	findLastUserMessage,
 	getLastUserMessageText,
 	settleToolParts,
@@ -115,11 +119,17 @@ import { replaceForeignWebToolParts } from '../utils/web-tool-parts';
 import { assertUserIsActive } from './account-status.service';
 import { resolveUserBackgroundModel } from './background-model.service';
 import { listChartPlugins } from './chart-plugin';
-import { appendChatArtifacts, collapseStoryToolOutputs, safeGetChatArtifacts } from './chat-artifacts';
+import {
+	appendChatArtifacts,
+	collapseStoryToolOutputs,
+	describeChartAndQueryMentions,
+	safeGetChatArtifacts,
+} from './chat-artifacts';
 import { assertProjectCloudBillingAccess, assertProjectUserHasSeat } from './cloud-billing-access.service';
 import { compactionService, RunCompaction } from './compaction';
 import { assertManagedAiCreditsAvailable } from './credit-wallet.service';
 import { canDrawBoards } from './dbt-charts.service';
+import { forgetPreviewScreenshots } from './inline-page';
 import { mcpService } from './mcp';
 import { memoryService } from './memory';
 import { hasNaoInternalMcpTools } from './nao-internal-mcp';
@@ -212,10 +222,16 @@ export function resolveStoryMode(
 		return null;
 	}
 	const mentioned = (id: string) => Boolean(mentions?.some((mention) => mention.id === id));
-	if (env.BETA_CUSTOM_STORIES_ENABLED && access.features.customStoryCreation && mentioned(story.CUSTOM_MENTION_ID)) {
+	if (env.CUSTOM_STORIES_ENABLED && access.features.customStoryCreation && mentioned(story.CUSTOM_MENTION_ID)) {
 		return 'custom';
 	}
 	return mentioned(story.MENTION_ID) ? 'classic' : null;
+}
+
+/** The MCP servers a message mentions, except those the user's groups do not grant. */
+export function getMentionedConnectors(mentions: Mention[] | undefined, access: McpAccess): string[] {
+	const servers = (mentions ?? []).flatMap((mention) => getConnectorFromMentionId(mention.id) ?? []);
+	return [...new Set(servers)].filter((server) => isMcpServerGranted(access, server));
 }
 
 const MAX_SCHEMA_TABLES_WITH_COLUMNS = 15;
@@ -233,6 +249,8 @@ export async function buildToolContext(opts: {
 	userId: string;
 	chatId: string;
 	querySource: SqlQuerySource;
+	project?: DBProject | null;
+	userRole?: UserRole | null;
 	agentSettings?: AgentSettings | null;
 	adminMode?: boolean;
 	supportsCustomCharts?: boolean;
@@ -279,25 +297,36 @@ async function _buildContextBase(opts: {
 	userId: string;
 	chatId?: string;
 	querySource: SqlQuerySource;
+	project?: DBProject | null;
+	userRole?: UserRole | null;
 	agentSettings?: AgentSettings | null;
 	supportsCustomCharts?: boolean;
 	/** A copy of the context to run against instead of the project folder, such as a draft being tested. */
 	contextFolder?: string;
 }): Promise<Omit<ToolContext, 'chatId'>> {
-	const project = await projectQueries.retrieveProjectById(opts.projectId);
+	const project =
+		opts.project?.id === opts.projectId && opts.project.path
+			? opts.project
+			: await projectQueries.retrieveProjectById(opts.projectId);
 	if (!project.path) {
 		throw new HandlerError('BAD_REQUEST', 'Project path does not exist.');
 	}
 	const projectFolder = opts.contextFolder ?? project.path;
-	const agentSettings =
-		opts.agentSettings !== undefined ? opts.agentSettings : await projectQueries.getAgentSettings(opts.projectId);
-	const [envVars, warehouseAccessToken, contextAccess, personalSkills, role] = await Promise.all([
-		getProjectRuntimeEnvVars(opts.projectId),
+	const agentSettings = opts.agentSettings !== undefined ? opts.agentSettings : (project.agentSettings ?? null);
+	const rolePromise =
+		opts.userRole !== undefined
+			? Promise.resolve(opts.userRole)
+			: projectQueries.getUserRoleInProject(opts.projectId, opts.userId);
+	const [role, envVars, warehouseAccessToken, personalSkills] = await Promise.all([
+		rolePromise,
+		getProjectRuntimeEnvVars(opts.projectId, project),
 		getWarehouseAccessTokenForUser(opts.userId, opts.projectId),
-		resolveProjectContextAccess(opts.projectId, opts.userId, projectFolder),
 		safeListPersonalSkillsForAgent(opts.projectId, opts.userId),
-		projectQueries.getUserRoleInProject(opts.projectId, opts.userId),
 	]);
+	const contextAccess = await resolveProjectContextAccess(opts.projectId, opts.userId, projectFolder, {
+		userRole: role,
+		project,
+	});
 	const sqlQueryTag = await buildRunSqlQueryTag({
 		projectFolder,
 		agentSettings,
@@ -341,8 +370,13 @@ async function _buildContextBase(opts: {
 	};
 }
 
-async function assertModelBudget(projectId: string, model: LlmSelectedModel, userId?: string): Promise<void> {
-	await assertBudgetNotExceeded(projectId, model.provider, userId);
+async function assertModelBudget(
+	projectId: string,
+	model: LlmSelectedModel,
+	userId?: string,
+	project?: DBProject | null,
+): Promise<void> {
+	await assertBudgetNotExceeded(projectId, model.provider, userId, project);
 }
 
 export class AgentService {
@@ -354,11 +388,15 @@ export class AgentService {
 		modelSelection?: LlmSelectedModel,
 		userId?: string,
 		unbilledManagedAiUsage = false,
+		options?: { project?: DBProject | null },
 	): Promise<LlmSelectedModel> {
-		const resolved = await this._getResolvedLlmSelectedModel(projectId, modelSelection, userId);
-		await assertModelBudget(projectId, resolved, userId);
+		const resolved = await this._getResolvedLlmSelectedModel(projectId, modelSelection, userId, options?.project);
+		await assertModelBudget(projectId, resolved, userId, options?.project);
 		if (resolved.provider === 'nao' && !unbilledManagedAiUsage) {
-			const orgId = (await projectQueries.getProjectById(projectId))?.orgId;
+			const orgId =
+				options?.project?.id === projectId
+					? options.project.orgId
+					: (await projectQueries.getProjectById(projectId))?.orgId;
 			if (orgId) {
 				await assertManagedAiCreditsAvailable(orgId);
 			}
@@ -391,21 +429,32 @@ export class AgentService {
 			contextFolder?: string;
 			/** Settings that win over the ones configured for the model. */
 			inferenceOverrides?: ModelInferenceSettings;
+			/** Already-loaded project row to avoid redundant project lookups. */
+			project?: DBProject | null;
+			/** Already-resolved model from `assertRunAvailable`. */
+			resolvedModel?: LlmSelectedModel;
+			/** True when the caller already verified the user's seat in the project's org. */
+			seatVerified?: boolean;
+			/** Already-resolved role of `chat.userId` in `chat.projectId`. */
+			userRole?: UserRole | null;
 		} = {},
 	): Promise<AgentManager> {
+		const knownProject = options.project?.id === chat.projectId ? options.project : null;
 		await assertUserIsActive(chat.userId);
-		if (options.billingAccessVerifiedProjectId !== chat.projectId) {
-			await assertProjectCloudBillingAccess(chat.projectId);
-		}
-		await assertProjectUserHasSeat(chat.projectId, chat.userId);
-		await this._disposeAgent(chat.id);
-		const resolvedLlmSelectedModel = await this._getResolvedLlmSelectedModel(
-			chat.projectId,
-			modelSelection,
-			chat.userId,
-		);
+		await Promise.all([
+			options.billingAccessVerifiedProjectId !== chat.projectId
+				? assertProjectCloudBillingAccess(chat.projectId)
+				: Promise.resolve(),
+			options.seatVerified
+				? Promise.resolve()
+				: assertProjectUserHasSeat(knownProject ?? chat.projectId, chat.userId),
+		]);
+		await this.dispose(chat.id);
+		const resolvedLlmSelectedModel =
+			options.resolvedModel ??
+			(await this._getResolvedLlmSelectedModel(chat.projectId, modelSelection, chat.userId, knownProject));
 		if (!options.isBudgetChecked) {
-			await assertModelBudget(chat.projectId, resolvedLlmSelectedModel, chat.userId);
+			await assertModelBudget(chat.projectId, resolvedLlmSelectedModel, chat.userId, knownProject);
 		}
 		const usageContext: ManagedAiUsageContext = {
 			userId: chat.userId,
@@ -415,33 +464,36 @@ export class AgentService {
 			category: profile.usageCategory ?? 'chat',
 			billingMode: options.unbilledManagedAiUsage ? 'unbilled' : 'wallet',
 		};
-		const modelConfig = await this._getModelConfig(
-			chat.projectId,
-			resolvedLlmSelectedModel,
-			usageContext,
-			options.inferenceOverrides,
-		);
-		const [agentSettings, customBoundaries] = await Promise.all([
-			projectQueries.getAgentSettings(chat.projectId),
-			projectQueries.getCustomBoundaries(chat.projectId),
-			safeInitializeSkills(chat.projectId),
+		const project = knownProject ?? (await projectQueries.getProjectById(chat.projectId).catch(() => null));
+		const [agentSettings, customBoundaries] = project
+			? [project.agentSettings ?? null, project.mapSettings?.customBoundaries ?? []]
+			: await Promise.all([
+					projectQueries.getAgentSettings(chat.projectId),
+					projectQueries.getCustomBoundaries(chat.projectId),
+				]);
+		const [modelConfig, , toolContext, linkedStory, webTools] = await Promise.all([
+			this._getModelConfig(chat.projectId, resolvedLlmSelectedModel, usageContext, options.inferenceOverrides),
+			safeInitializeProjectState(chat.projectId, project?.path),
+			this._getToolContext({
+				projectId: chat.projectId,
+				chatId: chat.id,
+				userId: chat.userId,
+				querySource: profile.source,
+				project,
+				userRole: options.userRole,
+				agentSettings,
+				adminMode: profile.queriesAppDatabase,
+				supportsCustomCharts: profile.supportsCustomCharts,
+				modelSelection: resolvedLlmSelectedModel,
+				usageRunId: usageContext.runId,
+				managedAiBillingMode: usageContext.billingMode,
+				contextFolder: options.contextFolder,
+			}),
+			resolveLinkedStory(chat),
+			this._resolveWebTools(chat.projectId, resolvedLlmSelectedModel, agentSettings),
 		]);
-		const toolContext = await this._getToolContext({
-			projectId: chat.projectId,
-			chatId: chat.id,
-			userId: chat.userId,
-			querySource: profile.source,
-			agentSettings,
-			adminMode: profile.queriesAppDatabase,
-			supportsCustomCharts: profile.supportsCustomCharts,
-			modelSelection: resolvedLlmSelectedModel,
-			usageRunId: usageContext.runId,
-			managedAiBillingMode: usageContext.billingMode,
-			contextFolder: options.contextFolder,
-		});
-		toolContext.linkedStory = await resolveLinkedStory(chat);
+		toolContext.linkedStory = linkedStory;
 		toolContext.readsPastChats = !profile.excludesMemories;
-		const webTools = await this._resolveWebTools(chat.projectId, resolvedLlmSelectedModel, agentSettings);
 		const agentTools = await profile.tools({ chat, agentSettings, toolContext, webTools, customBoundaries });
 		const userGroupAccess = resolveAgentUserGroupAccess(toolContext.userGroupFeatures, agentTools);
 		const agent = new AgentManager(
@@ -455,6 +507,7 @@ export class AgentService {
 			toolContext,
 			userGroupAccess,
 			usageContext,
+			customBoundaries,
 		);
 		this._agents.set(chat.id, agent);
 		this._keepStoryEditLocks(chat.id);
@@ -465,9 +518,10 @@ export class AgentService {
 		projectId: string,
 		modelSelection?: LlmSelectedModel,
 		userId?: string,
+		knownProject?: DBProject | null,
 	): Promise<LlmSelectedModel> {
 		if (userId) {
-			return resolveUserModelSelection(projectId, userId, modelSelection);
+			return resolveUserModelSelection(projectId, userId, modelSelection, knownProject);
 		}
 		if (modelSelection) {
 			return attachServingLlmConfig(projectId, modelSelection);
@@ -485,7 +539,7 @@ export class AgentService {
 		return buildToolContext(opts);
 	}
 
-	private async _disposeAgent(chatId: string): Promise<void> {
+	async dispose(chatId: string): Promise<void> {
 		const agent = this._agents.get(chatId);
 		if (!agent) {
 			return;
@@ -584,6 +638,7 @@ export class AgentManager {
 	private _pendingSteers: SteerPart[] = [];
 	private _steers: AnchoredSteer[] = [];
 	private _streamResult?: StreamTextResult<AgentTools, OutputInterface>;
+	private _streamError: unknown;
 
 	constructor(
 		readonly chat: AgentChat,
@@ -596,6 +651,7 @@ export class AgentManager {
 		private readonly _toolContext: ToolContext,
 		private readonly _userGroupAccess: AgentUserGroupAccess,
 		private readonly _usageContext: ManagedAiUsageContext,
+		private readonly _customBoundaries?: CustomBoundarySet[],
 	) {
 		this._finished = new Promise((resolve) => {
 			this._resolveFinished = resolve;
@@ -712,10 +768,14 @@ export class AgentManager {
 	}
 
 	private _protectInternalToolResults(history: ModelMessage[] = []): ProviderOptionsMap {
-		return protectInternalToolResults(
-			fitThinkingBudget(this._modelConfig.providerOptions, this._maxOutputTokens),
-			Object.keys(this._agentTools),
-			history,
+		return withPromptCacheKey(
+			protectInternalToolResults(
+				fitThinkingBudget(this._modelConfig.providerOptions, this._maxOutputTokens),
+				Object.keys(this._agentTools),
+				history,
+			),
+			this._modelSelection.provider,
+			`nao:${this.chat.projectId}:${this._profile.source}`,
 		);
 	}
 
@@ -729,6 +789,11 @@ export class AgentManager {
 
 	get queryResultsSummary(): QueryResultSummary[] {
 		return summarizeQueryResults(this._toolContext.queryResults);
+	}
+
+	/** The first error of the last stream as the provider raised it, before the stream turns it into text. */
+	get streamError(): unknown {
+		return this._streamError;
 	}
 
 	stream(
@@ -747,8 +812,10 @@ export class AgentManager {
 		const assistantMessageId = crypto.randomUUID();
 		this._usageContext.messageId = assistantMessageId;
 		const toolErrors = new Set<unknown>();
+		this._streamError = undefined;
 		const handleError = (err: unknown): string => {
 			error = err;
+			this._streamError ??= err;
 			logger.error(`Agent stream error: ${String(err)}`, {
 				source: 'agent',
 				projectId: this.chat.projectId,
@@ -856,6 +923,7 @@ export class AgentManager {
 			tools: this._agentTools,
 			context: this._toolContext,
 			abortSignal: this._abortController.signal,
+			settings: this._toolContext.agentSettings ?? {},
 		});
 	}
 
@@ -869,7 +937,7 @@ export class AgentManager {
 		chatUrl?: string,
 		storyFilters?: ShownStoryFilters,
 	): Promise<ModelMessage[]> {
-		const settledUiMessages = await settleToolParts(uiMessages);
+		const settledUiMessages = await settleToolParts(excludeFailedRequests(uiMessages));
 		const artifacts = await safeGetChatArtifacts(this.chat.id, settledUiMessages, this.chat.projectId);
 		const uiMessagesWithPortableWebTools = replaceForeignWebToolParts(
 			settledUiMessages,
@@ -884,7 +952,12 @@ export class AgentManager {
 		const uiMessagesWithCitation = this._addCitationContext(uiMessagesWithSkills);
 		const uiMessagesWithStoryFilters = await this._addStoryFilterContext(uiMessagesWithCitation, storyFilters);
 		const uiMessagesWithDbContext = this._addDatabaseContext(uiMessagesWithStoryFilters, mentions);
-		const uiMessagesWithStoryQuestion = addStoryQuestionReference(uiMessagesWithDbContext, this.chat.forkMetadata);
+		const uiMessagesWithConnectors = this._addMentionedConnectors(uiMessagesWithDbContext, mentions);
+		const uiMessagesWithChartAndQueryMentions = describeChartAndQueryMentions(uiMessagesWithConnectors);
+		const uiMessagesWithStoryQuestion = addStoryQuestionReference(
+			uiMessagesWithChartAndQueryMentions,
+			this.chat.forkMetadata,
+		);
 		const uiMessagesWithCompaction = keepStoryReferencesThroughCompaction(
 			uiMessagesWithStoryQuestion,
 			compactionService.useLastCompaction(uiMessagesWithStoryQuestion),
@@ -896,7 +969,9 @@ export class AgentManager {
 		const uiMessagesWithArtifacts = artifacts
 			? appendChatArtifacts(uiMessagesWithStoryReferences, artifacts)
 			: uiMessagesWithStoryReferences;
-		const uiMessagesWithResolvedAttachments = await resolveAttachments(uiMessagesWithArtifacts);
+		const uiMessagesWithResolvedAttachments = await resolveAttachments(uiMessagesWithArtifacts, {
+			showsImageLinks: 'story' in this._agentTools,
+		});
 
 		const selectedSystemPrompt =
 			(await this._profile.systemPrompt?.({ timezone, chat: this.chat })) ??
@@ -909,7 +984,7 @@ export class AgentManager {
 		);
 
 		const modelMessages = await convertToModelMessages<UIMessage>(conversationMessages, {
-			tools: this._agentTools,
+			tools: withReplayedTools(this._agentTools),
 		});
 
 		return sanitizeToolCalls(modelMessages, this._modelSelection.provider);
@@ -930,9 +1005,6 @@ export class AgentManager {
 	}
 
 	private async _buildDefaultSystemPrompt(provider?: Provider, timezone?: string, chatUrl?: string): Promise<string> {
-		const memories = this._profile.excludesMemories
-			? []
-			: await memoryService.safeGetUserMemories(this.chat.userId, this.chat.projectId, this.chat.id);
 		const userRules = this._profile.excludesUserRules
 			? undefined
 			: getUserRules(this._toolContext.projectFolder, this._toolContext.userRulesGroupAccess);
@@ -951,7 +1023,12 @@ export class AgentManager {
 			? listChartPlugins(this._toolContext.projectFolder)
 			: [];
 		const toolNames = Object.keys(this._agentTools);
-		const [projectMcpServers, sandboxSecrets, trustedStories, mapBoundaries] = await Promise.all([
+		const [memories, projectMcpServers, sandboxSecrets, trustedStories, mapBoundaries] = await Promise.all([
+			this._profile.excludesMemories
+				? Promise.resolve([])
+				: memoryService.safeGetUserMemories(this.chat.userId, this.chat.projectId, this.chat.id, {
+						projectMemoryEnabled: this._toolContext.agentSettings?.memoryEnabled,
+					}),
 			mcpService.getEnabledServers(this.chat.projectId, this._toolContext.mcpAccess),
 			toolNames.includes('execute_sandboxed_code')
 				? sandboxSecretService.safeListDefinitions(this.chat.userId, this.chat.projectId)
@@ -959,7 +1036,9 @@ export class AgentManager {
 			toolNames.includes('list') && toolNames.includes('read')
 				? listTrustedStoriesForPrompt({ userId: this.chat.userId, projectId: this.chat.projectId })
 				: Promise.resolve([]),
-			projectQueries.getCustomBoundaries(this.chat.projectId),
+			this._customBoundaries !== undefined
+				? Promise.resolve(this._customBoundaries)
+				: projectQueries.getCustomBoundaries(this.chat.projectId),
 		]);
 		const allowedMcpServers = this._profile.mcpServers;
 		const mcpServers = [
@@ -998,6 +1077,7 @@ export class AgentManager {
 					canMakeStoriesLive:
 						mcpServers.includes(NAO_INTERNAL_MCP_SERVER) &&
 						this._toolContext.userGroupFeatures.includes('storyCreation'),
+					queryTablesEnabled: this._profile.source === 'web',
 				},
 			}),
 		);
@@ -1273,6 +1353,7 @@ export class AgentManager {
 
 	private _finish(): void {
 		try {
+			forgetPreviewScreenshots(this._toolContext.usageRunId ?? this.chat.id);
 			this._onDispose();
 		} finally {
 			this._markFinished();
@@ -1373,6 +1454,17 @@ export class AgentManager {
 		);
 	}
 
+	private _addMentionedConnectors(messages: UIMessage[], mentions?: Mention[]): UIMessage[] {
+		const servers = getMentionedConnectors(mentions, this._toolContext.mcpAccess);
+		if (servers.length === 0) {
+			return messages;
+		}
+		return this._transformLastUserMessageText(
+			messages,
+			(text) => `${text}\n\n---\nThe user wants you to use these MCP servers: ${servers.join(', ')}`,
+		);
+	}
+
 	private _tableContext(fqdn: string): string | undefined {
 		const content = getTableColumnsContent(
 			this._toolContext.projectFolder,
@@ -1445,8 +1537,6 @@ export class AgentManager {
 	}
 }
 
-const IMAGE_URL_PATTERN = /^\/i\/([a-f0-9-]+)$/;
-
 type MessageLike = Omit<UIMessage, 'id'>;
 
 /**
@@ -1460,7 +1550,10 @@ type MessageLike = Omit<UIMessage, 'id'>;
  * A document in permanent storage is replaced by a line naming where it lives. Its bytes
  * stay out of the context window; the model reads the path when the question needs it.
  */
-async function resolveAttachments<T extends MessageLike>(messages: T[]): Promise<T[]> {
+async function resolveAttachments<T extends MessageLike>(
+	messages: T[],
+	options: { showsImageLinks: boolean },
+): Promise<T[]> {
 	const imageData = await loadImageData(messages);
 
 	return messages.map((message) => ({
@@ -1470,10 +1563,14 @@ async function resolveAttachments<T extends MessageLike>(messages: T[]): Promise
 				return [part];
 			}
 
-			const imageId = part.url.match(IMAGE_URL_PATTERN)?.[1];
+			const imageId = getImageIdFromUrl(part.url);
 			if (imageId) {
 				const base64Data = imageData.get(imageId);
-				return [base64Data ? { ...part, url: base64Data } : part];
+				if (!base64Data) {
+					return [part];
+				}
+				const inlinedImage = { ...part, url: base64Data };
+				return options.showsImageLinks ? [inlinedImage, describeAttachedImage(imageId)] : [inlinedImage];
 			}
 
 			if (isStoragePath(part.url)) {
@@ -1489,7 +1586,7 @@ async function loadImageData(messages: MessageLike[]): Promise<Map<string, strin
 	const imageIds = new Set<string>();
 	for (const message of messages) {
 		for (const part of message.parts) {
-			const imageId = part.type === 'file' ? part.url.match(IMAGE_URL_PATTERN)?.[1] : undefined;
+			const imageId = part.type === 'file' ? getImageIdFromUrl(part.url) : undefined;
 			if (imageId) {
 				imageIds.add(imageId);
 			}
@@ -1507,6 +1604,11 @@ async function loadImageData(messages: MessageLike[]): Promise<Map<string, strin
 	);
 
 	return imageData;
+}
+
+/** The link a story shows the image with, since the model only receives its pixels. */
+function describeAttachedImage(imageId: string): UIMessagePart {
+	return { type: 'text', text: `[The image above is ${storyAttachmentSource(imageId)}]` };
 }
 
 function describeStoredAttachment(part: { url: string; mediaType: string; filename?: string }): string {
@@ -1558,6 +1660,9 @@ function describeCitation({ start, end, text, storySlug, block, intent }: Citati
 	if (intent === 'ask') {
 		const quote = text && text !== block.title ? `:\n"${text}"` : '';
 		return `[The user is asking about ${describeStoryElement(block)} of ${describeStory(storySlug)}${quote}]`;
+	}
+	if (!storySlug) {
+		return `[The user is referring to ${describeStoryElement(block)} of an inline page shown in this chat. Apply their request to that block in the page's app.jsx, then show the page again with page_preview and page_render.]`;
 	}
 	return `[The user is referring to ${describeStoryElement(block)} of ${describeStory(storySlug)}. Apply their request to that block in the story's source and publish again.]`;
 }
@@ -1637,17 +1742,24 @@ function describePart({ kind, label, series, category, value }: StoryBlockPart):
 }
 
 /** Messaging and automation entry points may be the first to reach a project after a restart. */
-async function safeInitializeSkills(projectId: string): Promise<void> {
-	try {
-		await skillService.initializeSkills(projectId);
-	} catch (error) {
-		logger.warn(`Failed to initialize skills for project ${projectId}: ${String(error)}`, { source: 'agent' });
-	}
-}
-
-function isTableMentionId(mentionId: string): boolean {
-	return !isStoryReferenceMentionId(mentionId) && !isStoryFolderMentionId(mentionId) && !isSchemaMentionId(mentionId);
+async function safeInitializeProjectState(projectId: string, knownProjectPath?: string | null): Promise<void> {
+	await Promise.all([
+		skillService.initializeSkills(projectId, knownProjectPath).catch((error) => {
+			logger.warn(`Failed to initialize skills for project ${projectId}: ${String(error)}`, { source: 'agent' });
+		}),
+		mcpService.initializeMcpState(projectId, knownProjectPath).catch((error) => {
+			logger.warn(`Failed to initialize MCP for project ${projectId}: ${String(error)}`, { source: 'agent' });
+		}),
+	]);
 }
 
 // Singleton instance of the agent service
 export const agentService = new AgentService();
+
+/**
+ * A past call of a tool this run lacks, such as `page_render` once custom stories are off, must still replay through
+ * its `toModelOutput`: otherwise its whole output, built page included, reaches the model as JSON.
+ */
+function withReplayedTools(agentTools: AgentTools): AgentTools {
+	return { ...uiToolset, ...agentTools } as AgentTools;
+}

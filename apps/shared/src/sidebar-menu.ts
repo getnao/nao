@@ -10,6 +10,7 @@ export const BUILT_IN_MENU_ENTRY_IDS = [
 	'automations',
 	'skills',
 	'context-hub',
+	'sql-editor',
 ] as const;
 export type BuiltInMenuEntryId = (typeof BUILT_IN_MENU_ENTRY_IDS)[number];
 
@@ -21,6 +22,7 @@ export const BUILT_IN_MENU_ENTRY_LABELS: Record<BuiltInMenuEntryId, string> = {
 	automations: 'Automations',
 	skills: 'Skills',
 	'context-hub': 'Context Hub',
+	'sql-editor': 'SQL editor',
 };
 
 /** Built-in entries the menu leaves out until an admin turns them on in the menu settings. */

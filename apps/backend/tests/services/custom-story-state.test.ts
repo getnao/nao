@@ -8,7 +8,7 @@ import { db } from '../../src/db/db';
 import { CustomStoryNotFoundError } from '../../src/services/custom-story';
 import {
 	getCustomStoryState,
-	getUnattendedCustomStoryState,
+	getUnattendedCustomStoryStateByStoryId,
 	InvalidStoryStateError,
 	setCustomStoryState,
 } from '../../src/services/custom-story-state';
@@ -94,7 +94,7 @@ describe('custom story state', () => {
 		await setShared(OWNER, 'round', 3);
 		await set(OWNER, 'churn', 70);
 
-		expect(await getUnattendedCustomStoryState(CHAT, SLUG)).toEqual({ shared: { round: 3 }, own: {} });
+		expect(await getUnattendedCustomStoryStateByStoryId('story-1')).toEqual({ shared: { round: 3 }, own: {} });
 	});
 
 	it('only applies to custom stories', async () => {

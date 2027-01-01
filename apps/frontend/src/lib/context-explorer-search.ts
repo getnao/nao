@@ -13,12 +13,16 @@ export interface ContextExplorerSearch extends TestDrawerSearch {
 	path?: string;
 	from?: string;
 	to?: string;
+	/** The warehouse connection whose credentials are open. */
+	connection?: string;
 	/** Shows all the tests: the Tests page of the doc view, or the drawer of the file tree, which then drops it. */
 	tests?: 'open';
 	/** The recommendation whose proposed change to the file is shown when the file opens. */
 	recommendation?: string;
 	/** Opens the doc view on every skill, the project's and the personal ones. */
 	skills?: 'open';
+	/** Opens the doc view on the graph of how the context's files and tables name each other. */
+	graph?: 'open';
 	/** Opens the doc view on one of the user's personal skills, by its name. */
 	skill?: string;
 }
@@ -37,6 +41,8 @@ export function validateContextExplorerSearch(search: Record<string, unknown>): 
 		...validateTestDrawerSearch(search),
 		...(search.tests === 'open' && { tests: 'open' as const }),
 		...(search.skills === 'open' && { skills: 'open' as const }),
+		...validateConnectionSearch(search),
+		...(search.graph === 'open' && { graph: 'open' as const }),
 		...validateSkillSearch(search),
 		...validateRecommendationSearch(search),
 	};
@@ -109,6 +115,11 @@ function validateSkillSearch(search: Record<string, unknown>): Pick<ContextExplo
 	return skill ? { skill } : {};
 }
 
+function validateConnectionSearch(search: Record<string, unknown>): Pick<ContextExplorerSearch, 'connection'> {
+	const connection = parseBoundedString(search.connection);
+	return connection ? { connection } : {};
+}
+
 function validateRecommendationSearch(search: Record<string, unknown>): Pick<ContextExplorerSearch, 'recommendation'> {
 	const recommendation = parseIdentifier(search.recommendation);
 	return recommendation && parseContextExplorerPath(search.path) ? { recommendation } : {};
@@ -116,4 +127,8 @@ function validateRecommendationSearch(search: Record<string, unknown>): Pick<Con
 
 function parseIdentifier(value: unknown): string | undefined {
 	return typeof value === 'string' && /^[\w-]{1,100}$/.test(value) ? value : undefined;
+}
+
+function parseBoundedString(value: unknown): string | undefined {
+	return typeof value === 'string' && value.length > 0 && value.length <= 200 ? value : undefined;
 }

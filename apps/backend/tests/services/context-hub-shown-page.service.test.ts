@@ -94,4 +94,19 @@ describe('describeShownContextHubPage', () => {
 			run: null,
 		});
 	});
+
+	it('names the graph view and the selected node, so "this node" points at it', () => {
+		const prompt = renderContextEditorPrompt({
+			shown: { type: 'graph', lens: 'tables', colorMode: 'usage', signal: 'sql', selectedId: 'table:orders' },
+			hasRecommendations: false,
+		});
+
+		expect(prompt).toContain('colored by usage (sql tool calls), with `table:orders` selected');
+	});
+
+	it.each([true, false])('tells about the graph tools only when the graph beta is on (%s)', (hasGraph) => {
+		const prompt = renderContextEditorPrompt({ shown: { type: 'overview' }, hasRecommendations: false, hasGraph });
+
+		expect(prompt.includes('show_in_graph')).toBe(hasGraph);
+	});
 });

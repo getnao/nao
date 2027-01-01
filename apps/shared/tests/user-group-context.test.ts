@@ -19,7 +19,6 @@ import {
 	parseFileTreeAccess,
 	parseStoredDatabaseContextAccess,
 	parseStoredUserGroupContextAccess,
-	serializeDatabaseContextAccess,
 	serializeUserGroupContextAccess,
 	type StoredLegacyDatabaseContextAccessV2,
 	unionDatabaseContextAccess,
@@ -50,27 +49,6 @@ describe('user group database context access', () => {
 			],
 			patterns: ['main.*', 'sales.customer_*'],
 		});
-	});
-
-	it('serializes version 3 with normalized patterns and strict mode', () => {
-		const access = {
-			mode: 'restricted' as const,
-			strict: false,
-			grants: [{ kind: 'schema' as const, databaseType: 'POSTGRES', database: 'app', schema: 'public' }],
-			patterns: [' PUBLIC.User* ', 'public.user*'],
-		};
-
-		const storedAccess = serializeDatabaseContextAccess(access);
-		expect(storedAccess).toEqual({
-			version: 3,
-			access: {
-				mode: 'restricted',
-				strict: false,
-				grants: [{ kind: 'schema', databaseType: 'postgres', database: 'app', schema: 'public' }],
-				patterns: ['public.user*'],
-			},
-		});
-		expect(parseStoredDatabaseContextAccess(storedAccess)).toEqual(storedAccess.access);
 	});
 
 	it('preserves explicit strict mode in current stored versions', () => {

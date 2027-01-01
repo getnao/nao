@@ -198,6 +198,9 @@ class FabricConfig(DatabaseConfig):
 
         return ";".join(parts)
 
+    def signs_in_interactively(self) -> bool:
+        return self.auth_mode == FabricAuthMode.AZURE_INTERACTIVE
+
     def connect(self) -> BaseBackend:
         """Create an Ibis connection to Microsoft Fabric via ODBC.
 

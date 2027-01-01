@@ -18,6 +18,8 @@ export interface HostRequest<T> {
 	fetch: (fresh: boolean) => Promise<T>;
 	/** How long the answer is reused; data follows the host's own freshness by default. */
 	cacheForMs?: number;
+	/** Already in memory when the frame booted, so the first render skips the loading state. */
+	initialData?: T | null;
 }
 
 const LOADING = { status: 'loading', data: null, error: null } as const;
@@ -33,9 +35,11 @@ export function useHostRequest<T>(request: HostRequest<T>, enabled: boolean): Ho
 	const refreshKeyRef = useRef<string | null>(null);
 	const [settled, setSettled] = useState<{ source: string; key: string; state: HostRequestState<T> } | null>(null);
 	const requestKey = `${refreshes}:${request.key}`;
+	const hasInitialData =
+		enabled && refreshes === 0 && request.initialData !== undefined && request.initialData !== null;
 
 	useEffect(() => {
-		if (!enabled) {
+		if (!enabled || hasInitialData) {
 			return;
 		}
 		let cancelled = false;
@@ -53,7 +57,7 @@ export function useHostRequest<T>(request: HostRequest<T>, enabled: boolean): Ho
 		return () => {
 			cancelled = true;
 		};
-	}, [request, refreshes, enabled, requestKey]);
+	}, [request, refreshes, enabled, hasInitialData, requestKey]);
 
 	const refetch = useCallback(() => {
 		refreshKeyRef.current = request.key;
@@ -61,6 +65,9 @@ export function useHostRequest<T>(request: HostRequest<T>, enabled: boolean): Ho
 	}, [request.key]);
 	if (!enabled) {
 		return { ...LOADING, isFetching: false, refetch };
+	}
+	if (hasInitialData) {
+		return { status: 'success', data: request.initialData as T, error: null, isFetching: false, refetch };
 	}
 	if (settled?.key === requestKey) {
 		return { ...settled.state, isFetching: false, refetch };

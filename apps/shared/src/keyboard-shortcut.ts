@@ -44,7 +44,7 @@ export function matchesShortcut(event: ShortcutKeyEvent, shortcut: Shortcut): bo
 	if (shortcut.shift) {
 		return event.shiftKey;
 	}
-	if (isLetterKey(shortcut.key) && event.shiftKey) {
+	if (isShiftNeutralKey(shortcut.key) && event.shiftKey) {
 		return false;
 	}
 
@@ -133,6 +133,7 @@ export function replayKeydown(target: EventTarget, snapshot: KeydownSnapshot): v
 	target.dispatchEvent(new KeyboardEvent('keydown', { ...snapshot, bubbles: true, cancelable: true }));
 }
 
-function isLetterKey(key: string): boolean {
-	return /^[a-z]$/i.test(key);
+/** Keys whose `event.key` reads the same with or without Shift, once lowercased. */
+function isShiftNeutralKey(key: string): boolean {
+	return key === ' ' || /^[a-z]$/i.test(key);
 }

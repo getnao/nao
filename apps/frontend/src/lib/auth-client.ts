@@ -2,6 +2,8 @@ import { oauthProviderClient } from '@better-auth/oauth-provider/client';
 import { genericOAuthClient, inferAdditionalFields, twoFactorClient } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
 
+import { useMcpAppViewer } from './mcp-app-session';
+
 export const authClient = createAuthClient({
 	plugins: [
 		oauthProviderClient(),
@@ -20,16 +22,24 @@ export const authClient = createAuthClient({
 	],
 });
 
-export const {
-	useSession,
-	signIn,
-	signUp,
-	signOut,
-	requestPasswordReset,
-	resetPassword,
-	sendVerificationEmail,
-	twoFactor,
-} = authClient;
+export const { signIn, signUp, signOut, requestPasswordReset, resetPassword, sendVerificationEmail, twoFactor } =
+	authClient;
+
+type AuthSessionState = ReturnType<typeof authClient.useSession>;
+
+/**
+ * The nao session, or inside an MCP client's app the viewer its short session belongs to. Pages read only the
+ * user's id, name and email from it, which is all the app session carries.
+ */
+export function useSession(): AuthSessionState {
+	const authSession = authClient.useSession();
+	const mcpAppViewer = useMcpAppViewer();
+	if (!mcpAppViewer) {
+		return authSession;
+	}
+	const data = { user: mcpAppViewer, session: null } as unknown as AuthSessionState['data'];
+	return { ...authSession, data, isPending: false, error: null };
+}
 
 /** The auth client resolves with `{ data, error }`, while mutations expect a rejection. */
 export async function unwrapAuthResult<Data>(

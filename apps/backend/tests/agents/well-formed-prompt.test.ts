@@ -60,6 +60,18 @@ describe('withWellFormedPrompt', () => {
 		const [message] = prompt;
 		expect(message.role === 'user' && message.content[0]).toMatchObject({ type: 'file', data });
 	});
+
+	it('returns the original prompt reference without cloning when all strings are well-formed', async () => {
+		let receivedPrompt: LanguageModelV3CallOptions['prompt'] | undefined;
+		const wrapped = withWellFormedPrompt(fakeModel((options) => (receivedPrompt = options.prompt)));
+		const cleanPrompt: LanguageModelV3CallOptions['prompt'] = [
+			{ role: 'system', content: 'Clean system prompt' },
+			{ role: 'user', content: [{ type: 'text', text: 'Clean message 😀' }] },
+		];
+
+		await wrapped.doGenerate({ prompt: cleanPrompt });
+		expect(receivedPrompt).toBe(cleanPrompt);
+	});
 });
 
 async function captureRequestBody(): Promise<string> {

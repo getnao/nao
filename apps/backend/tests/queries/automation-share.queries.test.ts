@@ -1,11 +1,12 @@
 import '../../src/env';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { getAutomation, listAutomations } from '../../src/queries/automation.queries';
 import { replaceAutomationShares, resolveAutomationRoles } from '../../src/queries/automation-share.queries';
+import { failInsertsInto } from '../helpers/in-memory-db';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
@@ -81,6 +82,17 @@ describe('automation sharing', () => {
 		expect(listed).toMatchObject({ id: AUTOMATION.id, accessRole: 'viewer', ownerName: 'Owner' });
 		await expect(getAutomation(PROJECT_ID, MEMBER_ID, AUTOMATION.id, 'viewer')).resolves.not.toBeNull();
 		await expect(getAutomation(PROJECT_ID, MEMBER_ID, AUTOMATION.id, 'editor')).resolves.toBeNull();
+	});
+
+	it('keeps the previous shares when saving new ones fails', async () => {
+		await replaceAutomationShares(AUTOMATION.id, [{ userId: MEMBER_ID, groupId: null, role: 'viewer' }]);
+		onTestFinished(failInsertsInto(db, 'automation_share'));
+
+		await expect(
+			replaceAutomationShares(AUTOMATION.id, [{ userId: null, groupId: GROUP_ID, role: 'editor' }]),
+		).rejects.toThrow('disk full');
+
+		await expect(rolesOf([MEMBER_ID, GROUP_MEMBER_ID])).resolves.toEqual(['viewer', null]);
 	});
 });
 

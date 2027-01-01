@@ -10,6 +10,8 @@ const SETTLED_TOOL_STATES = new Set<string>(['output-available', 'output-error',
 
 const INTERRUPTED_TOOL_ERROR_TEXT = 'The tool call was interrupted by the user before it could complete.';
 
+const FAILED_REQUEST_ERROR_MAX_LENGTH = 300;
+
 export const MALFORMED_TOOL_INPUT_ERROR_TEXT =
 	'The arguments of this tool call were cut off before they formed valid JSON, so the tool did not run. ' +
 	'The input shown is what could be recovered from the partial arguments. ' +
@@ -117,6 +119,24 @@ export const joinAllTextParts = (message: UIMessage, separator: string = '\n'): 
 		.join(separator)
 		.trim();
 };
+
+/**
+ * A user message whose request failed before any answer, such as an image the model cannot read,
+ * would make every later request fail too, so the model gets a note in its place.
+ */
+export function excludeFailedRequests(messages: UIMessage[]): UIMessage[] {
+	const lastIndex = messages.length - 1;
+	return messages.map((message, index) =>
+		message.failedRequestError && index < lastIndex
+			? toFailedRequestNote(message, message.failedRequestError)
+			: message,
+	);
+}
+
+function toFailedRequestNote(message: UIMessage, error: string): UIMessage {
+	const text = `[A user message was excluded here because the model request it started failed with: "${error.slice(0, FAILED_REQUEST_ERROR_MAX_LENGTH)}". Its text and attachments are not shown.]`;
+	return { ...message, parts: [{ type: 'text', text }] };
+}
 
 /** Leaves every tool part in a settled state the next model request can be built from. */
 export function settleToolParts(messages: UIMessage[]): Promise<UIMessage[]> {

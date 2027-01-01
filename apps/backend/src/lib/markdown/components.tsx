@@ -4,16 +4,14 @@ import { cloneElement, ReactElement, ReactNode } from 'react';
 export function Block({
 	children,
 	separator = '\n\n',
-	prefix = '',
 	indent,
 }: {
 	children: ReactNode;
 	separator?: string;
-	prefix?: string;
 	indent?: string;
 }) {
 	return (
-		<div data-separator={separator} data-indent={indent} data-prefix={prefix}>
+		<div data-separator={separator} data-indent={indent}>
 			{children}
 		</div>
 	);
@@ -69,10 +67,6 @@ export function Br() {
 	return '\n';
 }
 
-export function Hr() {
-	return '---';
-}
-
 export function List({ children, ordered, indent = 0 }: { children: ReactNode; ordered?: boolean; indent?: number }) {
 	const items: ReactNode[] = (Array.isArray(children) ? children : [children]).filter(isRenderable);
 	return (
@@ -119,16 +113,10 @@ export function Location({ children }: { children: ReactNode }) {
 	return <Span>**Location:** `{children}`</Span>;
 }
 
-export function XML({ tag, props, children }: { tag: string; props?: Record<string, string>; children: ReactNode }) {
-	const propsString = props
-		? Object.entries(props)
-				.map(([key, value]) => `${key}=${JSON.stringify(value)}`)
-				.join(' ')
-		: '';
-
+export function XML({ tag, children }: { tag: string; children: ReactNode }) {
 	return (
 		<Block separator={'\n'}>
-			<Span>{`<${tag}${propsString ? ` ${propsString}` : ''}>`}</Span>
+			<Span>{`<${tag}>`}</Span>
 			<Block separator={'\n'} indent={'\t'}>
 				{children}
 			</Block>

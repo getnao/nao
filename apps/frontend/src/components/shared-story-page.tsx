@@ -10,7 +10,7 @@ import { HighlightBubble } from '@/components/highlight-bubble';
 import { SharedStoryHeader } from '@/components/shared-story-header';
 import { SidePanel } from '@/components/side-panel/side-panel';
 import { StoryChartEmbed, StoryMapEmbed, StoryTableEmbed } from '@/components/story-embeds';
-import { STORY_ASK_BAR_INSET_STYLE, StoryAskBar } from '@/components/story-ask-bar';
+import { StoryAskBar } from '@/components/story-ask-bar';
 import { StoryElementPicker } from '@/components/story-element-picker';
 import { StoryPageBody } from '@/components/story-page-body';
 import { StoryTabbedContent } from '@/components/story-tabbed-content';
@@ -25,6 +25,7 @@ import { useStoryPageEditor } from '@/hooks/use-story-page-editor';
 import { useStoryVersionQueryData } from '@/hooks/use-story-version-query-data';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
+import { RowSecurityReviewBanner } from '@/components/row-security-review-banner';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
 import { useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { useSession } from '@/lib/auth-client';
@@ -34,15 +35,15 @@ import { requestAskAboutElement, requestAskAboutSelection } from '@/stores/ask-b
 const RESTRICTED_STORY_MESSAGE = "Some content in this story isn't available with your current data access.";
 const RESTRICTED_DATA_MESSAGE = 'Data unavailable with your current access.';
 
-export function SharedStoryPage({ storyId }: { storyId: string }) {
+export function SharedStoryPage({ storyId, isReadonly = false }: { storyId: string; isReadonly?: boolean }) {
 	const { data: story } = useSuspenseQuery(trpc.storyShare.get.queryOptions({ storyId }));
 	if (story.format === 'custom') {
-		return <SharedCustomStory storyId={storyId} />;
+		return <SharedCustomStory storyId={storyId} isReadonly={isReadonly} />;
 	}
-	return <SharedClassicStoryPage storyId={storyId} />;
+	return <SharedClassicStoryPage storyId={storyId} isReadonly={isReadonly} />;
 }
 
-function SharedCustomStory({ storyId }: { storyId: string }) {
+function SharedCustomStory({ storyId, isReadonly }: { storyId: string; isReadonly: boolean }) {
 	const { data: session } = useSession();
 	const { data: story } = useSuspenseQuery(trpc.storyShare.get.queryOptions({ storyId }));
 	const resolvedStory = useResolvedStory(storyId).data;
@@ -63,19 +64,20 @@ function SharedCustomStory({ storyId }: { storyId: string }) {
 			authorName={story.authorName}
 			isLive={story.isLive}
 			canRefresh={story.canRefresh}
-			storyChatHeader={toStoryChatHeader(storyId, story, access)}
+			storyChatHeader={isReadonly ? undefined : toStoryChatHeader(storyId, story, access)}
+			isReadonly={isReadonly}
 		/>
 	);
 }
 
-function SharedClassicStoryPage({ storyId }: { storyId: string }) {
+function SharedClassicStoryPage({ storyId, isReadonly }: { storyId: string; isReadonly: boolean }) {
 	const { data: session } = useSession();
 	const queryClient = useQueryClient();
 
 	const { data: story } = useSuspenseQuery(trpc.storyShare.get.queryOptions({ storyId }));
 	const [questionChatId, setQuestionChatId] = useState<string | null>(null);
 	const presence = useStoryEditSession({
-		target: session?.user?.id ? { storyId } : null,
+		target: isReadonly || !session?.user?.id ? null : { storyId },
 		isEditing: false,
 		conversationChatId: questionChatId,
 	});
@@ -110,7 +112,7 @@ function SharedClassicStoryPage({ storyId }: { storyId: string }) {
 		isOwner,
 		canEdit: resolvedStory?.canEdit === true,
 	});
-	const canAsk = storyChatHeader.storyChat?.canChat === true;
+	const canAsk = !isReadonly && storyChatHeader.storyChat?.canChat === true;
 	const [isSelectingElements, setIsSelectingElements] = useElementSelectionMode();
 
 	useTrackViewDuration({
@@ -141,6 +143,7 @@ function SharedClassicStoryPage({ storyId }: { storyId: string }) {
 		<SidePanelProvider
 			isVisible={sidePanel.isVisible}
 			currentStorySlug={sidePanel.currentStorySlug}
+			currentStoryChatId={sidePanel.currentStoryChatId}
 			setCurrentStorySlug={sidePanel.setCurrentStorySlug}
 			currentStoryTabIndex={sidePanel.currentStoryTabIndex}
 			setCurrentStoryTabIndex={sidePanel.setCurrentStoryTabIndex}
@@ -154,12 +157,12 @@ function SharedClassicStoryPage({ storyId }: { storyId: string }) {
 				<SharedStoryHeader
 					title={story.title}
 					authorName={story.authorName}
-					storyChatHeader={storyChatHeader}
+					storyChatHeader={isReadonly ? undefined : storyChatHeader}
 					isLive={story.isLive}
 					cachedAt={story.cachedAt}
 					lastRefreshFailure={story.lastRefreshFailure}
 					isRefreshing={isRefreshing}
-					canRefresh={story.canRefresh}
+					canRefresh={!isReadonly && story.canRefresh}
 					onRefresh={handleRefresh}
 					storyId={session?.user?.id && story.userRole ? storyId : null}
 					download={{ chatId: story.chatId!, storySlug: story.slug, shareSource, isOwner: false }}
@@ -169,15 +172,13 @@ function SharedClassicStoryPage({ storyId }: { storyId: string }) {
 							: undefined
 					}
 				/>
-				<StoryEditPresenceBanner presence={presence} />
+				{!isReadonly && <StoryEditPresenceBanner presence={presence} />}
+				{!isReadonly && <RowSecurityReviewBanner target={{ kind: 'standalone-story', storyId }} />}
 
 				<SelectionProvider key={storyId}>
 					{canAsk && <HighlightBubble onAsk={requestAskAboutSelection} />}
 					<div className='flex flex-1 min-h-0 min-w-0'>
-						<div
-							className='relative flex flex-col flex-1 min-w-0 min-h-0'
-							style={canAsk ? STORY_ASK_BAR_INSET_STYLE : undefined}
-						>
+						<div className='relative flex flex-col flex-1 min-w-0 min-h-0'>
 							<StoryPageBody
 								editor={editor}
 								queryData={queryData}
@@ -350,6 +351,7 @@ function SharedStoryContent({
 			<StoryTabbedContent
 				code={restrictedContent.code}
 				storyId={storyId}
+				isSharedStory
 				baselineQueryData={queryData}
 				filterApi={filterApi}
 				theme={theme}

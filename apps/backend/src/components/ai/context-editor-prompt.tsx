@@ -11,13 +11,14 @@ export const CONTEXT_EDITOR_ROLE =
 interface ContextEditorPromptProps {
 	shown: DescribedContextHubPage;
 	hasRecommendations: boolean;
+	hasGraph?: boolean;
 }
 
 export function renderContextEditorPrompt(props: ContextEditorPromptProps): string {
 	return renderToMarkdown(<ContextEditorPrompt {...props} />);
 }
 
-function ContextEditorPrompt({ shown, hasRecommendations }: ContextEditorPromptProps) {
+function ContextEditorPrompt({ shown, hasRecommendations, hasGraph = false }: ContextEditorPromptProps) {
 	return (
 		<Block>
 			<Title level={2}>Context Hub Editor</Title>
@@ -105,6 +106,7 @@ function ContextEditorPrompt({ shown, hasRecommendations }: ContextEditorPromptP
 					and only for a file you read in this conversation.
 				</ListItem>
 			</List>
+			{hasGraph && <GraphSection />}
 			{hasRecommendations && <RecommendationsSection />}
 		</Block>
 	);
@@ -198,7 +200,59 @@ function ShownPageDescription({ shown }: { shown: DescribedContextHubPage }) {
 			) : (
 				<Span>A request to share a personal skill that no longer exists.</Span>
 			);
+		case 'graph':
+			return (
+				<Span>
+					The context graph, showing {GRAPH_LENS_NAMES[shown.lens]} colored by{' '}
+					{shown.colorMode === 'usage' ? `usage (${shown.signal} tool calls)` : 'type'}
+					{shown.selectedId ? (
+						<>
+							, with <Code>{shown.selectedId}</Code> selected: &quot;this node&quot; means it
+						</>
+					) : (
+						', with no node selected'
+					)}
+					.
+				</Span>
+			);
 	}
+}
+
+const GRAPH_LENS_NAMES = {
+	tables: 'the tables linked by dbt lineage and descriptions',
+	files: 'the files and folders linked by the paths and names they write',
+	all: 'the tables, files and folders together',
+} as const;
+
+function GraphSection() {
+	return (
+		<>
+			<Title level={3}>The context graph</Title>
+			<Span>
+				The hub has a graph of the context: each table, file and folder is a node, linked when one names the
+				other, like a dbt <Code>ref()</Code>, a path written in <Code>RULES.md</Code> or a table named in a
+				description. Each node counts how often the agents touched it in users&apos; chats lately, through
+				reads, folder listings, greps, searches, SQL queries and skill loads. A table is either synced into the
+				context, queried by the agents without being in the context, a view of nao&apos;s own database queried
+				in admin mode, or only inferred from the dbt project and never queried.
+			</Span>
+			<List>
+				<ListItem>
+					Answer questions about how the context is connected or used, like the most read docs, the tables
+					nobody queries or what links to a table, with <Code>list_graph_nodes</Code> and{' '}
+					<Code>get_graph_node</Code>.
+				</ListItem>
+				<ListItem>
+					Show your answer on the graph with <Code>show_in_graph</Code>: highlight the nodes you talk about,
+					select the one a question is about, and switch the lens or the colors when it helps, as the user
+					would by clicking. It opens the graph beside the chat. Call it once per answer, with all the nodes.
+				</ListItem>
+				<ListItem>
+					A highlight replaces the previous one: pass an empty list to clear it when the user asks.
+				</ListItem>
+			</List>
+		</>
+	);
 }
 
 function TestRunSummary({ run }: { run: TestRunOutcome }) {

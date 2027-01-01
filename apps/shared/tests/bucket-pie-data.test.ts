@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { bucketPieData, DEFAULT_COLORS } from '../src/chart-builder';
-import { isPieChart } from '../src/chart-types';
+import { bucketPieData } from '../src/chart-builder';
+import { DEFAULT_COLORS, isPieChart } from '../src/chart-types';
 
 const rowsOf = (values: number[]) => values.map((value, index) => ({ category: `cat-${index}`, total: value }));
 
@@ -9,9 +9,18 @@ describe('bucketPieData', () => {
 	it.each([
 		{ position: 'below', rowCount: 5 },
 		{ position: 'at exactly', rowCount: 10 },
-	])('returns rows unchanged $position the max slices', ({ rowCount }) => {
+	])('keeps every row $position the max slices', ({ rowCount }) => {
 		const rows = rowsOf(Array.from({ length: rowCount }, (_, i) => rowCount - i));
-		expect(bucketPieData(rows, 'category', 'total', 10)).toBe(rows);
+		expect(bucketPieData(rows, 'category', 'total', 10)).toEqual(rows);
+	});
+
+	it('turns numeric strings into numbers so every slice renders', () => {
+		const rows = [
+			{ category: 'warehouse', total: '67.4' },
+			{ category: 'semantic', total: '23.7' },
+			{ category: 'duckdb', total: null },
+		];
+		expect(bucketPieData(rows, 'category', 'total').map((row) => row.total)).toEqual([67.4, 23.7, 0]);
 	});
 
 	it('keeps the top slices and aggregates the rest into a single "Other" slice', () => {

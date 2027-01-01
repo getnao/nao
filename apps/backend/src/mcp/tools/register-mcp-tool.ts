@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
-import type { McpServer, StandardSchemaV1, StandardSchemaWithJSON, ToolCallback } from '@modelcontextprotocol/server';
+import type {
+	McpServer,
+	StandardSchemaV1,
+	StandardSchemaWithJSON,
+	ToolAnnotations,
+	ToolCallback,
+} from '@modelcontextprotocol/server';
 import type { Tool } from 'ai';
 import { z } from 'zod';
 import zodV3, { type ZodTypeAny } from 'zod/v3';
@@ -10,13 +16,25 @@ import { logger } from '../../utils/logger';
 import { type LoggedToolHandler, type McpContext, type ToolHandler, type ToolResult, withLogging } from '../logging';
 import { runAgentTool } from './run-agent-tool';
 
+/** Read-only tools that only touch nao's own data, never the warehouse or outside services. */
+export const NAO_DATA_READ_ONLY_TOOL: RequiredToolAnnotations = {
+	readOnlyHint: true,
+	destructiveHint: false,
+	idempotentHint: true,
+	openWorldHint: false,
+};
+
+type RequiredToolAnnotations = ToolAnnotations &
+	Required<Pick<ToolAnnotations, 'readOnlyHint' | 'destructiveHint' | 'idempotentHint' | 'openWorldHint'>>;
+
 export interface RegisterMcpToolOptions {
 	name: string;
-	title?: string;
+	title: string;
 	description: string;
 	inputSchema?: unknown;
 	outputSchema?: unknown;
 	_meta?: Record<string, unknown>;
+	annotations: RequiredToolAnnotations;
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	handler: LoggedToolHandler<any>;
 	errorMessage?: (error: unknown) => string;
@@ -25,11 +43,12 @@ export interface RegisterMcpToolOptions {
 export interface WrapAgentToolOptions<TAgentInput, TOutput, TMcpInput = TAgentInput> {
 	name: string;
 	agentTool: Tool<TAgentInput, TOutput>;
-	title?: string;
+	title: string;
 	description?: string;
 	inputSchema?: unknown;
 	outputSchema?: unknown;
 	_meta?: Record<string, unknown>;
+	annotations: RequiredToolAnnotations;
 	mapInput?: (input: TMcpInput) => TAgentInput;
 	resolveChatId?: (input: TMcpInput) => string | null;
 	formatResult?: (args: { input: TMcpInput; output: TOutput; callLogId: string }) => Promise<ToolResult> | ToolResult;
@@ -62,6 +81,19 @@ export function jsonToolResult<T extends Record<string, unknown>>(output: T): To
 	};
 }
 
+/** For tools whose errors are written for the user, such as a selection matching nothing. */
+export function errorMessageOf(toolName: string): (error: unknown) => string {
+	return (error) => (error instanceof Error ? error.message : `${toolName} failed.`);
+}
+
+export function mcpErrorMessage(
+	toolName: string,
+	reason?: string,
+	correctiveAction = 'Check the input values and your access, then try again.',
+): string {
+	return `Tool \`${toolName}\` failed. Reason: ${reason?.trim() || 'nao encountered an unexpected error.'} Action: ${correctiveAction}`;
+}
+
 export function registerAgentToolAsMcp<TAgentInput, TOutput, TMcpInput = TAgentInput>(
 	server: McpServer,
 	ctx: McpContext,
@@ -74,12 +106,18 @@ export function registerAgentToolAsMcp<TAgentInput, TOutput, TMcpInput = TAgentI
 		inputSchema: options.inputSchema ?? options.agentTool.inputSchema,
 		outputSchema: options.outputSchema,
 		_meta: options._meta,
+		annotations: options.annotations,
 		errorMessage: options.errorMessage,
 		handler: async (input, _extra, callLogId) => {
 			const agentInput = options.mapInput ? options.mapInput(input) : (input as unknown as TAgentInput);
 			const inputError = validateAgentToolInput(options.agentTool.inputSchema, agentInput);
 			if (inputError) {
-				return { content: [{ type: 'text' as const, text: inputError }], isError: true };
+				const text = mcpErrorMessage(
+					options.name,
+					`The input is invalid: ${inputError}`,
+					'Correct the indicated input value, then try again.',
+				);
+				return { content: [{ type: 'text' as const, text }], isError: true };
 			}
 			const chatId = options.resolveChatId ? options.resolveChatId(input) : undefined;
 			const output = await runAgentTool(options.agentTool, agentInput, ctx, chatId);
@@ -102,7 +140,12 @@ function validateAgentToolInput(schema: unknown, input: unknown): string | null 
 	if (result.success) {
 		return null;
 	}
-	return result.error.issues[0]?.message ?? 'Invalid tool input.';
+	const issue = result.error.issues[0];
+	if (!issue) {
+		return 'The input does not match the tool schema.';
+	}
+	const path = issue.path.length > 0 ? ` at \`${issue.path.map(String).join('.')}\`` : '';
+	return `${issue.message}${path}`;
 }
 
 function isZodSchema(schema: unknown): schema is ZodTypeAny {
@@ -116,6 +159,7 @@ function toToolConfig(opts: RegisterMcpToolOptions) {
 		inputSchema: toMcpSchema(opts.inputSchema) ?? z.object({}),
 		outputSchema: toMcpSchema(opts.outputSchema),
 		_meta: opts._meta,
+		annotations: opts.annotations,
 	};
 }
 
@@ -132,7 +176,7 @@ function buildMcpHandler(opts: RegisterMcpToolOptions, ctx: Pick<McpContext, 'us
 				source: 'tool',
 				context: { userId: ctx.userId, hasInput: input !== undefined },
 			});
-			const text = opts.errorMessage ? opts.errorMessage(error) : `${name} failed. Please try again.`;
+			const text = opts.errorMessage ? opts.errorMessage(error) : mcpErrorMessage(name);
 			return { content: [{ type: 'text' as const, text }], isError: true };
 		}
 	};

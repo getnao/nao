@@ -4,13 +4,20 @@ import { createTestCaller } from '../helpers/trpc-caller';
 
 const mocks = vi.hoisted(() => ({
 	assertProjectCloudBillingAccess: vi.fn(),
+	assertUserGroupFeature: vi.fn(),
 	buildToolContext: vi.fn(),
 	compileSemanticQuery: vi.fn(),
 	describeSemanticLayer: vi.fn(),
 	executeQuery: vi.fn(),
 	getLatestExecuteSqlByQueryId: vi.fn(),
+	getProjectByUserId: vi.fn(),
+	getSqlEditorCatalog: vi.fn(),
+	getUserRoleInProject: vi.fn(),
+	isOpenProject: vi.fn(),
+	runSqlEditorQuery: vi.fn(),
 	updateExecuteSqlPart: vi.fn(),
 	updateSemanticQueryPart: vi.fn(),
+	writeSqlEditorQuery: vi.fn(),
 }));
 
 vi.mock('../../src/auth', () => ({ getSession: vi.fn() }));
@@ -22,23 +29,37 @@ vi.mock('../../src/queries/execute-sql.queries', () => ({
 	updateSemanticQueryPart: mocks.updateSemanticQueryPart,
 }));
 vi.mock('../../src/queries/organization.queries', () => ({}));
-vi.mock('../../src/queries/project.queries', () => ({}));
+vi.mock('../../src/queries/project.queries', () => ({
+	getProjectByUserId: mocks.getProjectByUserId,
+	getUserRoleInProject: mocks.getUserRoleInProject,
+}));
 vi.mock('../../src/services/agent', () => ({ buildToolContext: mocks.buildToolContext }));
 vi.mock('../../src/services/cloud-billing-access.service', () => ({
 	resolveSeatedProjectRole: async (_project: unknown, _userId: string, role: unknown) => role,
 	assertOrganizationCloudBillingAccess: vi.fn(),
 	assertProjectCloudBillingAccess: mocks.assertProjectCloudBillingAccess,
 }));
+vi.mock('../../src/services/user-group-feature-access.service', () => ({
+	assertUserGroupFeature: mocks.assertUserGroupFeature,
+	UserGroupFeatureAccessError: class UserGroupFeatureAccessError extends Error {},
+}));
 vi.mock('../../src/services/semantic-layer.service', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/services/semantic-layer.service')>()),
 	compileSemanticQuery: mocks.compileSemanticQuery,
 	describeSemanticLayer: mocks.describeSemanticLayer,
 }));
+vi.mock('../../src/services/sql-editor.service', () => ({
+	getSqlEditorCatalog: mocks.getSqlEditorCatalog,
+	runSqlEditorQuery: mocks.runSqlEditorQuery,
+	writeSqlEditorQuery: mocks.writeSqlEditorQuery,
+}));
+vi.mock('../../src/utils/open-projects', () => ({ isOpenProject: mocks.isOpenProject }));
 vi.mock('../../src/services/sso-group-mapping.service', () => ({
 	isOrganizationRoleMappingActive: vi.fn(async () => false),
 }));
 
 import { SemanticQueryCompileError } from '../../src/services/semantic-layer.service';
+import * as userGroupFeatureAccess from '../../src/services/user-group-feature-access.service';
 import { sqlRoutes } from '../../src/trpc/sql.routes';
 import { router } from '../../src/trpc/trpc';
 
@@ -72,6 +93,8 @@ describe('SQL edit routes', () => {
 		mocks.getLatestExecuteSqlByQueryId.mockResolvedValue(existingSqlQuery);
 		mocks.buildToolContext.mockResolvedValue({});
 		mocks.executeQuery.mockResolvedValue(existingSqlQuery.toolOutput);
+		mocks.getUserRoleInProject.mockResolvedValue('user');
+		mocks.isOpenProject.mockReturnValue(false);
 	});
 
 	it.each(['previewQuery', 'updateQuery'] as const)('resolves the stored query once for %s', async (route) => {
@@ -81,7 +104,106 @@ describe('SQL edit routes', () => {
 		expect(mocks.getLatestExecuteSqlByQueryId).toHaveBeenCalledWith('query_1');
 		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-id', 'user-id');
 	});
+
+	it.each([
+		{ role: null, adminMode: false, runs: false },
+		{ role: 'viewer', adminMode: false, runs: false },
+		{ role: 'user', adminMode: false, runs: true },
+		{ role: null, adminMode: true, runs: false },
+		{ role: 'user', adminMode: true, runs: false },
+		{ role: 'context_admin', adminMode: true, runs: true },
+		{ role: 'admin', adminMode: true, runs: true },
+	])('checks the current role of the chat owner: $role, admin mode $adminMode', async ({ role, adminMode, runs }) => {
+		mocks.getUserRoleInProject.mockResolvedValue(role);
+		mocks.getLatestExecuteSqlByQueryId.mockResolvedValue({ ...existingSqlQuery, adminMode });
+		const calls = await Promise.allSettled([
+			caller.sql.previewQuery({ queryId: 'query_1', sql_query: 'select 2' }),
+			caller.sql.updateQuery({ queryId: 'query_1', sql_query: 'select 2' }),
+		]);
+
+		expect(calls.map(({ status }) => status)).toEqual(Array(2).fill(runs ? 'fulfilled' : 'rejected'));
+		expect(mocks.executeQuery).toHaveBeenCalledTimes(runs ? 2 : 0);
+	});
+
+	it.each([
+		{ adminMode: false, runs: true },
+		{ adminMode: true, runs: false },
+	])('lets viewers edit their queries in the open example project: admin mode $adminMode', async (scenario) => {
+		mocks.isOpenProject.mockReturnValue(true);
+		mocks.getUserRoleInProject.mockResolvedValue('viewer');
+		mocks.getLatestExecuteSqlByQueryId.mockResolvedValue({ ...existingSqlQuery, adminMode: scenario.adminMode });
+		const preview = caller.sql.previewQuery({ queryId: 'query_1', sql_query: 'select 2' });
+
+		await (scenario.runs
+			? expect(preview).resolves.toEqual(existingSqlQuery.toolOutput)
+			: expect(preview).rejects.toMatchObject({ code: 'FORBIDDEN' }));
+	});
+
+	it("refuses another user's query in the open example project", async () => {
+		mocks.isOpenProject.mockReturnValue(true);
+		mocks.getUserRoleInProject.mockResolvedValue('viewer');
+		mocks.getLatestExecuteSqlByQueryId.mockResolvedValue({ ...existingSqlQuery, userId: 'someone-else' });
+
+		await expect(caller.sql.previewQuery({ queryId: 'query_1', sql_query: 'select 2' })).rejects.toMatchObject({
+			code: 'FORBIDDEN',
+		});
+		expect(mocks.executeQuery).not.toHaveBeenCalled();
+	});
 });
+
+describe('SQL editor routes', () => {
+	const member = { projectId: 'project-id', projectFolder: '/project', userId: 'user-id' };
+	const editorCalls = {
+		editorCatalog: () => caller.sql.editorCatalog(),
+		runEditorQuery: () => caller.sql.runEditorQuery({ sql: 'select 1', databaseId: 'warehouse' }),
+		writeEditorQuery: () => caller.sql.writeEditorQuery({ prompt: 'count orders' }),
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.getProjectByUserId.mockResolvedValue({ id: 'project-id', orgId: null, path: '/project' });
+		mocks.getUserRoleInProject.mockResolvedValue('user');
+		mocks.assertUserGroupFeature.mockResolvedValue(undefined);
+		mocks.runSqlEditorQuery.mockResolvedValue({ columns: [], rows: [], rowCount: 0 });
+		mocks.writeSqlEditorQuery.mockResolvedValue('select count(*) from orders');
+	});
+
+	it('runs a query for a member whose groups grant the SQL editor', async () => {
+		await editorCalls.runEditorQuery();
+
+		expect(mocks.assertUserGroupFeature).toHaveBeenCalledWith('project-id', 'user-id', 'sqlEditor');
+		expect(mocks.runSqlEditorQuery).toHaveBeenCalledWith(member, { sql: 'select 1', databaseId: 'warehouse' });
+	});
+
+	it('returns the SQL the model wrote', async () => {
+		await expect(editorCalls.writeEditorQuery()).resolves.toEqual({ sql: 'select count(*) from orders' });
+	});
+
+	it.each(Object.keys(editorCalls) as (keyof typeof editorCalls)[])(
+		'refuses %s to a member whose groups do not grant the SQL editor',
+		async (route) => {
+			mocks.assertUserGroupFeature.mockRejectedValue(
+				new userGroupFeatureAccess.UserGroupFeatureAccessError('sqlEditor'),
+			);
+
+			await expect(editorCalls[route]()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+			expect(mocks[routeService[route]]).not.toHaveBeenCalled();
+		},
+	);
+
+	it('refuses the SQL editor to viewers whatever their groups grant', async () => {
+		mocks.getUserRoleInProject.mockResolvedValue('viewer');
+
+		await expect(editorCalls.editorCatalog()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		expect(mocks.getSqlEditorCatalog).not.toHaveBeenCalled();
+	});
+});
+
+const routeService = {
+	editorCatalog: 'getSqlEditorCatalog',
+	runEditorQuery: 'runSqlEditorQuery',
+	writeEditorQuery: 'writeSqlEditorQuery',
+} as const;
 
 describe('semantic query edit routes', () => {
 	beforeEach(() => {
@@ -89,6 +211,7 @@ describe('semantic query edit routes', () => {
 		mocks.getLatestExecuteSqlByQueryId.mockResolvedValue(existingSemanticQuery);
 		mocks.buildToolContext.mockResolvedValue({});
 		mocks.compileSemanticQuery.mockResolvedValue(compiled);
+		mocks.getUserRoleInProject.mockResolvedValue('user');
 		mocks.executeQuery.mockResolvedValue({ id: 'query_1', columns: ['revenue'], data: [{ revenue: 90 }] });
 	});
 
@@ -126,6 +249,21 @@ describe('semantic query edit routes', () => {
 
 		expect(mocks.executeQuery).not.toHaveBeenCalled();
 		expect(mocks.assertProjectCloudBillingAccess).not.toHaveBeenCalled();
+	});
+
+	it('refuses a chat owner who left the project', async () => {
+		mocks.getUserRoleInProject.mockResolvedValue(null);
+		const input = { queryId: 'query_1', query: { metrics: ['revenue'] } };
+
+		for (const call of [
+			caller.sql.updateSemanticQuery(input),
+			caller.sql.previewSemanticQuery(input),
+			caller.sql.compileSemanticQuery(input),
+			caller.sql.semanticLayerCatalog(input),
+		]) {
+			await expect(call).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		}
+		expect(mocks.buildToolContext).not.toHaveBeenCalled();
 	});
 
 	it('reports a definition the semantic layer rejects as a bad request', async () => {

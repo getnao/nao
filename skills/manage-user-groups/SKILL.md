@@ -28,6 +28,9 @@ Never construct the initial file from memory when the UI already contains groups
 - Lists replace inherited lists; they are not merged.
 - Removing a custom group archives it and revokes its access without deleting its records.
 - Once code management has been activated, deleting `groups.yaml` is an error and does not restore UI management.
+- Once code management is active, `groups.yaml` is the reference for protected tables too: the Security settings are read-only.
+- `protected_tables` declares the tables that policies protect, split like `policies`: each `rows` entry lists the `filter_columns` that `policies.rows` may filter on, and each `columns` entry lists the `hidden_columns` that stay hidden unless `policies.columns` grants them. A new protected column and the policies granting it ship in one deploy. Without the section, the last applied tables stay in place; `protected_tables: {}` removes every protection.
+- Without `protected_tables`, `nao group lint` cannot check row and column policies; the server checks them against the last applied tables. The downloaded file already includes the section when the project has protected tables.
 - An invalid file is rejected before its settings are applied.
 
 ## Commands

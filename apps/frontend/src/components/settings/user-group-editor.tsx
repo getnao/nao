@@ -1505,6 +1505,7 @@ export function invalidateUserGroupQueries(queryClient: QueryClient) {
 		queryClient.invalidateQueries({ queryKey: trpc.story.listTransferRecipients.queryKey() }),
 		queryClient.invalidateQueries({ queryKey: [['memberBudget']] }),
 		queryClient.invalidateQueries({ queryKey: trpc.storyFolder.access.queryKey() }),
+		queryClient.invalidateQueries({ queryKey: trpc.storyShare.getShareSettings.queryKey() }),
 	]);
 }
 

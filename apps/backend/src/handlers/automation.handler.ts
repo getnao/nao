@@ -1,5 +1,6 @@
 import type { InferUIMessageChunk } from 'ai';
 import { getToolName, isToolUIPart, readUIMessageStream } from 'ai';
+import { DrizzleQueryError } from 'drizzle-orm';
 
 import { automationAgent } from '../agents/profiles/automation';
 import { renderAutomationRunPrompt } from '../components/ai/automation-run-prompt';
@@ -23,6 +24,7 @@ import { skillService } from '../services/skill';
 import type { AutomationIntegrationResult, AutomationRunTrigger, AutomationTriggerEvent } from '../types/automation';
 import type { UIMessage, UIMessagePart } from '../types/chat';
 import { logger } from '../utils/logger';
+import { getErrorMessage } from '../utils/utils';
 
 export const AUTOMATION_JOB_NAME = 'automation.run';
 const STREAM_PERSIST_INTERVAL_MS = 1_000;
@@ -62,6 +64,9 @@ export async function automationHandler(payload: AutomationJobPayload, _job?: DB
 	const automation = await automationQueries.getAutomationById(automationId);
 	if (!automation) {
 		throw new Error(`Automation not found: ${automationId}`);
+	}
+	if (!automation.enabled) {
+		return;
 	}
 	await runAutomation(automationId, {
 		billingAccessVerifiedProjectId: automation.projectId,
@@ -167,7 +172,7 @@ async function finishAutomationRun(
 		);
 		await automationQueries.attachRunChat(run.id, chat.id);
 
-		const [uiChat] = await chatQueries.getChat(chat.id);
+		const [uiChat] = await chatQueries.getChat(chat.id, { queryResultPreviews: true });
 		if (!uiChat) {
 			throw new Error(`Automation chat not found after creation: ${chat.id}`);
 		}
@@ -216,7 +221,7 @@ async function finishAutomationRun(
 		const stream = agent.stream(uiChat.messages, { timezone: automation.timezone ?? undefined });
 		const streamError = await drainAndPersistStream(stream, chat.id, () => agent.isStopped);
 
-		const messages = await chatQueries.getChatMessages(chat.id);
+		const messages = await chatQueries.getChatMessages(chat.id, { queryResultPreviews: true });
 		const assistantMessage = [...messages].reverse().find((m) => m.role === 'assistant');
 		const integrationResults = extractIntegrationResults(assistantMessage?.parts ?? []);
 		const calledTools = new Set(integrationResults.map((entry) => entry.label));
@@ -236,7 +241,7 @@ async function finishAutomationRun(
 		});
 
 		if (missingTools.length > 0 && streamError) {
-			throw new Error(`Model error: ${streamError}`);
+			throw new Error(`Model error: ${streamError}`, { cause: agent.streamError });
 		}
 		if (missingTools.length > 0) {
 			throw new Error(
@@ -248,7 +253,7 @@ async function finishAutomationRun(
 		await automationQueries.completeAutomationRun(run.id, integrationResults);
 		return { ...run, chatId: chat.id, status: 'completed', completedAt: new Date() };
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = getRunErrorMessage(err);
 		logger.error(`Automation run failed: ${message}`, {
 			source: 'system',
 			projectId: automation.projectId,
@@ -268,6 +273,14 @@ async function finishAutomationRun(
 	} finally {
 		runningAutomations.delete(run.id);
 	}
+}
+
+/** Database errors spell out their whole query and parameters, so the run keeps only the driver's reason. */
+function getRunErrorMessage(error: unknown): string {
+	if (error instanceof DrizzleQueryError) {
+		return `Database error: ${getErrorMessage(error.cause) ?? 'the query failed.'}`;
+	}
+	return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -343,7 +356,7 @@ function createStreamPersistence(chatId: string) {
 			return;
 		}
 		lastPersistedAt = Date.now();
-		await chatQueries.upsertMessage({ ...message, chatId }, { updateMetadata: false });
+		await chatQueries.upsertMessage({ ...message, chatId }, { isSnapshot: true });
 	};
 
 	return {

@@ -10,10 +10,10 @@ import {
 	FolderInput,
 	MoreHorizontal,
 	Pin,
-	ShieldCheck,
+	BadgeCheck,
 	Star,
 } from 'lucide-react';
-import { useRef } from 'react';
+import { memo, useRef, useState } from 'react';
 import type { DragEvent, MouseEvent, ReactNode } from 'react';
 import type { StoryPanelDisplayMode } from '@nao/shared/types';
 
@@ -34,6 +34,7 @@ import {
 import { BoardFileCard } from '@/components/board-file-card';
 import { CustomStoryThumbnail } from '@/components/custom-story-thumbnail';
 import { StoryDuplicateMenuItem } from '@/components/story-header-actions';
+import { StoryRenameDialog, StoryRenameMenuItem } from '@/components/story-rename';
 import { StoryThumbnail } from '@/components/story-thumbnail';
 import {
 	DropdownMenu,
@@ -69,7 +70,7 @@ export function CertifiedStoriesEmptyState() {
 	const { isAdmin } = usePermissions();
 	return (
 		<div className='flex flex-col items-center justify-center py-24 text-center'>
-			<ShieldCheck className='size-10 text-muted-foreground/40 mb-4' />
+			<BadgeCheck className='size-10 text-muted-foreground/40 mb-4' />
 			<p className='text-muted-foreground text-sm'>No certified stories yet.</p>
 			<p className='text-muted-foreground/60 text-sm mt-1'>
 				{isAdmin
@@ -106,14 +107,14 @@ interface StoryCardProps {
 	onToggleSelect?: (storyId: string) => void;
 }
 
-export function StoryCard(props: StoryCardProps) {
+export const StoryCard = memo(function StoryCard(props: StoryCardProps) {
 	if (props.item.kind === 'board-file') {
 		return <BoardFileCard item={props.item} displayMode={props.displayMode} />;
 	}
 	return <SavedStoryCard {...props} />;
-}
+});
 
-function SavedStoryCard({
+const SavedStoryCard = memo(function SavedStoryCard({
 	item,
 	displayMode,
 	showArchived,
@@ -126,6 +127,7 @@ function SavedStoryCard({
 	const { role, isAdmin, isViewer } = usePermissions();
 	const isHomePage = useRouterState({ select: (s) => s.location.pathname === '/' });
 	const storyTheme = useActiveStoryTheme();
+	const [isRenaming, setIsRenaming] = useState(false);
 	const { running: isAgentEditingStory } = useChatActivity(item.chatId ?? '');
 
 	const draggableId = `drag-story-${dragIdPrefix ? `${dragIdPrefix}-` : ''}${item.storyId}`;
@@ -139,6 +141,7 @@ function SavedStoryCard({
 	});
 	const style = transform ? { transform: CSS.Translate.toString(transform) } : undefined;
 	const moveHandler = canMove ? onMoveToFolder : undefined;
+	const renameHandler = isOwnedByUser && !isViewer ? () => setIsRenaming(true) : undefined;
 
 	const canSelect =
 		!!role &&
@@ -189,12 +192,8 @@ function SavedStoryCard({
 	}
 
 	if (displayMode === 'grid') {
-		const certifiedBadge = item.isCertified && (
-			<div className='absolute top-1.5 right-2 flex h-5 items-center'>
-				<CertifiedBadge certifiedByName={item.certifiedByName} />
-			</div>
-		);
-		const hasPersistentTopIcons = item.isCertified || (!selectionActive && (item.isPinned || item.isFavorited));
+		const certifiedBadge = item.isCertified && <CertifiedBadge certifiedByName={item.certifiedByName} />;
+		const hasPersistentTopIcons = !selectionActive && (item.isPinned || item.isFavorited);
 
 		return (
 			<>
@@ -230,10 +229,10 @@ function SavedStoryCard({
 							onClick={handleLinkClick}
 							className='absolute inset-0 z-[2] flex flex-col justify-end p-2.5'
 						>
-							{certifiedBadge}
 							<div className='flex items-end gap-1.5'>
 								<GridCardFooter
 									title={item.title}
+									titleBadge={certifiedBadge}
 									subtitle={<AuthorDateLabel author={item.author} createdAt={item.createdAt} />}
 								/>
 								<div className='shrink-0'>
@@ -245,10 +244,10 @@ function SavedStoryCard({
 
 					{selectionActive && (
 						<div className='absolute inset-0 flex flex-col justify-end p-2.5 pointer-events-none'>
-							{certifiedBadge}
 							<div className='flex items-end gap-1.5'>
 								<GridCardFooter
 									title={item.title}
+									titleBadge={certifiedBadge}
 									subtitle={<AuthorDateLabel author={item.author} createdAt={item.createdAt} />}
 								/>
 								<div className='shrink-0'>
@@ -270,10 +269,18 @@ function SavedStoryCard({
 							/>
 						)}
 						{!selectionActive && (
-							<StoryGridActions item={item} showArchived={showArchived} onMoveToFolder={moveHandler} />
+							<StoryGridActions
+								item={item}
+								showArchived={showArchived}
+								onRename={renameHandler}
+								onMoveToFolder={moveHandler}
+							/>
 						)}
 					</div>
 				</div>
+				{isRenaming && (
+					<StoryRenameDialog storyId={item.storyId} title={item.title} onClose={() => setIsRenaming(false)} />
+				)}
 			</>
 		);
 	}
@@ -328,7 +335,7 @@ function SavedStoryCard({
 			</div>
 		</>
 	);
-}
+});
 
 function StoryCheckbox({
 	selected,
@@ -362,10 +369,12 @@ function StoryCheckbox({
 function StoryGridActions({
 	item,
 	showArchived,
+	onRename,
 	onMoveToFolder,
 }: {
 	item: StoryItem;
 	showArchived: boolean;
+	onRename?: () => void;
 	onMoveToFolder?: (item: StoryItem) => void;
 }) {
 	const pin = useStoryPinToggle(item);
@@ -374,7 +383,13 @@ function StoryGridActions({
 		<>
 			{item.isPinned && <StoryPinButton item={item} pin={pin} />}
 			{item.isFavorited && <StoryFavoriteButton item={item} />}
-			<StoryActionsMenu item={item} pin={pin} showArchived={showArchived} onMoveToFolder={onMoveToFolder} />
+			<StoryActionsMenu
+				item={item}
+				pin={pin}
+				showArchived={showArchived}
+				onRename={onRename}
+				onMoveToFolder={onMoveToFolder}
+			/>
 		</>
 	);
 }
@@ -383,11 +398,13 @@ function StoryActionsMenu({
 	item,
 	pin,
 	showArchived,
+	onRename,
 	onMoveToFolder,
 }: {
 	item: StoryItem;
 	pin: StoryPinToggle;
 	showArchived: boolean;
+	onRename?: () => void;
 	onMoveToFolder?: (item: StoryItem) => void;
 }) {
 	const { isAdmin, isViewer } = usePermissions();
@@ -443,7 +460,7 @@ function StoryActionsMenu({
 								: undefined
 						}
 					>
-						<ShieldCheck />
+						<BadgeCheck />
 						{item.isCertified ? 'Remove certification' : 'Certify'}
 					</DropdownMenuItem>
 				)}
@@ -457,6 +474,7 @@ function StoryActionsMenu({
 					<Star />
 					{item.isFavorited ? 'Remove from favorites' : 'Add to favorites'}
 				</DropdownMenuItem>
+				{onRename && <StoryRenameMenuItem onSelect={onRename} />}
 				{!showArchived && onMoveToFolder && (
 					<DropdownMenuItem onSelect={() => onMoveToFolder(item)}>
 						<FolderInput />
@@ -503,7 +521,7 @@ function StoryActions({
 							: 'Certify story'
 					}
 				>
-					<ShieldCheck className='size-3' />
+					<BadgeCheck className='size-3' />
 				</QuickActionButton>
 			)}
 			<StoryPinButton item={item} pin={pin} />

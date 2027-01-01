@@ -3,11 +3,11 @@ import { useQuery } from '@tanstack/react-query';
 import type { CitationData } from '@nao/shared/types';
 import type { Chat } from '@/queries/use-chat-query';
 import type { ResolvedStory } from '@/hooks/use-mentioned-stories';
-import { useOptionalSelection } from '@/contexts/text-selection';
-import { useSidePanel } from '@/contexts/side-panel';
+import { useOptionalSelectionContainers } from '@/contexts/text-selection';
+import { isStoryOpen, useSidePanelActions } from '@/contexts/side-panel';
 import { useChatId } from '@/hooks/use-chat-id';
 import { useOpenMentionedStory } from '@/hooks/use-mentioned-stories';
-import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 import { isCodeCitation } from '@/lib/citation-mention';
 import { findQuotedRange } from '@/lib/selection-dom.utils';
 import { requestCitedStoryElement } from '@/stores/cited-story-element';
@@ -20,13 +20,13 @@ import { trpc } from '@/main';
  * the cited element of a custom story outlined in its frame, or the cited lines in the story's code view.
  */
 export function useOpenCitation() {
-	const selectionCtx = useOptionalSelection();
-	const sidePanel = useSidePanel();
+	const selectionContainers = useOptionalSelectionContainers();
+	const sidePanel = useSidePanelActions();
 	const chatId = useChatId();
-	const questionStory = useQuickQuestionStory(chatId, !sidePanel.isReplay);
+	const questionStory = useQuickQuestionStory(chatId, !sidePanel.getState().isReplay);
 	const openStoryInSidePanel = useCallback(
 		(story: { chatId: string; slug: string }) =>
-			sidePanel.open(<StoryViewer chatId={story.chatId} storySlug={story.slug} />, story.slug),
+			sidePanel.open(<LazyStoryViewer chatId={story.chatId} storySlug={story.slug} />, story),
 		[sidePanel],
 	);
 	const openQuestionStory = useOpenMentionedStory(openStoryInSidePanel);
@@ -35,16 +35,17 @@ export function useOpenCitation() {
 		(citation: CitationData) => {
 			const { start, end, text, storySlug, block } = citation;
 			const storyChatId = citation.storyChatId ?? chatId;
-			const pageContainer = selectionCtx?.pageContainerRef.current;
+			const panelState = sidePanel.getState();
+			const pageContainer = selectionContainers?.pageContainerRef.current;
 			const revealInQuestionStory = (story: ResolvedStory) => {
-				if (!isStoryShown(story, sidePanel)) {
+				if (!isStoryShown(story, panelState)) {
 					openQuestionStory(story);
 				}
 				revealInStory(citation);
 			};
 			if (questionStory && isCitingQuestionStory(citation, questionStory)) {
 				requestCitedStoryElement(citation);
-				if (!block && pageContainer && isStoryPage(questionStory, sidePanel)) {
+				if (!block && pageContainer && isStoryPage(questionStory, panelState)) {
 					showNowOrRetry(() => highlightQuoteIn([pageContainer], citation));
 					return;
 				}
@@ -54,27 +55,31 @@ export function useOpenCitation() {
 			if (block || storySlug) {
 				requestCitedStoryElement(citation);
 			}
+			const citedStory = storySlug && storyChatId ? { slug: storySlug, chatId: storyChatId } : null;
 			if (block) {
-				if (storySlug && storyChatId && sidePanel.currentStorySlug !== storySlug) {
-					sidePanel.open(<StoryViewer chatId={storyChatId} storySlug={storySlug} />, storySlug);
+				if (citedStory && !isStoryOpen(panelState, citedStory)) {
+					sidePanel.open(
+						<LazyStoryViewer chatId={citedStory.chatId} storySlug={citedStory.slug} />,
+						citedStory,
+					);
 				}
 				revealInStory(citation);
 				return;
 			}
-			if (storySlug && storyChatId) {
-				if (sidePanel.currentStorySlug === storySlug) {
+			if (citedStory) {
+				if (isStoryOpen(panelState, citedStory)) {
 					showNowOrRetry(() => scrollToStoryText(start, end, text));
 					return;
 				}
 
-				sidePanel.open(<StoryViewer chatId={storyChatId} storySlug={storySlug} />, storySlug);
+				sidePanel.open(<LazyStoryViewer chatId={citedStory.chatId} storySlug={citedStory.slug} />, citedStory);
 				retryUntilShown(() => scrollToStoryText(start, end, text));
 				return;
 			}
 
 			const isQuoteShown = highlightQuoteIn(
 				[
-					selectionCtx?.containerRef.current,
+					selectionContainers?.containerRef.current,
 					pageContainer,
 					document.querySelector<HTMLElement>('[data-selection-container]'),
 				],
@@ -85,7 +90,7 @@ export function useOpenCitation() {
 				revealInQuestionStory(questionStory);
 			}
 		},
-		[selectionCtx, sidePanel, chatId, questionStory, openQuestionStory],
+		[selectionContainers, sidePanel, chatId, questionStory, openQuestionStory],
 	);
 }
 
@@ -111,7 +116,7 @@ function isCitingQuestionStory({ storySlug, block }: CitationData, questionStory
 	return storySlug === questionStory.slug || (Boolean(block) && !storySlug);
 }
 
-type SidePanelState = { chatId: string | null; currentStorySlug: string | null; isVisible: boolean };
+type SidePanelState = Parameters<typeof isStoryOpen>[0] & { chatId: string | null };
 
 /** On the story page, the quick question is asked beside the story itself. */
 function isStoryPage(story: ResolvedStory, sidePanel: SidePanelState): boolean {
@@ -119,7 +124,7 @@ function isStoryPage(story: ResolvedStory, sidePanel: SidePanelState): boolean {
 }
 
 function isStoryShown(story: ResolvedStory, sidePanel: SidePanelState): boolean {
-	return isStoryPage(story, sidePanel) || (sidePanel.isVisible && sidePanel.currentStorySlug === story.slug);
+	return isStoryPage(story, sidePanel) || isStoryOpen(sidePanel, story);
 }
 
 function highlightQuoteIn(containers: (Element | null | undefined)[], { start, end, text }: CitationData): boolean {

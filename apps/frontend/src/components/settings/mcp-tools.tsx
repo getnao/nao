@@ -47,6 +47,8 @@ const MCP_TOOL_GROUPS: McpToolGroup[] = [
 			{ name: 'ls_nao_context', description: 'Lists the files of the project context.' },
 			{ name: 'grep_nao_context', description: 'Searches the project context.' },
 			{ name: 'read_nao_context', description: 'Reads a file of the project context.' },
+			{ name: 'list_nao_skills', description: 'Lists the project skills the user may use.' },
+			{ name: 'get_nao_skill', description: "Fetches a project skill's full instructions." },
 			{
 				name: 'execute_sql',
 				description:
@@ -63,6 +65,11 @@ const MCP_TOOL_GROUPS: McpToolGroup[] = [
 				condition: 'Story creation',
 			},
 			{ name: 'update_story', description: 'Edits an existing story.' },
+			{
+				name: 'validate_story',
+				description: 'Checks that a custom story builds, without saving it.',
+				condition: 'Custom story creation',
+			},
 		],
 	},
 	{
@@ -74,7 +81,8 @@ const MCP_TOOL_GROUPS: McpToolGroup[] = [
 			{ name: 'display_map', description: 'Renders a map from a query result.' },
 			{ name: 'list_stories', description: 'Lists the stories of the project.' },
 			{ name: 'get_story', description: 'Fetches a story with its latest content.' },
-			{ name: 'archive_story', description: 'Archives a story, which can be restored from the UI.' },
+			{ name: 'archive_story', description: 'Archives a story, which can be restored later.' },
+			{ name: 'unarchive_story', description: 'Restores one of your archived stories.' },
 			{ name: 'delete_story', description: 'Deletes a story and its versions for good.' },
 			{ name: 'list_story_folders', description: 'Lists the story folders the user can see.' },
 			{ name: 'move_story', description: 'Moves a story to a folder, sharing it with whoever sees that folder.' },

@@ -1,17 +1,19 @@
 import { BULK_ITEMS_LIMIT } from '@nao/shared';
-import { STORY_KIT_EDITABLE_BLOCKS } from '@nao/shared/story-app';
 import { extractQueryIds } from '@nao/shared/story-segments';
+import { pagePreview } from '@nao/shared/tools';
 import type { BulkStoryItem, StoryFormat, UserRole } from '@nao/shared/types';
 import { DOWNLOAD_FORMATS, NOTIFICATION_CHANNELS, RECIPIENT_MODES, STORY_DOWNLOAD_FORMATS } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
+import type { DBStory } from '../db/abstractSchema';
 import * as activityQueries from '../queries/activity.queries';
 import * as chatQueries from '../queries/chat.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
 import type { StoryEditHolder } from '../queries/story-edit-lock.queries';
+import * as storyFileQueries from '../queries/story-file.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as storyReferenceQueries from '../queries/story-reference.queries';
 import * as storyViewerDataCacheQueries from '../queries/story-viewer-data-cache.queries';
@@ -35,19 +37,27 @@ import { listCustomStoryModels, runCustomStoryModel } from '../services/custom-s
 import { assertWriterAddsNoMarkdownChatQueries } from '../services/custom-story-query-access';
 import { runCustomStorySql } from '../services/custom-story-sql';
 import { getCustomStoryState, setCustomStoryState } from '../services/custom-story-state';
+import { type EditableStoryScope, ensureStoryChat, findEditableStory } from '../services/editable-story';
+import { editInlinePageBlock, saveInlinePageAsStory } from '../services/inline-page';
 import {
 	executeLiveQuery,
 	executeStoryLiveQuery,
-	getStandaloneStoryLiveQueryData,
 	getStoryQueryData,
+	getStoryReaderQueryData,
 	requireStoryByChatAndSlug,
 	requireStoryById,
 } from '../services/live-story';
 import { listShareableGroups } from '../services/project-sharing.service';
-import { listSharedStoriesForViewer } from '../services/shared-story.service';
+import { isReviewingRowSecurityBypass, listSharedStoriesForViewer } from '../services/shared-story.service';
 import {
+	appendChatChart,
+	appendClassicStoryImage,
 	appendCustomStoryBlock,
+	appendCustomStoryImage,
+	assertChatImageCanJoinStory,
 	editCustomStoryBlock,
+	findChartThatCanJoinStory,
+	previewCustomStoryFiles,
 	restoreCustomStoryVersion,
 	saveCustomStoryFiles,
 	StoryBlockEditError,
@@ -71,7 +81,6 @@ import {
 	getStoryFilterOptionsByStoryId,
 } from '../services/story-filter-options';
 import {
-	assertStoryFiltersEnabled,
 	getFilteredStoryQueryData,
 	getFilteredStoryQueryDataByStoryId,
 	getStoryFilterTargets,
@@ -81,8 +90,10 @@ import {
 } from '../services/story-filters';
 import { readStoryImages } from '../services/story-image';
 import { readCustomStoryMapBoundary } from '../services/story-map-boundary';
+import { isCustomStoriesEnabled } from '../services/story-mount';
 import { listMostViewedStories } from '../services/story-reference';
 import {
+	getStoryAutoFixStatus,
 	refreshStoryManually,
 	unscheduleStoryRefreshJob,
 	updateStoryLiveSettings,
@@ -95,12 +106,14 @@ import {
 	transferAllStoriesOfUser,
 	transferStory,
 } from '../services/story-transfer.service';
-import { getStoryOrigin, listStoryVersionChanges } from '../services/story-version-history';
+import { getStoryOrigin, listStoryVersionChanges, withCreationSources } from '../services/story-version-history';
 import { storyLiveSettingsSchema } from '../types/story-monitoring';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import {
 	mapBoundaryKey,
 	requestedStoryImages,
+	storyKitBlockChange,
+	storyKitBlockRef,
 	storyModelRequest,
 	storyQueryInputs,
 	storySnapshotHtml,
@@ -108,32 +121,39 @@ import {
 	storyStateChange,
 	toCustomStoryQueryTrpcError,
 	toCustomStoryTrpcError,
+	toStoryBlockEditTrpcError,
 } from '../utils/custom-story-trpc';
 import { buildDownloadResponse } from '../utils/story-download';
 import { themeFontStylesheets } from '../utils/story-headless-page';
-import { StoryKitJsxEditError } from '../utils/story-kit-jsx';
-import { backfillMissingQueryData, getStandaloneStoryQueryData, withKpiPreviewData } from '../utils/story-query-data';
+import { getStandaloneStoryQueryData, withKpiPreviewData } from '../utils/story-query-data';
 import { buildStorySnapshotDownload } from '../utils/story-snapshot';
 import { extractStorySummary } from '../utils/story-summary';
+import type { Context } from './trpc';
 import {
 	adminProtectedProcedure,
+	assertInMcpAppProject,
 	canSendProcedure,
 	cloudBillingMiddleware,
 	cloudBillingProjectProcedure,
-	ownedResourceProcedure,
+	memberOwnedResourceProcedure,
+	projectMemberProcedure,
 	projectProtectedProcedure,
 	protectedProcedure,
+	storyViewMemberProcedure,
 } from './trpc';
 import { assertUserGroupFeatureForTrpc } from './user-group-feature-access';
 
-const chatOwnerProcedure = ownedResourceProcedure(chatQueries.getChatOwnerId, 'chat');
-const storyOwnerProcedure = ownedResourceProcedure(storyQueries.getStoryOwnerId, 'story');
+const chatOwnerProcedure = memberOwnedResourceProcedure(chatQueries.getChatOwnerId, 'chat');
+const storyOwnerProcedure = memberOwnedResourceProcedure(storyQueries.getStoryOwnerId, 'story').meta({
+	readsInMcpApp: true,
+});
 const chatStoryProcedure = chatOwnerProcedure.use(async ({ ctx, getRawInput, next }) => {
 	const input = (await getRawInput()) as { chatId: string };
 	const projectId = await chatQueries.getChatProjectId(input.chatId);
 	if (!projectId) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'Chat not found.' });
 	}
+	assertInMcpAppProject(ctx, projectId, 'Chat');
 	if (!(await canAccessStoryProject(projectId, ctx.user.id))) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'You do not have access to this project.' });
 	}
@@ -142,7 +162,7 @@ const chatStoryProcedure = chatOwnerProcedure.use(async ({ ctx, getRawInput, nex
 const cloudBillingChatStoryProcedure = chatStoryProcedure.use(
 	cloudBillingMiddleware<{ projectId: string }>(({ projectId }) => ({ projectId })),
 );
-const storyEditorProcedure = protectedProcedure.use(async ({ ctx, getRawInput, next }) => {
+const storyEditorProcedure = storyViewMemberProcedure.use(async ({ ctx, getRawInput, next }) => {
 	const input = (await getRawInput()) as { chatId?: unknown; storySlug?: unknown };
 	if (typeof input.chatId !== 'string' || typeof input.storySlug !== 'string') {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: 'chatId and storySlug are required.' });
@@ -151,6 +171,7 @@ const storyEditorProcedure = protectedProcedure.use(async ({ ctx, getRawInput, n
 	if (!projectId) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'Chat not found.' });
 	}
+	assertInMcpAppProject(ctx, projectId, 'Chat');
 	const isChatOwner = (await chatQueries.getChatOwnerId(input.chatId)) === ctx.user.id;
 	if (!isChatOwner && !(await isChatStoryEditor(input.chatId, input.storySlug, ctx.user.id))) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'You are not authorized to modify this story.' });
@@ -158,7 +179,7 @@ const storyEditorProcedure = protectedProcedure.use(async ({ ctx, getRawInput, n
 	if (!(await canAccessStoryProject(projectId, ctx.user.id))) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'You do not have access to this project.' });
 	}
-	return next({ ctx: { projectId, isChatOwner } });
+	return next({ ctx: { projectId, isChatOwner, readsAnyChatQuery: isChatOwner && !ctx.mcpAppSession } });
 });
 const cloudBillingStoryEditorProcedure = storyEditorProcedure.use(
 	cloudBillingMiddleware<{ projectId: string }>(({ projectId }) => ({ projectId })),
@@ -169,6 +190,7 @@ const storyOwnerProjectProcedure = storyOwnerProcedure.use(async ({ ctx, getRawI
 	if (!projectId) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 	}
+	assertInMcpAppProject(ctx, projectId, 'Story');
 	if (!(await canAccessStoryProject(projectId, ctx.user.id))) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'You do not have access to this project.' });
 	}
@@ -179,6 +201,20 @@ const cloudBillingStoryOwnerProjectProcedure = storyOwnerProjectProcedure.use(
 );
 
 const chatStoryInput = z.object({ chatId: z.string(), storySlug: z.string() });
+const chatBlockTargetInput = z.object({
+	chatId: z.string(),
+	storyId: z.string(),
+	tabIndex: z.number().int().nonnegative().optional(),
+});
+const customStoryFilesInput = z.object({
+	chatId: z.string(),
+	storySlug: z.string(),
+	versionNumber: z.number().int().positive(),
+	files: z
+		.array(z.object({ path: z.string(), content: z.string() }))
+		.min(1)
+		.max(60),
+});
 const storyFilterSelectionsInput = z.record(z.string(), z.union([z.string(), z.array(z.string())]));
 const deliverySettingsInput = z.object({
 	enabled: z.boolean(),
@@ -190,7 +226,6 @@ const deliverySettingsInput = z.object({
 	recipientGroupIds: z.array(z.string()).default([]),
 });
 
-const storyKitBlockComponent = z.enum(STORY_KIT_EDITABLE_BLOCKS);
 const editSessionInput = z.object({ storyId: z.string(), sessionId: z.string().min(1).max(64) });
 
 const bulkStoryItemsInput = z.object({
@@ -243,7 +278,7 @@ export const storyRoutes = {
 				summary: extractStorySummary(code),
 				sharing: sharingByStoryId.get(rest.id) ?? null,
 			}));
-			return withKpiPreviewData(items, (story) => story.id);
+			return withCreationSources(await withKpiPreviewData(items, (story) => story.id), (story) => story.id);
 		}),
 
 	listArchived: protectedProcedure
@@ -261,7 +296,7 @@ export const storyRoutes = {
 				summary: extractStorySummary(code),
 				sharing: sharingByStoryId.get(rest.id) ?? null,
 			}));
-			return withKpiPreviewData(items, (story) => story.id);
+			return withCreationSources(await withKpiPreviewData(items, (story) => story.id), (story) => story.id);
 		}),
 
 	listStandalone: projectProtectedProcedure.query(async ({ ctx }) => {
@@ -271,7 +306,7 @@ export const storyRoutes = {
 			storySlug: rest.slug,
 			summary: extractStorySummary(code),
 		}));
-		return withKpiPreviewData(items, (story) => story.id);
+		return withCreationSources(await withKpiPreviewData(items, (story) => story.id), (story) => story.id);
 	}),
 
 	listStandaloneArchived: projectProtectedProcedure.query(async ({ ctx }) => {
@@ -281,7 +316,7 @@ export const storyRoutes = {
 			storySlug: rest.slug,
 			summary: extractStorySummary(code),
 		}));
-		return withKpiPreviewData(items, (story) => story.id);
+		return withCreationSources(await withKpiPreviewData(items, (story) => story.id), (story) => story.id);
 	}),
 
 	listReferenceable: projectProtectedProcedure.query(async ({ ctx }) => {
@@ -299,7 +334,7 @@ export const storyRoutes = {
 			return stories.map(toReferenceableStoryItem);
 		}),
 
-	resolve: protectedProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
+	resolve: storyViewMemberProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
 		const story = await storyQueries.getStoryById(input.storyId);
 		if (!story) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
@@ -310,14 +345,20 @@ export const storyRoutes = {
 			storyQueries.getLatestVersionByStoryId(story.id),
 			sharedStoryQueries.getStoryShareRole(story.id, ctx.user.id),
 		]);
+		assertInMcpAppProject(ctx, projectId, 'Story');
 		await assertCanOpenStory(story.id, projectId, ctx.user.id);
 		const isOwner = ownerId === ctx.user.id;
+		const appKind =
+			story.format === 'custom' && latestVersion
+				? await storyFileQueries.getVersionAppKind(latestVersion.id)
+				: null;
 		return {
 			storyId: story.id,
 			chatId: story.chatId,
 			slug: story.slug,
 			title: story.title,
 			format: story.format,
+			appKind,
 			summary: extractStorySummary(latestVersion?.code ?? ''),
 			isOwner,
 			canEdit: isOwner || shareRole === 'editor',
@@ -326,8 +367,8 @@ export const storyRoutes = {
 		};
 	}),
 
-	getEditState: protectedProcedure.input(editSessionInput).query(async ({ input, ctx }) => {
-		await assertCanOpenStory(input.storyId, await storyQueries.getStoryProjectId(input.storyId), ctx.user.id);
+	getEditState: storyViewMemberProcedure.input(editSessionInput).query(async ({ input, ctx }) => {
+		await assertCanOpenStoryInContext(ctx, input.storyId);
 		const [latest, lock] = await Promise.all([
 			storyQueries.getLatestVersionStamp(input.storyId),
 			getStoryEditLockState(input.storyId, manualHolder(ctx.user.id, input.sessionId)),
@@ -335,55 +376,69 @@ export const storyRoutes = {
 		return { latestVersion: latest?.version ?? null, latestAuthorName: latest?.authorName ?? null, lock };
 	}),
 
-	acquireEditLock: protectedProcedure.input(editSessionInput).mutation(async ({ input, ctx }) => {
+	acquireEditLock: projectMemberProcedure.input(editSessionInput).mutation(async ({ input, ctx }) => {
+		await assertCanOpenStoryInContext(ctx, input.storyId);
 		await assertCanEditStory(input.storyId, ctx.user.id);
 		await withStoryLockErrors(async () => {
 			await acquireStoryEditLock(input.storyId, manualHolder(ctx.user.id, input.sessionId));
 		});
 	}),
 
-	releaseEditLock: protectedProcedure.input(editSessionInput).mutation(async ({ input, ctx }) => {
+	releaseEditLock: projectMemberProcedure.input(editSessionInput).mutation(async ({ input, ctx }) => {
+		await assertCanOpenStoryInContext(ctx, input.storyId);
 		await releaseStoryEditLock(input.storyId, manualHolder(ctx.user.id, input.sessionId));
 	}),
 
-	listQuickQuestions: protectedProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
-		await assertCanOpenStory(input.storyId, await storyQueries.getStoryProjectId(input.storyId), ctx.user.id);
-		return chatQueries.listQuickQuestionChats(ctx.user.id, input.storyId);
-	}),
+	getAutoFixStatus: storyViewMemberProcedure
+		.input(z.object({ storyId: z.string() }))
+		.query(async ({ input, ctx }) => {
+			await assertCanOpenStoryInContext(ctx, input.storyId);
+			return getStoryAutoFixStatus(input.storyId);
+		}),
 
-	listMentioningChats: protectedProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
+	listQuickQuestions: projectMemberProcedure
+		.input(z.object({ storyId: z.string() }))
+		.query(async ({ input, ctx }) => {
+			await assertCanOpenStoryInContext(ctx, input.storyId);
+			return chatQueries.listQuickQuestionChats(ctx.user.id, input.storyId);
+		}),
+
+	listMentioningChats: projectMemberProcedure
+		.input(z.object({ storyId: z.string() }))
+		.query(async ({ input, ctx }) => {
+			const story = await storyQueries.getStoryById(input.storyId);
+			if (!story) {
+				throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
+			}
+			const projectId = await assertCanOpenStoryInContext(ctx, story.id);
+			const origin = await getStoryOrigin(story, ctx.user.id);
+			const originalChatId = origin?.via === 'chat' ? origin.chatId : null;
+			const chats = await storyReferenceQueries.listMentioningChats(
+				ctx.user.id,
+				projectId,
+				story.id,
+				originalChatId,
+			);
+			return { storySlug: story.slug, chats };
+		}),
+
+	getOrigin: storyViewMemberProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
 		const story = await storyQueries.getStoryById(input.storyId);
 		if (!story) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 		}
-		const projectId = await assertCanOpenStory(
-			story.id,
-			await storyQueries.getStoryProjectId(story.id),
-			ctx.user.id,
-		);
-		const origin = await getStoryOrigin(story, ctx.user.id);
-		const originalChatId = origin?.via === 'chat' ? origin.chatId : null;
-		const chats = await storyReferenceQueries.listMentioningChats(ctx.user.id, projectId, story.id, originalChatId);
-		return { storySlug: story.slug, chats };
-	}),
-
-	getOrigin: protectedProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
-		const story = await storyQueries.getStoryById(input.storyId);
-		if (!story) {
-			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
-		}
-		await assertCanOpenStory(story.id, await storyQueries.getStoryProjectId(story.id), ctx.user.id);
+		await assertCanOpenStoryInContext(ctx, story.id);
 		return getStoryOrigin(story, ctx.user.id);
 	}),
 
-	getIdByChatAndSlug: protectedProcedure
+	getIdByChatAndSlug: storyViewMemberProcedure
 		.input(z.object({ chatId: z.string(), storySlug: z.string() }))
 		.query(async ({ input, ctx }) => {
 			const story = await storyQueries.getStoryByChatAndSlug(input.chatId, input.storySlug);
 			if (!story) {
 				throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 			}
-			await assertCanOpenStory(story.id, await storyQueries.getStoryProjectId(story.id), ctx.user.id);
+			await assertCanOpenStoryInContext(ctx, story.id);
 			return { storyId: story.id };
 		}),
 
@@ -392,8 +447,7 @@ export const storyRoutes = {
 		if (!story) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 		}
-		const [cache, lastRefreshFailure, theme] = await Promise.all([
-			storyQueries.getStoryDataCacheByStoryId(input.storyId),
+		const [lastRefreshFailure, theme] = await Promise.all([
 			activityQueries.getLatestStoryRefreshFailure(input.storyId),
 			getActiveThemeForStory(input.storyId),
 		]);
@@ -409,23 +463,15 @@ export const storyRoutes = {
 			});
 		}
 
-		const storyData = story.chatId
-			? await getStoryQueryData(story.chatId, story.slug, story.code, story.isLive, story.cacheSchedule, {
-					viewerUserId: ctx.user.id,
-				})
-			: await getStandaloneStoryLiveQueryData(story.id, story.code, story.isLive, story.cacheSchedule, {
-					deferRefresh: lastRefreshFailure !== null,
-					deferFirstRefresh: true,
-				});
-		const queryData =
-			storyData.allowsPersistedFallback && story.chatId
-				? await backfillMissingQueryData(story.code, cache?.queryData ?? null, { chatId: story.chatId })
-				: storyData.queryData;
+		const storyData = await getStoryReaderQueryData(story, story.code, {
+			viewerUserId: ctx.user.id,
+			...(!story.chatId && { deferRefresh: lastRefreshFailure !== null, deferFirstRefresh: true }),
+		});
 
 		return {
 			...story,
 			code: storyData.code,
-			queryData,
+			queryData: storyData.queryData,
 			cachedAt: storyData.cachedAt,
 			needsRefresh: storyData.needsRefresh ?? false,
 			lastRefreshFailure,
@@ -461,6 +507,7 @@ export const storyRoutes = {
 		}),
 
 	createStandaloneVersion: storyOwnerProjectProcedure
+		.meta({ savesInMcpApp: true })
 		.input(
 			z.object({
 				storyId: z.string(),
@@ -511,8 +558,7 @@ export const storyRoutes = {
 				version.isLive,
 				version.cacheSchedule,
 				{
-					deferRefresh: ctx.isChatOwner && lastRefreshFailure !== null,
-					deferFirstRefresh: ctx.isChatOwner,
+					deferRefresh: ctx.isChatOwner,
 					viewerUserId: ctx.isChatOwner ? ctx.user.id : undefined,
 				},
 			);
@@ -643,7 +689,7 @@ export const storyRoutes = {
 			const { chatId, storySlug, queryId, versionNumber, inputs } = input;
 			const rerun = { inputs, viewerId: ctx.user.id };
 			try {
-				return ctx.isChatOwner
+				return ctx.readsAnyChatQuery
 					? await getCustomStoryQueryData(chatId, storySlug, queryId, { deferRefresh: true, rerun })
 					: await getEditorCustomStoryQueryData(chatId, storySlug, queryId, {
 							deferRefresh: true,
@@ -656,6 +702,7 @@ export const storyRoutes = {
 		}),
 
 	runCustomStorySql: cloudBillingStoryEditorProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ chatId: z.string(), storySlug: z.string(), request: storySqlRequest }))
 		.mutation(async ({ input, ctx }) => {
 			try {
@@ -679,6 +726,7 @@ export const storyRoutes = {
 		.query(({ ctx }) => listCustomStoryModels(ctx.projectId, ctx.user.id)),
 
 	runCustomStoryModel: cloudBillingStoryEditorProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ chatId: z.string(), storySlug: z.string(), request: storyModelRequest }))
 		.mutation(async ({ input, ctx }) => {
 			try {
@@ -709,7 +757,7 @@ export const storyRoutes = {
 		.query(async ({ input, ctx }) => {
 			const { chatId, storySlug, queryId, versionNumber } = input;
 			try {
-				const sqlQuery = ctx.isChatOwner
+				const sqlQuery = ctx.readsAnyChatQuery
 					? await getCustomStoryQuerySql(chatId, storySlug, queryId)
 					: await getEditorCustomStoryQuerySql(chatId, storySlug, queryId, versionNumber);
 				return { sqlQuery };
@@ -738,7 +786,22 @@ export const storyRoutes = {
 
 	getCustomStoryImages: storyEditorProcedure
 		.input(z.object({ chatId: z.string(), storySlug: z.string(), sources: requestedStoryImages }))
-		.query(({ ctx, input }) => readStoryImages(ctx.projectId, input.sources)),
+		.query(async ({ ctx, input }) => {
+			try {
+				const storyId = await getCustomStoryId(input.chatId, input.storySlug);
+				return await readStoryImages({ id: storyId, projectId: ctx.projectId }, input.sources);
+			} catch (error) {
+				throw toCustomStoryTrpcError(error);
+			}
+		}),
+
+	getStoryImages: protectedProcedure
+		.input(z.object({ storyId: z.string(), sources: requestedStoryImages }))
+		.query(async ({ ctx, input }) => {
+			const projectId = await storyQueries.getStoryProjectId(input.storyId);
+			const readableProjectId = await assertCanOpenStory(input.storyId, projectId, ctx.user.id);
+			return readStoryImages({ id: input.storyId, projectId: readableProjectId }, input.sources);
+		}),
 
 	getCustomStoryState: storyEditorProcedure
 		.input(z.object({ chatId: z.string(), storySlug: z.string() }))
@@ -751,6 +814,7 @@ export const storyRoutes = {
 		}),
 
 	setCustomStoryState: storyEditorProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ chatId: z.string(), storySlug: z.string(), change: storyStateChange }))
 		.mutation(async ({ input, ctx }) => {
 			try {
@@ -761,6 +825,7 @@ export const storyRoutes = {
 		}),
 
 	downloadCustom: storyEditorProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(
 			z.object({
 				chatId: z.string(),
@@ -801,17 +866,14 @@ export const storyRoutes = {
 		}),
 
 	editCustomStoryBlock: storyEditorProcedure
+		.meta({ savesInMcpApp: true })
 		.input(
 			z.object({
 				chatId: z.string(),
 				storySlug: z.string(),
 				versionNumber: z.number().int().positive(),
-				block: z.object({ component: storyKitBlockComponent, props: z.record(z.string(), z.unknown()) }),
-				change: z.object({
-					component: storyKitBlockComponent.optional(),
-					set: z.record(z.string(), z.unknown()),
-					unset: z.array(z.string()),
-				}),
+				block: storyKitBlockRef,
+				change: storyKitBlockChange,
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {
@@ -823,12 +885,13 @@ export const storyRoutes = {
 				});
 			}
 			try {
-				return await editCustomStoryBlock({ ...input, authorId: ctx.user.id });
+				return await editCustomStoryBlock({
+					...input,
+					authorId: ctx.user.id,
+					fromMcpApp: Boolean(ctx.mcpAppSession),
+				});
 			} catch (error) {
-				if (error instanceof StoryBlockEditError || error instanceof StoryKitJsxEditError) {
-					throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
-				}
-				throw toCustomStoryTrpcError(error);
+				throw toStoryBlockEditTrpcError(error);
 			}
 		}),
 
@@ -838,7 +901,7 @@ export const storyRoutes = {
 				chatId: z.string(),
 				storySlug: z.string(),
 				versionNumber: z.number().int().positive(),
-				block: z.object({ component: storyKitBlockComponent, props: z.record(z.string(), z.unknown()) }),
+				block: storyKitBlockRef,
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {
@@ -852,49 +915,90 @@ export const storyRoutes = {
 			try {
 				return await appendCustomStoryBlock({ ...input, authorId: ctx.user.id });
 			} catch (error) {
-				if (error instanceof StoryBlockEditError || error instanceof StoryKitJsxEditError) {
-					throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
-				}
-				throw toCustomStoryTrpcError(error);
+				throw toStoryBlockEditTrpcError(error);
 			}
 		}),
 
-	saveCustomStoryFiles: storyEditorProcedure
-		.input(
-			z.object({
-				chatId: z.string(),
-				storySlug: z.string(),
-				versionNumber: z.number().int().positive(),
-				files: z
-					.array(z.object({ path: z.string(), content: z.string() }))
-					.min(1)
-					.max(60),
-			}),
-		)
+	addChatImage: chatStoryProcedure
+		.input(chatBlockTargetInput.extend({ imageId: z.string() }))
 		.mutation(async ({ input, ctx }) => {
-			await assertNoOneElseEditing(input.chatId, input.storySlug, ctx.user.id);
-			if (agentService.get(input.chatId)) {
-				throw new TRPCError({
-					code: 'CONFLICT',
-					message: 'The agent is working on this chat. Save your changes once it is done.',
-				});
-			}
-			const projectId = await chatQueries.getChatProjectId(input.chatId);
-			if (!projectId) {
-				throw new TRPCError({ code: 'NOT_FOUND', message: 'Chat not found.' });
-			}
-			await assertUserGroupFeatureForTrpc(projectId, ctx.user.id, 'customStoryCreation');
+			const { story, scope } = await findStoryToAddChatBlockTo(input, ctx, 'images');
+			const appendImage = story.format === 'custom' ? appendCustomStoryImage : appendClassicStoryImage;
 			try {
-				return await saveCustomStoryFiles({ ...input, authorId: ctx.user.id });
+				await assertChatImageCanJoinStory(story, { sourceChatId: input.chatId, imageId: input.imageId });
+				const storyChatId = await ensureStoryChat(story, scope);
+				const appended = await appendImage({
+					chatId: storyChatId,
+					storySlug: story.slug,
+					authorId: ctx.user.id,
+					sourceChatId: input.chatId,
+					imageId: input.imageId,
+					tabIndex: input.tabIndex,
+				});
+				return { chatId: storyChatId, storySlug: story.slug, ...appended };
 			} catch (error) {
-				if (error instanceof StoryBlockEditError) {
-					throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
-				}
-				throw toCustomStoryTrpcError(error);
+				throw toStoryBlockEditTrpcError(error);
 			}
 		}),
+
+	addChatChart: chatStoryProcedure
+		.input(chatBlockTargetInput.extend({ toolCallId: z.string() }))
+		.mutation(async ({ input, ctx }) => {
+			const { story, scope } = await findStoryToAddChatBlockTo(input, ctx, 'charts');
+			const chart = { sourceChatId: input.chatId, toolCallId: input.toolCallId };
+			try {
+				await findChartThatCanJoinStory(story, chart);
+				const storyChatId = await ensureStoryChat(story, scope);
+				const appended = await appendChatChart({
+					...chart,
+					chatId: storyChatId,
+					storySlug: story.slug,
+					authorId: ctx.user.id,
+					tabIndex: input.tabIndex,
+				});
+				return { chatId: storyChatId, storySlug: story.slug, ...appended };
+			} catch (error) {
+				throw toStoryBlockEditTrpcError(error);
+			}
+		}),
+
+	saveCustomStoryFiles: storyEditorProcedure.input(customStoryFilesInput).mutation(async ({ input, ctx }) => {
+		await assertNoOneElseEditing(input.chatId, input.storySlug, ctx.user.id);
+		if (agentService.get(input.chatId)) {
+			throw new TRPCError({
+				code: 'CONFLICT',
+				message: 'The agent is working on this chat. Save your changes once it is done.',
+			});
+		}
+		const projectId = await chatQueries.getChatProjectId(input.chatId);
+		if (!projectId) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Chat not found.' });
+		}
+		await assertUserGroupFeatureForTrpc(projectId, ctx.user.id, 'customStoryCreation');
+		try {
+			return await saveCustomStoryFiles({ ...input, authorId: ctx.user.id });
+		} catch (error) {
+			if (error instanceof StoryBlockEditError) {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
+			}
+			throw toCustomStoryTrpcError(error);
+		}
+	}),
+
+	previewCustomStoryFiles: storyEditorProcedure.input(customStoryFilesInput).mutation(async ({ input, ctx }) => {
+		await assertUserGroupFeatureForTrpc(ctx.projectId, ctx.user.id, 'customStoryCreation');
+		try {
+			return await previewCustomStoryFiles({ ...input, authorId: ctx.user.id });
+		} catch (error) {
+			if (error instanceof StoryBlockEditError) {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
+			}
+			throw toCustomStoryTrpcError(error);
+		}
+	}),
 
 	restoreCustomVersion: storyEditorProcedure
+		.meta({ savesInMcpApp: true })
 		.input(
 			z.object({
 				chatId: z.string(),
@@ -921,12 +1025,59 @@ export const storyRoutes = {
 			}
 		}),
 
+	/** Edits a chart or table of a page the agent showed in the chat, in the page's own app.jsx. */
+	editInlinePageBlock: chatStoryProcedure
+		.input(
+			z.object({
+				chatId: z.string(),
+				messageId: z.string(),
+				toolCallId: z.string(),
+				block: storyKitBlockRef,
+				change: storyKitBlockChange,
+			}),
+		)
+		.mutation(async ({ input, ctx }) => {
+			if (agentService.get(input.chatId)) {
+				throw new TRPCError({
+					code: 'CONFLICT',
+					message: 'The agent is working on this chat. Edit the page once it is done.',
+				});
+			}
+			try {
+				return await editInlinePageBlock({ ...input, projectId: ctx.projectId });
+			} catch (error) {
+				throw toStoryBlockEditTrpcError(error);
+			}
+		}),
+
+	/** Keeps a page the agent showed in the chat as a custom story of that chat, from the page's own app.jsx. */
+	saveInlinePage: chatStoryProcedure
+		.input(
+			z.object({
+				chatId: z.string(),
+				title: z.string().min(1).max(200),
+				code: z.string().min(1).max(pagePreview.MAX_PAGE_CODE_LENGTH),
+			}),
+		)
+		.mutation(async ({ input, ctx }) => {
+			if (!isCustomStoriesEnabled()) {
+				throw new TRPCError({ code: 'FORBIDDEN', message: 'Custom stories are disabled on this instance.' });
+			}
+			await assertUserGroupFeatureForTrpc(ctx.projectId, ctx.user.id, 'customStoryCreation');
+			const saved = await saveInlinePageAsStory({ ...input, userId: ctx.user.id, projectId: ctx.projectId });
+			if ('error' in saved) {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: saved.error });
+			}
+			return saved;
+		}),
+
 	listStories: chatStoryProcedure.input(z.object({ chatId: z.string() })).query(async ({ input }) => {
 		const stories = await storyQueries.listStoriesInChat(input.chatId);
 		return stories.map((s) => ({ storySlug: s.slug, title: s.title, latestVersion: s.latestVersion }));
 	}),
 
 	rename: storyOwnerProjectProcedure
+		.meta({ savesInMcpApp: true })
 		.input(z.object({ storyId: z.string(), title: z.string().trim().min(1).max(255) }))
 		.mutation(async ({ input }) => {
 			await storyQueries.renameStory(input.storyId, input.title);
@@ -979,6 +1130,7 @@ export const storyRoutes = {
 		),
 
 	createVersion: storyEditorProcedure
+		.meta({ savesInMcpApp: true })
 		.input(
 			z
 				.object({
@@ -1010,11 +1162,11 @@ export const storyRoutes = {
 				}
 				await assertUserGroupFeatureForTrpc(projectId, ctx.user.id, 'storyCreation');
 			}
-			await assertWriterAddsNoMarkdownChatQueries(input.chatId, input.storySlug, ctx.user.id, input.code).catch(
-				(error) => {
-					throw toCustomStoryTrpcError(error);
-				},
-			);
+			await assertWriterAddsNoMarkdownChatQueries(input.chatId, input.storySlug, ctx.user.id, input.code, {
+				fromMcpApp: Boolean(ctx.mcpAppSession),
+			}).catch((error) => {
+				throw toCustomStoryTrpcError(error);
+			});
 			const version = await storyQueries
 				.createStoryVersion({
 					chatId: input.chatId,
@@ -1046,6 +1198,7 @@ export const storyRoutes = {
 		}),
 
 	updateLiveSettings: chatStoryProcedure
+		.meta({ savesInMcpApp: true })
 		.input(chatStoryInput.extend(storyLiveSettingsSchema.shape))
 		.mutation(async ({ input }) => {
 			const { chatId, storySlug, ...settings } = input;
@@ -1067,10 +1220,23 @@ export const storyRoutes = {
 		}),
 
 	updateStandaloneLiveSettings: storyOwnerProjectProcedure
+		.meta({ savesInMcpApp: true })
 		.input(z.object({ storyId: z.string(), ...storyLiveSettingsSchema.shape }))
 		.mutation(async ({ input }) => {
 			const { storyId, ...settings } = input;
 			await updateStoryLiveSettings(storyId, settings);
+		}),
+
+	getAutoFix: storyOwnerProjectProcedure.input(z.object({ storyId: z.string() })).query(async ({ input }) => {
+		const story = await requireStoryById(input.storyId);
+		return { enabled: story.autoFixRefreshFailures };
+	}),
+
+	updateAutoFix: storyOwnerProjectProcedure
+		.meta({ savesInMcpApp: true })
+		.input(z.object({ storyId: z.string(), enabled: z.boolean() }))
+		.mutation(async ({ input }) => {
+			await storyQueries.updateStoryAutoFix(input.storyId, { autoFixRefreshFailures: input.enabled });
 		}),
 
 	getDelivery: chatOwnerProcedure.input(chatStoryInput).query(async ({ input }) => {
@@ -1118,17 +1284,21 @@ export const storyRoutes = {
 			await updateStoryDelivery(await requireStoryById(storyId), settings, ctx.user);
 		}),
 
-	refreshData: cloudBillingChatStoryProcedure.input(chatStoryInput).mutation(async ({ input, ctx }) => {
-		const story = await requireStoryByChatAndSlug(input.chatId, input.storySlug);
-		const result = await refreshStoryManually(story, {
-			actorUserId: ctx.user.id,
-			billingAccessVerifiedProjectId: ctx.projectId,
-		});
-		await storyViewerDataCacheQueries.deleteStoryViewerDataCache(story.id);
-		return result;
-	}),
+	refreshData: cloudBillingChatStoryProcedure
+		.meta({ viewsInMcpApp: true })
+		.input(chatStoryInput)
+		.mutation(async ({ input, ctx }) => {
+			const story = await requireStoryByChatAndSlug(input.chatId, input.storySlug);
+			const result = await refreshStoryManually(story, {
+				actorUserId: ctx.user.id,
+				billingAccessVerifiedProjectId: ctx.projectId,
+			});
+			await storyViewerDataCacheQueries.deleteStoryViewerDataCache(story.id);
+			return result;
+		}),
 
 	refreshStandaloneData: cloudBillingStoryOwnerProjectProcedure
+		.meta({ viewsInMcpApp: true })
 		.input(z.object({ storyId: z.string() }))
 		.mutation(async ({ input, ctx }) => {
 			const story = await requireStoryById(input.storyId);
@@ -1141,11 +1311,15 @@ export const storyRoutes = {
 		}),
 
 	getLiveQueryData: cloudBillingChatStoryProcedure
+		.meta({ readsInMcpApp: true })
 		.input(z.object({ chatId: z.string(), queryId: z.string(), storySlug: z.string().optional() }))
 		.query(async ({ input, ctx }) => {
 			const storyVersion = input.storySlug
 				? await storyQueries.getLatestVersionByChatAndSlug(input.chatId, input.storySlug)
 				: null;
+			if (ctx.mcpAppSession && (!storyVersion || !extractQueryIds(storyVersion.code).has(input.queryId))) {
+				throw new TRPCError({ code: 'NOT_FOUND', message: 'Query not found in this story.' });
+			}
 			return executeLiveQuery(input.chatId, input.queryId, {
 				billingAccessVerifiedProjectId: ctx.projectId,
 				storyCode: storyVersion?.code,
@@ -1176,7 +1350,6 @@ export const storyRoutes = {
 			}),
 		)
 		.query(async ({ input, ctx }) => {
-			assertStoryFiltersEnabled();
 			const { chatId, storySlug, filterId, ...request } = input;
 			return getStoryFilterOptions(chatId, storySlug, filterId, request, {
 				billingAccessVerifiedProjectId: ctx.projectId,
@@ -1192,7 +1365,6 @@ export const storyRoutes = {
 			}),
 		)
 		.query(async ({ input, ctx }) => {
-			assertStoryFiltersEnabled();
 			return getFilteredStoryQueryData(input.chatId, input.storySlug, input.selections, {
 				billingAccessVerifiedProjectId: ctx.projectId,
 			});
@@ -1203,7 +1375,6 @@ export const storyRoutes = {
 			z.object({ chatId: z.string(), storySlug: z.string(), selections: storyFilterSelectionsInput.default({}) }),
 		)
 		.query(async ({ input }) => {
-			assertStoryFiltersEnabled();
 			return getStoryFilterTargets(input.chatId, input.storySlug, input.selections);
 		}),
 
@@ -1223,7 +1394,6 @@ export const storyRoutes = {
 	getStandaloneFilterOptions: cloudBillingStoryOwnerProjectProcedure
 		.input(z.object({ storyId: z.string(), filterId: z.string(), ...filterOptionsRequestSchema.shape }))
 		.query(async ({ input, ctx }) => {
-			assertStoryFiltersEnabled();
 			const { storyId, filterId, ...request } = input;
 			return getStoryFilterOptionsByStoryId(storyId, filterId, request, {
 				billingAccessVerifiedProjectId: ctx.projectId,
@@ -1233,7 +1403,6 @@ export const storyRoutes = {
 	getStandaloneFilteredQueryData: cloudBillingStoryOwnerProjectProcedure
 		.input(z.object({ storyId: z.string(), selections: storyFilterSelectionsInput }))
 		.query(async ({ input, ctx }) => {
-			assertStoryFiltersEnabled();
 			return getFilteredStoryQueryDataByStoryId(input.storyId, input.selections, {
 				billingAccessVerifiedProjectId: ctx.projectId,
 			});
@@ -1242,7 +1411,6 @@ export const storyRoutes = {
 	getStandaloneFilterTargets: storyOwnerProjectProcedure
 		.input(z.object({ storyId: z.string(), selections: storyFilterSelectionsInput.default({}) }))
 		.query(async ({ input }) => {
-			assertStoryFiltersEnabled();
 			return getStoryFilterTargetsByStoryId(input.storyId, input.selections);
 		}),
 
@@ -1276,6 +1444,7 @@ export const storyRoutes = {
 		}),
 
 	unarchive: chatStoryProcedure
+		.meta({ savesInMcpApp: true })
 		.input(z.object({ chatId: z.string(), storySlug: z.string() }))
 		.mutation(async ({ input, ctx }) => {
 			await storyQueries.unarchiveStory(input.chatId, input.storySlug);
@@ -1308,17 +1477,23 @@ export const storyRoutes = {
 		return listSharedStoriesForViewer(stories, ctx.project.id, ctx.user.id);
 	}),
 
-	archiveShared: canSendProcedure.input(z.object({ storyId: z.string() })).mutation(async ({ input, ctx }) => {
-		await assertCanArchiveSharedStory(input.storyId, ctx);
-		await storyQueries.archiveByStoryId(input.storyId);
-		await unscheduleStoryRefreshJob(input.storyId);
-	}),
+	archiveShared: canSendProcedure
+		.meta({ savesInMcpApp: true })
+		.input(z.object({ storyId: z.string() }))
+		.mutation(async ({ input, ctx }) => {
+			await assertCanArchiveSharedStory(input.storyId, ctx);
+			await storyQueries.archiveByStoryId(input.storyId);
+			await unscheduleStoryRefreshJob(input.storyId);
+		}),
 
-	unarchiveShared: canSendProcedure.input(z.object({ storyId: z.string() })).mutation(async ({ input, ctx }) => {
-		await assertCanArchiveSharedStory(input.storyId, ctx);
-		await storyQueries.unarchiveByStoryId(input.storyId);
-		await storyFolderQueries.rehomeUnarchivedStory(ctx.user.id, ctx.project.id, input.storyId);
-	}),
+	unarchiveShared: canSendProcedure
+		.meta({ savesInMcpApp: true })
+		.input(z.object({ storyId: z.string() }))
+		.mutation(async ({ input, ctx }) => {
+			await assertCanArchiveSharedStory(input.storyId, ctx);
+			await storyQueries.unarchiveByStoryId(input.storyId);
+			await storyFolderQueries.rehomeUnarchivedStory(ctx.user.id, ctx.project.id, input.storyId);
+		}),
 
 	bulkArchive: canSendProcedure.input(bulkStoryItemsInput).mutation(async ({ input, ctx }) => {
 		await assertBulkItemsOwnership(input.items, ctx.user.id, ctx, 'archive');
@@ -1390,6 +1565,7 @@ export const storyRoutes = {
 				content.queryData,
 				displaySettings?.dateFormat,
 				theme,
+				story.id,
 			);
 		}),
 
@@ -1455,6 +1631,7 @@ export const storyRoutes = {
 				queryData,
 				displaySettings?.dateFormat,
 				theme,
+				version.storyId,
 			);
 		}),
 };
@@ -1472,12 +1649,30 @@ function toReferenceableStoryItem(story: storyReferenceQueries.ReferenceableStor
 	};
 }
 
+/** Like `assertCanOpenStory`, and also refuses a story outside the MCP app session's project. */
+async function assertCanOpenStoryInContext(
+	ctx: Pick<Context, 'mcpAppSession'> & { user: { id: string } },
+	storyId: string,
+): Promise<string> {
+	const projectId = await storyQueries.getStoryProjectId(storyId);
+	assertInMcpAppProject(ctx, projectId, 'Story');
+	return assertCanOpenStory(storyId, projectId, ctx.user.id);
+}
+
 async function assertCanOpenStory(storyId: string, projectId: string | null, userId: string): Promise<string> {
 	const hasProjectAccess = projectId ? await canAccessStoryProject(projectId, userId) : false;
-	if (!projectId || !hasProjectAccess || !(await storyQueries.canUserAccessStory(storyId, userId))) {
+	if (!projectId || !hasProjectAccess || !(await canOpenStory(storyId, projectId, userId))) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 	}
 	return projectId;
+}
+
+async function canOpenStory(storyId: string, projectId: string, userId: string): Promise<boolean> {
+	if (await storyQueries.canUserAccessStory(storyId, userId)) {
+		return true;
+	}
+	const share = await sharedStoryQueries.getSharedStoryInfo(storyId, projectId);
+	return isReviewingRowSecurityBypass(share, projectId, userId);
 }
 
 async function assertCanEditStory(storyId: string, userId: string): Promise<void> {
@@ -1498,10 +1693,36 @@ function manualHolder(userId: string, sessionId: string | null = null): StoryEdi
 async function assertNoOneElseEditing(chatId: string, storySlug: string, userId: string): Promise<void> {
 	const story = await storyQueries.getStoryByChatAndSlug(chatId, storySlug);
 	if (story) {
-		await withStoryLockErrors(async () => {
-			await assertStoryEditable(story.id, manualHolder(userId));
+		await assertNoOneElseEditingStory(story.id, userId);
+	}
+}
+
+/** A story of the chat, or a story it mentions that the user can edit, while nobody else is editing it. */
+async function findStoryToAddChatBlockTo(
+	input: { chatId: string; storyId: string },
+	ctx: { user: { id: string }; projectId: string },
+	blocks: 'images' | 'charts',
+): Promise<{ story: DBStory; scope: EditableStoryScope }> {
+	const scope = { chatId: input.chatId, userId: ctx.user.id, projectId: ctx.projectId };
+	const editable = await findEditableStory(scope, input.storyId);
+	if ('error' in editable) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: `You can only add ${blocks} to stories you can edit.` });
+	}
+	const { story } = editable;
+	await assertNoOneElseEditingStory(story.id, ctx.user.id);
+	if (story.chatId && agentService.get(story.chatId)) {
+		throw new TRPCError({
+			code: 'CONFLICT',
+			message: 'The agent is working on this story. Add to the story once it is done.',
 		});
 	}
+	return { story, scope };
+}
+
+async function assertNoOneElseEditingStory(storyId: string, userId: string): Promise<void> {
+	await withStoryLockErrors(async () => {
+		await assertStoryEditable(storyId, manualHolder(userId));
+	});
 }
 
 async function withStoryLockErrors<T>(run: () => Promise<T>): Promise<T> {
@@ -1531,17 +1752,8 @@ async function getStandaloneClassicStory(storyId: string) {
 }
 
 async function getStandaloneLatestDownloadContent(story: storyQueries.UserStoryRow) {
-	const cache = await storyQueries.getStoryDataCacheByStoryId(story.id);
-	const storyData = story.chatId
-		? await getStoryQueryData(story.chatId, story.slug, story.code, story.isLive, story.cacheSchedule, {
-				viewerUserId: story.userId ?? undefined,
-			})
-		: await getStandaloneStoryLiveQueryData(story.id, story.code, story.isLive, story.cacheSchedule);
-	const queryData =
-		storyData.allowsPersistedFallback && story.chatId
-			? await backfillMissingQueryData(story.code, cache?.queryData ?? null, { chatId: story.chatId })
-			: storyData.queryData;
-	return { title: story.title, code: storyData.code, queryData, versionNumber: story.version };
+	const storyData = await getStoryReaderQueryData(story, story.code, { viewerUserId: story.userId ?? undefined });
+	return { title: story.title, code: storyData.code, queryData: storyData.queryData, versionNumber: story.version };
 }
 
 async function getStandaloneHistoricalDownloadContent(storyId: string, versionNumber: number) {

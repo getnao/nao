@@ -11,9 +11,10 @@ const FILE_REFERENCE_KEY = 'from_file';
 const SECRET_REFERENCE_PATTERN = /\{\{\s*(?:env|aws|k8s)\(/;
 const HIDDEN_PATH_ERROR = 'it is a dotfile or sits in a dot folder, which cannot be read';
 const UNRESOLVED = Symbol('unresolved file reference');
+const MAX_TRACKED_LINK_HOPS = 8;
 
 type FileReference = { [FILE_REFERENCE_KEY]: string };
-type Resolution = { projectFolder: string; remainingNodes: number };
+type Resolution = { projectFolder: string; remainingNodes: number; referencedFiles: Set<string> };
 
 /**
  * Replaces each `{ from_file: <path> }` value of a parsed nao_config.yaml by the content of that file of the project,
@@ -21,10 +22,20 @@ type Resolution = { projectFolder: string; remainingNodes: number };
  * a warning, as the backend reads the config leniently. A config larger than MAX_CONFIG_NODES is refused whole.
  */
 export function resolveFileReferences(node: unknown, projectFolder: string): unknown {
-	const resolution = { projectFolder, remainingNodes: MAX_CONFIG_NODES };
+	return resolveFileReferencesWithPaths(node, projectFolder).resolved;
+}
+
+export function resolveFileReferencesWithPaths(
+	node: unknown,
+	projectFolder: string,
+): { resolved: unknown; referencedFiles: string[] } {
+	const resolution: Resolution = { projectFolder, remainingNodes: MAX_CONFIG_NODES, referencedFiles: new Set() };
 	spendNodes(node, resolution);
 	const resolved = resolveNode(node, resolution);
-	return resolved === UNRESOLVED ? null : resolved;
+	return {
+		resolved: resolved === UNRESOLVED ? null : resolved,
+		referencedFiles: [...resolution.referencedFiles],
+	};
 }
 
 export function holdsFileReference(node: unknown): boolean {
@@ -74,7 +85,7 @@ export function resolveProjectFile(file: string, projectFolder: string): string 
 
 function resolveNode(node: unknown, resolution: Resolution): unknown {
 	if (isFileReference(node)) {
-		const content = readReferencedFile(node[FILE_REFERENCE_KEY], resolution.projectFolder);
+		const content = readReferencedFile(node[FILE_REFERENCE_KEY], resolution);
 		spendNodes(content, resolution);
 		return content;
 	}
@@ -116,9 +127,9 @@ function countWalkedNodes(node: unknown, counted: Map<unknown, number>): number 
 	return count;
 }
 
-function readReferencedFile(file: string, projectFolder: string): unknown {
+function readReferencedFile(file: string, resolution: Resolution): unknown {
 	try {
-		const value = yaml.load(fs.readFileSync(resolveProjectFile(file, projectFolder), 'utf-8'));
+		const value = yaml.load(fs.readFileSync(resolveTrackedProjectFile(file, resolution), 'utf-8'));
 		if (someNode(value, isSecretReference)) {
 			throw new Error('it holds a secret reference, which only nao_config.yaml itself can use');
 		}
@@ -130,6 +141,71 @@ function readReferencedFile(file: string, projectFolder: string): unknown {
 		const reason = err instanceof Error ? err.message : String(err);
 		logger.warn(`Ignoring ${FILE_REFERENCE_KEY} '${file}' of nao_config.yaml: ${reason}`, { source: 'system' });
 		return UNRESOLVED;
+	}
+}
+
+/**
+ * Records what the config cache watches for a reference, never reading outside the project: every symlink of the
+ * written path, followed hop by hop while it stays a visible project path, then the plain or missing entry it reaches
+ * (all by their own metadata), so retargeting or creating any of them is noticed even while the reference is refused.
+ */
+function resolveTrackedProjectFile(file: string, resolution: Resolution): string {
+	trackWrittenPath(file, resolution);
+	const filePath = resolveProjectFile(file, resolution.projectFolder);
+	resolution.referencedFiles.add(filePath);
+	return filePath;
+}
+
+function trackWrittenPath(file: string, resolution: Resolution): void {
+	const relativeFile = file.trim();
+	if (relativeFile === '' || relativeFile.includes('\\') || escapesProject(relativeFile)) {
+		return;
+	}
+	const projectRoot = realProjectRoot(resolution.projectFolder);
+	let pendingSegments = relativeFile.split('/');
+	let entryPath = projectRoot;
+	let hops = 0;
+	while (pendingSegments.length > 0) {
+		entryPath = path.join(entryPath, pendingSegments.shift()!);
+		const kind = entryKind(entryPath);
+		if (kind === 'plain') {
+			continue;
+		}
+		resolution.referencedFiles.add(entryPath);
+		const target =
+			kind === 'link' && hops++ < MAX_TRACKED_LINK_HOPS ? linkTargetInProject(entryPath, projectRoot) : null;
+		if (target === null) {
+			return;
+		}
+		entryPath = projectRoot;
+		pendingSegments = [...target, ...pendingSegments];
+	}
+	resolution.referencedFiles.add(entryPath);
+}
+
+function entryKind(entryPath: string): 'plain' | 'link' | 'missing' {
+	try {
+		return fs.lstatSync(entryPath).isSymbolicLink() ? 'link' : 'plain';
+	} catch {
+		return 'missing';
+	}
+}
+
+/** The segments of a link's target within the project, or null when it leaves the project or reaches a dotfile. */
+function linkTargetInProject(linkPath: string, projectRoot: string): string[] | null {
+	const relativeTarget = path.relative(projectRoot, path.resolve(path.dirname(linkPath), fs.readlinkSync(linkPath)));
+	if (relativeTarget === '' || relativeTarget.startsWith('..') || path.isAbsolute(relativeTarget)) {
+		return null;
+	}
+	const segments = relativeTarget.split(path.sep);
+	return hasHiddenSegment(segments) ? null : segments;
+}
+
+function realProjectRoot(projectFolder: string): string {
+	try {
+		return fs.realpathSync(projectFolder);
+	} catch {
+		return projectFolder;
 	}
 }
 

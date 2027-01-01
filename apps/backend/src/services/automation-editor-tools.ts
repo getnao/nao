@@ -5,6 +5,7 @@ import {
 	type AutomationDraftUpdate,
 	type AutomationDraftUpdateResult,
 	listAutomationDraftUpdateFields,
+	SAVE_AUTOMATION_TOOL_NAME,
 	UPDATE_AUTOMATION_TOOL_NAME,
 } from '@nao/shared/automation-draft';
 import { formatSlackChannels, getSlackChannelsSaveError, parseSlackChannels } from '@nao/shared/slack-channels';
@@ -16,6 +17,7 @@ import {
 	FEEDBACK_VOTES,
 	RUN_OUTCOMES,
 	type RunOutcome,
+	type UserRole,
 } from '@nao/shared/types';
 import { CronExpressionParser } from 'cron-parser';
 import { z } from 'zod/v4';
@@ -23,6 +25,8 @@ import { z } from 'zod/v4';
 import * as automationQueries from '../queries/automation.queries';
 import type { ToolContext } from '../types/tools';
 import { createTool } from '../utils/tools';
+import { toAutomationSettings } from './automation.service';
+import { type EditedAutomation, saveAutomationDraft } from './automation-editor.service';
 import { mcpService } from './mcp';
 
 const UPCOMING_RUN_COUNT = 3;
@@ -32,8 +36,17 @@ export interface UpdateAutomationOutput extends AutomationDraftUpdateResult {
 	automation: AutomationSummary;
 }
 
-interface AutomationSummary {
+interface SaveAutomationOutput {
+	automation: AutomationDescription;
+}
+
+interface AutomationSummary extends AutomationDescription {
 	isSaved: boolean;
+	mcp: AutomationMcpDefinition;
+	missingBeforeSave: string[];
+}
+
+export interface AutomationDescription {
 	title: string;
 	prompt: string;
 	schedule: ScheduleSummary | null;
@@ -49,8 +62,6 @@ interface AutomationSummary {
 		github: { enabled: boolean; repositories: string[] } | null;
 	};
 	model: string;
-	mcp: AutomationMcpDefinition;
-	missingBeforeSave: string[];
 }
 
 interface AutomationMcpDefinition {
@@ -103,7 +114,7 @@ const runOutcomeTriggerSchema = z.object({
 		.describe('Which run outcomes start the automation. Omit to keep the current ones.'),
 });
 
-const updateAutomationInputSchema = z.object({
+export const updateAutomationInputSchema = z.object({
 	title: z.string().trim().min(1).max(255).optional().describe('New title of the automation.'),
 	prompt: z
 		.string()
@@ -174,20 +185,23 @@ type UpdateAutomationInput = z.infer<typeof updateAutomationInputSchema>;
 
 /**
  * Tools of a chat editing one automation. They work on the draft the editor sent with the message:
- * changes are applied to the editor's form, and only saved when the user saves it.
+ * changes are applied to the editor's form, and saved when the user saves it or, once the automation exists,
+ * when the agent saves it.
  */
 export function createAutomationEditorTools({
 	draft: initialDraft,
-	automationId,
+	automation,
 	canUseChatFeedback,
+	userRole,
 }: {
 	draft: AutomationDraft;
-	automationId: string | null;
+	automation: EditedAutomation | null;
 	canUseChatFeedback: boolean;
+	userRole: UserRole;
 }): Record<string, unknown> {
 	let draft = initialDraft;
 	const summarize = async (context: ToolContext) => ({
-		...summarizeAutomation(draft, automationId !== null),
+		...summarizeAutomation(draft, automation !== null),
 		mcp: await describeAutomationMcp(draft, context),
 	});
 
@@ -200,7 +214,7 @@ export function createAutomationEditorTools({
 		}),
 		[UPDATE_AUTOMATION_TOOL_NAME]: createTool<UpdateAutomationInput, UpdateAutomationOutput>({
 			description:
-				'Change the automation being edited. Only pass the fields to change. The changes show up in the editor right away; the user reviews and saves them.',
+				'Change the automation being edited. Only pass the fields to change. The changes show up in the editor right away, unsaved.',
 			inputSchema: updateAutomationInputSchema,
 			execute: async (input, context) => {
 				const update = buildAutomationDraftUpdate(draft, input, { canUseChatFeedback });
@@ -212,7 +226,10 @@ export function createAutomationEditorTools({
 				};
 			},
 		}),
-		...(automationId && { get_automation_run_history: createRunHistoryTool(automationId) }),
+		...(automation && {
+			get_automation_run_history: createRunHistoryTool(automation.id),
+			[SAVE_AUTOMATION_TOOL_NAME]: createSaveTool(automation, userRole, () => draft),
+		}),
 	};
 }
 
@@ -259,6 +276,23 @@ function createRunHistoryTool(automationId: string) {
 		execute: async ({ limit }) => ({
 			runs: await automationQueries.getAutomationRunHistory(automationId, { limit }),
 		}),
+	});
+}
+
+function createSaveTool(automation: EditedAutomation, userRole: UserRole, getDraft: () => AutomationDraft) {
+	let lastSaved = automation;
+	return createTool<Record<string, never>, SaveAutomationOutput>({
+		description:
+			'Save the automation as it stands in the editor, with the changes made in this chat and those the user has not saved yet, so they take effect on the next runs.',
+		inputSchema: z.object({}),
+		execute: async (_input, context) => {
+			const draft = getDraft();
+			assertCanBeSaved(draft);
+			const actor = { userId: context.userId, projectId: context.projectId, role: userRole };
+			const { saved, savedDraft } = await saveAutomationDraft(actor, lastSaved, draft);
+			lastSaved = savedDraft;
+			return { automation: describeAutomation(toAutomationSettings(saved)) };
+		},
 	});
 }
 
@@ -381,10 +415,29 @@ function assertValidEmailRecipients(recipients: string[]): void {
 	}
 }
 
+/** The checks of the editor's save button, so the agent saves no automation the user could not save. */
+function assertCanBeSaved(draft: AutomationDraft): void {
+	const missing = listMissingBeforeSave(draft);
+	if (missing.length > 0) {
+		throw new Error(`Add ${missing.join(' and ')} before saving.`);
+	}
+	const { email, slack } = draft.integrations;
+	if (email?.enabled) {
+		assertValidEmailRecipients(email.recipients);
+	}
+	const slackError = slack?.enabled ? getSlackChannelsSaveError(parseSlackChannels(slack.channelId)) : null;
+	if (slackError) {
+		throw new Error(slackError);
+	}
+}
+
 function summarizeAutomation(draft: AutomationDraft, isSaved: boolean): Omit<AutomationSummary, 'mcp'> {
+	return { isSaved, ...describeAutomation(draft), missingBeforeSave: listMissingBeforeSave(draft) };
+}
+
+export function describeAutomation(draft: AutomationDraft): AutomationDescription {
 	const { email, slack, github } = draft.integrations;
 	return {
-		isSaved,
 		title: draft.title,
 		prompt: draft.prompt,
 		schedule: draft.cron ? summarizeSchedule(draft.cron, draft.scheduleDescription) : null,
@@ -402,7 +455,6 @@ function summarizeAutomation(draft: AutomationDraft, isSaved: boolean): Omit<Aut
 			github: github ? { enabled: github.enabled, repositories: github.repositories } : null,
 		},
 		model: draft.modelProvider && draft.modelId ? `${draft.modelProvider}:${draft.modelId}` : 'project default',
-		missingBeforeSave: listMissingBeforeSave(draft),
 	};
 }
 

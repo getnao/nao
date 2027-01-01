@@ -15,9 +15,9 @@ export const mcpProjectQueriesMock = {
 
 export const mcpOAuthQueriesMock = {
 	claimMcpDiscoveryUser: async () => false,
-	deleteMcpUserToken: async () => undefined,
+	expireMcpUserToken: async () => undefined,
 	getMcpOAuthClient: async () => null,
-	hasMcpUserToken: async () => false,
+	getMcpUserConnection: async () => null,
 };
 
 type FetchLike = (url: string | URL, init?: RequestInit) => Promise<Response>;

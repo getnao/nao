@@ -3,6 +3,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, Plus, RotateCw, Trash2 } from '
 import { Fragment, useEffect, useState } from 'react';
 import type { LlmSelectedModel } from '@nao/shared/types';
 import type { SegmentedControlOption } from '@/components/ui/segmented-control';
+import type { McpEndpointSection } from '@/lib/settings-search-params';
 import { McpToolsCard } from '@/components/settings/mcp-tools';
 import { findModel, ModelSelectField } from '@/components/settings/model-select-field';
 import { Badge } from '@/components/ui/badge';
@@ -19,8 +20,6 @@ import { authClient } from '@/lib/auth-client';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
-export type McpEndpointSection = 'setup' | 'tools' | 'connect' | 'activity';
-
 const SECTIONS: SegmentedControlOption<McpEndpointSection>[] = [
 	{ value: 'setup', label: 'Setup' },
 	{ value: 'tools', label: 'Tools' },
@@ -32,10 +31,6 @@ interface Props {
 	isAdmin: boolean;
 	section: McpEndpointSection;
 	onSectionChange: (section: McpEndpointSection) => void;
-}
-
-export function isMcpEndpointSection(value: unknown): value is McpEndpointSection {
-	return SECTIONS.some((section) => section.value === value);
 }
 
 export function McpEndpointSettings({ isAdmin, section, onSectionChange }: Props) {

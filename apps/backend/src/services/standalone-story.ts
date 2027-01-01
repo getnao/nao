@@ -4,7 +4,7 @@ import * as chatQueries from '../queries/chat.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
 import { buildQueryDataMessages, pinStoryMessageToChat } from '../utils/chat-message-story';
-import { loadStorySqlQueries } from './story-sql-queries';
+import { loadStorySqlQueries, withoutAdminQueries } from './story-sql-queries';
 
 export interface StandaloneStory {
 	id: string;
@@ -75,6 +75,5 @@ async function listVersionFilePaths(versionId: string | undefined): Promise<stri
 
 /** A chat only marks a query as reading the app database when an admin ran it there, so such queries stay out of it. */
 async function loadSeedableQueries(storyId: string, queryIds: string[]) {
-	const queries = await loadStorySqlQueries({ id: storyId, chatId: null }, queryIds);
-	return Object.fromEntries(Object.entries(queries).filter(([, query]) => !query.adminMode));
+	return withoutAdminQueries(await loadStorySqlQueries({ id: storyId, chatId: null }, queryIds));
 }

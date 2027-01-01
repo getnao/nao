@@ -48,6 +48,7 @@ import { CHART_FONT_STACK } from './chart-fonts';
 import { type ChartStyle, DEFAULT_CHART_STYLE } from './chart-style';
 import {
 	type ChartType,
+	DEFAULT_COLORS,
 	isComboChart,
 	isPercentStackedChartType,
 	isPieChart,
@@ -67,20 +68,6 @@ import { type DateFormatSettings, formatDateValue, isIsoDateLike } from './date'
 import { partAttributes, type StoryBlockPart } from './story-parts';
 import type * as displayChart from './tools/display-chart';
 import { capitalizeWords } from './utils';
-
-export const DEFAULT_COLORS = [
-	'#104e64',
-	'#f54900',
-	'#009689',
-	'#ffb900',
-	'#fe9a00',
-	'#ff6467',
-	'#8851eb',
-	'#345fcf',
-	'#23a136',
-	'#d259bc',
-	'#00afcb',
-];
 
 const CHART_LABEL_FONT_SIZE = 12;
 const AXIS_TICK = { fontSize: CHART_LABEL_FONT_SIZE, fontFamily: CHART_FONT_STACK };
@@ -127,7 +114,6 @@ const HORIZONTAL_BAR_SIZE = 10;
 const HORIZONTAL_BAR_MAX_SIZE = 28;
 const HORIZONTAL_BAR_CATEGORY_GAP = '20%';
 const HORIZONTAL_BAR_RADIUS = 999;
-const HORIZONTAL_BAR_TRACK_COLOR = 'var(--muted, #e5e7eb)';
 const HORIZONTAL_BAR_BASELINE_COLOR = 'var(--muted-foreground, #6b7280)';
 const HORIZONTAL_BAR_ORIGINAL_VALUE_KEY = '__naoHorizontalBarValue';
 const HORIZONTAL_BAR_VALUE_LABEL_RIGHT_PADDING = 4;
@@ -345,6 +331,7 @@ export interface BuildChartProps {
 	xAxisTickFontSize?: number;
 	xAxisMaxLabelChars?: number;
 	xAxisLabel?: string;
+	xAxisOrientation?: 'top' | 'bottom';
 	yAxisMin?: number;
 	yAxisMax?: number;
 	yAxisLabel?: string;
@@ -696,7 +683,6 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 	const signedRowTotals = data.map((row) => sumStackValue(row, renderedSeries) ?? 0);
 	const maximum = clampedRowTotals.reduce((current, value) => Math.max(current, value), 0) || 1;
 	const hiddenValueAxisDomain: [number, number] = isPercent ? [0, 1] : [0, maximum];
-	const showValueAxis = hasMultipleSeries || isDiverging;
 	const visibleValueAxisDomainProps = resolveHorizontalBarValueAxisDomainProps(
 		data,
 		seriesKeys,
@@ -745,10 +731,11 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 		>
 			{props.hideAxes ? (
 				<XAxis type='number' hide domain={hiddenValueAxisDomain} />
-			) : showValueAxis ? (
+			) : (
 				<XAxis
 					type='number'
 					{...visibleValueAxisDomainProps}
+					{...(props.xAxisOrientation ? { orientation: props.xAxisOrientation } : {})}
 					tick={SELECTABLE_AXIS_TICK}
 					tickLine={false}
 					axisLine={false}
@@ -757,8 +744,6 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 						isPercent ? formatPercentAxisTick : (value: number) => formatValueYAxisTick(value, valueFormat)
 					}
 				/>
-			) : (
-				<XAxis type='number' hide domain={hiddenValueAxisDomain} />
 			)}
 			{props.hideAxes ? (
 				<YAxis type='category' dataKey={xAxisKey} hide />
@@ -790,7 +775,6 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 						dataKey={item.data_key}
 						fill={colorFor(item.data_key, index)}
 						stackId='stack'
-						background={index === 0 && !isDiverging ? renderHorizontalBarBackground : undefined}
 						shape={renderHorizontalStackedBarShape(seriesKeys, item.data_key, separatorColor)}
 						maxBarSize={HORIZONTAL_BAR_MAX_SIZE}
 						isAnimationActive={Boolean(props.animate)}
@@ -809,7 +793,6 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 						HORIZONTAL_BAR_RADIUS,
 						HORIZONTAL_BAR_RADIUS,
 					]}
-					background={isDiverging ? undefined : renderHorizontalBarBackground}
 					barSize={HORIZONTAL_BAR_SIZE}
 					isAnimationActive={Boolean(props.animate)}
 					animationDuration={CHART_ANIMATION_DURATION_MS}
@@ -1032,21 +1015,6 @@ function selectHorizontalBarValueLabels(
 		labels.push({ key: `${y}-${value}`, text: valueFormatter(value), x: labelX, y: y + height / 2 });
 	});
 	return labels;
-}
-
-function renderHorizontalBarBackground(backgroundProps: unknown) {
-	const rectProps = withoutPartAttributes(backgroundProps as RectangleProps);
-	return (
-		<Rectangle
-			{...rectProps}
-			fill={HORIZONTAL_BAR_TRACK_COLOR}
-			radius={[HORIZONTAL_BAR_RADIUS, HORIZONTAL_BAR_RADIUS, HORIZONTAL_BAR_RADIUS, HORIZONTAL_BAR_RADIUS]}
-		/>
-	);
-}
-
-function withoutPartAttributes<Props extends object>(props: Props): Props {
-	return Object.fromEntries(Object.entries(props).filter(([key]) => !key.startsWith('data-nao-part'))) as Props;
 }
 
 function buildBarChart(props: ResolvedProps) {
@@ -1868,8 +1836,9 @@ const OTHER_CATEGORY = 'Other';
 /**
  * Buckets pie/donut rows so at most `maxSlices` categories are shown: keeps the
  * largest slices by value and sums the remainder into a single "Other" slice.
- * Returns the rows unchanged when they already fit. If a real "Other" category
- * is kept, the aggregate is merged into it so there is never a duplicate slice.
+ * If a real "Other" category is kept, the aggregate is merged into it so there
+ * is never a duplicate slice. Values are coerced to numbers because Recharts'
+ * Pie counts any non-number (e.g. a Postgres numeric returned as "67.4") as 0.
  */
 export function bucketPieData(
 	rows: Record<string, unknown>[],
@@ -1877,28 +1846,27 @@ export function bucketPieData(
 	valueKey: string,
 	maxSlices = MAX_PIE_SLICES,
 ): Record<string, unknown>[] {
-	if (rows.length <= maxSlices) {
-		return rows;
+	const numericRows = rows.map((row) => ({ ...row, [valueKey]: toNumericValue(row[valueKey]) }));
+	if (numericRows.length <= maxSlices) {
+		return numericRows;
 	}
 
-	const sorted = [...rows].sort((a, b) => toNumericValue(b[valueKey]) - toNumericValue(a[valueKey]));
+	const sorted = numericRows.sort((a, b) => toNumericValue(b[valueKey]) - toNumericValue(a[valueKey]));
 	const top = sorted.slice(0, maxSlices);
-	const rest = sorted.slice(maxSlices);
-	const otherValue = rest.reduce((sum, row) => sum + toNumericValue(row[valueKey]), 0);
+	const otherValue = sorted.slice(maxSlices).reduce((sum, row) => sum + toNumericValue(row[valueKey]), 0);
 
 	const existingOtherIndex = top.findIndex((row) => String(row[categoryKey]) === OTHER_CATEGORY);
 	if (existingOtherIndex !== -1) {
-		const merged = [...top];
-		const existing = merged[existingOtherIndex];
-		merged[existingOtherIndex] = { ...existing, [valueKey]: toNumericValue(existing[valueKey]) + otherValue };
-		return merged;
+		const existing = top[existingOtherIndex];
+		top[existingOtherIndex] = { ...existing, [valueKey]: toNumericValue(existing[valueKey]) + otherValue };
+		return top;
 	}
 
 	return [...top, { [categoryKey]: OTHER_CATEGORY, [valueKey]: otherValue }];
 }
 
 function toNumericValue(value: unknown): number {
-	return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+	return toFiniteNumber(value) ?? 0;
 }
 
 /** Sorts rows chronologically (ascending) by a date key so charts render left-to-right. */

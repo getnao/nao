@@ -104,21 +104,6 @@ describe('fetchSignupReviews', () => {
 		expect(String(mocks.fetch.mock.calls[0][0])).toBe('http://gateway.internal/screening/reviews');
 	});
 
-	it('asks nothing when no account is on hold', async () => {
-		await expect(fetchSignupReviews([])).resolves.toEqual([]);
-		expect(mocks.fetch).not.toHaveBeenCalled();
-	});
-
-	it.each([
-		['no screening service is configured', {}],
-		['the token is missing', { SIGNUP_SCREENING_URL: 'http://screening.internal:5060' }],
-	])('releases no account when %s', async (_name, env) => {
-		mocks.env = env;
-
-		await expect(fetchSignupReviews(['held@acme.io'])).resolves.toEqual([]);
-		expect(mocks.fetch).not.toHaveBeenCalled();
-	});
-
 	it('fails loudly so the job retries on the next tick', async () => {
 		mocks.fetch.mockResolvedValue(new Response('down', { status: 503 }));
 

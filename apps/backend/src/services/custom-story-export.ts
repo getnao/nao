@@ -24,16 +24,13 @@ interface StoryExportContext {
 	chartPlugins: Record<string, string>;
 	mapBoundaries: Record<string, StoryMapBoundary>;
 	images: Record<string, string>;
+	isPreview?: boolean;
 }
 
 interface CustomStoryDocumentOptions {
 	narratives?: StoryNarratives;
 	state?: StoryExportData['state'];
-}
-
-interface CustomStoryDocumentOptions {
-	narratives?: StoryNarratives;
-	state?: StoryExportData['state'];
+	isPreview?: boolean;
 }
 
 export async function renderCustomStoryPdf(
@@ -65,14 +62,14 @@ export async function buildCustomStoryDocumentByStoryId(
 	]);
 	return buildCustomStoryDocumentHtml(
 		version,
-		{ queryData, narratives, runtime, state, chartPlugins, mapBoundaries, images },
+		{ queryData, narratives, runtime, state, chartPlugins, mapBoundaries, images, isPreview: options.isPreview },
 		mode,
 	);
 }
 
 function buildCustomStoryDocumentHtml(
 	version: CustomStoryVersionView,
-	{ queryData, narratives, runtime, state, chartPlugins, mapBoundaries, images }: StoryExportContext,
+	{ queryData, narratives, runtime, state, chartPlugins, mapBoundaries, images, isPreview }: StoryExportContext,
 	mode: StoryThemeMode,
 ): string {
 	if (!version.app) {
@@ -81,6 +78,7 @@ function buildCustomStoryDocumentHtml(
 
 	const data: StoryExportData = {
 		queries: pickQueries(queryData, version.queryIds),
+		...(isPreview && { isPreview }),
 		narratives,
 		state,
 		chartPlugins,

@@ -1,7 +1,7 @@
 import { and, eq, gt, lte, or, sql } from 'drizzle-orm';
 
 import s from '../db/abstractSchema';
-import { db, type DBExecutor } from '../db/db';
+import { db, type DBExecutor, type DBTransaction } from '../db/db';
 import { databaseNow, databaseTimeIn } from './database-time';
 
 /** A person editing by hand in one browser tab (`sessionId`), or their agent working in `chatId`. */
@@ -75,13 +75,17 @@ export async function renewStoryEditLock(
 	ttlMs: number,
 	executor: DBExecutor = db,
 ): Promise<boolean> {
-	const rows = await executor
-		.update(s.storyEditLock)
-		.set({ expiresAt: databaseTimeIn(ttlMs) })
-		.where(and(eq(s.storyEditLock.storyId, storyId), isHeldBy(holder), gt(s.storyEditLock.expiresAt, databaseNow)))
-		.returning({ storyId: s.storyEditLock.storyId })
-		.execute();
+	const rows = await updateLockExpiry(storyId, holder, ttlMs, executor).execute();
 	return rows.length > 0;
+}
+
+export function renewStoryEditLockSqlite(
+	storyId: string,
+	holder: StoryEditHolder,
+	ttlMs: number,
+	transaction: DBTransaction,
+): boolean {
+	return updateLockExpiry(storyId, holder, ttlMs, transaction).all().length > 0;
 }
 
 export async function renewStoryEditLocksOfChat(chatId: string, ttlMs: number): Promise<void> {
@@ -90,6 +94,14 @@ export async function renewStoryEditLocksOfChat(chatId: string, ttlMs: number): 
 		.set({ expiresAt: databaseTimeIn(ttlMs) })
 		.where(and(eq(s.storyEditLock.chatId, chatId), gt(s.storyEditLock.expiresAt, databaseNow)))
 		.execute();
+}
+
+function updateLockExpiry(storyId: string, holder: StoryEditHolder, ttlMs: number, executor: DBExecutor) {
+	return executor
+		.update(s.storyEditLock)
+		.set({ expiresAt: databaseTimeIn(ttlMs) })
+		.where(and(eq(s.storyEditLock.storyId, storyId), isHeldBy(holder), gt(s.storyEditLock.expiresAt, databaseNow)))
+		.returning({ storyId: s.storyEditLock.storyId });
 }
 
 function isHeldBy(holder: StoryEditHolder) {

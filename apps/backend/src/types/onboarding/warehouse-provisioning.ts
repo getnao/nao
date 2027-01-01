@@ -39,10 +39,17 @@ export const notionContextSourceSchema = z.object({
 });
 
 export const confluenceContextSourceSchema = z.object({
-	baseUrl: z.url().refine((value) => {
-		const url = new URL(value);
-		return url.protocol === 'https:' && url.hostname.endsWith('.atlassian.net');
-	}, 'Enter a Confluence Cloud URL such as https://acme.atlassian.net/wiki'),
+	baseUrl: z.url().transform((value, context) => {
+		const url = toConfluenceCloudUrl(value);
+		if (!url) {
+			context.addIssue({
+				code: 'custom',
+				message: 'Enter a Confluence Cloud URL such as https://acme.atlassian.net/wiki',
+			});
+			return z.NEVER;
+		}
+		return url;
+	}),
 	email: z.email(),
 	apiToken: z.string().min(1),
 	pages: z.array(z.string().min(1)).min(1),
@@ -135,4 +142,19 @@ export interface FailedWarehouseConnectionTest {
 export interface OnboardingWarehouseState {
 	setup: WarehouseSetup | null;
 	failedConnectionTest: FailedWarehouseConnectionTest | null;
+}
+
+/**
+ * The Python client parses the site URL again and reads the host differently when the URL is unusual: it takes
+ * `https://acme.atlassian.net\@10.0.0.5` to an internal address. Only the URL as it is parsed here leaves this
+ * function, and anything that could name another host is refused.
+ */
+function toConfluenceCloudUrl(value: string): string | null {
+	const url = new URL(value);
+	const isConfluenceCloudSite = url.protocol === 'https:' && url.hostname.endsWith('.atlassian.net');
+	const namesAnotherHost = value.includes('\\') || Boolean(url.username || url.password || url.port);
+	if (!isConfluenceCloudSite || namesAnotherHost || url.search || url.hash) {
+		return null;
+	}
+	return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }

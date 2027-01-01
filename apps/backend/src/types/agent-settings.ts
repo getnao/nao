@@ -42,4 +42,8 @@ export interface AgentSettings {
 		/** Model subagents run on; null or absent means the model of the chat that spawned them. */
 		model?: LlmSelectedModel | null;
 	};
+	conversationCost?: {
+		/** Dollars from which a chat warns its user, then again at each of `CONVERSATION_COST_TIER_FACTORS`; absent or null is off. */
+		warningUsd?: number | null;
+	};
 }

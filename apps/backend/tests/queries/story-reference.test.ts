@@ -25,15 +25,26 @@ import {
 	expandStoryReferences,
 	keepStoryReferencesThroughCompaction,
 	listMostViewedStories,
-	readReferencedStory,
 } from '../../src/services/story-reference';
 import type { UIMessage } from '../../src/types/chat';
 import { storyIdOfLibraryPattern } from '../../src/utils/story-library';
+
+const mocks = vi.hoisted(() => ({ getStoryQueryData: vi.fn(), hasProjectRowPolicies: vi.fn() }));
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDb } = await import('../helpers/in-memory-db');
 	return { db: createInMemoryDb() };
 });
+
+vi.mock('../../src/services/live-story', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/live-story')>()),
+	getStoryQueryData: mocks.getStoryQueryData,
+}));
+
+vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
+	hasProjectRowPolicies: mocks.hasProjectRowPolicies,
+}));
 
 vi.mock('../../src/queries/execute-sql.queries', () => ({
 	getLatestSqlQueriesByChats: vi.fn(
@@ -117,33 +128,6 @@ describe('referencing other stories', () => {
 		expect(await listIds(OWNER_ID)).toEqual([PINNED_STORY, CERTIFIED_STORY, GROUP_STORY, PRIVATE_STORY]);
 	});
 
-	it('reads a story with the SQL of its queries, without admin queries', async () => {
-		const story = await readReferencedStory({ userId: MEMBER_ID, projectId: PROJECT_ID }, CERTIFIED_STORY);
-
-		expect(story).toMatchObject({
-			id: CERTIFIED_STORY,
-			title: 'Monthly revenue',
-			certified: true,
-			version: 2,
-			code: REVENUE_CODE,
-			queries: [
-				{
-					queryId: 'query_revenue',
-					databaseId: 'warehouse',
-					sql: 'select month, sum(amount) from orders group by 1',
-				},
-			],
-		});
-	});
-
-	it('does not read stories the user cannot see', async () => {
-		const scope = { userId: MEMBER_ID, projectId: PROJECT_ID };
-
-		expect(await readReferencedStory(scope, PRIVATE_STORY)).toBeNull();
-		expect(await readReferencedStory(scope, ARCHIVED_STORY)).toBeNull();
-		expect(await readReferencedStory(scope, OTHER_PROJECT_STORY)).toBeNull();
-	});
-
 	it('expands each referenced story once, in the first message that references it', async () => {
 		const messages = [
 			userMessage(`Explain @[story:${CERTIFIED_STORY}]`),
@@ -163,6 +147,60 @@ describe('referencing other stories', () => {
 		expect(assistant).toBe(messages[1]);
 		expect(textOf(last)).toBe('Compare @"Monthly revenue" with @(a story that is no longer available)');
 	});
+
+	it.each([
+		{ hasRowPolicies: true, columns: ['month', 'amount'], seesOwnerRows: true },
+		{ hasRowPolicies: false, columns: ['month', 'amount'], seesOwnerRows: false },
+		{
+			hasRowPolicies: true,
+			columns: Array.from({ length: 300 }, (_, index) => `column_with_a_long_name_${index}`),
+			seesOwnerRows: false,
+		},
+	])(
+		"gives the agent the rows a viewer sees once an admin approved the owner's row-level data rights (policies: $hasRowPolicies, columns: $columns.length)",
+		async ({ hasRowPolicies, columns, seesOwnerRows }) => {
+			const rows = [{ month: '2026-01', amount: 42 }];
+			mocks.hasProjectRowPolicies.mockResolvedValue(hasRowPolicies);
+			mocks.getStoryQueryData.mockClear().mockResolvedValue({
+				queryData: { query_revenue: { columns, data: rows } },
+			});
+			const messages = [userMessage(`Explain @[story:${CERTIFIED_STORY}]`)];
+			await db
+				.update(s.sharedStory)
+				.set({ rowSecurityBypass: 'approved' })
+				.where(inArray(s.sharedStory.storyId, [CERTIFIED_STORY]));
+
+			try {
+				const [viewerMessage] = await expandStoryReferences(messages, MEMBER_SCOPE);
+				const [ownerMessage] = await expandStoryReferences(messages, {
+					userId: OWNER_ID,
+					projectId: PROJECT_ID,
+				});
+
+				expect(mocks.getStoryQueryData.mock.calls).toEqual(
+					hasRowPolicies
+						? [
+								[
+									CHAT_ID,
+									expect.any(String),
+									REVENUE_CODE,
+									expect.any(Boolean),
+									null,
+									expect.objectContaining({ viewerUserId: MEMBER_ID, rowSecurityUserId: OWNER_ID }),
+								],
+							]
+						: [],
+				);
+				expect(textOf(viewerMessage).includes(JSON.stringify(rows))).toBe(seesOwnerRows);
+				expect(textOf(ownerMessage)).not.toContain(JSON.stringify(rows));
+			} finally {
+				await db
+					.update(s.sharedStory)
+					.set({ rowSecurityBypass: null })
+					.where(inArray(s.sharedStory.storyId, [CERTIFIED_STORY]));
+			}
+		},
+	);
 
 	it('ranks the stories the user can see by how many people viewed them over the last week', async () => {
 		const lastWeek = new Date(Date.now() - 2 * 24 * 60 * 60 * 1_000);

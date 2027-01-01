@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { RefObject } from 'react';
 import type { AutomationFormHandle } from '@/components/automations-form';
 
@@ -17,6 +17,8 @@ const PLACEHOLDER = 'Ask to change the automation...';
 const INTRO_TITLE = 'Work on this automation with nao';
 const INTRO_DESCRIPTION =
 	'Describe what you want to receive. nao explores your data, writes the instructions and sets up the schedule and delivery in the form. You review and save the changes.';
+const EXISTING_INTRO_DESCRIPTION =
+	'Describe what you want to change. nao explores your data, rewrites the instructions, adjusts the schedule and delivery, and saves the changes.';
 
 const NEW_AUTOMATION_COPY: EditorChatCopy = {
 	placeholder: PLACEHOLDER,
@@ -31,6 +33,7 @@ const NEW_AUTOMATION_COPY: EditorChatCopy = {
 
 const EXISTING_AUTOMATION_COPY: EditorChatCopy = {
 	...NEW_AUTOMATION_COPY,
+	introDescription: EXISTING_INTRO_DESCRIPTION,
 	suggestions: toPromptSuggestions([
 		'Why did the last runs fail?',
 		'Make the report shorter and easier to scan',
@@ -47,7 +50,7 @@ export function useAutomationChatPanelOpen() {
 
 /**
  * A chat beside an automation's form, whose agent reads the form and changes it.
- * Changes stay unsaved in the form until the user saves it.
+ * Changes stay unsaved in the form until the user saves it or, once the automation exists, the agent saves it.
  */
 export function AutomationChatPanel({
 	automationId,
@@ -63,8 +66,18 @@ export function AutomationChatPanel({
 	onOpenChange: (isOpen: boolean) => void;
 	onChatStarted?: (chatId: string) => void;
 }) {
+	const queryClient = useQueryClient();
 	const session = useAutomationChatSession(automationId);
-	const handledUpdatesRef = useRef<HandledDraftUpdates>(new Map());
+	const handledUpdatesRef = useRef<HandledDraftUpdates>({ updates: new Map(), saves: new Map() });
+	const refreshSavedAutomation = useCallback(async () => {
+		if (!automationId) {
+			return;
+		}
+		await Promise.all([
+			queryClient.invalidateQueries({ queryKey: trpc.automation.get.queryKey({ id: automationId }) }),
+			queryClient.invalidateQueries({ queryKey: trpc.automation.list.queryKey() }),
+		]);
+	}, [automationId, queryClient]);
 	const getRequestBody = useCallback(() => ({ automationDraft: formHandleRef.current?.getDraft() }), [formHandleRef]);
 
 	return (
@@ -79,6 +92,7 @@ export function AutomationChatPanel({
 					isResumed={current.isResumed}
 					formHandleRef={formHandleRef}
 					handledUpdates={handledUpdatesRef.current}
+					onSave={() => void refreshSavedAutomation()}
 				/>
 			)}
 			onChatStarted={onChatStarted}
@@ -106,15 +120,18 @@ function FormUpdater({
 	isResumed,
 	formHandleRef,
 	handledUpdates,
+	onSave,
 }: {
 	isResumed: boolean;
 	formHandleRef: RefObject<AutomationFormHandle | null>;
 	handledUpdates: HandledDraftUpdates;
+	onSave: () => void;
 }) {
 	useAutomationDraftUpdates({
 		isResumed,
 		handledUpdates,
 		onUpdate: (update) => formHandleRef.current?.applyDraftUpdate(update),
+		onSave,
 	});
 	return null;
 }

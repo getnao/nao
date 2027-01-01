@@ -1,4 +1,4 @@
-import { AppWindow, ArrowRight, Check, Clock3, FileText, Hammer, User, Zap } from 'lucide-react';
+import { AppWindow, ArrowRight, Check, Clock3, FileText, Hammer, Mail, Play, User, Zap } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { UserGroupFeature } from '@nao/shared';
 
@@ -126,6 +126,10 @@ function FeaturePreview({ feature }: { feature: UserGroupFeature }) {
 			return <AutomationCreationPreview />;
 		case 'personalSkills':
 			return <PersonalSkillsPreview />;
+		case 'sqlEditor':
+			return <SqlEditorPreview />;
+		case 'storyGuestSharing':
+			return <GuestSharingPreview />;
 	}
 }
 
@@ -221,6 +225,49 @@ function PersonalSkillsPreview() {
 			<div className='flex items-center gap-1.5'>
 				<User className='size-3 text-teal-700 dark:text-teal-400' />
 				<div className='h-1 w-12 rounded-full bg-foreground/10' />
+			</div>
+		</div>
+	);
+}
+
+function SqlEditorPreview() {
+	return (
+		<div
+			data-testid='sql-editor-preview'
+			className='absolute left-1/2 top-1/2 flex h-14 w-24 -translate-x-1/2 -translate-y-1/2 flex-col gap-1.5 rounded-md border bg-background p-2 font-mono text-[7px] leading-none shadow-sm'
+			aria-hidden='true'
+		>
+			<div className='flex items-center gap-1'>
+				<span className='text-primary'>SELECT</span>
+				<div className='h-1 w-6 rounded-full bg-foreground/15' />
+			</div>
+			<div className='flex items-center gap-1'>
+				<span className='text-primary'>FROM</span>
+				<div className='h-1 w-9 rounded-full bg-foreground/15' />
+			</div>
+			<div className='mt-auto flex items-center justify-between'>
+				<div className='h-1 w-10 rounded-full bg-foreground/10' />
+				<Play className='size-2.5 fill-primary text-primary' />
+			</div>
+		</div>
+	);
+}
+
+function GuestSharingPreview() {
+	return (
+		<div
+			data-testid='guest-sharing-preview'
+			className='absolute inset-0 flex items-center justify-center gap-2'
+			aria-hidden='true'
+		>
+			<div className='flex h-10 w-14 flex-col items-center justify-center gap-1 rounded-md border bg-background shadow-sm'>
+				<FileText className='size-3.5 text-primary' />
+				<div className='h-1 w-7 rounded-full bg-foreground/10' />
+			</div>
+			<ArrowRight className='size-4 text-muted-foreground' />
+			<div className='flex h-10 w-14 flex-col items-center justify-center gap-1 rounded-md border bg-background shadow-sm'>
+				<Mail className='size-3.5 text-primary' />
+				<span className='font-mono text-[8px] leading-none tracking-widest text-foreground/60'>123456</span>
 			</div>
 		</div>
 	);

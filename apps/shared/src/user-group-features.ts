@@ -12,13 +12,21 @@ export const USER_GROUP_FEATURES = [
 	'customStoryCreation',
 	'automationCreation',
 	'personalSkills',
+	'sqlEditor',
+	'storyGuestSharing',
 ] as const;
 
 export type UserGroupFeature = (typeof USER_GROUP_FEATURES)[number];
 
-/** What a new project's All Users group grants: everything but personal skills, which an admin turns on per group. */
+const OPT_IN_USER_GROUP_FEATURES: ReadonlySet<UserGroupFeature> = new Set([
+	'personalSkills',
+	'sqlEditor',
+	'storyGuestSharing',
+]);
+
+/** What a new project's All Users group grants: everything but the opt-in features, which an admin turns on per group. */
 export const DEFAULT_USER_GROUP_FEATURES: readonly UserGroupFeature[] = USER_GROUP_FEATURES.filter(
-	(feature) => feature !== 'personalSkills',
+	(feature) => !OPT_IN_USER_GROUP_FEATURES.has(feature),
 );
 
 export const PROJECT_SHARING_PERMISSIONS = ['inherit', 'allowed', 'blocked'] as const;
@@ -105,6 +113,16 @@ export const USER_GROUP_FEATURE_DEFINITIONS: ReadonlyArray<UserGroupFeatureDefin
 		key: 'personalSkills',
 		label: 'Personal skills',
 		description: 'Allow the user to write their own skills in the Context Hub',
+	},
+	{
+		key: 'sqlEditor',
+		label: 'SQL editor',
+		description: 'Allow the user to write and run SQL on the tables they can access',
+	},
+	{
+		key: 'storyGuestSharing',
+		label: 'Guest sharing',
+		description: 'Allow the user to share stories by email with people who do not have a nao account',
 	},
 ];
 

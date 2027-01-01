@@ -106,4 +106,48 @@ describe('story title persistence', () => {
 		expect(stored?.title).toBe('Renamed title');
 		expect(stored?.slug).toBe('standalone-story');
 	});
+
+	it.each([
+		{
+			kind: 'chat',
+			saveVersion: (code: string) =>
+				createStoryVersion({
+					chatId,
+					slug: 'edited-story',
+					title: 'Story',
+					code,
+					action: 'update',
+					source: 'user',
+					origin: 'editor',
+					authorId: userId,
+					sourceChatId: null,
+				}),
+			getStory: () => getStoryByChatAndSlug(chatId, 'edited-story'),
+		},
+		{
+			kind: 'standalone',
+			saveVersion: (code: string) =>
+				createStandaloneVersion({
+					userId,
+					projectId,
+					slug: 'edited-story',
+					title: 'Story',
+					code,
+					action: 'update',
+					source: 'user',
+					origin: 'editor',
+				}),
+			getStory: () => getStandaloneStoryByUserAndSlug(userId, projectId, 'edited-story'),
+		},
+	])('marks a $kind story as updated when its content changes', async ({ saveVersion, getStory }) => {
+		await saveVersion('# Version 1');
+		const created = await getStory();
+		const longAgo = new Date('2020-01-01T00:00:00Z');
+		await db.update(story).set({ updatedAt: longAgo }).where(eq(story.id, created!.id));
+
+		await saveVersion('# Version 2');
+
+		const stored = await getStory();
+		expect(stored!.updatedAt.getTime()).toBeGreaterThan(longAgo.getTime());
+	});
 });

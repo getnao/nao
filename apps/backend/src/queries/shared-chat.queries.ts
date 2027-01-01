@@ -2,7 +2,8 @@ import type { MessageBubble, Visibility } from '@nao/shared/types';
 import { and, asc, countDistinct, desc, eq, inArray, isNull, type SQL, sql, type SQLWrapper } from 'drizzle-orm';
 
 import s, { type DBSharedChat } from '../db/abstractSchema';
-import { db, type DBExecutor } from '../db/db';
+import { db, type DBExecutor, type DBTransaction } from '../db/db';
+import dbConfig, { Dialect } from '../db/dbConfig';
 import { type ForkMetadata } from '../types/chat';
 import { listLockedUserGroupIds, listLockedUserGroupIdsOfMember } from './locked-user-groups';
 import { excludeLockedGroups } from './shared-story.queries';
@@ -178,23 +179,16 @@ export async function getSharedChatVisibilityById(shareId: string): Promise<{ vi
 }
 
 export async function getShareAllowedUserIds(shareId: string, executor: DBExecutor = db): Promise<string[]> {
-	const rows = await executor
-		.select({ userId: s.sharedChatAccess.userId })
-		.from(s.sharedChatAccess)
-		.where(eq(s.sharedChatAccess.sharedChatId, shareId))
-		.execute();
+	const rows = await selectAllowedUserIds(shareId, executor).execute();
 
 	return rows.map((r) => r.userId);
 }
 
-export async function updateSharedChatAllowedUsers(shareId: string, userIds: string[]): Promise<void> {
-	await db.transaction(async (tx) => {
-		await tx.delete(s.sharedChatAccess).where(eq(s.sharedChatAccess.sharedChatId, shareId)).execute();
-		if (userIds.length > 0) {
-			const rows = userIds.map((userId) => ({ sharedChatId: shareId, userId }));
-			await tx.insert(s.sharedChatAccess).values(rows).execute();
-		}
-	});
+function selectAllowedUserIds(shareId: string, executor: DBExecutor) {
+	return executor
+		.select({ userId: s.sharedChatAccess.userId })
+		.from(s.sharedChatAccess)
+		.where(eq(s.sharedChatAccess.sharedChatId, shareId));
 }
 
 export type SharedChatUserGrant = { id: string; name: string; email: string };
@@ -210,14 +204,7 @@ export async function listSharedChatUserGrants(shareId: string): Promise<SharedC
 }
 
 export async function addSharedChatUsers(shareId: string, userIds: string[], executor: DBExecutor = db): Promise<void> {
-	if (userIds.length === 0) {
-		return;
-	}
-	await executor
-		.insert(s.sharedChatAccess)
-		.values(userIds.map((userId) => ({ sharedChatId: shareId, userId })))
-		.onConflictDoNothing()
-		.execute();
+	await insertUsers(shareId, userIds, executor)?.execute();
 }
 
 export async function removeSharedChatUsers(
@@ -225,37 +212,65 @@ export async function removeSharedChatUsers(
 	userIds: string[],
 	executor: DBExecutor = db,
 ): Promise<void> {
-	if (userIds.length === 0) {
-		return;
-	}
-	await executor
-		.delete(s.sharedChatAccess)
-		.where(and(eq(s.sharedChatAccess.sharedChatId, shareId), inArray(s.sharedChatAccess.userId, userIds)))
-		.execute();
+	await deleteUsers(shareId, userIds, executor)?.execute();
 }
 
+function insertUsers(shareId: string, userIds: string[], executor: DBExecutor) {
+	if (userIds.length === 0) {
+		return null;
+	}
+	return executor
+		.insert(s.sharedChatAccess)
+		.values(userIds.map((userId) => ({ sharedChatId: shareId, userId })))
+		.onConflictDoNothing();
+}
+
+function deleteUsers(shareId: string, userIds: string[], executor: DBExecutor) {
+	if (userIds.length === 0) {
+		return null;
+	}
+	return executor
+		.delete(s.sharedChatAccess)
+		.where(and(eq(s.sharedChatAccess.sharedChatId, shareId), inArray(s.sharedChatAccess.userId, userIds)));
+}
+
+type SharedChatAccess = { visibility: Visibility; userIds: string[]; groupIds: string[] };
+
 /** Replaces the people and groups the share names, and its visibility, all at once. */
-export async function replaceSharedChatAccess(
-	shareId: string,
-	access: { visibility: Visibility; userIds: string[]; groupIds: string[] },
-): Promise<void> {
+export async function replaceSharedChatAccess(shareId: string, access: SharedChatAccess): Promise<void> {
+	if (dbConfig.dialect === Dialect.Sqlite) {
+		db.transaction((transaction) => replaceSharedChatAccessSqlite(shareId, access, transaction), {
+			behavior: 'immediate',
+		});
+		return;
+	}
 	await db.transaction(async (transaction) => {
 		await updateSharedChatVisibility(shareId, access.visibility, transaction);
 		const currentUserIds = await getShareAllowedUserIds(shareId, transaction);
 		const currentGroupIds = await getShareAllowedGroupIds(shareId, transaction);
-		await removeSharedChatUsers(
-			shareId,
-			currentUserIds.filter((id) => !access.userIds.includes(id)),
-			transaction,
-		);
-		await removeSharedChatGroups(
-			shareId,
-			currentGroupIds.filter((id) => !access.groupIds.includes(id)),
-			transaction,
-		);
+		await removeSharedChatUsers(shareId, notIn(currentUserIds, access.userIds), transaction);
+		await removeSharedChatGroups(shareId, notIn(currentGroupIds, access.groupIds), transaction);
 		await addSharedChatUsers(shareId, access.userIds, transaction);
 		await addSharedChatGroups(shareId, access.groupIds, transaction);
 	});
+}
+
+function replaceSharedChatAccessSqlite(shareId: string, access: SharedChatAccess, transaction: DBTransaction): void {
+	updateVisibility(shareId, access.visibility, transaction).run();
+	const currentUserIds = selectAllowedUserIds(shareId, transaction)
+		.all()
+		.map((row) => row.userId);
+	const currentGroupIds = selectAllowedGroupIds(shareId, transaction)
+		.all()
+		.map((row) => row.groupId);
+	deleteUsers(shareId, notIn(currentUserIds, access.userIds), transaction)?.run();
+	deleteGroups(shareId, notIn(currentGroupIds, access.groupIds), transaction)?.run();
+	insertUsers(shareId, access.userIds, transaction)?.run();
+	insertGroups(shareId, access.groupIds, transaction)?.run();
+}
+
+function notIn(ids: string[], kept: string[]): string[] {
+	return ids.filter((id) => !kept.includes(id));
 }
 
 export async function updateSharedChatVisibility(
@@ -263,7 +278,11 @@ export async function updateSharedChatVisibility(
 	visibility: Visibility,
 	executor: DBExecutor = db,
 ): Promise<void> {
-	await executor.update(s.sharedChat).set({ visibility }).where(eq(s.sharedChat.id, shareId)).execute();
+	await updateVisibility(shareId, visibility, executor).execute();
+}
+
+function updateVisibility(shareId: string, visibility: Visibility, executor: DBExecutor) {
+	return executor.update(s.sharedChat).set({ visibility }).where(eq(s.sharedChat.id, shareId));
 }
 
 export async function deleteSharedChat(id: string): Promise<void> {
@@ -312,12 +331,15 @@ export async function listSharedChatGroupGrants(shareId: string): Promise<Shared
 }
 
 export async function getShareAllowedGroupIds(shareId: string, executor: DBExecutor = db): Promise<string[]> {
-	const rows = await executor
+	const rows = await selectAllowedGroupIds(shareId, executor).execute();
+	return rows.map((row) => row.groupId);
+}
+
+function selectAllowedGroupIds(shareId: string, executor: DBExecutor) {
+	return executor
 		.select({ groupId: s.sharedChatGroupAccess.groupId })
 		.from(s.sharedChatGroupAccess)
-		.where(eq(s.sharedChatGroupAccess.sharedChatId, shareId))
-		.execute();
-	return rows.map((row) => row.groupId);
+		.where(eq(s.sharedChatGroupAccess.sharedChatId, shareId));
 }
 
 /** Users granted directly plus the members of every active granted user group who still belong to the project. */
@@ -347,14 +369,7 @@ export async function addSharedChatGroups(
 	groupIds: string[],
 	executor: DBExecutor = db,
 ): Promise<void> {
-	if (groupIds.length === 0) {
-		return;
-	}
-	await executor
-		.insert(s.sharedChatGroupAccess)
-		.values(groupIds.map((groupId) => ({ sharedChatId: shareId, groupId })))
-		.onConflictDoNothing()
-		.execute();
+	await insertGroups(shareId, groupIds, executor)?.execute();
 }
 
 export async function removeSharedChatGroups(
@@ -362,15 +377,28 @@ export async function removeSharedChatGroups(
 	groupIds: string[],
 	executor: DBExecutor = db,
 ): Promise<void> {
+	await deleteGroups(shareId, groupIds, executor)?.execute();
+}
+
+function insertGroups(shareId: string, groupIds: string[], executor: DBExecutor) {
 	if (groupIds.length === 0) {
-		return;
+		return null;
 	}
-	await executor
+	return executor
+		.insert(s.sharedChatGroupAccess)
+		.values(groupIds.map((groupId) => ({ sharedChatId: shareId, groupId })))
+		.onConflictDoNothing();
+}
+
+function deleteGroups(shareId: string, groupIds: string[], executor: DBExecutor) {
+	if (groupIds.length === 0) {
+		return null;
+	}
+	return executor
 		.delete(s.sharedChatGroupAccess)
 		.where(
 			and(eq(s.sharedChatGroupAccess.sharedChatId, shareId), inArray(s.sharedChatGroupAccess.groupId, groupIds)),
-		)
-		.execute();
+		);
 }
 
 /** Mirrors `listUsersWithProjectAccess`: a project member, or a member of the project's organization. */

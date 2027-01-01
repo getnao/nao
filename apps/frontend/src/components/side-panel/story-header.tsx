@@ -1,19 +1,5 @@
-import {
-	Activity,
-	ChevronDown,
-	Code,
-	Ellipsis,
-	Eye,
-	Info,
-	Loader2,
-	Maximize2,
-	Pencil,
-	RotateCcw,
-	Save,
-	X,
-} from 'lucide-react';
+import { Activity, ChevronDown, Code, Ellipsis, Eye, Info, Loader2, Pencil, RotateCcw, Save, X } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import type { ShareSource } from '@nao/shared/types';
 import type { StorySummary } from '@/lib/story.utils';
 import type { StoryViewMode } from './story-viewer.types';
@@ -26,11 +12,13 @@ import type {
 import type { StoryVersionEntry } from '@/components/story-version-nav';
 import {
 	CustomStoryElementSelectionToggle,
+	CustomStoryUnsavedFilesBar,
 	CustomStoryViewModeToggle,
 	ElementSelectionToggle,
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { useMentionedStoriesContext } from '@/contexts/mentioned-stories';
+import { useChatStories } from '@/hooks/use-chat-stories';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useLiveStoryHint } from '@/hooks/use-live-story-hint';
@@ -42,15 +30,17 @@ import {
 	ShareButton,
 	StoryArchiveMenuItem,
 	StoryDuplicateMenuItem,
+	StoryExpandMenuItem,
 	StoryFavoriteMenuItem,
 	StoryFavoritedButton,
 	StoryFeedbackButtons,
 } from '@/components/story-header-actions';
+import { SidePanelCloseButton } from '@/components/side-panel/side-panel-header';
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
+import { StoryRenameDialog, StoryRenameMenuItem } from '@/components/story-rename';
 import { EditableStoryTitle } from '@/components/editable-story-title';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverAnchor, PopoverArrow, PopoverContent } from '@/components/ui/popover';
-import { trpc } from '@/main';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
 	DropdownMenu,
@@ -61,7 +51,7 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { SwitchIndicator } from '@/components/ui/switch';
-import { LiveStoryTimestamp, StoryRefreshButton, StoryRefreshFailureBanner } from '@/components/story-page-header';
+import { LiveStoryTimestamp, StoryRefreshButton, StoryRefreshStatusBanner } from '@/components/story-page-header';
 import { cn } from '@/lib/utils';
 
 interface StoryViewModeControls {
@@ -112,19 +102,6 @@ interface StoryHeaderBaseProps {
 
 export type StoryHeaderProps = StoryHeaderBaseProps & (StoryViewModeControls | CustomStoryViewModeControls);
 
-function mergeStorySummaries(
-	messageStories: StorySummary[],
-	persistedStories: { storySlug: string; title: string }[],
-): StorySummary[] {
-	const storiesBySlug = new Map(messageStories.map((story) => [story.id, story]));
-
-	for (const story of persistedStories) {
-		storiesBySlug.set(story.storySlug, { id: story.storySlug, title: story.title });
-	}
-
-	return Array.from(storiesBySlug.values());
-}
-
 export const StoryHeader = memo(function StoryHeader({
 	title,
 	chatId,
@@ -168,6 +145,7 @@ export const StoryHeader = memo(function StoryHeader({
 	const { viewMode } = viewModeControls;
 	const isMobile = useIsMobile();
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
+	const [isRenaming, setIsRenaming] = useState(false);
 	const movableStory = useMovableStory(storyId);
 	const { customStoryCreationEnabled } = useEffectiveUserGroupFeatures();
 	const { otherStories, switchToStory, mentionedStories, openMentionedStory } = useSwitchableStories({
@@ -178,15 +156,18 @@ export const StoryHeader = memo(function StoryHeader({
 		isReadonlyMode,
 	});
 	const hasMultiple = otherStories.length > 0 || mentionedStories.length > 0;
-	const isEditingCode = viewMode === 'code' && isCodeDirty && !isReadonlyMode;
-	const showSubHeader = viewMode === 'edit' || isEditingCode || !isViewingLatest;
+	const isEditing = !isReadonlyMode && (viewMode === 'edit' || isCodeDirty);
+	const customUnsaved = isCustomStoryViewModeControls(viewModeControls) ? viewModeControls.unsavedFiles : undefined;
+	const showSubHeader = isEditing || Boolean(customUnsaved) || !isViewingLatest;
+
+	const canRename = !isReadonlyMode && !isEditLocked;
 
 	const titleElement = hasMultiple ? (
 		<div className='flex min-w-20 flex-1 items-center gap-1'>
 			<EditableStoryTitle
 				storyId={storyId}
 				title={title}
-				canEdit={!isReadonlyMode && !isEditLocked}
+				canEdit={canRename}
 				heading='h3'
 				className='min-w-0 truncate text-sm font-medium'
 				inputClassName='text-sm font-medium'
@@ -228,7 +209,7 @@ export const StoryHeader = memo(function StoryHeader({
 			<EditableStoryTitle
 				storyId={storyId}
 				title={title}
-				canEdit={!isReadonlyMode && !isEditLocked}
+				canEdit={canRename}
 				heading='h3'
 				className='truncate text-sm font-medium'
 				inputClassName='text-sm font-medium'
@@ -366,14 +347,12 @@ export const StoryHeader = memo(function StoryHeader({
 			<DropdownMenuContent align='end' className='w-auto min-w-20'>
 				<StoryDownloadMenu {...downloadOptions} isAgentRunning={isAgentRunning} isSaving={isSaving} />
 				{canFavorite && <StoryFavoriteMenuItem storyId={storyId} />}
+				{canRename && storyId && <StoryRenameMenuItem onSelect={() => setIsRenaming(true)} />}
 				{movableStory && <StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />}
 				{!isReadonlyMode && (
 					<>
 						<StoryMonitoringMenuItem storyId={storyId} onSelect={onOpenAnalytics} />
-						<DropdownMenuItem onSelect={onEnlarge} disabled={!storyId}>
-							<Maximize2 strokeWidth={2.25} />
-							<span>Expand</span>
-						</DropdownMenuItem>
+						<StoryExpandMenuItem onSelect={onEnlarge} disabled={!storyId} />
 					</>
 				)}
 				{canDuplicate && storyId && <StoryDuplicateMenuItem storyId={storyId} versionNumber={versionNumber} />}
@@ -414,15 +393,7 @@ export const StoryHeader = memo(function StoryHeader({
 				</>
 			) : (
 				<div className='flex items-center gap-2 border-b px-4 py-2'>
-					<Button
-						variant='ghost'
-						size='icon-sm'
-						className='mr-2 hover:rounded-full'
-						onClick={onClose}
-						aria-label='Close'
-					>
-						<X className='size-3.5' strokeWidth={2.25} />
-					</Button>
+					<SidePanelCloseButton onClick={onClose} />
 					{titleElement}
 					{updatingIndicator}
 					{versionNav}
@@ -437,74 +408,65 @@ export const StoryHeader = memo(function StoryHeader({
 				</div>
 			)}
 
-			{lastRefreshFailure && <StoryRefreshFailureBanner failure={lastRefreshFailure} isRetrying={isRefreshing} />}
-			{showSubHeader && (
-				<div className='flex items-center justify-between border-b bg-muted/40 px-4 py-2'>
-					{viewMode === 'edit' ? (
-						<>
-							<span className='text-xs text-muted-foreground'>Editing</span>
-							<div className='flex items-center gap-2'>
-								<Button variant='outline' size='sm' onClick={onCancel} disabled={isSaving}>
-									Cancel
-								</Button>
+			<StoryRefreshStatusBanner
+				storyId={storyId}
+				failure={lastRefreshFailure}
+				isRetrying={isRefreshing}
+				hasUnsavedEdits={isCodeDirty || (customUnsaved?.count ?? 0) > 0}
+			/>
+			{customUnsaved ? (
+				<CustomStoryUnsavedFilesBar unsavedFiles={customUnsaved} />
+			) : (
+				showSubHeader && (
+					<div className='flex items-center justify-between border-b bg-muted/40 px-4 py-2'>
+						{isEditing ? (
+							<>
+								<span className='text-xs text-muted-foreground'>
+									{unsavedStoryBannerLabel(viewMode, isCodeValid)}
+								</span>
+								<div className='flex items-center gap-2'>
+									<Button variant='outline' size='sm' onClick={onCancel} disabled={isSaving}>
+										Cancel
+									</Button>
+									<Button
+										variant='primary-gradient'
+										size='sm'
+										onClick={onSave}
+										disabled={isSaving || (viewMode === 'code' && !isCodeValid)}
+										isLoading={isSaving}
+										className='gap-1.5'
+									>
+										<Save className='size-3' strokeWidth={2.25} />
+										<span>Save</span>
+										<kbd className='text-[10px] opacity-60 font-sans'>⌘S</kbd>
+									</Button>
+								</div>
+							</>
+						) : (
+							<>
+								<span className='text-xs text-muted-foreground'>
+									{describeViewedVersion(versionDate, currentVersion)}
+								</span>
 								<Button
-									variant='primary-gradient'
+									variant='outline'
 									size='sm'
-									onClick={onSave}
-									disabled={isSaving}
-									isLoading={isSaving}
-									className='gap-1.5'
+									onClick={onRestore}
+									disabled={isSaving || isEditLocked}
+									className='gap-1.5 rounded-full'
 								>
-									<Save className='size-3' strokeWidth={2.25} />
-									<span>Save</span>
-									<kbd className='text-[10px] opacity-60 font-sans'>⌘S</kbd>
+									<RotateCcw className='size-3' strokeWidth={2.25} />
+									<span>Restore</span>
 								</Button>
-							</div>
-						</>
-					) : isEditingCode ? (
-						<>
-							<span className='text-xs text-muted-foreground'>
-								{isCodeValid ? 'Editing code' : 'Fix validation errors to save'}
-							</span>
-							<div className='flex items-center gap-2'>
-								<Button variant='outline' size='sm' onClick={onCancel} disabled={isSaving}>
-									Cancel
-								</Button>
-								<Button
-									variant='primary-gradient'
-									size='sm'
-									onClick={onSave}
-									disabled={isSaving || !isCodeValid}
-									isLoading={isSaving}
-									className='gap-1.5'
-								>
-									<Save className='size-3' strokeWidth={2.25} />
-									<span>Save</span>
-									<kbd className='text-[10px] opacity-60 font-sans'>⌘S</kbd>
-								</Button>
-							</div>
-						</>
-					) : (
-						<>
-							<span className='text-xs text-muted-foreground'>
-								{describeViewedVersion(versionDate, currentVersion)}
-							</span>
-							<Button
-								variant='outline'
-								size='sm'
-								onClick={onRestore}
-								disabled={isSaving || isEditLocked}
-								className='gap-1.5 rounded-full'
-							>
-								<RotateCcw className='size-3' strokeWidth={2.25} />
-								<span>Restore</span>
-							</Button>
-						</>
-					)}
-				</div>
+							</>
+						)}
+					</div>
+				)
 			)}
 			{movableStory && isFolderPickerOpen && (
 				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
+			)}
+			{storyId && isRenaming && (
+				<StoryRenameDialog storyId={storyId} title={title} onClose={() => setIsRenaming(false)} />
 			)}
 		</div>
 	);
@@ -529,15 +491,12 @@ function useSwitchableStories({
 	const mentioned = useMentionedStoriesContext();
 	const conversationChatId = mentioned.conversationChatId ?? chatId;
 	const isConversationStory = conversationChatId === chatId;
-	const { data: persistedStories = [] } = useQuery({
-		...trpc.story.listStories.queryOptions({ chatId: conversationChatId }),
-		enabled: !isReadonlyMode,
-	});
 	const messageStories = isConversationStory ? allStories : mentioned.conversationStories;
-	const otherStories = useMemo(() => {
-		const stories = mergeStorySummaries(messageStories, persistedStories);
-		return isConversationStory ? stories.filter((story) => story.id !== storySlug) : stories;
-	}, [messageStories, persistedStories, isConversationStory, storySlug]);
+	const stories = useChatStories(conversationChatId, messageStories, !isReadonlyMode);
+	const otherStories = useMemo(
+		() => (isConversationStory ? stories.filter((story) => story.id !== storySlug) : stories),
+		[stories, isConversationStory, storySlug],
+	);
 	const mentionedStories = useMemo(
 		() => mentioned.stories.filter((story) => story.chatId !== chatId || story.slug !== storySlug),
 		[mentioned.stories, chatId, storySlug],
@@ -549,6 +508,16 @@ function useSwitchableStories({
 		mentionedStories,
 		openMentionedStory: mentioned.open,
 	};
+}
+
+function unsavedStoryBannerLabel(viewMode: string, isCodeValid: boolean) {
+	if (viewMode === 'edit') {
+		return 'Editing';
+	}
+	if (viewMode === 'code') {
+		return isCodeValid ? 'Editing code' : 'Fix validation errors to save';
+	}
+	return 'Unsaved changes';
 }
 
 interface ViewModeToggleProps {

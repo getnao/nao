@@ -16,13 +16,16 @@ export const KIT_STYLES = `
 .nao-block__action{position:relative;display:flex;align-items:center;justify-content:center;flex-shrink:0;width:22px;height:22px;padding:0;color:var(--muted-foreground);background:transparent;border:0;border-radius:999px;cursor:pointer}
 .nao-block__action[data-tooltip]:hover::after,.nao-block__action[data-tooltip]:focus-visible::after{content:attr(data-tooltip);position:absolute;top:calc(100% + 6px);right:0;z-index:20;width:max-content;max-width:240px;padding:6px 10px;font-family:var(--font-sans);font-size:12px;font-weight:400;line-height:1.4;text-align:left;white-space:normal;color:var(--foreground);background:var(--background);border:1px solid color-mix(in srgb, var(--border) 50%, transparent);border-radius:var(--radius-sm);box-shadow:0 20px 25px -5px rgb(0 0 0 / .1),0 8px 10px -6px rgb(0 0 0 / .1);pointer-events:none}
 .nao-block__action svg{width:13px;height:13px}
+.nao-block__action[data-tooltip][aria-expanded=true]::after{display:none}
 .nao-block__action[aria-pressed=true]{background:color-mix(in srgb, var(--muted-foreground) 14%, transparent);color:var(--foreground)}
 .nao-block__action:hover{background:color-mix(in srgb, var(--muted-foreground) 14%, transparent);color:var(--foreground)}
-.nao-sql{margin:0;max-height:320px;overflow:auto;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre;color:var(--foreground);background:color-mix(in srgb, var(--muted) 50%, transparent);border:1px solid var(--border);border-radius:var(--radius-sm)}
-.nao-sql__keyword{color:var(--story-accent-text,var(--primary));font-weight:600}
-.nao-sql__string{color:var(--chart-2)}
-.nao-sql__number{color:var(--chart-3)}
-.nao-sql__comment{color:var(--muted-foreground);font-style:italic}
+.nao-sql{flex:0 1 auto;min-height:0;max-height:320px;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:20px;color:var(--foreground);border:1px solid var(--border);border-radius:var(--radius-sm)}
+.nao-sql__content{display:flex;width:max-content;min-width:100%;min-height:100%;margin:0;font:inherit}
+.nao-sql__content code{display:block;padding:0;font:inherit;background:transparent}
+.nao-sql__gutter{position:sticky;left:0;flex:none;padding:8px 12px;text-align:right;color:color-mix(in srgb, var(--muted-foreground) 60%, transparent);background:var(--panel);border-right:1px solid var(--border);user-select:none}
+.nao-sql__code{padding:8px 12px}
+.nao-sql__line{display:block;min-height:20px;white-space:pre}
+.nao-sql__token{color:light-dark(var(--shiki-light),var(--shiki-dark))}
 .nao-block__title{margin:0;font-family:var(--font-heading);font-size:14px;font-weight:600;line-height:1.3;color:var(--foreground)}
 .nao-block__description{margin:0;font-size:12px;line-height:1.4;color:var(--muted-foreground)}
 .nao-block__body{min-width:0;flex:1}
@@ -61,7 +64,7 @@ html:has(.nao-slides) .nao-brand-header{display:none}
 .nao-slide__title{margin:0;max-width:980px;font-family:var(--font-heading);font-size:52px;line-height:1;letter-spacing:-.04em;color:var(--foreground)}
 .nao-slide .nao-block{min-height:0;max-height:100%}
 .nao-slide .nao-block__body{display:flex;flex-direction:column;min-height:0}
-.nao-slide .nao-chart{flex:0 1 auto;min-height:0}
+.nao-slide .nao-chart,.nao-slide .nao-chart-scroll{flex:0 1 auto;min-height:0}
 .nao-slides--fullscreen{position:fixed;inset:0;z-index:50;gap:0;padding:0;background:transparent}
 .nao-slides--fullscreen::backdrop{background:transparent}
 html:has(.nao-slides--fullscreen) body{background:transparent}
@@ -112,6 +115,10 @@ html[${STORY_PRINT_SLIDES_ATTRIBUTE}] #root{display:none}
 .recharts-default-tooltip .recharts-tooltip-item-separator{display:none}
 .recharts-default-tooltip .recharts-tooltip-item-value{margin-left:auto;font-family:ui-monospace,monospace;font-weight:500;font-variant-numeric:tabular-nums;color:var(--foreground)}
 .recharts-default-tooltip .recharts-tooltip-item-unit{color:var(--foreground)}
+.nao-mark-tooltip{position:fixed;top:0;left:0;z-index:1000;width:max-content;max-width:calc(100vw - 8px);pointer-events:none;opacity:0;visibility:hidden;transition:.15s ease-out;transition-property:opacity,visibility}
+.nao-mark-tooltip[data-open]{opacity:1;visibility:visible}
+.nao-mark-tooltip[data-gliding]{transition-property:opacity,visibility,transform}
+@media (prefers-reduced-motion:reduce){.nao-mark-tooltip{transition-duration:0s}}
 .nao-chart-tooltip__label{font-weight:500}
 .nao-chart-tooltip__items{display:grid;gap:6px}
 .nao-chart-tooltip__item{display:flex;width:100%;flex-wrap:wrap;align-items:center;gap:8px}
@@ -124,7 +131,7 @@ html[${STORY_PRINT_SLIDES_ATTRIBUTE}] #root{display:none}
 .nao-chart-tooltip__value{font-family:ui-monospace,monospace;font-weight:500;font-variant-numeric:tabular-nums;color:var(--foreground)}
 .nao-chart-tooltip__total{display:flex;width:100%;align-items:center;gap:8px;margin-top:2px;padding-top:6px;border-top:1px solid color-mix(in srgb, var(--border) 50%, transparent)}
 .nao-chart-tooltip__total .nao-chart-tooltip__name{font-weight:500}
-.nao-chart-legend{display:flex;flex-wrap:wrap;width:100%;align-items:center;justify-content:center;gap:6px 16px;padding:12px 16px 0}
+.nao-chart-legend{display:flex;flex-wrap:wrap;width:100%;align-items:center;justify-content:center;gap:6px 16px;padding:12px 16px 0;font-size:12px}
 .nao-chart-legend__item{display:flex;flex:none;align-items:center;gap:6px;white-space:nowrap;color:var(--muted-foreground);user-select:none}
 .nao-chart-legend__item--clickable{cursor:pointer}
 .nao-chart-legend__item--clickable:hover{color:var(--foreground)}
@@ -151,6 +158,9 @@ html[${STORY_PRINT_SLIDES_ATTRIBUTE}] #root{display:none}
 
 .nao-table-wrap{display:flex;flex-direction:column;gap:8px;min-width:0}
 .nao-table{min-width:0}
+.nao-table--fill,.nao-table--fill .nao-table-display{display:flex;flex:1;flex-direction:column;min-height:0}
+.nao-table--fill .nao-table-display__scroll{flex:1}
+.nao-table--fill .nao-table-display tbody tr{height:var(--nao-table-row-height)}
 .nao-table-display{display:flex;flex-direction:column;min-height:0}
 .nao-table-display__scroll{min-height:0;max-height:var(--nao-table-max-height, none);overflow:auto;background:var(--story-table-bg, var(--background));border-top:1px solid var(--border)}
 .nao-table-display table{width:100%;min-width:max-content;border-collapse:collapse;font-size:12px}

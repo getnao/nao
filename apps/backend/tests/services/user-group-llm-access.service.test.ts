@@ -141,15 +141,19 @@ describe('user group LLM access', () => {
 		]);
 	});
 
-	it('rejects a forged credential selection', async () => {
+	it.each([
+		{ label: 'no preloaded project', knownProject: undefined },
+		{ label: 'a null preloaded project', knownProject: null },
+	])('rejects a forged credential selection with $label', async ({ knownProject }) => {
 		mocks.getProjectById.mockResolvedValue({ llmAccessMode: 'user_group' });
 
 		await expect(
-			resolveUserModelSelection('project-1', 'user-1', {
-				provider: 'openai',
-				modelId: 'gpt-5-mini',
-				llmConfigId: 'config-b',
-			}),
+			resolveUserModelSelection(
+				'project-1',
+				'user-1',
+				{ provider: 'openai', modelId: 'gpt-5-mini', llmConfigId: 'config-b' },
+				knownProject,
+			),
 		).rejects.toMatchObject({ code: 403 });
 	});
 

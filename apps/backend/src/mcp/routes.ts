@@ -3,6 +3,7 @@ import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 
 import { createMcpHandler } from '@modelcontextprotocol/server';
+import { SKILLS_EXTENSION_ID } from '@modelcontextprotocol/server/ext/skills';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import type { App } from '../app';
@@ -82,13 +83,11 @@ async function handleMcpRequest(request: FastifyRequest, reply: FastifyReply): P
 	}
 
 	const handler = createMcpHandler(() =>
-		createMcpServer(
-			request.mcpUserId,
-			request.mcpProjectId,
-			request.mcpRole,
-			settings,
-			isChartDataModeRequest(request),
-		),
+		createMcpServer(request.mcpUserId, request.mcpProjectId, request.mcpRole, settings, {
+			chartDataMode: isChartDataModeRequest(request),
+			clientSupportsSkills: clientDeclaresSkills(request.body),
+			connectorUrl: connectorUrl(request),
+		}),
 	);
 	const aborted = new AbortController();
 	reply.raw.on('close', () => {
@@ -132,6 +131,15 @@ function isChartDataModeRequest(request: FastifyRequest): boolean {
 	return chart_output?.toLowerCase() === 'data';
 }
 
+/** 2026-07-28 clients send their capabilities with every request; 2025-era clients only at `initialize`. */
+function clientDeclaresSkills(body: unknown): boolean {
+	const meta = (body as { params?: { _meta?: Record<string, unknown> } } | null)?.params?._meta;
+	const capabilities = meta?.[CLIENT_CAPABILITIES_META_KEY] as { extensions?: Record<string, unknown> } | undefined;
+	return capabilities?.extensions?.[SKILLS_EXTENSION_ID] !== undefined;
+}
+
+const CLIENT_CAPABILITIES_META_KEY = 'io.modelcontextprotocol/clientCapabilities';
+
 function replyMethodNotAllowed(reply: FastifyReply) {
 	return reply
 		.status(405)
@@ -141,6 +149,11 @@ function replyMethodNotAllowed(reply: FastifyReply) {
 			error: { code: -32000, message: 'Method not allowed in stateless mode.' },
 			id: null,
 		});
+}
+
+/** The endpoint URL as the client called it: a known MCP origin, never the raw Host header, plus the requested path. */
+function connectorUrl(request: FastifyRequest): string {
+	return `${resolveMcpFacingOrigin(request.host)}${request.url}`;
 }
 
 function mcpBaseUrl(request: FastifyRequest): string {

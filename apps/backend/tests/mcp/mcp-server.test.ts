@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	registerContextLayerTools: vi.fn(),
+	attachProjectSkills: vi.fn(),
+	registerProjectSkillTools: vi.fn(),
 	resolveSemanticLayerMode: vi.fn(),
 	resolveAvailableUserGroupAccess: vi.fn(),
 }));
@@ -27,10 +29,14 @@ vi.mock('../../src/mcp/tools/context-admin-tools', () => ({ registerContextAdmin
 vi.mock('../../src/mcp/tools/context-layer', () => ({
 	registerContextLayerTools: mocks.registerContextLayerTools,
 }));
+vi.mock('../../src/mcp/tools/project-skills', () => ({
+	attachProjectSkills: mocks.attachProjectSkills,
+	registerProjectSkillTools: mocks.registerProjectSkillTools,
+}));
 vi.mock('../../src/mcp/tools/member-budget', () => ({ registerMemberBudgetTools: vi.fn(async () => undefined) }));
 vi.mock('../../src/mcp/tools/sub-agent', () => ({ registerSubAgentTools: vi.fn(async () => undefined) }));
 
-import { createMcpServer } from '../../src/mcp/server';
+import { createMcpServer, type McpRequestOptions } from '../../src/mcp/server';
 
 describe('MCP server semantic layer mode', () => {
 	beforeEach(() => {
@@ -61,5 +67,29 @@ describe('MCP server semantic layer mode', () => {
 			[],
 			'exclusive',
 		);
+	});
+});
+
+describe('MCP server project skills', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.resolveAvailableUserGroupAccess.mockResolvedValue({ features: [] });
+	});
+
+	it.each<[string, boolean, McpRequestOptions, boolean, boolean]>([
+		['serves the extension and the tools', true, {}, true, true],
+		['serves only the extension to clients that support it', true, { clientSupportsSkills: true }, true, false],
+		['serves neither with context-layer mode off', false, {}, false, false],
+	])('%s', async (_case, contextLayerModeEnabled, options, expectExtension, expectTools) => {
+		await createMcpServer(
+			'user-1',
+			'project-1',
+			'user',
+			{ enabled: true, subAgentModeEnabled: false, contextLayerModeEnabled },
+			options,
+		);
+
+		expect(mocks.attachProjectSkills).toHaveBeenCalledTimes(expectExtension ? 1 : 0);
+		expect(mocks.registerProjectSkillTools).toHaveBeenCalledTimes(expectTools ? 1 : 0);
 	});
 });

@@ -12,10 +12,15 @@ const mocks = vi.hoisted(() => ({
 	agent: { isReadonly: false, isRunning: false } as { isReadonly: boolean; isRunning: boolean } | null,
 	messages: [] as unknown[],
 	latestStory: { storyId: 'story-1', title: 'Revenue', isLive: false } as Record<string, unknown>,
+	isSidePanelReadonly: false,
+	latestStoryQuery: undefined as { enabled?: boolean } | undefined,
 }));
 
 vi.mock('@tanstack/react-query', () => ({
-	useQuery: () => ({ data: mocks.latestStory }),
+	useQuery: (options: { enabled?: boolean }) => {
+		mocks.latestStoryQuery = options;
+		return { data: mocks.latestStory };
+	},
 }));
 vi.mock('@/main', () => ({
 	trpc: { story: { getLatest: { queryOptions: () => ({ queryKey: ['latestStory'] }) } } },
@@ -25,7 +30,13 @@ vi.mock('@/contexts/agent.provider', () => ({
 	useAgentMessagesSelector: (selector: (messages: unknown[]) => unknown) => selector(mocks.messages),
 }));
 vi.mock('@/contexts/side-panel', () => ({
-	useSidePanel: () => ({ open: vi.fn(), isVisible: false, currentStorySlug: null, chatId: null }),
+	useSidePanel: () => ({
+		open: vi.fn(),
+		isVisible: false,
+		currentStorySlug: null,
+		chatId: null,
+		isReadonlyMode: mocks.isSidePanelReadonly,
+	}),
 }));
 vi.mock('@/hooks/use-chat-id', () => ({ useChatId: () => 'chat-1' }));
 vi.mock('@/hooks/use-refresh-story-chat', () => ({ useRefreshStoryChat: () => {} }));
@@ -59,6 +70,7 @@ beforeEach(() => {
 	mocks.agent = { isReadonly: false, isRunning: false };
 	mocks.messages = [{ id: 'assistant-1', role: 'assistant', parts: [createPart, updatePart] }];
 	mocks.latestStory = { storyId: 'story-1', title: 'Revenue', isLive: false };
+	mocks.isSidePanelReadonly = false;
 });
 
 afterEach(() => {
@@ -125,6 +137,21 @@ describe('StoryToolCall live offer', () => {
 
 		expect(screen.queryByText('Make live')).toBeNull();
 	});
+});
+
+describe('StoryToolCall latest version', () => {
+	it.each([
+		{ isSidePanelReadonly: false, expected: true },
+		{ isSidePanelReadonly: true, expected: false },
+	])(
+		'loads the latest story version only for its editors (readonly: $isSidePanelReadonly)',
+		({ isSidePanelReadonly, expected }) => {
+			mocks.isSidePanelReadonly = isSidePanelReadonly;
+			renderStoryCall(updatePart);
+
+			expect(mocks.latestStoryQuery?.enabled).toBe(expected);
+		},
+	);
 });
 
 function renderStoryCall(toolPart: UIToolPart<'story'>) {

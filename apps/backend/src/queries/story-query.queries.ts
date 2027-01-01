@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 
 import s from '../db/abstractSchema';
-import { db, type DBExecutor } from '../db/db';
+import { db, type DBExecutor, type DBTransaction } from '../db/db';
 import type { StoredSqlQuery } from './execute-sql.queries';
 
 export async function listStoryQueries(
@@ -23,11 +23,46 @@ export async function listStoryQueries(
 	return Object.fromEntries(rows.map((row) => [row.queryId, toStoredSqlQuery(row)]));
 }
 
+/** Whether SQL saved with the story, or with any story of the chat, reads the app database. */
+export async function hasAppDatabaseStoryQuery(origin: { storyId: string } | { chatId: string }): Promise<boolean> {
+	const [query] = await db
+		.select({ storyId: s.storyQuery.storyId })
+		.from(s.storyQuery)
+		.innerJoin(s.story, eq(s.storyQuery.storyId, s.story.id))
+		.where(
+			and(
+				eq(s.storyQuery.adminMode, true),
+				'chatId' in origin ? eq(s.story.chatId, origin.chatId) : eq(s.story.id, origin.storyId),
+			),
+		)
+		.limit(1)
+		.execute();
+	return query !== undefined;
+}
+
 export async function upsertStoryQueries(
 	storyId: string,
 	queries: Record<string, StoredSqlQuery>,
 	executor: DBExecutor = db,
 ): Promise<void> {
+	if (Object.keys(queries).length === 0) {
+		return;
+	}
+	await upsertQueries(storyId, queries, executor).execute();
+}
+
+export function upsertStoryQueriesSqlite(
+	storyId: string,
+	queries: Record<string, StoredSqlQuery>,
+	transaction: DBTransaction,
+): void {
+	if (Object.keys(queries).length === 0) {
+		return;
+	}
+	upsertQueries(storyId, queries, transaction).run();
+}
+
+function upsertQueries(storyId: string, queries: Record<string, StoredSqlQuery>, executor: DBExecutor) {
 	const rows = Object.entries(queries).map(([queryId, query]) => ({
 		storyId,
 		queryId,
@@ -37,11 +72,7 @@ export async function upsertStoryQueries(
 		adminMode: query.adminMode,
 		semanticQuery: query.semanticQuery ?? null,
 	}));
-	if (rows.length === 0) {
-		return;
-	}
-
-	await executor
+	return executor
 		.insert(s.storyQuery)
 		.values(rows)
 		.onConflictDoUpdate({
@@ -54,8 +85,7 @@ export async function upsertStoryQueries(
 				semanticQuery: sql`excluded.semantic_query`,
 				updatedAt: new Date(),
 			},
-		})
-		.execute();
+		});
 }
 
 function toStoredSqlQuery(row: typeof s.storyQuery.$inferSelect): StoredSqlQuery {

@@ -71,10 +71,6 @@ describe('renderToMarkdown', () => {
 		expect(renderToMarkdown(<md.Br />)).toBe('\n');
 	});
 
-	it('renders a horizontal rule', () => {
-		expect(renderToMarkdown(<md.Hr />)).toBe('---');
-	});
-
 	it('renders an unordered list', () => {
 		const result = renderToMarkdown(
 			<md.List>
@@ -147,11 +143,10 @@ describe('renderToMarkdown', () => {
 			<md.Block>
 				<md.Title level={1}>Report</md.Title>
 				<md.Span>Some introductory text here.</md.Span>
-				<md.Hr />
 				<md.Span>Footer text.</md.Span>
 			</md.Block>,
 		);
-		expect(result).toBe('# Report\n\nSome introductory text here.\n\n---\n\nFooter text.');
+		expect(result).toBe('# Report\n\nSome introductory text here.\n\nFooter text.');
 	});
 
 	it('renders a block with custom separator', () => {
@@ -218,7 +213,6 @@ describe('renderToMarkdown', () => {
 					<md.ListItem>Widget B</md.ListItem>
 					<md.ListItem>Widget C</md.ListItem>
 				</md.TitledList>
-				<md.Hr />
 				<md.Span>
 					See <md.Link href='https://dashboard.example.com' text='full dashboard' /> for details.
 				</md.Span>
@@ -230,7 +224,6 @@ describe('renderToMarkdown', () => {
 				'Generated on **2026-02-11** by *analytics-bot*.\n\n' +
 				'```sql\nSELECT region, SUM(revenue) FROM sales GROUP BY region\n```\n\n' +
 				'Top products:\n- Widget A\n- Widget B\n- Widget C\n\n' +
-				'---\n\n' +
 				'See [full dashboard](https://dashboard.example.com) for details.',
 		);
 	});
@@ -308,15 +301,6 @@ describe('renderToMarkdown', () => {
 		expect(renderToMarkdown(null)).toBe('');
 	});
 
-	it('renders an XML tag with props and children', () => {
-		const result = renderToMarkdown(
-			<md.XML tag='memory' props={{ type: 'fact', source: 'user' }}>
-				<md.Span>The user prefers dark mode.</md.Span>
-			</md.XML>,
-		);
-		expect(result).toBe('<memory type="fact" source="user">\n\tThe user prefers dark mode.\n</memory>');
-	});
-
 	it('renders an XML tag with no props and children', () => {
 		const result = renderToMarkdown(
 			<md.XML tag='memory'>
@@ -346,20 +330,5 @@ describe('renderToMarkdown', () => {
 		Child content
 	</child>
 </container>`);
-	});
-
-	it('renders a block with a prefix', () => {
-		const result = renderToMarkdown(
-			<md.Block prefix='---' separator={'\n'}>
-				<md.Span>Hello</md.Span>
-				<md.Span>World</md.Span>
-			</md.Block>,
-		);
-		expect(result).toBe('---Hello\nWorld');
-	});
-
-	it('renders a block without children but with a prefix', () => {
-		const result = renderToMarkdown(<md.Block prefix={'---'}>{null}</md.Block>);
-		expect(result).toBe('');
 	});
 });

@@ -31,12 +31,6 @@ export async function getCustomStoryStateByStoryId(storyId: string, viewerId: st
 	return { shared: toValues(shared), own: toValues(own) };
 }
 
-/** With no viewer, e.g. in a delivered PDF, a story renders with its shared state only. */
-export async function getUnattendedCustomStoryState(chatId: string, storySlug: string): Promise<StoryStateSnapshot> {
-	const story = await requireCustomStory(chatId, storySlug);
-	return getUnattendedCustomStoryStateByStoryId(story.id);
-}
-
 export async function getUnattendedCustomStoryStateByStoryId(storyId: string): Promise<StoryStateSnapshot> {
 	return { shared: toValues(await storyAppStateQueries.listProjectStoryAppState(storyId)), own: {} };
 }

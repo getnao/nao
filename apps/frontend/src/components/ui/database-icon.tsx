@@ -30,6 +30,7 @@ const DIALECT_ICONS: Record<string, ComponentType<SVGProps<SVGSVGElement>>> = {
 	postgres: PostgresIcon,
 	redshift: RedshiftIcon,
 	snowflake: SnowflakeIcon,
+	starburst: TrinoIcon,
 	starrocks: StarRocksIcon,
 	trino: TrinoIcon,
 };

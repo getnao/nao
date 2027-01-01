@@ -2,6 +2,7 @@ name: CLI Lint
 
 on:
     push:
+        branches: [main]
         paths:
             - 'cli/**'
     pull_request:

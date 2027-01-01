@@ -1,6 +1,7 @@
 import { NO_CACHE_SCHEDULE } from '@nao/shared';
 import { splitCodeIntoSegments } from '@nao/shared/story-segments';
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import type { CustomStoryViewerAccess } from '@nao/shared/story-app';
 import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock } from '@nao/shared/story-segments';
 import type { StoryTheme } from '@nao/shared/story-theme';
 
@@ -13,6 +14,7 @@ import {
 	StoryTableEmbed as LiveTableEmbed,
 	StoryTableSkeleton,
 } from '@/components/story-embeds';
+import { EmptyStoryTabHint } from '@/components/side-panel/story-preview-tabs-bar';
 import { StoryFilterBar, StoryFilterBarPlaceholder } from '@/components/story-filter-bar';
 import { StoryThemeProvider } from '@/components/story-theme-provider';
 import {
@@ -40,6 +42,7 @@ interface StoryPreviewProps {
 	chatId: string;
 	storyId: string | null;
 	storySlug: string;
+	viewerAccess?: CustomStoryViewerAccess | null;
 	versionKey?: string | number;
 	filtersEnabled?: boolean;
 	isStreaming?: boolean;
@@ -56,6 +59,7 @@ export const StoryPreview = memo(function StoryPreview({
 	chatId,
 	storyId,
 	storySlug,
+	viewerAccess,
 	versionKey,
 	filtersEnabled = true,
 	isStreaming = false,
@@ -225,6 +229,9 @@ export const StoryPreview = memo(function StoryPreview({
 					)}
 					<SegmentList
 						segments={segments}
+						storyId={storyId}
+						viewerAccess={viewerAccess}
+						storySlug={storySlug}
 						versionKey={versionKey}
 						isStreaming={isStreaming}
 						renderChart={renderChart}
@@ -232,6 +239,7 @@ export const StoryPreview = memo(function StoryPreview({
 						renderMap={renderMap}
 					/>
 					{pendingBlock && <PendingStoryBlockSkeleton block={pendingBlock} />}
+					{!isStreaming && !code.trim() && <EmptyStoryTabHint />}
 				</div>
 			</StoryThemeProvider>
 		</StoryQuerySqlProvider>

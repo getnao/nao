@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
 import { useSidePanel } from '@/contexts/side-panel';
+import { keepInboxOrigin } from '@/hooks/use-inbox-origin';
 
 interface SubagentLinkProps {
 	chatId: string;
@@ -21,6 +22,7 @@ export function SubagentLink({ chatId, toolCallId, className, children }: Subage
 				to='/settings/usage/replay/$chatId/subagent/$toolCallId'
 				params={{ chatId, toolCallId }}
 				search={true}
+				state={keepInboxOrigin}
 				className={className}
 			>
 				{children}

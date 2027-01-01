@@ -1,6 +1,9 @@
+import type { StoryQueryResult } from '@nao/shared/story-app';
 import {
 	CHAT_FILTER_OPTIONS,
 	CHAT_GROUP_BY_OPTIONS,
+	CHAT_TASK_ACTIONS,
+	type ChatTask,
 	DOWNLOAD_FORMATS,
 	type GroupedChatListResponse,
 } from '@nao/shared/types';
@@ -13,15 +16,16 @@ import * as chatQueries from '../queries/chat.queries';
 import * as projectQueries from '../queries/project.queries';
 import { agentService } from '../services/agent';
 import { agentStreamService } from '../services/agent-stream';
+import * as chatTaskService from '../services/chat-task.service';
 import { posthog, PostHogEvent } from '../services/posthog';
-import { getQueryRowsPage, type QueryRowsPage } from '../services/query-rows.service';
+import { getChatQueryResult, getQueryRowsPage, type QueryRowsPage } from '../services/query-rows.service';
 import type { ContextUsage, ForkMetadata, UIChat } from '../types/chat';
 import { llmSelectedModelSchema } from '../types/llm';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { canUserViewChatContent } from '../utils/chat-access';
 import { getChatContextUsage } from '../utils/chat-context-usage';
 import { buildChatDownloadResponse } from '../utils/chat-download';
-import { withQueryResultPreviewsInChat } from '../utils/query-result-preview';
+import { toChatPreview } from '../utils/query-result-preview';
 import { ownedResourceProcedure, protectedProcedure } from './trpc';
 
 const chatOwnerProcedure = ownedResourceProcedure(chatQueries.getChatOwnerId, 'chat');
@@ -52,7 +56,7 @@ export const chatRoutes = {
 		}
 
 		return {
-			...withQueryResultPreviewsInChat(chat),
+			...toChatPreview(chat),
 			automationRun: (await automationQueries.getAutomationRunByChatId(input.chatId)) ?? undefined,
 		};
 	}),
@@ -81,6 +85,21 @@ export const chatRoutes = {
 			return page;
 		}),
 
+	/** The rows an inline page of the chat reads, like a custom story of that chat. */
+	getQueryData: protectedProcedure
+		.input(z.object({ chatId: z.string(), queryId: z.string() }))
+		.query(async ({ input, ctx }): Promise<StoryQueryResult> => {
+			const projectId = await chatQueries.getActiveChatProjectId(input.chatId);
+			if (!projectId || !(await canUserViewChatContent(input.chatId, projectId, ctx.user.id))) {
+				throw new TRPCError({ code: 'NOT_FOUND', message: `Chat with id ${input.chatId} not found.` });
+			}
+			const result = await getChatQueryResult(input.chatId, input.queryId);
+			if (!result) {
+				throw new TRPCError({ code: 'NOT_FOUND', message: `Query ${input.queryId} was not run in this chat.` });
+			}
+			return result;
+		}),
+
 	download: chatOwnerProcedure
 		.input(
 			z.object({
@@ -101,6 +120,7 @@ export const chatRoutes = {
 
 			const response = await buildChatDownloadResponse({
 				chatId: chat.id,
+				projectId: chat.projectId,
 				title: chat.title,
 				createdAt: chat.createdAt,
 				updatedAt: chat.updatedAt,
@@ -135,6 +155,30 @@ export const chatRoutes = {
 		)
 		.query(async ({ input, ctx }): Promise<GroupedChatListResponse> => {
 			return chatQueries.listGroupedChats(ctx.user.id, input.groupBy, input.filters);
+		}),
+
+	listTasks: protectedProcedure.query(({ ctx }): Promise<ChatTask[]> => chatTaskService.listChatTasks(ctx.user.id)),
+
+	updateTask: protectedProcedure
+		.input(
+			z
+				.object({
+					chatId: z.string(),
+					action: z.enum(CHAT_TASK_ACTIONS),
+					snoozeUntil: z.number().int().positive().optional(),
+				})
+				.refine((input) => input.action !== 'snooze' || input.snoozeUntil !== undefined, {
+					message: 'A snooze needs the time it ends.',
+					path: ['snoozeUntil'],
+				}),
+		)
+		.mutation(async ({ input, ctx }): Promise<void> => {
+			const projectId = await chatQueries.getActiveChatProjectId(input.chatId);
+			if (!projectId || !(await canUserViewChatContent(input.chatId, projectId, ctx.user.id))) {
+				throw new TRPCError({ code: 'NOT_FOUND', message: `Chat with id ${input.chatId} not found.` });
+			}
+			const snoozeUntil = input.snoozeUntil === undefined ? undefined : new Date(input.snoozeUntil);
+			await chatTaskService.updateChatTask(ctx.user.id, input.chatId, input.action, snoozeUntil);
 		}),
 
 	search: protectedProcedure

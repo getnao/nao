@@ -3,6 +3,7 @@ import type { ContextPresence } from '../../utils/nao-config';
 import { NaoContextStructure, UserRulesSection } from './nao-context-structure';
 
 type ExploreSubagentPromptProps = {
+	maxSteps: number;
 	templates?: string[];
 	repoNames?: string[];
 	contextPresence?: ContextPresence;
@@ -13,6 +14,7 @@ type ExploreSubagentPromptProps = {
 
 /** Light system prompt of the explore subagent: the project layout, how deep to go and how to report. */
 export function ExploreSubagentPrompt({
+	maxSteps,
 	templates,
 	repoNames,
 	contextPresence,
@@ -36,7 +38,9 @@ export function ExploreSubagentPrompt({
 			<Title level={2}>Thoroughness</Title>
 			<Span>
 				The task states a thoroughness level. It decides how far you go before reporting; when it is missing,
-				work at the medium level.
+				work at the medium level. Whatever the level, you have at most {maxSteps} rounds of tool calls: call
+				tools in parallel within a round, and report before you run out. On the last round tools are disabled
+				and you must write the report from what you have read.
 			</Span>
 			<List>
 				<ListItem>

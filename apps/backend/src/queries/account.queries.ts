@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
+import { runStepsInTransaction, write } from '../db/query-steps';
 
 const CREDENTIAL_PROVIDER_ID = 'credential';
 
@@ -64,12 +65,12 @@ export const updateAccountPassword = async (
 	userId: string,
 	needToResetPassword = true,
 ): Promise<void> => {
-	await db.transaction(async (tx) => {
-		await tx.update(s.account).set({ password: hashedPassword }).where(eq(s.account.id, accountId)).execute();
-		await tx
-			.update(s.user)
-			.set({ requiresPasswordReset: needToResetPassword })
-			.where(eq(s.user.id, userId))
-			.execute();
+	await runStepsInTransaction(function* () {
+		yield* write((executor) =>
+			executor.update(s.account).set({ password: hashedPassword }).where(eq(s.account.id, accountId)),
+		);
+		yield* write((executor) =>
+			executor.update(s.user).set({ requiresPasswordReset: needToResetPassword }).where(eq(s.user.id, userId)),
+		);
 	});
 };

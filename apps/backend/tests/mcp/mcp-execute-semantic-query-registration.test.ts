@@ -157,7 +157,7 @@ describe('MCP execute_semantic_query registration', () => {
 
 		expect(result.isError).toBe(true);
 		expect(resultText(result)).toBe(
-			'Error compiling semantic query: Got error(s) during query resolution. no_such_metric',
+			'Tool `execute_semantic_query` failed. Reason: Error compiling semantic query: Got error(s) during query resolution. no_such_metric Action: Check the metric, dimensions, filters, and database access, then try again.',
 		);
 	});
 
@@ -168,7 +168,9 @@ describe('MCP execute_semantic_query registration', () => {
 		const result = await client.callTool({ name: 'execute_semantic_query', arguments: { metrics: ['revenue'] } });
 
 		expect(result.isError).toBe(true);
-		expect(resultText(result)).toBe('execute_semantic_query failed. Please try again.');
+		expect(resultText(result)).toBe(
+			'Tool `execute_semantic_query` failed. Reason: nao encountered an unexpected error. Action: Check the metric, dimensions, filters, and database access, then try again.',
+		);
 	});
 
 	it('rejects a query without metrics before running it', async () => {

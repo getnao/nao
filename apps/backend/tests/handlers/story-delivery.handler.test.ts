@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	refreshStoryById: vi.fn(),
 	refreshStoryForViewer: vi.fn(),
 	hasRowSecurity: vi.fn(),
+	restrictsTablesOrColumns: vi.fn(),
 	getUserRoleInProject: vi.fn(),
 	resolveDeliveryRecipientUserIds: vi.fn(),
 	buildStoryEmailHtml: vi.fn(),
@@ -21,14 +22,18 @@ const mocks = vi.hoisted(() => ({
 	updateJobPayload: vi.fn(),
 	getStoryShareAccess: vi.fn(),
 	addSharedStoryAllowedUsers: vi.fn(),
+	getSharedStoryInfo: vi.fn(),
+	readsAppDatabase: vi.fn(),
+	askAdminsToReviewRowSecurity: vi.fn(),
+	hasProjectRowPolicies: vi.fn(),
 	getStoryShareRole: vi.fn(),
 	getStoryFolderItem: vi.fn(),
 	findTeamFolderOf: vi.fn(),
 	createActivity: vi.fn(),
 	completeActivity: vi.fn(),
 	failActivity: vi.fn(),
-	hasStoryHealthAlert: vi.fn(),
 	notifyStoryDeliveryFailed: vi.fn(),
+	resolveStoryProblem: vi.fn(),
 }));
 
 vi.mock('../../src/queries/activity.queries', () => ({
@@ -36,15 +41,13 @@ vi.mock('../../src/queries/activity.queries', () => ({
 	completeActivity: mocks.completeActivity,
 	failActivity: mocks.failActivity,
 }));
-vi.mock('../../src/queries/notification.queries', () => ({
-	hasStoryHealthAlert: mocks.hasStoryHealthAlert,
-}));
 vi.mock('../../src/queries/scheduled-job.queries', () => ({ updateJobPayload: mocks.updateJobPayload }));
 vi.mock('../../src/queries/project.queries', () => ({ getUserRoleInProject: mocks.getUserRoleInProject }));
 vi.mock('../../src/queries/shared-story.queries', () => ({
 	getStoryShareAccess: mocks.getStoryShareAccess,
 	addSharedStoryAllowedUsers: mocks.addSharedStoryAllowedUsers,
 	getStoryShareRole: mocks.getStoryShareRole,
+	getSharedStoryInfo: mocks.getSharedStoryInfo,
 }));
 vi.mock('../../src/queries/story-folder.queries', () => ({
 	getStoryFolderItem: mocks.getStoryFolderItem,
@@ -83,12 +86,20 @@ vi.mock('../../src/services/notification.service', () => ({
 	},
 	notifyUsers: mocks.notifyUsers,
 	notifyStoryDeliveryFailed: mocks.notifyStoryDeliveryFailed,
+	resolveStoryProblem: mocks.resolveStoryProblem,
+	askAdminsToReviewRowSecurity: mocks.askAdminsToReviewRowSecurity,
 }));
 vi.mock('../../src/services/story-recipients', () => ({
 	resolveDeliveryRecipientUserIds: mocks.resolveDeliveryRecipientUserIds,
 }));
-vi.mock('../../src/services/user-group-context-access.service', () => ({
-	hasEffectiveWarehouseRestrictions: mocks.hasRowSecurity,
+vi.mock('../../src/services/story-sql-queries', () => ({ readsAppDatabase: mocks.readsAppDatabase }));
+vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
+	hasProjectRowPolicies: mocks.hasProjectRowPolicies,
+	getWarehouseRestrictions: async (projectId: string, userId: string) => ({
+		tablesOrColumns: (await mocks.restrictsTablesOrColumns(userId)) === true,
+		rows: await mocks.hasRowSecurity(projectId, userId),
+	}),
 }));
 vi.mock('../../src/utils/keyed-lock', () => ({
 	withKeyedLock: vi.fn(async (_key: string, callback: () => Promise<void>) => callback()),
@@ -124,9 +135,10 @@ const STORY = {
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.getStoryById.mockResolvedValue(STORY);
+	mocks.readsAppDatabase.mockResolvedValue(false);
 	mocks.createActivity.mockResolvedValue({ id: 'activity-id' });
-	mocks.hasStoryHealthAlert.mockResolvedValue(false);
 	mocks.notifyStoryDeliveryFailed.mockResolvedValue(undefined);
+	mocks.resolveStoryProblem.mockResolvedValue(undefined);
 	mocks.completeActivity.mockResolvedValue(undefined);
 	mocks.failActivity.mockResolvedValue(undefined);
 	mocks.notifyUsers.mockImplementation(async (userIds: string[], notification: { channels: string[] }) => ({
@@ -134,8 +146,12 @@ beforeEach(() => {
 		failed: [],
 	}));
 	mocks.getStoryShareAccess.mockResolvedValue({ shareId: 'share-id', visibility: 'organization' });
+	mocks.getSharedStoryInfo.mockResolvedValue({ rowSecurityBypass: null });
+	mocks.addSharedStoryAllowedUsers.mockResolvedValue(false);
 	mocks.getStoryFolderItem.mockResolvedValue(null);
 	mocks.hasRowSecurity.mockResolvedValue(false);
+	mocks.hasProjectRowPolicies.mockResolvedValue(true);
+	mocks.restrictsTablesOrColumns.mockResolvedValue(false);
 	mocks.getUserRoleInProject.mockResolvedValue('viewer');
 	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['recipient-user-id']);
 	mocks.refreshStoryById.mockResolvedValue({ queryData: {}, queriesRefreshed: 0 });
@@ -181,9 +197,9 @@ it('shares the owner refresh with unrestricted recipients and rebuilds the story
 		[STORY, 'restricted-2', { billingAccessVerifiedProjectId: 'project-id' }],
 	]);
 	expect(mocks.buildStoryPdfAttachment.mock.calls).toEqual([
-		['Story title', 'export default {}', { query_users: rows('owner') }, 'project-id'],
-		['Story title', 'code-restricted-1', { query_users: rows('restricted-1') }, 'project-id'],
-		['Story title', 'code-restricted-2', { query_users: rows('restricted-2') }, 'project-id'],
+		['Story title', 'export default {}', { query_users: rows('owner') }, 'project-id', 'story-id'],
+		['Story title', 'code-restricted-1', { query_users: rows('restricted-1') }, 'project-id', 'story-id'],
+		['Story title', 'code-restricted-2', { query_users: rows('restricted-2') }, 'project-id', 'story-id'],
 	]);
 	expect(mocks.notifyUsers.mock.calls.map(([recipients]) => recipients)).toEqual([
 		['open-user'],
@@ -192,20 +208,91 @@ it('shares the owner refresh with unrestricted recipients and rebuilds the story
 	]);
 });
 
-it('grants direct access only to recipients the share does not already reach', async () => {
-	mocks.getStoryShareAccess.mockResolvedValue({
-		shareId: 'share-id',
-		visibility: 'specific',
-		allowedUserIds: ['direct-user'],
-		allowedGroupIds: ['team-group'],
-		recipientUserIds: ['direct-user', 'group-member'],
-	});
-	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['direct-user', 'group-member', 'outside-user']);
+it("sends the owner's rows once an admin approved them, rebuilt only for a recipient with fewer tables", async () => {
+	mockRestrictedRecipients(['rows-only', 'fewer-tables']);
+	mocks.restrictsTablesOrColumns.mockImplementation(async (userId: string) => userId === 'fewer-tables');
+	mocks.getSharedStoryInfo.mockResolvedValue({ rowSecurityBypass: 'approved' });
+	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['rows-only', 'fewer-tables']);
 
 	await runScheduledStoryDelivery('story-id');
 
-	expect(mocks.addSharedStoryAllowedUsers).toHaveBeenCalledWith('share-id', ['outside-user']);
+	expect(mocks.refreshStoryForViewer.mock.calls).toEqual([
+		[STORY, 'fewer-tables', { billingAccessVerifiedProjectId: 'project-id', rowSecurityUserId: STORY.userId }],
+	]);
+	expect(mocks.notifyUsers.mock.calls.map(([recipients]) => recipients)).toEqual([['rows-only'], ['fewer-tables']]);
 });
+
+it("rebuilds the story with the owner's rows for a borrower when it reads the app database", async () => {
+	mockRestrictedRecipients(['rows-only']);
+	mocks.readsAppDatabase.mockResolvedValue(true);
+	mocks.getSharedStoryInfo.mockResolvedValue({ rowSecurityBypass: 'approved' });
+	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['rows-only']);
+
+	await runScheduledStoryDelivery('story-id');
+
+	expect(mocks.refreshStoryForViewer.mock.calls).toEqual([
+		[STORY, 'rows-only', { billingAccessVerifiedProjectId: 'project-id', rowSecurityUserId: STORY.userId }],
+	]);
+});
+
+it("stops sending the owner's rows once the project loses its row-level security policies", async () => {
+	mockRestrictedRecipients(['rows-only']);
+	mocks.hasProjectRowPolicies.mockResolvedValue(false);
+	mocks.getSharedStoryInfo.mockResolvedValue({ rowSecurityBypass: 'approved' });
+	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['rows-only']);
+
+	await runScheduledStoryDelivery('story-id');
+
+	expect(mocks.refreshStoryForViewer.mock.calls).toEqual([
+		[STORY, 'rows-only', { billingAccessVerifiedProjectId: 'project-id' }],
+	]);
+});
+
+it('asks an admin again when a delivery shares the story with new people', async () => {
+	mocks.getStoryShareAccess.mockResolvedValue({ shareId: 'share-id', visibility: 'specific', recipientUserIds: [] });
+	mocks.addSharedStoryAllowedUsers.mockResolvedValue(true);
+
+	await runScheduledStoryDelivery('story-id');
+
+	expect(mocks.askAdminsToReviewRowSecurity).toHaveBeenCalledWith({
+		projectId: 'project-id',
+		requesterId: STORY.userId,
+		storyIds: ['story-id'],
+	});
+});
+
+it.each([
+	{ ownerRole: 'user', isAdmin: false },
+	{ ownerRole: 'admin', isAdmin: true },
+])(
+	'grants direct access only to recipients the share does not already reach ($ownerRole owner)',
+	async ({ ownerRole, isAdmin }) => {
+		mocks.getUserRoleInProject.mockImplementation(async (_projectId: string, userId: string) =>
+			userId === STORY.userId ? ownerRole : 'viewer',
+		);
+		mocks.getStoryShareAccess.mockResolvedValue({
+			shareId: 'share-id',
+			visibility: 'specific',
+			allowedUserIds: ['direct-user'],
+			allowedGroupIds: ['team-group'],
+			recipientUserIds: ['direct-user', 'group-member'],
+		});
+		mocks.resolveDeliveryRecipientUserIds.mockResolvedValue([
+			STORY.userId,
+			'direct-user',
+			'group-member',
+			'outside-user',
+		]);
+
+		await runScheduledStoryDelivery('story-id');
+
+		expect(mocks.addSharedStoryAllowedUsers).toHaveBeenCalledWith(
+			{ id: 'share-id', storyId: 'story-id', projectId: 'project-id' },
+			['outside-user'],
+			{ isAdmin },
+		);
+	},
+);
 
 it('sends a team folder story only to recipients who can already open it, without granting access', async () => {
 	mocks.getStoryFolderItem.mockResolvedValue({ folderId: 'team-folder-id' });
@@ -253,6 +340,7 @@ it('removes the restricted marker and the queries a restricted recipient cannot 
 		'<table query_id="query_users" />',
 		{ query_users: rows('recipient-user-id') },
 		'project-id',
+		'story-id',
 	);
 });
 
@@ -410,16 +498,14 @@ it('keeps a send successful when its history cannot be saved, so a retry does no
 	expect(mocks.notifyUsers).toHaveBeenCalledOnce();
 });
 
-it('fails the recorded send with the channel error and alerts the owner once a day', async () => {
+it('fails the recorded send with the channel error and alerts the owner until a send works again', async () => {
 	mocks.notifyUsers.mockRejectedValueOnce(
 		new NotificationChannelDeliveryError(
 			[],
 			[{ userId: 'recipient-user-id', channel: 'email', error: 'mailbox does not exist' } as never],
 		),
 	);
-	mocks.hasStoryHealthAlert.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
 
-	await runScheduledStoryDelivery('story-id').catch(() => undefined);
 	await runScheduledStoryDelivery('story-id').catch(() => undefined);
 
 	expect(mocks.failActivity).toHaveBeenCalledWith('activity-id', 'email: mailbox does not exist', {
@@ -427,6 +513,11 @@ it('fails the recorded send with the channel error and alerts the owner once a d
 		channels: [{ channel: 'email', sent: 0, failed: 1, error: 'mailbox does not exist' }],
 	});
 	expect(mocks.notifyStoryDeliveryFailed).toHaveBeenCalledOnce();
+	expect(mocks.resolveStoryProblem).not.toHaveBeenCalled();
+
+	await runScheduledStoryDelivery('story-id');
+
+	expect(mocks.resolveStoryProblem).toHaveBeenCalledWith('story-id', 'delivery');
 });
 
 function mockRestrictedRecipients(restrictedUserIds: string[]): void {

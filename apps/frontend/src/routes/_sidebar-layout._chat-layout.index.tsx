@@ -1,25 +1,26 @@
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ArrowRight, PlusIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import { SYSTEM_EXAMPLE_PROJECT_ID } from '@nao/shared';
 import type { UIMessage } from '@nao/backend/chat';
 import type { StoryItem } from '@/lib/stories-page';
 
 import { ChatInput } from '@/components/chat-input';
-import { ChatMessages } from '@/components/chat-messages/chat-messages';
 import { SavedPromptSuggestions } from '@/components/chat-saved-prompt-suggestions';
 import { MobileHeader } from '@/components/mobile-header';
 import { ProjectSwitcher } from '@/components/project-selector';
 import { StoryCard } from '@/components/stories-groups';
-import { ViewerHome } from '@/components/viewer-home';
+import { Spinner } from '@/components/ui/spinner';
+import { WrappedHomeBanner } from '@/wrapped/home-banner';
 import { useAgentContext, useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { useIsDarkMode } from '@/contexts/theme.provider';
 import { useCloudSetupState } from '@/hooks/use-cloud-setup-state';
 import { useMultiProject } from '@/hooks/use-multi-project';
 import { useLastSeen } from '@/hooks/use-last-seen';
 import { useIsCloud } from '@/hooks/use-nao-mode';
+import { useCanUseAdminMode } from '@/hooks/use-can-use-admin-mode';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useProjectSwitch } from '@/hooks/use-project-switch';
 import { useResizeObserver } from '@/hooks/use-resize-observer';
@@ -27,6 +28,12 @@ import { useSession } from '@/lib/auth-client';
 import { buildStoryItems } from '@/lib/stories-page';
 import { capitalize, cn } from '@/lib/utils';
 import { trpc } from '@/main';
+
+const ChatMessages = lazy(() =>
+	import('@/components/chat-messages/chat-messages').then((module) => ({ default: module.ChatMessages })),
+);
+
+const ViewerHome = lazy(() => import('@/components/viewer-home').then((module) => ({ default: module.ViewerHome })));
 
 export const Route = createFileRoute('/_sidebar-layout/_chat-layout/')({
 	validateSearch: (search: Record<string, unknown>): { admin?: boolean; example?: boolean } => ({
@@ -39,7 +46,17 @@ export const Route = createFileRoute('/_sidebar-layout/_chat-layout/')({
 function RouteComponent() {
 	const { isViewer } = usePermissions();
 	if (isViewer) {
-		return <ViewerHome />;
+		return (
+			<Suspense
+				fallback={
+					<div className='flex flex-1 items-center justify-center'>
+						<Spinner />
+					</div>
+				}
+			>
+				<ViewerHome />
+			</Suspense>
+		);
 	}
 	return <HomePage />;
 }
@@ -49,16 +66,16 @@ function HomePage() {
 	const username = session?.user?.name;
 	const { setAdminMode } = useAgentContext();
 	const isEmptyState = useAgentMessagesSelector(checkHasNoMessages);
-	const { canChatWithNaoData } = usePermissions();
+	const canUseAdminMode = useCanUseAdminMode();
 	const { admin: adminSearch, example: exampleSearch } = Route.useSearch();
 	const navigate = useNavigate();
 
 	useEffect(() => {
-		if (!canChatWithNaoData) {
+		if (!canUseAdminMode) {
 			return;
 		}
 		setAdminMode(adminSearch === true);
-	}, [canChatWithNaoData, adminSearch, setAdminMode]);
+	}, [canUseAdminMode, adminSearch, setAdminMode]);
 
 	const project = useQuery(trpc.project.getCurrent.queryOptions());
 	const projects = useQuery(trpc.project.listForCurrentUser.queryOptions());
@@ -188,7 +205,7 @@ function HomePage() {
 	const cardLogoSrc = isDark ? '/dark-card-logo.svg' : '/light-card-logo.svg';
 
 	return (
-		<div className='relative flex flex-col h-full flex-1 min-w-72 overflow-hidden justify-center'>
+		<div className='relative flex flex-col h-full flex-1 min-w-72 overflow-hidden'>
 			<MobileHeader showExampleProjectInfo={showExampleProject} />
 			{isEmptyState &&
 				!showExampleProject &&
@@ -206,19 +223,27 @@ function HomePage() {
 				)}
 			{!isEmptyState ? (
 				<>
-					<ChatMessages />
+					<Suspense
+						fallback={
+							<div className='flex flex-1 items-center justify-center'>
+								<Spinner />
+							</div>
+						}
+					>
+						<ChatMessages />
+					</Suspense>
 					<ChatInput />
 				</>
 			) : (
-				<>
+				<div className='flex min-h-0 flex-1 flex-col overflow-y-auto'>
 					<div
 						className={cn(
 							'relative flex flex-col items-center justify-center gap-4 p-4 w-full flex-1',
 							showExampleProject || showProjectSetupCue
 								? ''
 								: latestStoryItems.length > 0
-									? 'mt-30'
-									: '-mt-30',
+									? 'md:mt-30'
+									: 'md:-mt-30',
 						)}
 					>
 						{showExampleProject ? (
@@ -250,6 +275,7 @@ function HomePage() {
 							</div>
 						) : (
 							<>
+								<WrappedHomeBanner className='relative z-20 mb-8' />
 								<div className='font-borna relative z-10 text-xl md:text-3xl tracking-tight text-center px-6 mb-6'>
 									{stateTitle}
 								</div>
@@ -267,7 +293,7 @@ function HomePage() {
 							</>
 						)}
 					</div>
-				</>
+				</div>
 			)}
 		</div>
 	);

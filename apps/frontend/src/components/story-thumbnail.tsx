@@ -1,11 +1,9 @@
-import { buildChart, formatChartValue } from '@nao/shared';
+import { formatChartValue } from '@nao/shared/chart-values';
 import { getGridTemplateColumns } from '@nao/shared/story-segments';
 import type { ReactNode } from 'react';
 import type { StorySummary, SummarySegment } from '@nao/shared/types';
-import type { ChartType } from '@nao/shared/chart-types';
 import type { StoryTheme } from '@nao/shared/story-theme';
 import type { QueryDataMap } from '@/components/story-embeds';
-import { ChartContainer } from '@/components/ui/chart';
 import { StoryThemeProvider } from '@/components/story-theme-provider';
 import { cn } from '@/lib/utils';
 
@@ -501,7 +499,7 @@ function MiniChart({
 			{chartType === 'kpi_card' ? (
 				<KpiSilhouette count={kpiCount ?? 1} colors={colors} values={kpiValues} variant={variant} />
 			) : (
-				<RechartsThumbnail chartType={chartType} colors={colors} variant={variant} />
+				<StaticChartThumbnail chartType={chartType} colors={colors} variant={variant} />
 			)}
 		</PreviewBlock>
 	);
@@ -571,7 +569,27 @@ function colorAt(colors: string[], index: number): string {
 	return colors[index % colors.length] ?? DEFAULT_CHART_COLORS[index % DEFAULT_CHART_COLORS.length];
 }
 
-function RechartsThumbnail({
+const BAR_SERIES = [
+	[18, 32, 24, 46, 38, 55],
+	[12, 18, 28, 24, 34, 30],
+	[8, 14, 11, 19, 16, 22],
+] as const;
+
+const PIE_SLICES = [42, 28, 18, 12] as const;
+
+const SCATTER_POINTS = [
+	[16, 62],
+	[28, 44],
+	[36, 52],
+	[48, 30],
+	[60, 42],
+	[72, 22],
+	[84, 34],
+	[94, 16],
+	[104, 24],
+] as const;
+
+function StaticChartThumbnail({
 	chartType,
 	colors,
 	variant,
@@ -580,74 +598,277 @@ function RechartsThumbnail({
 	colors: string[];
 	variant: ThumbnailVariant;
 }) {
-	const { data, series, xAxisKey } = thumbnailChartData(chartType, colors);
-	const config = Object.fromEntries(
-		series.map((item, i) => [item.data_key, { label: item.label, color: colorAt(colors, i) }]),
-	);
-	const chart = buildChart({
-		data,
-		chartType: chartType as ChartType,
-		xAxisKey,
-		xAxisType: 'category',
-		series,
-		colorFor: (_key, i) => colorAt(colors, i),
-		showGrid: false,
-		renderTitle: false,
-		hideAxes: true,
-		showDataLabels: false,
-		animate: false,
-		margin: { top: 0, right: 0, bottom: 0, left: 0 },
-		backgroundColor: 'var(--background)',
-	});
+	const heightClass = variant === 'flat' ? 'h-[150px]' : 'h-[40px]';
+	const isCentered = chartType === 'pie' || chartType === 'donut' || chartType === 'radar';
 
 	return (
-		<ChartContainer
-			config={config}
-			className='pointer-events-none'
-			contentClassName={cn('aspect-auto', variant === 'flat' ? 'h-[150px]' : 'h-[40px]')}
+		<svg
+			aria-hidden
+			viewBox={isCentered ? '0 0 100 100' : '0 0 120 72'}
+			preserveAspectRatio={isCentered ? 'xMidYMid meet' : 'none'}
+			className={cn('pointer-events-none block w-full', heightClass)}
 		>
-			{chart}
-		</ChartContainer>
+			{renderStaticChartBody(chartType, colors)}
+		</svg>
 	);
 }
 
-function thumbnailChartData(chartType: string, colors: string[]) {
+function renderStaticChartBody(chartType: string, colors: string[]): ReactNode {
 	if (chartType === 'pie' || chartType === 'donut') {
-		return {
-			xAxisKey: 'x',
-			series: [{ data_key: 's0', label: 'Value', color: colorAt(colors, 0) }],
-			data: [
-				{ x: 'A', s0: 42 },
-				{ x: 'B', s0: 28 },
-				{ x: 'C', s0: 18 },
-				{ x: 'D', s0: 12 },
-			],
-		};
+		return renderPieThumbnail(colors, chartType === 'donut');
 	}
+	if (chartType === 'radar') {
+		return renderRadarThumbnail(colors);
+	}
+	if (chartType === 'scatter') {
+		return renderScatterThumbnail(colors);
+	}
+	if (chartType === 'horizontal_bar' || chartType === 'horizontal_bar_100') {
+		return renderHorizontalBars(colors, chartType === 'horizontal_bar_100');
+	}
+	if (chartType === 'line') {
+		return renderLineThumbnail(colors);
+	}
+	if (chartType === 'area' || chartType === 'stacked_area' || chartType === 'stacked_area_100') {
+		return renderAreaThumbnail(colors, chartType);
+	}
+	if (chartType === 'mixed') {
+		return renderMixedThumbnail(colors);
+	}
+	if (chartType === 'stacked_bar' || chartType === 'stacked_bar_100') {
+		return renderStackedBars(colors, chartType === 'stacked_bar_100');
+	}
+	return renderBars(colors);
+}
 
-	const seriesCount = chartType === 'mixed' || chartType.includes('stacked') ? Math.max(colors.length, 2) : 1;
-	const series = Array.from({ length: Math.min(seriesCount, 3) }, (_, i) => ({
-		data_key: `s${i}`,
-		label: `Series ${i + 1}`,
-		color: colorAt(colors, i),
-		...(chartType === 'mixed' && i % 2 === 1 ? { series_type: 'line' as const } : {}),
-	}));
-	const values = [
-		[18, 32, 24, 46, 38, 55],
-		[12, 18, 28, 24, 34, 30],
-		[8, 14, 11, 19, 16, 22],
-	];
+function renderBars(colors: string[]): ReactNode {
+	const values = BAR_SERIES[0];
+	const fill = colorAt(colors, 0);
+	const slotWidth = 120 / values.length;
+	const barWidth = slotWidth * 0.62;
+	return values.map((value, index) => {
+		const height = (value / 60) * 66;
+		return (
+			<rect
+				key={index}
+				x={index * slotWidth + (slotWidth - barWidth) / 2}
+				y={70 - height}
+				width={barWidth}
+				height={height}
+				rx={2}
+				fill={fill}
+			/>
+		);
+	});
+}
 
-	return {
-		xAxisKey: 'x',
-		series,
-		data: values[0].map((_, rowIndex) => ({
-			x: `P${rowIndex + 1}`,
-			...Object.fromEntries(
-				series.map((item, seriesIndex) => [item.data_key, values[seriesIndex % values.length][rowIndex]]),
-			),
-		})),
-	};
+function renderStackedBars(colors: string[], percent: boolean): ReactNode {
+	const seriesCount = Math.min(Math.max(colors.length, 2), 3);
+	const pointCount = BAR_SERIES[0].length;
+	const slotWidth = 120 / pointCount;
+	const barWidth = slotWidth * 0.62;
+	const maxTotal = percent ? 1 : 108;
+
+	return Array.from({ length: pointCount }, (_, index) => {
+		const rawTotal = Array.from({ length: seriesCount }, (__, s) => BAR_SERIES[s][index]).reduce(
+			(a, b) => a + b,
+			0,
+		);
+		let currentTop = 70;
+		return Array.from({ length: seriesCount }, (__, seriesIndex) => {
+			const ratio = percent
+				? BAR_SERIES[seriesIndex][index] / rawTotal
+				: BAR_SERIES[seriesIndex][index] / maxTotal;
+			const segmentHeight = ratio * 64;
+			currentTop -= segmentHeight;
+			return (
+				<rect
+					key={`${index}-${seriesIndex}`}
+					x={index * slotWidth + (slotWidth - barWidth) / 2}
+					y={currentTop}
+					width={barWidth}
+					height={Math.max(segmentHeight - 0.5, 0.5)}
+					rx={seriesIndex === seriesCount - 1 ? 1.5 : 0}
+					fill={colorAt(colors, seriesIndex)}
+				/>
+			);
+		});
+	});
+}
+
+function renderHorizontalBars(colors: string[], percent: boolean): ReactNode {
+	const seriesCount = percent ? Math.min(Math.max(colors.length, 2), 3) : 1;
+	const rowCount = 4;
+	const slotHeight = 72 / rowCount;
+	const barHeight = slotHeight * 0.58;
+
+	return Array.from({ length: rowCount }, (_, rowIndex) => {
+		const rawTotal = Array.from({ length: seriesCount }, (__, s) => BAR_SERIES[s][rowIndex + 1]).reduce(
+			(a, b) => a + b,
+			0,
+		);
+		let offsetX = 2;
+		return Array.from({ length: seriesCount }, (__, seriesIndex) => {
+			const value = BAR_SERIES[seriesIndex][rowIndex + 1];
+			const width = percent ? (value / rawTotal) * 114 : (value / 56) * 114;
+			const rect = (
+				<rect
+					key={`${rowIndex}-${seriesIndex}`}
+					x={offsetX}
+					y={rowIndex * slotHeight + (slotHeight - barHeight) / 2}
+					width={Math.max(width - 0.5, 1)}
+					height={barHeight}
+					rx={1.5}
+					fill={colorAt(colors, seriesIndex)}
+				/>
+			);
+			offsetX += width;
+			return rect;
+		});
+	});
+}
+
+function renderLineThumbnail(colors: string[]): ReactNode {
+	const values = BAR_SERIES[0];
+	const step = 112 / (values.length - 1);
+	const points = values.map((value, index) => `${4 + index * step},${68 - (value / 60) * 60}`).join(' ');
+	return (
+		<polyline
+			points={points}
+			fill='none'
+			stroke={colorAt(colors, 0)}
+			strokeWidth={2.5}
+			strokeLinecap='round'
+			strokeLinejoin='round'
+		/>
+	);
+}
+
+function renderAreaThumbnail(colors: string[], chartType: string): ReactNode {
+	const isStacked = chartType === 'stacked_area' || chartType === 'stacked_area_100';
+	const isPercent = chartType === 'stacked_area_100';
+	const seriesCount = isStacked ? Math.min(Math.max(colors.length, 2), 3) : 1;
+	const pointCount = BAR_SERIES[0].length;
+	const step = 116 / (pointCount - 1);
+	const maxTotal = isPercent ? 1 : 108;
+
+	const layers: ReactNode[] = [];
+	const cumulative = Array.from({ length: pointCount }, () => 0);
+	const totals = Array.from({ length: pointCount }, (_, idx) =>
+		Array.from({ length: seriesCount }, (__, s) => BAR_SERIES[s][idx]).reduce((a, b) => a + b, 0),
+	);
+
+	for (let s = 0; s < seriesCount; s++) {
+		const lowerY = cumulative.map((v) => 70 - v * 64);
+		for (let i = 0; i < pointCount; i++) {
+			const delta = isPercent ? BAR_SERIES[s][i] / totals[i] : BAR_SERIES[s][i] / (isStacked ? maxTotal : 60);
+			cumulative[i] += delta;
+		}
+		const upperY = cumulative.map((v) => 70 - v * 64);
+		const topPath = upperY.map((y, i) => `${i === 0 ? 'M' : 'L'}${2 + i * step} ${y}`).join(' ');
+		const bottomPath = lowerY
+			.map((y, i) => `L${2 + i * step} ${y}`)
+			.reverse()
+			.join(' ');
+		const stroke = colorAt(colors, s);
+		layers.push(
+			<g key={s}>
+				<path d={`${topPath} ${bottomPath} Z`} fill={stroke} fillOpacity={0.28} />
+				<path
+					d={topPath}
+					fill='none'
+					stroke={stroke}
+					strokeWidth={2}
+					strokeLinecap='round'
+					strokeLinejoin='round'
+				/>
+			</g>,
+		);
+	}
+	return layers;
+}
+
+function renderMixedThumbnail(colors: string[]): ReactNode {
+	const lineValues = BAR_SERIES[1];
+	const step = 120 / lineValues.length;
+	const linePoints = lineValues
+		.map((value, index) => `${index * step + step / 2},${66 - (value / 42) * 56}`)
+		.join(' ');
+	return (
+		<>
+			{renderBars([colorAt(colors, 0)])}
+			<polyline
+				points={linePoints}
+				fill='none'
+				stroke={colorAt(colors, 1)}
+				strokeWidth={2.5}
+				strokeLinecap='round'
+				strokeLinejoin='round'
+			/>
+		</>
+	);
+}
+
+function renderPieThumbnail(colors: string[], isDonut: boolean): ReactNode {
+	const total = PIE_SLICES.reduce((sum, value) => sum + value, 0);
+	const cx = 50;
+	const cy = 50;
+	const radius = 42;
+	let startAngle = -Math.PI / 2;
+
+	return (
+		<>
+			{PIE_SLICES.map((value, index) => {
+				const sliceAngle = (value / total) * Math.PI * 2;
+				const endAngle = startAngle + sliceAngle;
+				const x1 = cx + radius * Math.cos(startAngle);
+				const y1 = cy + radius * Math.sin(startAngle);
+				const x2 = cx + radius * Math.cos(endAngle);
+				const y2 = cy + radius * Math.sin(endAngle);
+				const largeArc = sliceAngle > Math.PI ? 1 : 0;
+				const d = `M ${cx} ${cy} L ${x1} ${y1} A ${radius} ${radius} 0 ${largeArc} 1 ${x2} ${y2} Z`;
+				startAngle = endAngle;
+				return (
+					<path
+						key={index}
+						d={d}
+						fill={colorAt(colors, index)}
+						stroke='var(--background)'
+						strokeWidth={1.5}
+					/>
+				);
+			})}
+			{isDonut && <circle cx={cx} cy={cy} r={22} fill='var(--background)' />}
+		</>
+	);
+}
+
+function renderScatterThumbnail(colors: string[]): ReactNode {
+	return SCATTER_POINTS.map(([cx, cy], index) => (
+		<circle key={index} cx={cx} cy={cy} r={4} fill={colorAt(colors, index % Math.max(colors.length, 1))} />
+	));
+}
+
+function renderRadarThumbnail(colors: string[]): ReactNode {
+	const stroke = colorAt(colors, 0);
+	return (
+		<>
+			<polygon
+				points='50,12 86,38 72,82 28,82 14,38'
+				fill='none'
+				stroke='var(--foreground)'
+				strokeOpacity={0.12}
+				strokeWidth={1}
+			/>
+			<polygon
+				points='50,22 76,42 64,74 34,70 24,44'
+				fill={stroke}
+				fillOpacity={0.28}
+				stroke={stroke}
+				strokeWidth={2}
+			/>
+		</>
+	);
 }
 
 function MiniTable({ title, variant }: { title: string; variant: ThumbnailVariant }) {

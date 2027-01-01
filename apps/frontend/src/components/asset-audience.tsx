@@ -244,7 +244,10 @@ function ActivityIcon({ row }: { row: AudienceActivity }) {
 function describeActivity(row: AudienceActivity): string {
 	switch (row.type) {
 		case 'page_view':
-			return row.count === 1 ? 'viewed once' : `viewed ${row.count} times`;
+			if (row.durationMs != null && row.durationMs > 0) {
+				return `viewed for ${formatViewDuration(row.durationMs)}`;
+			}
+			return row.count === 1 ? 'viewed' : `viewed ${row.count} times`;
 		case 'download':
 			return row.count === 1 ? 'downloaded' : `downloaded ${row.count} times`;
 		case 'fork':
@@ -260,10 +263,10 @@ function personOf(row: AudienceActivity): string {
 	return row.actorName ?? ANONYMOUS;
 }
 
-/** Anonymous visitors share one row, so they don't count as a person. */
+/** Logged-in people, counted by account, so two readers with the same name still count as two. */
 function countPeople(activity: AudienceActivity[], matches: (row: AudienceActivity) => boolean): number {
-	const names = activity.filter((row) => row.actorName !== null && matches(row)).map((row) => row.actorName);
-	return new Set(names).size;
+	const ids = activity.filter((row) => row.actorUserId !== null && matches(row)).map((row) => row.actorUserId);
+	return new Set(ids).size;
 }
 
 function isFavorited(row: AudienceActivity): boolean {
@@ -285,4 +288,17 @@ function countOf(row: AudienceActivity): number {
 
 function countLabel(count: number, singular: string, plural = `${singular}s`): string {
 	return `${formatInteger(count)} ${count === 1 ? singular : plural}`;
+}
+
+function formatViewDuration(ms: number): string {
+	const totalSeconds = Math.floor(ms / 1_000);
+	const minutes = Math.floor(totalSeconds / 60);
+	const seconds = totalSeconds % 60;
+	if (minutes === 0) {
+		return `${seconds}s`;
+	}
+	if (seconds === 0) {
+		return `${minutes}m`;
+	}
+	return `${minutes}m ${seconds}s`;
 }

@@ -6,7 +6,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { listStoryQueries, upsertStoryQueries } from '../../src/queries/story-query.queries';
-import { copyMcpQueriesToStory, copyStoryQueries, loadStorySqlQueries } from '../../src/services/story-sql-queries';
+import {
+	copyChatQueriesToStory,
+	copyMcpQueriesToStory,
+	copyStoryQueries,
+	loadStorySqlQueries,
+} from '../../src/services/story-sql-queries';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDb } = await import('../helpers/in-memory-db');
@@ -20,6 +25,7 @@ const SOURCE_ID = 'story-sql-source';
 const COPY_ID = 'story-sql-copy';
 const ATTACHED_ID = 'story-sql-attached';
 const MCP_STORY_ID = 'story-sql-mcp';
+const CHAT_COPY_ID = 'story-sql-chat-copy';
 
 describe('story SQL queries', () => {
 	beforeAll(seed);
@@ -74,6 +80,17 @@ describe('story SQL queries', () => {
 		});
 	});
 
+	it('copies the queries a chat ran into a story, except the ones an admin ran in admin mode', async () => {
+		const copied = await copyChatQueriesToStory(
+			CHAT_COPY_ID,
+			CHAT_ID,
+			new Set(['query_local', 'query_admin', 'query_unknown']),
+		);
+
+		expect(copied).toEqual(new Set(['query_local']));
+		expect(Object.keys(await listStoryQueries(CHAT_COPY_ID)).sort()).toEqual(['query_local', 'query_upstream']);
+	});
+
 	it('reads a semantic query back from a chat seeded without its compiled SQL', async () => {
 		const queries = await loadStorySqlQueries({ id: ATTACHED_ID, chatId: CHAT_ID }, ['query_semantic']);
 
@@ -85,8 +102,15 @@ async function seed() {
 	await db.insert(s.user).values({ id: USER_ID, name: 'User', email: 'story-sql-user@example.com' });
 	await db.insert(s.project).values({ id: PROJECT_ID, name: 'Project', type: 'local', path: '/tmp/story-sql' });
 	await db.insert(s.chat).values({ id: CHAT_ID, userId: USER_ID, projectId: PROJECT_ID });
-	await db.insert(s.chatMessage).values({ id: 'story-sql-message', chatId: CHAT_ID, role: 'assistant' });
+	await db.insert(s.chatMessage).values([
+		{ id: 'story-sql-message', chatId: CHAT_ID, role: 'assistant' },
+		{ id: 'story-sql-admin-message', chatId: CHAT_ID, role: 'assistant', source: 'admin' },
+	]);
 	await db.insert(s.messagePart).values([
+		{
+			...executeSqlPart(0, 'query_admin', 'SELECT * FROM "user"', 'warehouse'),
+			messageId: 'story-sql-admin-message',
+		},
 		executeSqlPart(0, 'query_upstream', 'SELECT * FROM orders', 'warehouse'),
 		executeSqlPart(1, 'query_local', 'SELECT region FROM query_upstream', LOCAL_DATABASE_ID),
 		executeSqlPart(2, 'query_other', 'SELECT 1', 'warehouse'),
@@ -108,7 +132,7 @@ async function seed() {
 		group_by: ['metric_time__month'],
 		chat_id: CHAT_ID,
 	});
-	for (const id of [COPY_ID, ATTACHED_ID, MCP_STORY_ID]) {
+	for (const id of [COPY_ID, ATTACHED_ID, MCP_STORY_ID, CHAT_COPY_ID]) {
 		await db.insert(s.story).values({ id, projectId: PROJECT_ID, userId: USER_ID, slug: id, title: id });
 	}
 }

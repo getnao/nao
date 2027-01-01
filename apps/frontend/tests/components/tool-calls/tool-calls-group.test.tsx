@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GroupablePart } from '@/types/ai';
 import { ToolCallsGroup } from '@/components/tool-calls/tool-calls-group';
+import { AssistantMessageProvider } from '@/contexts/assistant-message';
 import { ChatViewProvider } from '@/contexts/chat-view';
 import { MIN_TITLE_DISPLAY_MS } from '@/hooks/use-tool-group-summary-title';
 
@@ -78,6 +79,46 @@ describe('ToolCallsGroup', () => {
 		act(() => vi.advanceTimersByTime(MIN_TITLE_DISPLAY_MS));
 
 		expect(screen.getByRole('button').textContent).toBe('Exploring');
+	});
+
+	it('shows a folded story action as its status line instead of its card', () => {
+		const createdStory = {
+			type: 'tool-story',
+			toolCallId: 'story-1',
+			state: 'output-available',
+			input: { action: 'create', id: 'revenue' },
+			output: { success: true, id: 'revenue', version: 1 },
+		} as unknown as GroupablePart;
+		render(
+			<AssistantMessageProvider isSettled>
+				<ToolCallsGroup parts={[createdStory, FAILED_READ]} isSettled settledTitle='Worked for 4s' />
+			</AssistantMessageProvider>,
+		);
+		fireEvent.click(screen.getByRole('button', { name: /Worked for 4s/ }));
+
+		expect(screen.getByText('Created story')).toBeTruthy();
+		expect(screen.queryByText('tool call story-1')).toBeNull();
+		expect(screen.getByText('tool call read-1')).toBeTruthy();
+	});
+
+	it('opens on a folded story action that failed and counts it as an error', () => {
+		const failedStory = {
+			type: 'tool-story',
+			toolCallId: 'story-1',
+			state: 'output-available',
+			input: { action: 'create', id: 'revenue' },
+			output: { success: false, id: 'revenue', version: 0, error: '"code" and "title" are required' },
+		} as unknown as GroupablePart;
+		render(
+			<ChatViewProvider expandOnError>
+				<AssistantMessageProvider isSettled>
+					<ToolCallsGroup parts={[failedStory]} isSettled settledTitle='Worked for 4s' />
+				</AssistantMessageProvider>
+			</ChatViewProvider>,
+		);
+
+		expect(screen.getByText('Worked for 4s (1 error)')).toBeTruthy();
+		expect(screen.getByText('Could not create story')).toBeTruthy();
 	});
 
 	it('shows only the title when it cannot be expanded', () => {

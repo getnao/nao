@@ -17,6 +17,7 @@ const providers = [
 	'postgres',
 	'redshift',
 	'snowflake',
+	'starburst',
 	'starrocks',
 	'trino',
 ];

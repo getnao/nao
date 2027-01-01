@@ -15,6 +15,7 @@ chats/
 
 # Frontend
 routeTree.gen.ts
+apps/frontend/public/wrapped-deck/
 
 # Helm YAML uses 2-space indent; Go templates aren't valid YAML
 helm/

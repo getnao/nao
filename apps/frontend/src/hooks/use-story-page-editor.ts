@@ -80,7 +80,6 @@ export function useStoryPageEditor({
 		isDirty,
 		isCodeValid,
 		isSaving,
-		save: saveCurrentVersion,
 		requestExit: exitGuard.requestExit,
 	});
 

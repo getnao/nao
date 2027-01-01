@@ -75,14 +75,12 @@ export function StoryThemeSettings({ isAdmin }: StoryThemeSettingsProps) {
 			</div>
 		);
 	}
-	if (!systemConfig.data.betaCustomStoriesEnabled) {
+	if (!systemConfig.data.customStoriesEnabled) {
 		return (
 			<SettingsCard>
 				<Empty className='whitespace-normal'>
-					This feature is currently in beta. To enable it, set the environment variable{' '}
-					<code className='rounded bg-muted px-1 py-0.5 font-mono text-xs'>
-						BETA_CUSTOM_STORIES_ENABLED=true
-					</code>{' '}
+					Custom stories are disabled on this instance. To enable them, set the environment variable{' '}
+					<code className='rounded bg-muted px-1 py-0.5 font-mono text-xs'>CUSTOM_STORIES_ENABLED=true</code>{' '}
 					on your nao instance and restart it.
 				</Empty>
 			</SettingsCard>
@@ -419,7 +417,7 @@ function StoryThemeEditor({ isAdmin }: { isAdmin: boolean }) {
 
 				<SettingsCard
 					title='Blocks'
-					description='KPI tiles, charts and the filter panel share these; tabs share the border.'
+					description='KPI tiles, charts, table cards and the filter panel share these; tabs share the border.'
 					divide
 				>
 					<ColorRow
@@ -435,7 +433,7 @@ function StoryThemeEditor({ isAdmin }: { isAdmin: boolean }) {
 						onChange={(borderColor) => update('block', { borderColor })}
 					/>
 					<BorderWidthRow
-						description='Of blocks, the filter panel and tabs. 0 draws no border, except a hairline on filters and tabs when blocks share the page colour.'
+						description='Of blocks, the filter panel and tabs. 0 draws no border, except a hairline on filters, tabs and tables when blocks share the page colour.'
 						value={variant.block.borderWidth}
 						onChange={(borderWidth) => update('block', { borderWidth })}
 					/>
@@ -466,7 +464,7 @@ function StoryThemeEditor({ isAdmin }: { isAdmin: boolean }) {
 
 				<SettingsCard
 					title='Tables'
-					description='Tables draw their own frame, styled apart from blocks.'
+					description='The grid inside a table; the card around it follows the blocks.'
 					divide
 				>
 					<ColorRow
@@ -489,12 +487,12 @@ function StoryThemeEditor({ isAdmin }: { isAdmin: boolean }) {
 					/>
 					<ColorRow
 						label='Border colour'
-						description='Frame, header rule and cell dividers.'
+						description='Header rule and cell dividers.'
 						value={variant.table.borderColor}
 						onChange={(borderColor) => update('table', { borderColor })}
 					/>
 					<BorderWidthRow
-						description='Of the frame; corners follow the block radius.'
+						description='Of the header rule.'
 						value={variant.table.borderWidth}
 						onChange={(borderWidth) => update('table', { borderWidth })}
 					/>
@@ -512,7 +510,11 @@ function StoryThemeEditor({ isAdmin }: { isAdmin: boolean }) {
 					/>
 				</SettingsCard>
 
-				<SettingsCard title='Charts' description='Series colours are assigned in order.' divide>
+				<SettingsCard
+					title='Charts'
+					description='Series colours are assigned in order, including in chats and settings.'
+					divide
+				>
 					<SettingsControlRow
 						label='Series palette'
 						description={`Between ${MIN_CHART_SERIES_COLORS} and ${MAX_CHART_SERIES_COLORS} colours.`}

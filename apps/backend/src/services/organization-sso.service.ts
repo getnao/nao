@@ -1,6 +1,7 @@
 /* @license Enterprise */
 
 import { discoverOIDCConfig, DiscoveryError, type OIDCConfig } from '@better-auth/sso';
+import { readEntraTenantId } from '@nao/shared/entra';
 
 import type { DBOrganization, DBSsoProvider } from '../db/abstractSchema';
 import { env } from '../env';
@@ -114,6 +115,9 @@ async function assertDomainsClaimable(orgId: string, domains: string[]): Promise
 /**
  * Stores the IdP endpoints at save time: the plugin only discovers them at sign-in
  * for issuers listed in `trustedOrigins`, which would have to grow with every customer.
+ *
+ * Microsoft Entra ID gets no UserInfo endpoint, so the plugin reads the verified ID token instead:
+ * that endpoint is a Microsoft Graph API and refuses an access token issued for the warehouse.
  */
 function buildOidcConfig(
 	discovered: Awaited<ReturnType<typeof discoverIssuer>>,
@@ -126,7 +130,7 @@ function buildOidcConfig(
 		authorizationEndpoint: discovered.authorizationEndpoint,
 		tokenEndpoint: discovered.tokenEndpoint,
 		jwksEndpoint: discovered.jwksEndpoint,
-		userInfoEndpoint: discovered.userInfoEndpoint,
+		userInfoEndpoint: readEntraTenantId(discovered.issuer) ? undefined : discovered.userInfoEndpoint,
 		tokenEndpointAuthentication: discovered.tokenEndpointAuthentication,
 		clientId: input.clientId,
 		clientSecret,

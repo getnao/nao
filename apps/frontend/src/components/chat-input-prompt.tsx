@@ -1,12 +1,17 @@
 import 'prompt-mentions/style.css';
 
-import { DATABASE_MENTION_TRIGGER, SKILL_MENTION_TRIGGER, STORY_REFERENCE_MENTION_TRIGGER } from '@nao/shared';
+import {
+	DATABASE_MENTION_TRIGGER,
+	getFilePathFromMentionId,
+	SKILL_MENTION_TRIGGER,
+	STORY_REFERENCE_MENTION_TRIGGER,
+} from '@nao/shared';
 import { story } from '@nao/shared/tools';
 import { useQuery } from '@tanstack/react-query';
 import { useRouterState } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { Prompt } from 'prompt-mentions';
-import { useId, useMemo, useState } from 'react';
+import { memo, useCallback, useId, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import AppWindow from './icons/app-window.svg';
 import Slash from './icons/slash.svg';
@@ -23,6 +28,7 @@ import { usePermissions } from '@/hooks/use-permissions';
 import { useCustomStoriesEnabled } from '@/hooks/use-custom-stories-enabled';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { isMenuItemMarkedWith } from '@/hooks/use-highlighted-mention';
+import { useConnectorMentionOptions } from '@/hooks/use-connector-mention-options';
 import { useReferenceableStories, useReferenceMentionMenu } from '@/hooks/use-reference-mention-menu';
 import { useActiveProjectId } from '@/lib/active-project';
 import { CITATION_MENTION_TRIGGER, writeCitedText } from '@/lib/citation-mention';
@@ -48,19 +54,23 @@ export const customStoryMentionOption: MentionOption = {
 	icon: <AppWindow className='size-4' strokeWidth={2.25} />,
 };
 
+const NO_STORY_MENTION_OPTIONS: MentionOption[] = [];
+const CLASSIC_STORY_MENTION_OPTIONS: MentionOption[] = [storyMentionOption];
+const ALL_STORY_MENTION_OPTIONS: MentionOption[] = [storyMentionOption, customStoryMentionOption];
+
 export function useStoryMentionOptions(storyCreationEnabled: boolean): MentionOption[] {
 	const instanceOffersCustomStories = useCustomStoriesEnabled();
 	const { customStoryCreationEnabled } = useEffectiveUserGroupFeatures();
 	const customStoriesEnabled = instanceOffersCustomStories && customStoryCreationEnabled;
 	if (!storyCreationEnabled) {
-		return [];
+		return NO_STORY_MENTION_OPTIONS;
 	}
-	return customStoriesEnabled ? [storyMentionOption, customStoryMentionOption] : [storyMentionOption];
+	return customStoriesEnabled ? ALL_STORY_MENTION_OPTIONS : CLASSIC_STORY_MENTION_OPTIONS;
 }
 
 /** Existing stories the user can reference with @, pinned and certified first. */
-export function useStoryReferenceOptions({ excludeCurrentChat = false } = {}) {
-	const { stories, isLoaded } = useReferenceableStories({ excludeCurrentChat });
+export function useStoryReferenceOptions({ excludeCurrentChat = false, enabled = true } = {}) {
+	const { stories, isLoaded } = useReferenceableStories({ excludeCurrentChat, enabled });
 	const options = useMemo(() => stories.map(toStoryReferenceOption), [stories]);
 	return { options, isLoaded };
 }
@@ -77,10 +87,12 @@ type ChatPromptProps = {
 	growWithContent?: boolean;
 	submitOnEnter?: boolean;
 	storyCreationEnabled: boolean;
+	mentionsEnabled?: boolean;
 	citationOptions?: MentionOption[];
 	onChange: (value: string, mentions: SelectedMention[]) => void;
 	onEnter?: (value: string, mentions: SelectedMention[]) => void;
 	onMentionDeleted?: (mention: SelectedMention) => void;
+	onFileMentioned?: (file: { path: string; filename: string }) => void;
 	/** Opens the new skill dialog from outside the prompt, such as the + menu; the prompt keeps it to itself otherwise. */
 	newSkillDialog?: { isOpen: boolean; onOpenChange: (isOpen: boolean) => void };
 };
@@ -102,11 +114,23 @@ const theme: PromptTheme = {
 		backgroundColor: 'var(--popover)',
 		borderColor: 'var(--border)',
 		color: 'var(--popover-foreground)',
-		itemHoverColor: 'var(--accent)',
-		chevronColor: 'var(--color-muted-foreground)',
+		itemHoverColor: 'var(--menu-hover)',
+		chevronColor: 'var(--muted-foreground)',
 		chevronHoverColor: 'var(--color-foreground)',
+		item: {
+			labelFontSize: '13px',
+			labelFontWeight: 400,
+			iconHeight: '16px',
+			labelRightColor: 'var(--muted-foreground)',
+		},
 		title: {
-			labelColor: 'var(--color-muted-foreground)',
+			padding: '8px 8px 4px',
+			paddingTop: '8px',
+			labelColor: 'var(--muted-foreground)',
+			labelFontSize: '12px',
+			labelFontWeight: 400,
+			labelTextTransform: 'none',
+			labelLetterSpacing: 'normal',
 		},
 	},
 };
@@ -115,7 +139,9 @@ const COMPACT_MIN_HEIGHT = '32px';
 const COMPACT_PADDING = '6px 8px';
 const COMPACT_LINE_HEIGHT = '20px';
 
-export function ChatPrompt({
+const EMPTY_CITATION_OPTIONS: MentionOption[] = [];
+
+export const ChatPrompt = memo(function ChatPrompt({
 	promptRef,
 	placeholder,
 	initialValue,
@@ -125,10 +151,12 @@ export function ChatPrompt({
 	growWithContent = false,
 	submitOnEnter = true,
 	storyCreationEnabled,
-	citationOptions = [],
+	mentionsEnabled = true,
+	citationOptions = EMPTY_CITATION_OPTIONS,
 	onChange,
 	onEnter,
 	onMentionDeleted,
+	onFileMentioned,
 	newSkillDialog,
 }: ChatPromptProps) {
 	const activeProjectId = useActiveProjectId();
@@ -137,9 +165,9 @@ export function ChatPrompt({
 	const hasProject = projectId != null && (!activeProjectId || activeProjectId === projectId);
 	const skillsQuery = useQuery({
 		...trpc.skill.list.queryOptions(),
-		enabled: hasProject,
+		enabled: hasProject && mentionsEnabled,
 	});
-	const skills = hasProject && !skillsQuery.isFetching ? skillsQuery.data : undefined;
+	const skills = hasProject && mentionsEnabled && !skillsQuery.isFetching ? skillsQuery.data : undefined;
 	const canCreateSkill = useCanManagePersonalSkills();
 	const { canExploreContext } = usePermissions();
 	const [isOwnNewSkillOpen, setIsOwnNewSkillOpen] = useState(false);
@@ -149,45 +177,121 @@ export function ChatPrompt({
 	const openSkillInContextHub = useOpenSkillInContextHub();
 	const isInContextHub = useRouterState({ select: (state) => isContextHubPathname(state.location.pathname) });
 	const storyMentionOptions = useStoryMentionOptions(storyCreationEnabled);
-	const referenceOptions = useReferenceOptions();
-	const promptTheme = compact
-		? {
-				...theme,
-				minHeight: minHeight ?? COMPACT_MIN_HEIGHT,
-				padding: COMPACT_PADDING,
-				lineHeight: COMPACT_LINE_HEIGHT,
+	const referenceOptions = useReferenceOptions(mentionsEnabled, onFileMentioned ? 'all' : 'none');
+	const setIsSearching = referenceOptions.setIsSearching;
+
+	const promptTheme = useMemo(
+		() =>
+			compact
+				? {
+						...theme,
+						minHeight: minHeight ?? COMPACT_MIN_HEIGHT,
+						padding: COMPACT_PADDING,
+						lineHeight: COMPACT_LINE_HEIGHT,
+					}
+				: minHeight
+					? { ...theme, minHeight }
+					: theme,
+		[compact, minHeight],
+	);
+
+	const promptStyle = useMemo(
+		() =>
+			({
+				'--prompt-min-height': promptTheme.minHeight,
+				'--prompt-max-height': maxHeight,
+			}) as React.CSSProperties,
+		[promptTheme.minHeight, maxHeight],
+	);
+
+	const skillMentionOptions = useMemo(
+		() => [...toSkillMentionOptions(skills ?? []), ...(canCreateSkill ? [CREATE_SKILL_OPTION] : [])],
+		[skills, canCreateSkill],
+	);
+
+	const mentionConfigs = useMemo(
+		() => [
+			{
+				trigger: SKILL_MENTION_TRIGGER,
+				menuPosition: 'above' as const,
+				options: skillMentionOptions,
+			},
+			...(storyMentionOptions.length > 0
+				? [
+						{
+							trigger: story.MENTION_TRIGGER,
+							menuPosition: 'above' as const,
+							options: storyMentionOptions,
+						},
+					]
+				: []),
+			{
+				trigger: DATABASE_MENTION_TRIGGER,
+				menuPosition: 'above' as const,
+				options: referenceOptions.options,
+			},
+			...(citationOptions.length > 0
+				? [
+						{
+							trigger: CITATION_MENTION_TRIGGER,
+							menuPosition: 'above' as const,
+							options: citationOptions,
+						},
+					]
+				: []),
+		],
+		[skillMentionOptions, storyMentionOptions, referenceOptions.options, citationOptions],
+	);
+
+	const handleChange = useCallback(
+		(value: string, mentions: SelectedMention[]) => {
+			setIsSearching(isTypingMentionQuery(DATABASE_MENTION_TRIGGER));
+			const message = withoutActionPills(value, mentions);
+			onChange(message.text, message.mentions);
+		},
+		[setIsSearching, onChange],
+	);
+
+	const handleEnter = useCallback(
+		(value: string, mentions: SelectedMention[]) => {
+			const message = withoutActionPills(value, mentions);
+			onEnter?.(message.text, message.mentions);
+		},
+		[onEnter],
+	);
+
+	/**
+	 * "Create a skill" and a file of this chat are actions, not mentions: the first opens the new skill dialog over the
+	 * message being written, the second attaches the file to it.
+	 */
+	const handleMentionAdded = useCallback(
+		(mention: SelectedMention) => {
+			if (!isActionMention(mention)) {
+				return;
 			}
-		: minHeight
-			? { ...theme, minHeight }
-			: theme;
-
-	const handleChange = (value: string, mentions: SelectedMention[]) => {
-		referenceOptions.setIsSearching(isTypingMentionQuery(DATABASE_MENTION_TRIGGER));
-		onChange(
-			value.replaceAll(CREATE_SKILL_TOKEN, ''),
-			mentions.filter((mention) => mention.id !== CREATE_SKILL_MENTION_ID),
-		);
-	};
-
-	/** "Create a skill" is an action, not a mention: it opens the new skill dialog and leaves the message as it was. */
-	/** "Create a skill" is an action, not a mention: it opens the new skill dialog over the message being written. */
-	const handleMentionAdded = (mention: SelectedMention) => {
-		if (mention.id !== CREATE_SKILL_MENTION_ID) {
-			return;
-		}
-		setTimeout(() => promptRef.current && removeCreateSkillPill(promptRef.current));
-		setIsNewSkillOpen(true);
-	};
+			setTimeout(() => promptRef.current && removeActionPill(promptRef.current, mention));
+			const filePath = getFilePathFromMentionId(mention.id);
+			if (filePath) {
+				onFileMentioned?.({ path: filePath, filename: mention.label });
+			} else {
+				setIsNewSkillOpen(true);
+			}
+		},
+		[promptRef, setIsNewSkillOpen, onFileMentioned],
+	);
 
 	/** A new personal skill is mentioned in the message, ready to use; a team skill only exists once published. */
-	const handleSkillCreated = (skill: CreatedSkill) => {
-		if (skill.scope === 'personal') {
-			promptRef.current?.appendMention(
-				{ id: skill.name, label: skill.name, icon: <Slash className='skill-mention-icon' /> },
-				SKILL_MENTION_TRIGGER,
-			);
-		}
-	};
+	const handleSkillCreated = useCallback(
+		(skill: CreatedSkill) => {
+			if (skill.scope === 'personal') {
+				promptRef.current?.appendMention(
+					{ id: skill.name, label: skill.name, icon: <Slash className='skill-mention-icon' /> },
+					SKILL_MENTION_TRIGGER,
+				);
+			}
+		},
+		[promptRef],
+	);
 
 	return (
 		<>
@@ -195,51 +299,14 @@ export function ChatPrompt({
 				ref={promptRef}
 				initialValue={initialValue}
 				placeholder={placeholder}
-				mentionConfigs={[
-					{
-						trigger: SKILL_MENTION_TRIGGER,
-						menuPosition: 'above',
-						options: [
-							...toSkillMentionOptions(skills ?? []),
-							...(canCreateSkill ? [CREATE_SKILL_OPTION] : []),
-						],
-					},
-					...(storyMentionOptions.length > 0
-						? [
-								{
-									trigger: story.MENTION_TRIGGER,
-									menuPosition: 'above' as const,
-									options: storyMentionOptions,
-								},
-							]
-						: []),
-					{
-						trigger: DATABASE_MENTION_TRIGGER,
-						menuPosition: 'above',
-						options: referenceOptions.options,
-					},
-					...(citationOptions.length > 0
-						? [
-								{
-									trigger: CITATION_MENTION_TRIGGER,
-									menuPosition: 'above' as const,
-									options: citationOptions,
-								},
-							]
-						: []),
-				]}
+				mentionConfigs={mentionConfigs}
 				onChange={handleChange}
-				onEnter={onEnter}
+				onEnter={onEnter && handleEnter}
 				onMentionAdded={handleMentionAdded}
 				onMentionDeleted={onMentionDeleted}
 				submitOnEnter={submitOnEnter}
 				className={cn('w-full nao-input', growWithContent && 'nao-input-grow')}
-				style={
-					{
-						'--prompt-min-height': promptTheme.minHeight,
-						'--prompt-max-height': maxHeight,
-					} as React.CSSProperties
-				}
+				style={promptStyle}
 				theme={promptTheme}
 			/>
 			<MentionOriginPreview owner={referenceOptions.originOwner} origins={referenceOptions.origins} />
@@ -254,7 +321,7 @@ export function ChatPrompt({
 			/>
 		</>
 	);
-}
+});
 
 /** The Context Hub opens a new skill in place, beside this chat: leaving for the editor would drop unsaved edits. */
 function isContextHubPathname(pathname: string): boolean {
@@ -263,30 +330,62 @@ function isContextHubPathname(pathname: string): boolean {
 
 const CONTEXT_HUB_PATHNAMES = ['/context-hub', '/settings/context-explorer'];
 
+/** The message a prompt holds, without the action pills a citation kept in it. */
+export function readPromptMessage(prompt: PromptHandle): { text: string; mentions: SelectedMention[] } {
+	return withoutActionPills(prompt.getValue(), prompt.getMentions());
+}
+
 /**
- * The prompt cannot drop one mention, so it is rewritten without the "Create a skill" pill. Citation pills cannot be
- * rebuilt from the text alone, so a prompt holding one keeps the pill, which the change handler leaves out anyway.
+ * The prompt cannot drop one mention, so it is rewritten without the action pill. Citation pills cannot be
+ * rebuilt from the text alone, so a prompt holding one keeps the pill, which every reader of the prompt leaves out.
  */
-function removeCreateSkillPill(prompt: PromptHandle): void {
-	const mentions = prompt.getMentions().filter((mention) => mention.id !== CREATE_SKILL_MENTION_ID);
+function removeActionPill(prompt: PromptHandle, action: SelectedMention): void {
+	const mentions = prompt.getMentions().filter((mention) => mention.id !== action.id);
 	if (mentions.some((mention) => mention.trigger === CITATION_MENTION_TRIGGER)) {
 		return;
 	}
-	const text = prompt.getValue().replaceAll(CREATE_SKILL_TOKEN, '');
+	const text = prompt.getValue().replaceAll(toMentionToken(action), '');
 	prompt.clear();
 	writeCitedText(prompt, text, [], mentions);
 	prompt.focus();
 }
 
+function isActionMention(mention: SelectedMention): boolean {
+	return mention.id === CREATE_SKILL_MENTION_ID || getFilePathFromMentionId(mention.id) !== null;
+}
+
+function withoutActionPills(value: string, mentions: SelectedMention[]) {
+	return {
+		text: mentions
+			.filter(isActionMention)
+			.reduce((text, mention) => text.replaceAll(toMentionToken(mention), ''), value),
+		mentions: mentions.filter((mention) => !isActionMention(mention)),
+	};
+}
+
+function toMentionToken(mention: SelectedMention): string {
+	return `${mention.trigger}[${mention.id}]`;
+}
+
 /**
  * The menu searches every level of the options it is given, which would list the quick picks twice and
  * offer the browse-only containers. So it browses the tree, and searches a flat list of mentionable items.
+ * Only the chat's own input offers the objects of the chat: the ask bar sends its question to a fork, where the
+ * charts get new ids.
  */
-function useReferenceOptions() {
+function useReferenceOptions(enabled: boolean, chatObjects: 'all' | 'none') {
 	const [isSearching, setIsSearching] = useState(false);
-	const { browseOptions, searchOptions, origins } = useReferenceMentionMenu({ excludeCurrentChat: true });
+	const { browseOptions, searchOptions, origins } = useReferenceMentionMenu({
+		excludeCurrentChat: true,
+		enabled,
+		chatObjects,
+	});
+	const { browseConnectors, connectors } = useConnectorMentionOptions(enabled);
 	const originOwner = useId();
-	const shownOptions = isSearching ? searchOptions : browseOptions;
+	const shownOptions = useMemo(
+		() => (isSearching ? [...connectors, ...searchOptions] : [...browseOptions, ...browseConnectors]),
+		[isSearching, connectors, searchOptions, browseOptions, browseConnectors],
+	);
 	const options = useMemo(
 		() => shownOptions.map((option) => withOriginMarker(option, originOwner)),
 		[shownOptions, originOwner],
@@ -372,7 +471,6 @@ function placeCaretAtEnd(editor: HTMLElement) {
 
 /** Skill names are lowercase letters, digits and dashes, so this id never collides with a skill. */
 const CREATE_SKILL_MENTION_ID = ':create-skill';
-const CREATE_SKILL_TOKEN = `${SKILL_MENTION_TRIGGER}[${CREATE_SKILL_MENTION_ID}]`;
 const CREATE_SKILL_OPTION: MentionOption = {
 	id: CREATE_SKILL_MENTION_ID,
 	label: 'Create a skill',

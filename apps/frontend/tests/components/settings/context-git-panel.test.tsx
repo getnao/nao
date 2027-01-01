@@ -38,6 +38,9 @@ vi.mock('@/main', () => ({
 				}),
 			},
 		},
+		project: {
+			getWarehouseConfigSummaries: { queryKey: () => ['warehouse-config-summaries'] },
+		},
 		contextExplorer: {
 			getRepositoryStatus: {
 				queryOptions: () => ({

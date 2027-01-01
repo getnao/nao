@@ -23,6 +23,9 @@ vi.mock('@tanstack/react-router', () => ({
 
 vi.mock('@/main', () => ({
 	trpc: {
+		project: {
+			getWarehouseConfigSummaries: { queryKey: () => ['warehouse-config-summaries'] },
+		},
 		contextExplorer: {
 			getLiveContextPullHistory: {
 				queryOptions: () => ({
@@ -98,10 +101,12 @@ describe('LiveContextUpdateSettings historical diffs', () => {
 		const { queryClient } = renderSettings();
 		const fileLink = await findHistoricalFileLink();
 		mocks.fileExplorerAction = 'switch';
+		queryClient.setQueryData(['warehouse-config-summaries'], []);
 
 		await act(async () => {
 			await invalidateExplorerQueries(queryClient);
 		});
+		expect(queryClient.getQueryState(['warehouse-config-summaries'])?.isInvalidated).toBe(true);
 		const historyCallsBeforeClick = mocks.getHistory.mock.calls.length;
 		fireEvent.click(fileLink);
 

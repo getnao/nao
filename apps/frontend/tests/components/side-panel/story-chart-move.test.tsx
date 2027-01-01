@@ -14,6 +14,7 @@ import {
 	topLevelBlockPositions,
 } from '@/components/side-panel/story-block-selection';
 import { StoryTabbedEditor } from '@/components/side-panel/story-tabbed-editor';
+import { TooltipProvider } from '@/components/ui/tooltip';
 
 vi.hoisted(() => {
 	Object.defineProperty(window.URL, 'createObjectURL', {
@@ -309,7 +310,7 @@ describe('edit-mode chart actions', () => {
 		expect(submenu?.classList.contains('border-border/50')).toBe(true);
 		expect(submenu?.classList.contains('shadow-xl')).toBe(true);
 		expect(destinationItem.getAttribute('role')).toBe('menuitem');
-		for (const className of ['rounded-sm', 'py-0.5', 'pr-2', 'pl-2', 'text-sm', 'font-normal', 'leading-5']) {
+		for (const className of ['rounded-lg', 'py-0.5', 'pr-2', 'pl-2', 'text-sm', 'font-normal', 'leading-5']) {
 			expect(destinationItem.classList.contains(className)).toBe(true);
 		}
 		for (const className of ['py-1', 'py-2', 'pr-8', 'text-xs', 'font-medium', 'leading-none']) {
@@ -554,6 +555,18 @@ describe('edit-mode chart actions', () => {
 		await waitFor(() => expect(screen.queryByText('Chart q1')).toBeNull());
 		expect(readSnapshot()).not.toContain(rawTag);
 	});
+
+	it('splits a story without tabs into its content and a new empty tab', async () => {
+		render(<EditorHarness code={`Before\n\n${rawTag}`} />);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Add tab' }));
+
+		await waitFor(() => expect(screen.queryByText('Chart q1')).toBeNull());
+		expect(readSnapshotTabs()).toEqual([
+			{ title: 'Overview', innerCode: `\nBefore\n\n${rawTag}\n` },
+			{ title: 'New tab', innerCode: '\n\n' },
+		]);
+	});
 });
 
 function EditorHarness({
@@ -569,7 +582,7 @@ function EditorHarness({
 	const [snapshot, setSnapshot] = useState('');
 
 	return (
-		<>
+		<TooltipProvider>
 			<StoryTabbedEditor code={code} editorRef={editorRef} getCodeRef={getCodeRef} />
 			<button type='button' onClick={() => setSnapshot(getCodeRef.current?.() ?? '')}>
 				Snapshot
@@ -616,7 +629,7 @@ function EditorHarness({
 				Select first block
 			</button>
 			<output>{snapshot}</output>
-		</>
+		</TooltipProvider>
 	);
 }
 

@@ -292,6 +292,16 @@ describe('SystemPrompt live story follow-up', () => {
 	});
 });
 
+describe('SystemPrompt query tables', () => {
+	it.each([
+		[true, true],
+		[false, false],
+	])('asks for table tags instead of Markdown tables only in the web app (%s)', (queryTablesEnabled, expected) => {
+		const markdown = renderToMarkdown(SystemPrompt({ options: { queryTablesEnabled } }));
+		expect(markdown.includes('Never copy query results into a Markdown table.')).toBe(expected);
+	});
+});
+
 describe('SystemPrompt saved files rules', () => {
 	it('tells the agent grep also searches inside saved files on a filesystem backend', () => {
 		const markdown = renderToMarkdown(SystemPrompt({ options: { canGrepSavedFiles: true } }));
@@ -330,6 +340,29 @@ describe('SystemPrompt saved files rules', () => {
 		expect(markdown).toContain('**load_skill** with **custom-story-kit**');
 		expect(markdown).toContain('- **custom-story-kit** — ');
 		expect(markdown).not.toContain('useStoryState("key", initial)');
+	});
+
+	it.each([
+		{ toolNames: ['story', 'write', 'load_skill', 'page_preview', 'page_render'], listed: true },
+		{ toolNames: ['story', 'write', 'load_skill'], listed: false },
+	])('lists the inline-page skill only with the tools that show a page: $listed', ({ toolNames, listed }) => {
+		const markdown = renderToMarkdown(SystemPrompt({ toolNames, options: { customStoriesEnabled: true } }));
+		expect(markdown.includes('- **inline-page** — ')).toBe(listed);
+		expect(markdown.includes('**load_skill** with **inline-page**')).toBe(listed);
+	});
+
+	it.each([
+		{ toolNames: ['story', 'write', 'page_preview', 'page_render'], storyFirst: true },
+		{ toolNames: ['story', 'write'], storyFirst: false },
+	])('settles page or story before the custom format only where pages exist: $storyFirst', (row) => {
+		const markdown = renderToMarkdown(
+			SystemPrompt({ toolNames: row.toolNames, options: { customStoriesEnabled: true } }),
+		);
+		const pageChoice = markdown.indexOf('pick the lightest that fits');
+		const formatChoice = markdown.indexOf('Once a story is the right answer, choose custom');
+
+		expect(pageChoice >= 0 && pageChoice < formatChoice).toBe(row.storyFirst);
+		expect(markdown.includes('Choose custom when any of these holds')).toBe(!row.storyFirst);
 	});
 
 	it('does not list the story-kit skill when the run cannot author custom stories', () => {
@@ -687,5 +720,46 @@ describe('SystemPrompt personal skills', () => {
 		const markdown = renderToMarkdown(SystemPrompt({ personalSkills, toolNames: ['read'] }));
 
 		expect(markdown).not.toContain('Personal Skills');
+	});
+});
+
+describe('SystemPrompt cacheable prefix ordering', () => {
+	it('places mutable per-user sections after shared static rules and preloaded skills', () => {
+		const markdown = renderToMarkdown(
+			SystemPrompt({
+				timezone: 'America/New_York',
+				userRules: 'UNIQUE_PROJECT_RULE',
+				preloadedSkills: [
+					{
+						name: 'finance',
+						description: 'Finance',
+						location: '/agent/skills/finance.md',
+						content: 'UNIQUE_PRELOADED',
+					},
+				],
+				trustedStories: [
+					{
+						id: 's1',
+						title: 'UNIQUE_STORY',
+						author: 'Alice',
+						format: 'classic',
+						pinned: true,
+						certified: true,
+						updatedAt: '2026-03-01',
+					},
+				],
+				personalSkills: [{ name: 'my-skill', description: 'UNIQUE_PERSONAL_SKILL', body: 'body' }],
+				sandboxSecrets: [{ name: 'UNIQUE_SECRET', description: 'Secret' }],
+				memories: [{ id: 'm1', content: 'UNIQUE_MEMORY', category: 'global_rule' } as never],
+			}),
+		);
+
+		const lastStaticIdx = Math.max(markdown.indexOf('UNIQUE_PROJECT_RULE'), markdown.indexOf('UNIQUE_PRELOADED'));
+		expect(lastStaticIdx).toBeGreaterThan(0);
+		expect(markdown.indexOf("Today's date is")).toBeGreaterThan(lastStaticIdx);
+		expect(markdown.indexOf('UNIQUE_STORY')).toBeGreaterThan(lastStaticIdx);
+		expect(markdown.indexOf('UNIQUE_PERSONAL_SKILL')).toBeGreaterThan(lastStaticIdx);
+		expect(markdown.indexOf('UNIQUE_SECRET')).toBeGreaterThan(lastStaticIdx);
+		expect(markdown.indexOf('UNIQUE_MEMORY')).toBeGreaterThan(lastStaticIdx);
 	});
 });

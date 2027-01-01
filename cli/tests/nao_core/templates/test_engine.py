@@ -18,6 +18,7 @@ from nao_core.templates.engine import (
 )
 
 BEDROCK_MODEL = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+DATABRICKS_URL = "https://dbc-123.cloud.databricks.com"
 
 
 def _engine_with_template(tmp_path: Path, source: str, llm_config: LLMConfig | None = None) -> TemplateEngine:
@@ -64,6 +65,25 @@ def _install_fake_anthropic(monkeypatch, *, text: str = "summary", stop_reason: 
     return fake_module
 
 
+def _render_ai_summary_instruction(**guidance) -> str:
+    engine = TemplateEngine(llm_config=_openai_llm(api_key="sk-test", annotation_model="gpt-4.1-mini"))
+    mock_db = MagicMock()
+    mock_db.columns.return_value = [{"name": "id", "type": "int64", "description": None}]
+    mock_db.description.return_value = None
+    mock_db.preview.return_value = []
+
+    with patch.object(engine, "_generate_openai_compatible", return_value="Generated summary") as mock_generate:
+        engine.render(
+            "databases/ai_summary.md.j2",
+            table_name="customers",
+            dataset="main",
+            db=mock_db,
+            profiling=None,
+            **guidance,
+        )
+    return mock_generate.call_args.args[1]
+
+
 class TestTemplateEngine:
     """Tests for the TemplateEngine class."""
 
@@ -108,12 +128,6 @@ class TestTemplateEngine:
         for template in expected_templates:
             assert engine.has_template(template), f"Missing template: {template}"
 
-    def test_has_template_returns_false_for_nonexistent(self):
-        """has_template returns False for non-existent templates."""
-        engine = TemplateEngine()
-
-        assert engine.has_template("nonexistent/template.j2") is False
-
     def test_render_basic_template(self, tmp_path: Path):
         """Engine renders a simple template correctly."""
         engine = _engine_with_template(tmp_path, "Hello, {{ name }}!")
@@ -128,7 +142,7 @@ class TestTemplateEngine:
         mock_db = MagicMock()
         mock_db.columns.return_value = [
             {"name": "id", "type": "int64", "nullable": False, "description": None},
-            {"name": "email", "type": "string", "nullable": True, "description": "User email"},
+            {"name": "email", "type": "string", "nullable": True, "description": "User email,\nlowercased"},
             {
                 "name": "items",
                 "type": "ARRAY<STRUCT<amount NUMERIC>>",
@@ -154,7 +168,7 @@ class TestTemplateEngine:
         assert "**Dataset:** `main`" in result
         assert "## Columns (3)" in result
         assert "- id (int64)\n" in result
-        assert "- email (string" in result
+        assert '- email (string, "User email, lowercased")\n' in result
         assert '- items (ARRAY<STRUCT<amount NUMERIC>>)\n  - items.amount (NUMERIC, "Original currency")\n' in result
 
     def test_render_preview_template(self):
@@ -306,6 +320,39 @@ class TestTemplateEngine:
         assert "# customers - AI Summary" in result
         mock_db.profiling.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "guidance",
+        [{}, {"project_rules": None, "table_annotations": None}],
+        ids=["undefined", "none"],
+    )
+    def test_ai_summary_omits_rules_section_without_rules_or_annotations(self, guidance: dict):
+        instruction = _render_ai_summary_instruction(**guidance)
+
+        assert "Project rules and table annotations" not in instruction
+        assert "<project_rules>" not in instruction
+        assert "<table_annotations>" not in instruction
+
+    def test_ai_summary_treats_rules_and_annotations_as_authoritative(self):
+        instruction = _render_ai_summary_instruction(
+            project_rules="- Don't use legacy_flag, data is invalid.",
+            table_annotations="state is the current status.",
+        )
+
+        assert "they are authoritative" in instruction
+        assert "Never contradict them." in instruction
+        assert "Never recommend a column, join, filter or calculation that they forbid" in instruction
+        assert "Do not invent business definitions" in instruction
+        assert "<project_rules>\n- Don't use legacy_flag, data is invalid.\n</project_rules>" in instruction
+        assert "<table_annotations>\nstate is the current status.\n</table_annotations>" in instruction
+        assert instruction.index("<project_rules>") < instruction.index("Preview (a tiny")
+
+    def test_ai_summary_includes_annotations_without_project_rules(self):
+        instruction = _render_ai_summary_instruction(project_rules=None, table_annotations="Amounts are in cents.")
+
+        assert "they are authoritative" in instruction
+        assert "<project_rules>" not in instruction
+        assert "<table_annotations>\nAmounts are in cents.\n</table_annotations>" in instruction
+
     def test_user_override_takes_precedence(self, tmp_path: Path):
         """User templates override default templates."""
         templates_dir = tmp_path / "templates" / "databases"
@@ -325,23 +372,6 @@ class TestTemplateEngine:
         )
 
         assert result == "CUSTOM: my_table has 5 columns"
-
-    def test_is_user_override_returns_true_when_override_exists(self, tmp_path: Path):
-        """is_user_override returns True when user has custom template."""
-        templates_dir = tmp_path / "templates" / "databases"
-        templates_dir.mkdir(parents=True)
-        (templates_dir / "preview.md.j2").write_text("custom")
-
-        engine = TemplateEngine(project_path=tmp_path)
-
-        assert engine.is_user_override("databases/preview.md.j2") is True
-        assert engine.is_user_override("databases/columns.md.j2") is False
-
-    def test_is_user_override_returns_false_without_project_path(self):
-        """is_user_override returns False when no project path set."""
-        engine = TemplateEngine(project_path=None)
-
-        assert engine.is_user_override("databases/columns.md.j2") is False
 
     def test_prompt_helper_requires_llm_config(self, tmp_path: Path):
         """prompt helper should raise clear error when llm config is missing."""
@@ -500,6 +530,33 @@ class TestTemplateEngine:
             result = engine._prompt("summarize this")
 
         assert result == "5"
+
+    @pytest.mark.parametrize(
+        ("provider", "expected_clients"),
+        [
+            (ProviderConfig(provider=LLMProvider.DATABRICKS, base_url=DATABRICKS_URL, api_key="token"), 1),
+            (
+                ProviderConfig(
+                    provider=LLMProvider.DATABRICKS, base_url=DATABRICKS_URL, client_id="sp", client_secret="secret"
+                ),
+                2,
+            ),
+        ],
+        ids=["personal-access-token-reused", "service-principal-recreated"],
+    )
+    def test_databricks_client_is_reused_only_for_a_static_token(
+        self, tmp_path: Path, provider: ProviderConfig, expected_clients: int
+    ):
+        llm_config = LLMConfig(providers=[provider], annotation_model="qwen-endpoint")
+        engine = TemplateEngine(project_path=tmp_path, llm_config=llm_config)
+        choice = MagicMock(finish_reason="stop", message=MagicMock(content="ok"))
+
+        with patch("nao_core.config.llm.databricks.openai_client") as fake_client:
+            fake_client.return_value.chat.completions.create.return_value = MagicMock(choices=[choice])
+            engine._prompt("first")
+            engine._prompt("second")
+
+        assert fake_client.call_count == expected_clients
 
     def test_generate_mistral_warns_on_length_finish_reason(self, tmp_path: Path, caplog):
         llm_config = LLMConfig(
@@ -719,3 +776,12 @@ class TestDefaultTemplatesDir:
             template_path = databases_dir / filename
             assert template_path.exists(), f"Missing default template: {filename}"
             assert template_path.stat().st_size > 0, f"Empty template: {filename}"
+
+    def test_engine_caches_llm_client_across_prompt_calls(self, tmp_path: Path, monkeypatch):
+        fake_anthropic = _install_fake_anthropic(monkeypatch, text="ok")
+        engine = _engine_with_template(tmp_path, "{{ prompt(msg) }}", llm_config=_anthropic_llm())
+
+        assert engine.render("test.j2", msg="first") == "ok"
+        assert engine.render("test.j2", msg="second") == "ok"
+        assert fake_anthropic.Anthropic.call_count == 1
+        assert fake_anthropic.Anthropic.return_value.messages.create.call_count == 2

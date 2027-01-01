@@ -1,3 +1,4 @@
+import { NOTIFICATION_SETTING_KINDS, type NotificationCategory, type NotificationChannel } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
@@ -6,10 +7,12 @@ import * as notificationQueries from '../queries/notification.queries';
 import * as notificationUnsubscribeQueries from '../queries/notification-unsubscribe.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyDeliveryQueries from '../queries/story-delivery.queries';
-import { buildStoryUnsubscribeScope } from '../services/notification-unsubscribe';
+import { emailService } from '../services/email';
+import { buildCategoryUnsubscribeScope, buildStoryUnsubscribeScope } from '../services/notification-unsubscribe';
 import { projectProtectedProcedure, protectedProcedure } from './trpc';
 
 const STORY_SUBSCRIPTION_CHANNELS = ['email', 'slack'] as const;
+const SETTING_KIND_IDS = ['requests', 'problems', 'shared', 'refreshes', 'feedback', 'budgets'] as const;
 
 type StorySubscriptionChannel = (typeof STORY_SUBSCRIPTION_CHANNELS)[number];
 type StoryChannelSubscription = { available: boolean; subscribed: boolean };
@@ -77,7 +80,84 @@ export const notificationRoutes = {
 			}
 			return { success: true };
 		}),
+
+	getPreferences: projectProtectedProcedure.query(async ({ ctx }) => {
+		const scopes = new Set(await notificationUnsubscribeQueries.listScopes(ctx.user.id));
+		return {
+			emailAvailable: emailService.isEnabled(),
+			kinds: NOTIFICATION_SETTING_KINDS.map((kind) => ({
+				id: kind.id,
+				label: kind.label,
+				description: kind.description,
+				inboxLocked: kind.inboxLocked,
+				channels: {
+					in_app: isKindEnabled(scopes, 'in_app', kind.categories) || kind.inboxLocked,
+					email: isKindEnabled(scopes, 'email', kind.categories),
+					slack: isKindEnabled(scopes, 'slack', kind.categories),
+				},
+			})),
+		};
+	}),
+
+	setChannel: projectProtectedProcedure
+		.input(
+			z.object({
+				kindId: z.enum(SETTING_KIND_IDS),
+				channel: z.enum(['in_app', 'email', 'slack']),
+				enabled: z.boolean(),
+			}),
+		)
+		.mutation(async ({ ctx, input }) => {
+			const kind = NOTIFICATION_SETTING_KINDS.find((candidate) => candidate.id === input.kindId);
+			if (!kind) {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: 'Unknown notification kind.' });
+			}
+			if (kind.inboxLocked && input.channel === 'in_app') {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: 'These items always stay in the Inbox.' });
+			}
+			await Promise.all(
+				kind.categories.map((category) => {
+					const scope = buildCategoryUnsubscribeScope(input.channel, category);
+					return input.enabled
+						? notificationUnsubscribeQueries.removeUnsubscribe(ctx.user.id, scope)
+						: notificationUnsubscribeQueries.addUnsubscribe(ctx.user.id, scope);
+				}),
+			);
+			return { success: true };
+		}),
+
+	setAllForChannel: projectProtectedProcedure
+		.input(
+			z.object({
+				channel: z.enum(['in_app', 'email', 'slack']),
+				enabled: z.boolean(),
+			}),
+		)
+		.mutation(async ({ ctx, input }) => {
+			await Promise.all(
+				NOTIFICATION_SETTING_KINDS.flatMap((kind) => {
+					if (kind.inboxLocked && input.channel === 'in_app') {
+						return [];
+					}
+					return kind.categories.map((category) => {
+						const scope = buildCategoryUnsubscribeScope(input.channel, category);
+						return input.enabled
+							? notificationUnsubscribeQueries.removeUnsubscribe(ctx.user.id, scope)
+							: notificationUnsubscribeQueries.addUnsubscribe(ctx.user.id, scope);
+					});
+				}),
+			);
+			return { success: true };
+		}),
 };
+
+function isKindEnabled(
+	scopes: Set<string>,
+	channel: NotificationChannel,
+	categories: readonly NotificationCategory[],
+): boolean {
+	return categories.every((category) => !scopes.has(buildCategoryUnsubscribeScope(channel, category)));
+}
 
 async function assertStoryAccess(userId: string, storyId: string): Promise<void> {
 	const canAccess = await storyQueries.canUserAccessStory(storyId, userId);

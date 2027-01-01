@@ -90,6 +90,52 @@ function valueRank(value: unknown): ValueRank {
 	return ValueRank.Text;
 }
 
+/**
+ * The columns and first rows a table tag selects from a query result.
+ * Column names match case-insensitively; unknown ones are skipped, and when none match every column shows.
+ */
+export function selectTableData<Row extends Record<string, unknown>>(
+	selection: { columns?: string[]; limit?: number },
+	columns: string[],
+	rows: Row[],
+): { columns: string[]; rows: Row[] } {
+	const columnsByName = new Map(columns.map((column) => [column.toLowerCase(), column]));
+	const selectedColumns = (selection.columns ?? []).flatMap((name) => columnsByName.get(name.toLowerCase()) ?? []);
+	return {
+		columns: selectedColumns.length > 0 ? selectedColumns : columns,
+		rows: selection.limit ? rows.slice(0, selection.limit) : rows,
+	};
+}
+
+/** The columns and rows a table tag selects, as a Markdown table with readable headers. */
+export function selectedTableToMarkdown(
+	selection: { columns?: string[]; limit?: number },
+	columns: string[],
+	rows: Record<string, unknown>[],
+	dateFormat?: DateFormatSettings | null,
+): string {
+	const selected = selectTableData(selection, columns, rows);
+	return [
+		markdownTableRow(selected.columns.map(formatColumnLabel)),
+		markdownTableRow(selected.columns.map(() => '---')),
+		...selected.rows.map((row) =>
+			markdownTableRow(selected.columns.map((column) => formatCellValue(row[column], dateFormat))),
+		),
+	].join('\n');
+}
+
+function markdownTableRow(values: string[]): string {
+	return `| ${values.map(escapeMarkdownTableCell).join(' | ')} |`;
+}
+
+/** Query values are literal text: their asterisks, brackets or tags must not turn into formatting. */
+function escapeMarkdownTableCell(value: string): string {
+	return value
+		.replace(/\s*\r?\n\s*/g, ' ')
+		.trim()
+		.replace(/[\\`*_[\]<>~|]/g, '\\$&');
+}
+
 export function formatColumnLabel(column: string): string {
 	return column
 		.replace(/_/g, ' ')
