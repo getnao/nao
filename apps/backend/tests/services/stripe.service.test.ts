@@ -103,6 +103,7 @@ import {
 	getCloudSubscriptionPlan,
 	getCloudUpcomingInvoice,
 	getStripeClient,
+	hasStripeBillingProtection,
 	listCloudInvoices,
 	listCloudSubscriptions,
 	listCurrentCloudSubscriptions,
@@ -985,6 +986,23 @@ describe('cloud Checkout', () => {
 		stripeMocks.listSubscriptions.mockReturnValue(paginatedList([subscription]));
 
 		await expect(listCloudSubscriptions('cus_cloud')).resolves.toEqual([{ kind: 'paid-cloud', subscription }]);
+	});
+
+	it.each([
+		{ mode: 'subscription', subscription: null, protected: true },
+		{ mode: 'payment', subscription: null, protected: false },
+		{ mode: null, subscription: cloudSubscription({ status: 'active' }), protected: true },
+		{ mode: null, subscription: cloudSubscription({ status: 'canceled' }), protected: false },
+		{ mode: null, subscription: cloudTrialSubscription(), protected: false },
+	])('checks Stripe directly for cleanup protection ($mode, $subscription.status)', async (testCase) => {
+		const { mode, subscription } = testCase;
+		stripeMocks.listCheckoutSessions.mockReturnValue(paginatedList(mode ? [{ mode }] : []));
+		stripeMocks.listSubscriptions.mockReturnValue(paginatedList(subscription ? [subscription] : []));
+
+		await expect(hasStripeBillingProtection('cus_cloud')).resolves.toBe(testCase.protected);
+		expect(stripeMocks.listCheckoutSessions).toHaveBeenCalledWith(
+			expect.objectContaining({ customer: 'cus_cloud', status: 'open' }),
+		);
 	});
 
 	it('finds only subscriptions on the configured cloud Product', async () => {

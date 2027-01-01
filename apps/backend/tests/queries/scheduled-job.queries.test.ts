@@ -47,6 +47,34 @@ describe('upsertRecurringJob', () => {
 			expect(job.attempts).toBe(1);
 		},
 	);
+
+	it.each(['failed', 'pending', 'paused'] as const)(
+		'only resets the schedule of failed jobs (%s)',
+		async (status) => {
+			const previous = await insertJob({ status });
+			const job = await upsertRecurringJob({
+				name: previous.name,
+				cron: '0 9 * * *',
+				uniqueKey: UNIQUE_KEY,
+				runAt: NEXT_RUN_AT,
+			});
+
+			expect(job.cron).toBe('0 9 * * *');
+			if (status === 'failed') {
+				expect(job).toMatchObject({
+					id: previous.id,
+					status: 'pending',
+					runAt: NEXT_RUN_AT,
+					attempts: 0,
+					lastError: null,
+					lockedAt: null,
+					lockedBy: null,
+				});
+			} else {
+				expect(job).toMatchObject({ status, runAt: previous.runAt, attempts: previous.attempts });
+			}
+		},
+	);
 });
 
 describe('rescheduleJob', () => {
@@ -114,7 +142,7 @@ describe('getActiveStoryJobStatus', () => {
 	});
 });
 
-async function insertJob({ status }: { status: 'running' | 'paused' }) {
+async function insertJob({ status }: { status: 'running' | 'paused' | 'failed' | 'pending' }) {
 	await db.insert(s.scheduledJob).values({
 		id: 'job-1',
 		name: 'automation.run',
@@ -123,7 +151,8 @@ async function insertJob({ status }: { status: 'running' | 'paused' }) {
 		payload: { automationId: 'automation-1' },
 		runAt: new Date('2026-09-28T10:00:00.000Z'),
 		status,
-		attempts: 1,
+		attempts: status === 'failed' ? 5 : 1,
+		lastError: status === 'failed' ? "No handler registered for 'automation.run'" : null,
 		lockedAt: new Date('2026-09-28T10:00:00.000Z'),
 		lockedBy: WORKER_ID,
 	});

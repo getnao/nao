@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
 	assertAccess: vi.fn(),
 	getOrganizationWithBilling: vi.fn(),
 	attachCustomer: vi.fn(),
+	protectWorkspaceForSubscriptionCheckout: vi.fn(),
 	reconcileCustomer: vi.fn(),
 	createCheckout: vi.fn(),
 	createCreditTopUpCheckout: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock('../../src/queries/user.queries', () => ({
 vi.mock('../../src/queries/billing.queries', () => ({
 	attachStripeCustomer: mocks.attachCustomer,
 	getOrganizationWithBilling: mocks.getOrganizationWithBilling,
+	protectWorkspaceForSubscriptionCheckout: mocks.protectWorkspaceForSubscriptionCheckout,
 }));
 
 vi.mock('../../src/services/billing-reconciliation.service', () => ({
@@ -68,6 +70,7 @@ const adminInput = { userId: 'user-id', organizationId: 'org-id' };
 describe('billing management organization loading', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mocks.protectWorkspaceForSubscriptionCheckout.mockResolvedValue(true);
 	});
 
 	it('rejects a missing organization', async () => {
@@ -77,6 +80,29 @@ describe('billing management organization loading', () => {
 			codeMessage: 'NOT_FOUND',
 		});
 	});
+
+	it.each([
+		{ create: createCloudTrialCheckoutForAdmin, billing: null, request: mocks.createCheckout },
+		{
+			create: createCloudResubscribeForAdmin,
+			billing: { billingStatus: 'canceled', stripeCustomerId: 'cus_cloud', stripeSubscriptionId: 'sub_old' },
+			request: mocks.createResubscribe,
+		},
+	])(
+		'does not open Stripe Checkout after checkout protection loses to cleanup ($create.name)',
+		async ({ create, billing, request }) => {
+			mocks.getOrganizationWithBilling.mockResolvedValue({ id: 'org-id', name: 'Organization', billing });
+			mocks.getUser.mockResolvedValue({ email: 'admin@example.com' });
+			mocks.createCustomer.mockResolvedValue({ id: 'cus_cloud' });
+			mocks.attachCustomer.mockResolvedValue({ stripeCustomerId: 'cus_cloud' });
+			mocks.protectWorkspaceForSubscriptionCheckout.mockResolvedValue(false);
+
+			await expect(
+				create({ ...adminInput, planKey: 'cloud_unlimited_monthly_v1', currency: 'usd' }),
+			).rejects.toThrow('This workspace has been deactivated');
+			expect(request).not.toHaveBeenCalled();
+		},
+	);
 
 	it('allows credit top-ups after Cloud entitlement expires', async () => {
 		mocks.getOrganizationWithBilling.mockResolvedValue({

@@ -1,4 +1,4 @@
-import { and, eq, gt, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, exists, gt, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
 
 import s, {
 	DBOrganization,
@@ -8,9 +8,17 @@ import s, {
 } from '../db/abstractSchema';
 import { db, type DBExecutor } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
-import type { BillingStatus, CloudBillingPolicy } from '../types/billing';
+import { lockForNoKeyUpdate } from '../db/lock-for-update';
+import { rows, runStepsInTransaction } from '../db/query-steps';
+import {
+	BILLING_STATUSES,
+	type BillingStatus,
+	type CloudBillingPolicy,
+	isTerminalBillingStatus,
+} from '../types/billing';
 
 const CLOUD_BILLING_POLICY_ID = 'default';
+const TERMINAL_BILLING_STATUSES = BILLING_STATUSES.filter(isTerminalBillingStatus);
 
 export interface SubscriptionProjection {
 	billingPlan: string | null;
@@ -55,6 +63,23 @@ export async function getOrganizationBilling(orgId: string): Promise<DBOrganizat
 		.where(eq(s.organizationBilling.orgId, orgId))
 		.execute();
 	return billing ?? null;
+}
+
+export function organizationHasLivePaidSubscription(orgId: typeof s.organization.id) {
+	const billing = s.organizationBilling;
+	return exists(
+		db
+			.select({ orgId: billing.orgId })
+			.from(billing)
+			.where(
+				and(
+					eq(billing.orgId, orgId),
+					isNotNull(billing.stripeSubscriptionId),
+					isNotNull(billing.billingPlan),
+					or(isNull(billing.billingStatus), notInArray(billing.billingStatus, TERMINAL_BILLING_STATUSES)),
+				),
+			),
+	);
 }
 
 /** `db:push` creates the policy table without the row its migration seeds; this adds it with the same defaults. */
@@ -256,19 +281,41 @@ export async function updateSubscriptionProjection(
 	syncToken: string,
 	projection: SubscriptionProjection,
 ): Promise<boolean> {
-	const [updated] = await db
-		.update(s.organizationBilling)
-		.set({ ...projection, billingUpdatedAt: new Date(), billingSyncToken: null })
-		.where(
-			and(
-				eq(s.organizationBilling.orgId, orgId),
-				eq(s.organizationBilling.billingSyncToken, syncToken),
-				eq(s.organizationBilling.stripeCustomerId, projection.stripeCustomerId),
-			),
-		)
-		.returning({ orgId: s.organizationBilling.orgId })
+	return runStepsInTransaction(function* () {
+		const org = s.organization;
+		const [organization] = yield* rows((tx) =>
+			lockForNoKeyUpdate(tx.select({ id: org.id }).from(org).where(eq(org.id, orgId))),
+		);
+		if (!organization) {
+			return false;
+		}
+		const billing = s.organizationBilling;
+		const [updated] = yield* rows((tx) =>
+			tx
+				.update(billing)
+				.set({ ...projection, billingUpdatedAt: new Date(), billingSyncToken: null })
+				.where(
+					and(
+						eq(billing.orgId, orgId),
+						eq(billing.billingSyncToken, syncToken),
+						eq(billing.stripeCustomerId, projection.stripeCustomerId),
+					),
+				)
+				.returning({ orgId: billing.orgId }),
+		);
+		return Boolean(updated);
+	});
+}
+
+export async function protectWorkspaceForSubscriptionCheckout(orgId: string): Promise<boolean> {
+	const org = s.organization;
+	const [workspace] = await db
+		.update(org)
+		.set({ cleanupCancelledAt: new Date(), updatedAt: org.updatedAt })
+		.where(and(eq(org.id, orgId), isNull(org.deactivatedAt)))
+		.returning({ id: org.id })
 		.execute();
-	return Boolean(updated);
+	return Boolean(workspace);
 }
 
 export async function updatePaymentMethodProjection(

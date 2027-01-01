@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 
 import s, { DBSsoProvider, NewSsoProvider } from '../db/abstractSchema';
 import { db } from '../db/db';
+import { runSteps, type Steps, write } from '../db/query-steps';
 
 export type SsoProviderSummary = Pick<DBSsoProvider, 'organizationId' | 'domain' | 'issuer'>;
 
@@ -68,18 +69,23 @@ export const updateSsoProviderConnection = async (
 
 /** Forgets the IdP tokens of every member who signed in through this provider; they get new ones at their next sign-in. */
 export const clearProviderAccountTokens = async (providerId: string): Promise<void> => {
-	await db
-		.update(s.account)
-		.set({
-			accessToken: null,
-			refreshToken: null,
-			idToken: null,
-			accessTokenExpiresAt: null,
-			refreshTokenExpiresAt: null,
-		})
-		.where(eq(s.account.providerId, providerId))
-		.execute();
+	await runSteps(clearProviderAccountTokensSteps(providerId));
 };
+
+export function* clearProviderAccountTokensSteps(providerId: string): Steps<void> {
+	yield* write((tx) =>
+		tx
+			.update(s.account)
+			.set({
+				accessToken: null,
+				refreshToken: null,
+				idToken: null,
+				accessTokenExpiresAt: null,
+				refreshTokenExpiresAt: null,
+			})
+			.where(eq(s.account.providerId, providerId)),
+	);
+}
 
 export const deleteSsoProviderByOrganizationId = async (organizationId: string): Promise<boolean> => {
 	const deleted = await db

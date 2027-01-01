@@ -1,5 +1,19 @@
 import { isLlmProvider, type LlmProvider } from '@nao/shared/types';
-import { and, type Column, eq, gte, inArray, isNotNull, notInArray, or, SQL, sql, SQLWrapper, sum } from 'drizzle-orm';
+import {
+	and,
+	type Column,
+	countDistinct,
+	eq,
+	gte,
+	inArray,
+	isNotNull,
+	notInArray,
+	or,
+	SQL,
+	sql,
+	SQLWrapper,
+	sum,
+} from 'drizzle-orm';
 
 import { DECISION_PROVIDER_META } from '../agents/decision.providers';
 import { type PricedProvider, resolveModelPrices } from '../agents/model-prices';
@@ -21,7 +35,10 @@ import {
 } from '../types/usage';
 import { fillMissingDates, generateDateSeries, getLookbackTimestamp } from '../utils/date';
 import { getProjectAvailableModels, getProjectDeclaredModels } from '../utils/llm';
+import { selectOrgUserMessages } from './org-message-activity.queries';
 import { getAllProjectLlmConfigs } from './project-llm-config.queries';
+
+export { hasRecentOrgMessages } from './org-message-activity.queries';
 
 const COST_COLS = [
 	'provider',
@@ -428,20 +445,16 @@ export const getTotalUsage = async (
  * pass across projects so somebody active in several of them is still one active user.
  */
 export const getOrgActiveUserCount = async (orgId: string, period: UsagePeriodRange): Promise<number> => {
-	const lookbackTs = getLookbackTimestamp(period);
-	const lookbackFilter =
-		dbConfig.dialect === Dialect.Postgres
-			? sql`${s.chatMessage.createdAt} >= ${new Date(lookbackTs).toISOString()}`
-			: sql`${s.chatMessage.createdAt} >= ${lookbackTs}`;
-
-	const rows = await db
-		.select({ activeUsers: sql<number>`count(distinct ${MESSAGE_SENDER_EXPR})` })
-		.from(s.chatMessage)
-		.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
-		.innerJoin(s.project, eq(s.chat.projectId, s.project.id))
-		.where(and(eq(s.project.orgId, orgId), eq(s.chatMessage.role, 'user'), lookbackFilter));
-
-	return Number(rows[0]?.activeUsers ?? 0);
+	const messages = selectOrgUserMessages(
+		db
+			.select({ senderId: MESSAGE_SENDER_EXPR.as('sender_id') })
+			.from(s.chatMessage)
+			.$dynamic(),
+		orgId,
+		new Date(getLookbackTimestamp(period)),
+	).as('org_messages');
+	const [row] = await db.select({ activeUsers: countDistinct(messages.senderId) }).from(messages);
+	return row?.activeUsers ?? 0;
 };
 
 /** The providers usage can be filtered by: a decision-only vendor shows in the totals but is not one of them. */

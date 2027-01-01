@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const testState = vi.hoisted(() => ({
 	project: null as Record<string, unknown> | null,
-	applySlackTransportSettings: vi.fn(),
+	applySlackTransportSettings:
+		vi.fn<typeof import('../../src/queries/project-slack-config.queries').applySlackTransportSettings>(),
 }));
 
 vi.mock('../../src/db/db', () => ({ db: {} }));
@@ -27,7 +28,14 @@ describe('seedSlackConfigFromEnv', () => {
 	beforeEach(() => {
 		originalEnv = { ...process.env };
 		testState.project = { id: 'project-1', slackSettings: null };
-		testState.applySlackTransportSettings.mockReset();
+		testState.applySlackTransportSettings.mockReset().mockImplementation(async (settings) => ({
+			slackBotToken: settings.botToken,
+			slackSigningSecret: settings.signingSecret,
+			slackAppToken: settings.appToken,
+			slackTransportMode: settings.transportMode,
+			slackllmProvider: '',
+			slackllmModelId: '',
+		}));
 	});
 
 	afterEach(() => {
@@ -51,6 +59,12 @@ describe('seedSlackConfigFromEnv', () => {
 		setSlackEnv({});
 		expect(await seedSlackConfigFromEnv()).toBe(false);
 		expect(testState.applySlackTransportSettings).not.toHaveBeenCalled();
+	});
+
+	it('reports no seed when the destination project no longer accepts settings', async () => {
+		setSlackEnv({ SLACK_BOT_TOKEN: 'xoxb-1', SLACK_SIGNING_SECRET: 'sig-1' });
+		testState.applySlackTransportSettings.mockResolvedValueOnce(null);
+		expect(await seedSlackConfigFromEnv()).toBe(false);
 	});
 
 	it('seeds socket mode when an app token is present', async () => {

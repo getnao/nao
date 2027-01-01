@@ -24,6 +24,7 @@ import { Route as AppViewRouteImport } from './routes/app-view'
 import { Route as AnalysedRouteImport } from './routes/analysed'
 import { Route as SidebarLayoutRouteImport } from './routes/_sidebar-layout'
 import { Route as SharedStoryGuestIdRouteImport } from './routes/shared-story.$guestId'
+import { Route as KeepWorkspaceNoticeIdRouteImport } from './routes/keep-workspace.$noticeId'
 import { Route as SidebarLayoutSqlEditorRouteImport } from './routes/_sidebar-layout.sql-editor'
 import { Route as SidebarLayoutSettingsRouteImport } from './routes/_sidebar-layout.settings'
 import { Route as SidebarLayoutOnboardingRouteImport } from './routes/_sidebar-layout.onboarding'
@@ -174,6 +175,11 @@ const SharedStoryGuestIdRoute = SharedStoryGuestIdRouteImport.update({
   id: '/$guestId',
   path: '/$guestId',
   getParentRoute: () => SharedStoryRoute,
+} as any)
+const KeepWorkspaceNoticeIdRoute = KeepWorkspaceNoticeIdRouteImport.update({
+  id: '/keep-workspace/$noticeId',
+  path: '/keep-workspace/$noticeId',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const SidebarLayoutSqlEditorRoute = SidebarLayoutSqlEditorRouteImport.update({
   id: '/sql-editor',
@@ -638,6 +644,7 @@ export interface FileRoutesByFullPath {
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/settings': typeof SidebarLayoutSettingsRouteWithChildren
   '/sql-editor': typeof SidebarLayoutSqlEditorRoute
+  '/keep-workspace/$noticeId': typeof KeepWorkspaceNoticeIdRoute
   '/shared-story/$guestId': typeof SharedStoryGuestIdRoute
   '/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
@@ -728,6 +735,7 @@ export interface FileRoutesByTo {
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/sql-editor': typeof SidebarLayoutSqlEditorRoute
+  '/keep-workspace/$noticeId': typeof KeepWorkspaceNoticeIdRoute
   '/shared-story/$guestId': typeof SharedStoryGuestIdRoute
   '/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
@@ -816,6 +824,7 @@ export interface FileRoutesById {
   '/_sidebar-layout/onboarding': typeof SidebarLayoutOnboardingRoute
   '/_sidebar-layout/settings': typeof SidebarLayoutSettingsRouteWithChildren
   '/_sidebar-layout/sql-editor': typeof SidebarLayoutSqlEditorRoute
+  '/keep-workspace/$noticeId': typeof KeepWorkspaceNoticeIdRoute
   '/shared-story/$guestId': typeof SharedStoryGuestIdRoute
   '/_sidebar-layout/_chat-layout/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/_sidebar-layout/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
@@ -910,6 +919,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/settings'
     | '/sql-editor'
+    | '/keep-workspace/$noticeId'
     | '/shared-story/$guestId'
     | '/$chatId'
     | '/automations/$automationId'
@@ -1000,6 +1010,7 @@ export interface FileRouteTypes {
     | '/context-hub'
     | '/onboarding'
     | '/sql-editor'
+    | '/keep-workspace/$noticeId'
     | '/shared-story/$guestId'
     | '/$chatId'
     | '/automations/$automationId'
@@ -1087,6 +1098,7 @@ export interface FileRouteTypes {
     | '/_sidebar-layout/onboarding'
     | '/_sidebar-layout/settings'
     | '/_sidebar-layout/sql-editor'
+    | '/keep-workspace/$noticeId'
     | '/shared-story/$guestId'
     | '/_sidebar-layout/_chat-layout/$chatId'
     | '/_sidebar-layout/automations/$automationId'
@@ -1176,6 +1188,7 @@ export interface RootRouteChildren {
   SharedStoryRoute: typeof SharedStoryRouteWithChildren
   SignupRoute: typeof SignupRoute
   WrappedRoute: typeof WrappedRoute
+  KeepWorkspaceNoticeIdRoute: typeof KeepWorkspaceNoticeIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -1284,6 +1297,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/shared-story/$guestId'
       preLoaderRoute: typeof SharedStoryGuestIdRouteImport
       parentRoute: typeof SharedStoryRoute
+    }
+    '/keep-workspace/$noticeId': {
+      id: '/keep-workspace/$noticeId'
+      path: '/keep-workspace/$noticeId'
+      fullPath: '/keep-workspace/$noticeId'
+      preLoaderRoute: typeof KeepWorkspaceNoticeIdRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_sidebar-layout/sql-editor': {
       id: '/_sidebar-layout/sql-editor'
@@ -2164,6 +2184,7 @@ const rootRouteChildren: RootRouteChildren = {
   SharedStoryRoute: SharedStoryRouteWithChildren,
   SignupRoute: SignupRoute,
   WrappedRoute: WrappedRoute,
+  KeepWorkspaceNoticeIdRoute: KeepWorkspaceNoticeIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

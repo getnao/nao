@@ -48,6 +48,7 @@ vi.mock('../../src/queries/billing.queries', async () => ({
 		async () => (await import('../helpers/cloud-billing-policy')).defaultCloudBillingPolicy,
 	),
 	getOrganizationBilling: vi.fn(async () => testState.billing),
+	protectWorkspaceForSubscriptionCheckout: vi.fn(async () => true),
 	getOrganizationWithBilling: vi.fn(async () =>
 		testState.membership?.organization
 			? { ...testState.membership.organization, billing: testState.billing }

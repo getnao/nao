@@ -40,13 +40,16 @@ export async function seedSlackConfigFromEnv(): Promise<boolean> {
 			return false;
 		}
 
-		await applySlackTransportSettings({
+		const updated = await applySlackTransportSettings({
 			projectId: project.id,
 			botToken: env.SLACK_BOT_TOKEN,
 			signingSecret: env.SLACK_SIGNING_SECRET ?? '',
 			transportMode,
 			appToken: env.SLACK_APP_TOKEN ?? '',
 		});
+		if (!matchesEnv(updated, transportMode)) {
+			return false;
+		}
 		logger.info(`Slack settings seeded from environment for project ${project.id} (${transportMode} mode)`, {
 			source: 'system',
 			context: { projectId: project.id },
