@@ -60,6 +60,17 @@ const MCP_TOOL_GROUPS: McpToolGroup[] = [
 				condition: 'Semantic layer',
 			},
 			{
+				name: 'call_nao_mcp_tool',
+				description:
+					"Calls a tool of an MCP server configured in the project, with the user's access and their own account.",
+				condition: 'Project MCP servers',
+			},
+			{
+				name: 'connect_nao_mcp_server',
+				description: 'Fetches the tools of an MCP server configured in the project, and lists them.',
+				condition: 'Project MCP servers',
+			},
+			{
 				name: 'create_story',
 				description: 'Creates a story from query results and charts.',
 				condition: 'Story creation',

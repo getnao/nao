@@ -70,6 +70,18 @@ export const isAuthRequired = (output: unknown): output is McpAuthRequiredOutput
 	typeof output === 'object' &&
 	(output as Partial<McpAuthRequiredOutput>)[MCP_AUTH_REQUIRED_MARKER] === true;
 
+/** Text shown to the caller when the call arguments do not match the tool's discovered schema. */
+export const validationErrorText = ({
+	server,
+	tool,
+	issues,
+}: Pick<McpValidationErrorOutput, 'server' | 'tool' | 'issues'>) =>
+	[
+		`VALIDATION_ERROR: The arguments for tool "${tool}" on server "${server}" do not match its schema:`,
+		...issues.map((issue) => `- ${issue}`),
+		`Fix the arguments to match the tool spec (/agent/mcps/${server}/${tool}.json) and call again.`,
+	].join('\n');
+
 const isValidationError = (output: unknown): output is McpValidationErrorOutput =>
 	!!output && typeof output === 'object' && (output as McpValidationErrorOutput).mcpValidationError === true;
 
@@ -79,11 +91,7 @@ const extractText = (output: unknown): string => {
 	}
 
 	if (isValidationError(output)) {
-		return [
-			`VALIDATION_ERROR: The arguments for tool "${output.tool}" on server "${output.server}" do not match its schema:`,
-			...output.issues.map((issue) => `- ${issue}`),
-			`Fix the arguments to match the tool spec (/agent/mcps/${output.server}/${output.tool}.json) and call again.`,
-		].join('\n');
+		return validationErrorText(output);
 	}
 
 	if (typeof output === 'string') {

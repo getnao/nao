@@ -15,6 +15,7 @@ import { registerContextAdminTools } from './tools/context-admin-tools';
 import { registerContextLayerTools } from './tools/context-layer';
 import { registerMemberBudgetTools } from './tools/member-budget';
 import { registerPersonalSkillTools } from './tools/personal-skills';
+import { listUsableMcpServers, registerProjectMcpServerTools } from './tools/project-mcp-servers';
 import { attachProjectSkills, registerProjectSkillTools } from './tools/project-skills';
 import { registerStoryMonitoringTools } from './tools/story-monitoring';
 import { registerSubAgentTools } from './tools/sub-agent';
@@ -57,6 +58,10 @@ export async function createMcpServer(
 			? resolveSemanticLayerMode(project.path, project.agentSettings, userGroupAccess.semanticLayerModeOverride)
 			: null;
 		registerContextLayerTools(server, ctx, configuredDatabases, semanticLayerMode);
+		const mcpServers = project ? await listUsableMcpServers(project, userGroupAccess.mcpAccess) : [];
+		if (mcpServers.length > 0) {
+			registerProjectMcpServerTools(server, ctx, { servers: mcpServers, access: userGroupAccess.mcpAccess });
+		}
 		attachProjectSkills(server, ctx);
 		if (!clientSupportsSkills) {
 			registerProjectSkillTools(server, ctx);
