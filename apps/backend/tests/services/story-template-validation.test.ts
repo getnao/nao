@@ -90,6 +90,24 @@ describe('getStoryTemplateWarnings', () => {
 		expect(warnings).toEqual(expected);
 	});
 
+	it.each([
+		['pie', false],
+		['donut', false],
+		['scatter', false],
+		['bar', true],
+		['mixed', true],
+		['custom_chart', true],
+	] as const)('only checks breakdown bindings when supported (%s)', async (chartType, supportsBreakdown) => {
+		const code = `<chart query_id="${SAME_TURN_ID}" chart_type="${chartType}" x_axis_key="x" breakdown_key="missing_region" series='[{"data_key":"rate"}]' />`;
+		const warnings = await getStoryTemplateWarnings('chat-1', code, {
+			[SAME_TURN_ID]: { sqlQuery: 'SELECT 2', columns: ['x', 'rate'] },
+		});
+
+		expect(warnings).toEqual(
+			supportsBreakdown ? [expect.stringContaining('absent from the saved query result: missing_region')] : [],
+		);
+	});
+
 	it('accepts case-insensitive chart bindings in persisted query columns', async () => {
 		mocks.getLatestSqlQueriesByIds.mockResolvedValue({
 			[PREVIOUS_TURN_ID]: { sqlQuery: 'SELECT 1', columns: ['X', 'RATE', 'REGION'], adminMode: false },

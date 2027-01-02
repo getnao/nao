@@ -1,3 +1,4 @@
+import { chartTypeSupportsBreakdown } from '@nao/shared/chart-series';
 import { isBuiltinChartType } from '@nao/shared/chart-types';
 import { resolveColumnName } from '@nao/shared/map';
 import { extractSqlFilterIds, findUnreferencedStoryFilters, validateSqlFilterTemplate } from '@nao/shared/sql-template';
@@ -180,7 +181,7 @@ function getChartWarnings(segments: Segment[], sqlQueries: SqlQueryMap): string[
 			const keys = new Set([
 				chart.xAxisKey,
 				...chart.series.map((series) => series.data_key),
-				chart.breakdownKey,
+				chartTypeSupportsBreakdown(chart.chartType) ? chart.breakdownKey : undefined,
 			]);
 			const missing = [...keys].filter((key) => key && !columns.includes(resolveColumnName(columns, key)));
 			if (missing.length > 0) {
