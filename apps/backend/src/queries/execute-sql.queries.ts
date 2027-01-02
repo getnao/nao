@@ -30,6 +30,7 @@ export type StoredSqlQuery = {
 	sqlQuery: string;
 	databaseId?: string;
 	dialect?: string;
+	columns?: string[];
 	adminMode: boolean;
 	/** The metric query to compile again before running, so the semantic layer's current definitions apply. */
 	semanticQuery?: executeSemanticQuery.SemanticQuery;
@@ -345,14 +346,16 @@ export async function hasAppDatabaseQueryInChat(chatId: string): Promise<boolean
 export async function getLatestSqlQueriesByIds(
 	chatId: string,
 	queryIds: Set<string>,
+	includeColumns = false,
 ): Promise<Record<string, StoredSqlQuery>> {
-	const queriesByChat = await getLatestSqlQueriesByChats(new Map([[chatId, queryIds]]));
+	const queriesByChat = await getLatestSqlQueriesByChats(new Map([[chatId, queryIds]]), includeColumns);
 	return queriesByChat.get(chatId) ?? {};
 }
 
 /** Load SQL templates for the given query ids from several chats at once. */
 export async function getLatestSqlQueriesByChats(
 	queryIdsByChat: Map<string, Set<string>>,
+	includeColumns = false,
 ): Promise<Map<string, Record<string, StoredSqlQuery>>> {
 	const chatIds = [...queryIdsByChat.keys()];
 	const allQueryIds = [...new Set([...queryIdsByChat.values()].flatMap((ids) => [...ids]))];
@@ -364,7 +367,7 @@ export async function getLatestSqlQueriesByChats(
 
 	const queriesByChat = new Map<string, Record<string, StoredSqlQuery>>();
 	for (const part of partBatches.flat()) {
-		const output = part.toolOutput as { id?: string; dialect?: string } | null;
+		const output = part.toolOutput as { id?: string; dialect?: string; columns?: string[] } | null;
 		if (!output?.id || !queryIdsByChat.get(part.chatId)?.has(output.id) || !part.toolName) {
 			continue;
 		}
@@ -375,6 +378,7 @@ export async function getLatestSqlQueriesByChats(
 				sqlQuery: sqlQuery ?? '',
 				...(databaseId && { databaseId }),
 				...(output.dialect && { dialect: output.dialect }),
+				...(includeColumns && output.columns?.length && { columns: output.columns }),
 				adminMode: part.messageSource === 'admin',
 				...(semanticQuery && { semanticQuery }),
 			};

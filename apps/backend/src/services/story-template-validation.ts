@@ -1,3 +1,6 @@
+import { chartTypeSupportsBreakdown } from '@nao/shared/chart-series';
+import { isBuiltinChartType } from '@nao/shared/chart-types';
+import { resolveColumnName } from '@nao/shared/map';
 import { extractSqlFilterIds, findUnreferencedStoryFilters, validateSqlFilterTemplate } from '@nao/shared/sql-template';
 import {
 	collectMapBlocks,
@@ -5,6 +8,7 @@ import {
 	getStoryFiltersFromCode,
 	mapBlockToInput,
 	type ParsedMapBlock,
+	type Segment,
 	splitCodeIntoSegments,
 } from '@nao/shared/story-segments';
 import { displayMap, QueryIdSchema } from '@nao/shared/tools';
@@ -17,7 +21,10 @@ import type { CatalogLoader } from './semantic-story-bindings';
 import { getSemanticStoryWarnings } from './story-semantic-validation';
 import { loadStorySqlQueries, type StoryQueryOrigin } from './story-sql-queries';
 
-export type SqlQueryMap = Record<string, { sqlQuery: string; databaseId?: string; semanticQuery?: SemanticQuery }>;
+export type SqlQueryMap = Record<
+	string,
+	{ sqlQuery: string; databaseId?: string; semanticQuery?: SemanticQuery; columns?: string[] }
+>;
 
 /**
  * Queries run earlier in the current agent turn are not persisted until the turn ends,
@@ -67,6 +74,7 @@ async function collectStoryTemplateWarnings(
 
 	warnings.push(...getMissingQueryWarnings(wellFormedIds, sqlQueries, options));
 	warnings.push(...getIncompleteMapWarnings(code));
+	warnings.push(...getChartWarnings(splitCodeIntoSegments(code), sqlQueries));
 
 	warnings.push(...getFilterWarnings(code, sqlQueries));
 	warnings.push(
@@ -86,6 +94,7 @@ export function sqlQueriesFromResults(queryResults: ReadonlyMap<string, QueryRes
 			sqlQueries[queryId] = {
 				sqlQuery: result.sqlQuery,
 				...(result.databaseId && { databaseId: result.databaseId }),
+				...(result.columns.length > 0 && { columns: result.columns }),
 				...(result.semanticQuery && { semanticQuery: result.semanticQuery }),
 			};
 		}
@@ -109,7 +118,7 @@ async function resolveSqlQueries(
 		}
 	}
 	const persisted =
-		persistedIds.size > 0 ? await executeSqlQueries.getLatestSqlQueriesByIds(chatId, persistedIds) : {};
+		persistedIds.size > 0 ? await executeSqlQueries.getLatestSqlQueriesByIds(chatId, persistedIds, true) : {};
 	return { ...persisted, ...sameTurn };
 }
 
@@ -142,6 +151,47 @@ function getMissingQueryWarnings(
 		}
 	}
 	return warnings;
+}
+
+function getChartWarnings(segments: Segment[], sqlQueries: SqlQueryMap): string[] {
+	return segments.flatMap((segment) => {
+		if (segment.type === 'grid') {
+			return getChartWarnings(segment.children, sqlQueries);
+		}
+		if (segment.type !== 'chart') {
+			return [];
+		}
+		const { chart } = segment;
+		const name = `Chart "${chart.title || chart.queryId}"`;
+		const warnings: string[] = [];
+		if (isBuiltinChartType(chart.chartType)) {
+			const rightSeries = chart.series.some((series) => series.y_axis === 'right');
+			const rightAxisSettings =
+				chart.yAxisRightLabel !== undefined ||
+				chart.yAxisRightMin !== undefined ||
+				chart.yAxisRightMax !== undefined;
+			if ((rightSeries || rightAxisSettings) && chart.chartType !== 'mixed') {
+				warnings.push(`${name} needs chart_type="mixed" to render a right Y-axis.`);
+			} else if (rightAxisSettings && !rightSeries) {
+				warnings.push(`${name} configures a right Y-axis but has no series with y_axis="right".`);
+			}
+		}
+		const columns = sqlQueries[chart.queryId]?.columns;
+		if (columns?.length) {
+			const keys = new Set([
+				chart.xAxisKey,
+				...chart.series.map((series) => series.data_key),
+				chartTypeSupportsBreakdown(chart.chartType) ? chart.breakdownKey : undefined,
+			]);
+			const missing = [...keys].filter((key) => key && !columns.includes(resolveColumnName(columns, key)));
+			if (missing.length > 0) {
+				warnings.push(
+					`${name} references columns absent from the saved query result: ${missing.join(', ')}. Check the query output and correct the chart bindings before claiming the edit worked.`,
+				);
+			}
+		}
+		return warnings;
+	});
 }
 
 /** Checks the maps as they render, with `{{ params.<id> }}` placeholders replaced by their defaults. */

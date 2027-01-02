@@ -58,6 +58,9 @@ describe('story create', () => {
 		const created = await getStoryByChatAndSlug(CHAT_ID, 'weekly-trips');
 		expect(created).not.toBeNull();
 		expect(output).toMatchObject({ success: true, id: 'weekly-trips', story_id: created!.id });
+		expect(renderToMarkdown(StoryOutput({ output: output as StoryModelOutput }))).toContain(
+			'Story version saved. Visual rendering has not been verified by this tool.',
+		);
 	});
 
 	it('creates no story when filing it in its private folder fails', async () => {
